@@ -275,6 +275,17 @@ pub async fn fetched(
     let inside = root::login_inside(agent_type);
     let login = inside.as_ref().map(|inside| under.join(inside));
 
+    // And refuse where this device has no harness of that id to run it on at
+    // all — which is not the same as a harness that keeps no login in a file.
+    // That second one is [`root::login_inside`]'s `None` above, and it is an
+    // OpenCode mirror's ordinary case rather than a refusal: such a mirror
+    // holds its configuration alone.
+    if kept_in(agent_type, &under).is_none() {
+        return Err(Refusal::ours(format!(
+            "There's no harness {agent_type} on this device to run it on."
+        )));
+    }
+
     // What came down in the login, taken before the answer is written down and off
     // the answer rather than off the file: this is the one thing the ending has to
     // hold, and a session running beside this one may write the mirror's own file
@@ -374,7 +385,7 @@ pub async fn fetched(
 
     Ok(Some(Mirrored {
         profile: store::Profile {
-            account: kept_in(agent_type, &under),
+            account,
             ..profile.clone()
         },
         lent: Lent {

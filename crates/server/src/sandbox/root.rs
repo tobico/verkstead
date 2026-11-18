@@ -663,7 +663,7 @@ impl Place {
 impl Root {
     /// The root for a session in `worktree`, whose Repo's common git directory
     /// is `git_dir`, logged in as `account` — on `platform`, which is what the
-    /// two paths are read on.
+    /// two paths are read on. `None` for a harness this server has not got.
     ///
     /// The two paths are what a harness that keys its store by the directory a
     /// session runs in names it by — see [`Place`] — and nothing to any other
@@ -674,14 +674,14 @@ impl Root {
         platform: Platform,
         git_dir: &Path,
         worktree: &Path,
-    ) -> Root {
-        Root::with(
-            crate::harness::of(account.agent_type()),
+    ) -> Option<Root> {
+        Some(Root::with(
+            crate::harness::of(account.agent_type())?,
             account.directory(),
             platform,
             git_dir,
             worktree,
-        )
+        ))
     }
 
     /// The root `harness` gives a session logged in as the account at
@@ -712,7 +712,7 @@ impl Root {
         git_dir: &Path,
         worktree: &Path,
     ) -> Root {
-        let harness = crate::harness::of(crate::store::AgentType::Claude);
+        let harness = crate::harness::of(crate::store::AgentType::CLAUDE).expect("built in");
 
         Root::with(harness, account, platform, git_dir, worktree)
     }
@@ -721,7 +721,7 @@ impl Root {
     /// for a session logged in as the account at `account`.
     #[cfg(test)]
     fn unplaced(agent_type: crate::store::AgentType, account: &Path) -> Root {
-        let harness = crate::harness::of(agent_type);
+        let harness = crate::harness::of(agent_type).expect("built in");
 
         Root::with(
             harness,
@@ -735,27 +735,27 @@ impl Root {
     /// The Codex root for a session logged in as the account at `account`.
     #[cfg(test)]
     pub(crate) fn codex(account: &Path) -> Root {
-        Root::unplaced(crate::store::AgentType::Codex, account)
+        Root::unplaced(crate::store::AgentType::CODEX, account)
     }
 
     /// The Grok Build root for a session logged in as the account at `account`.
     #[cfg(test)]
     pub(crate) fn grok(account: &Path) -> Root {
-        Root::unplaced(crate::store::AgentType::Grok, account)
+        Root::unplaced(crate::store::AgentType::GROK, account)
     }
 
     /// The OpenCode root for a session logged in as the account whose home is
     /// `account`.
     #[cfg(test)]
     pub(crate) fn opencode(account: &Path) -> Root {
-        Root::unplaced(crate::store::AgentType::OpenCode, account)
+        Root::unplaced(crate::store::AgentType::OPENCODE, account)
     }
 
     /// The Antigravity CLI root for a session logged in as the account at
     /// `account`.
     #[cfg(test)]
     pub(crate) fn agy(account: &Path) -> Root {
-        Root::unplaced(crate::store::AgentType::Agy, account)
+        Root::unplaced(crate::store::AgentType::AGY, account)
     }
 
     /// The same root, sharing the account's memory or not.
@@ -848,9 +848,11 @@ impl Root {
     /// of its own, whether or not the file is there.
     ///
     pub(crate) fn login_of(account: &crate::store::Account) -> Option<PathBuf> {
-        let harness = crate::harness::of(account.agent_type());
+        let harness = crate::harness::of(account.agent_type())?;
 
-        (!harness.login_in_memory()).then(|| login_at(account))
+        (!harness.login_in_memory())
+            .then(|| login_at(account))
+            .flatten()
     }
 
     /// Whether the login is joined as a file of its own. It always is, except
@@ -1277,17 +1279,15 @@ pub(crate) enum Whose {
 /// [`login_inside`].
 ///
 /// [`Root::login_of`] is the same path where a session is given the file as one of
-/// its own, which is every root but an OpenCode one — opencode 2 keeps its
-/// credentials in the store this names, so nothing of a session's is a file
-/// there, and this is still where the login is.
+/// its own, which is every root but an OpenCode one sharing its memory — there
+/// the login is inside the data directory joined whole, and this is still where it
+/// is.
 ///
-/// **So for an OpenCode account this is the store**, and reading it means a
-/// query rather than a `stat` — see [`crate::opencode::holds_a_login`], which
-/// is what asks it, and [`OPENCODE_STORE`].
-pub(crate) fn login_at(account: &crate::store::Account) -> PathBuf {
-    let harness = crate::harness::of(account.agent_type());
+/// `None` for a harness this server has not got.
+pub(crate) fn login_at(account: &crate::store::Account) -> Option<PathBuf> {
+    let harness = crate::harness::of(account.agent_type())?;
 
-    account.directory().join(harness.login())
+    Some(account.directory().join(harness.login()))
 }
 
 /// And where a **mirror** of an account of `agent_type` keeps its login, said from
@@ -1298,9 +1298,11 @@ pub(crate) fn login_at(account: &crate::store::Account) -> PathBuf {
 /// writes what arrives into its own account's own — see [`login_at`], which is the
 /// same file said of a real account.
 pub(crate) fn login_inside(agent_type: crate::store::AgentType) -> Option<PathBuf> {
-    let harness = crate::harness::of(agent_type);
+    let harness = crate::harness::of(agent_type)?;
 
-    (!harness.login_in_memory()).then(|| login_at(&harness.kept_in(Path::new(""))))
+    (!harness.login_in_memory())
+        .then(|| login_at(&harness.kept_in(Path::new(""))))
+        .flatten()
 }
 
 /// Every path a **mirror** of an account of `agent_type` holds, each said from
@@ -1327,11 +1329,16 @@ pub(crate) fn login_inside(agent_type: crate::store::AgentType) -> Option<PathBu
 /// a root is then built out of.
 pub(crate) fn mirrored_of(agent_type: crate::store::AgentType) -> Vec<PathBuf> {
     // The login first, by the one name both ends of the write-back hold to — see
-    // [`login_inside`] — and the configuration after it. A harness whose login
-    // is no file of its own carries its configuration alone.
+    // [`login_inside`] — and the configuration after it.
+    //
+    // Nothing for a harness this server has not got, which no mirror is made of.
+    let Some(harness) = crate::harness::of(agent_type) else {
+        return Vec::new();
+    };
+
     login_inside(agent_type)
         .into_iter()
-        .chain(crate::harness::of(agent_type).mirrored())
+        .chain(harness.mirrored())
         .collect()
 }
 
@@ -1362,10 +1369,12 @@ pub(crate) fn mirrored_of(agent_type: crate::store::AgentType) -> Vec<PathBuf> {
 ///
 /// Blocking: one read per path.
 pub(crate) fn mirrored(account: &crate::store::Account) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-    let harness = crate::harness::of(account.agent_type());
+    let Some(harness) = crate::harness::of(account.agent_type()) else {
+        return Vec::new();
+    };
 
     let composed = Root::login_of(account)
-        .map(|path| std::fs::read(path).ok())
+        .map(|login| std::fs::read(login).ok())
         .into_iter()
         .chain(harness.mirroring(account));
 
@@ -3631,9 +3640,10 @@ mod tests {
         );
 
         assert_eq!(
-            Root::login_of(&crate::store::Account::OpenCode {
-                home: account.clone()
-            }),
+            Root::login_of(&crate::store::Account::home(
+                crate::store::AgentType::OPENCODE,
+                account.clone(),
+            )),
             None,
             "an OpenCode session is given no login file, on either switch"
         );
@@ -3643,9 +3653,9 @@ mod tests {
     /// the store, which no mirror carries.
     #[test]
     fn an_opencode_mirror_carries_no_login() {
-        assert_eq!(login_inside(crate::store::AgentType::OpenCode), None);
+        assert_eq!(login_inside(crate::store::AgentType::OPENCODE), None);
         assert_eq!(
-            mirrored_of(crate::store::AgentType::OpenCode),
+            mirrored_of(crate::store::AgentType::OPENCODE),
             [PathBuf::from(".config/opencode/opencode.json")]
         );
 
@@ -4005,10 +4015,7 @@ mod tests {
         )
         .unwrap();
 
-        let account = crate::store::Account::Claude {
-            claude_dir: claude_dir.clone(),
-            config_file,
-        };
+        let account = crate::store::Account::claude(claude_dir.clone(), config_file);
 
         let held = mirrored(&account);
 
@@ -4026,7 +4033,7 @@ mod tests {
             held.iter()
                 .map(|(inside, _)| inside.clone())
                 .collect::<Vec<_>>(),
-            mirrored_of(crate::store::AgentType::Claude),
+            mirrored_of(crate::store::AgentType::CLAUDE),
             "the paths are the one list both ends hold to",
         );
 
@@ -4081,7 +4088,10 @@ mod tests {
         let home = dir.path().join(".codex");
         std::fs::create_dir_all(&home).unwrap();
 
-        let held = mirrored(&crate::store::Account::Codex { home });
+        let held = mirrored(&crate::store::Account::home(
+            crate::store::AgentType::CODEX,
+            home,
+        ));
 
         assert_eq!(held[0].0, PathBuf::from(".codex/auth.json"));
         assert_eq!(held[0].1, None, "there is no login to hand over");
@@ -4100,12 +4110,12 @@ mod tests {
         let home = Path::new("/home/you");
 
         for agent_type in [
-            crate::store::AgentType::Claude,
-            crate::store::AgentType::Codex,
-            crate::store::AgentType::Grok,
-            crate::store::AgentType::OpenCode,
+            crate::store::AgentType::CLAUDE,
+            crate::store::AgentType::CODEX,
+            crate::store::AgentType::GROK,
+            crate::store::AgentType::OPENCODE,
         ] {
-            let held = mirrored(&crate::sandbox::kept_in(agent_type, home));
+            let held = mirrored(&crate::sandbox::kept_in(agent_type, home).unwrap());
 
             assert_eq!(
                 held.iter()
@@ -4143,10 +4153,10 @@ mod tests {
         let under = Path::new("/var/lib/verkstead/accounts/7");
 
         for agent_type in [
-            crate::store::AgentType::Claude,
-            crate::store::AgentType::Codex,
-            crate::store::AgentType::Grok,
-            crate::store::AgentType::Agy,
+            crate::store::AgentType::CLAUDE,
+            crate::store::AgentType::CODEX,
+            crate::store::AgentType::GROK,
+            crate::store::AgentType::AGY,
         ] {
             let inside = login_inside(agent_type)
                 .expect("every harness but OpenCode keeps its login in a file");
@@ -4157,13 +4167,13 @@ mod tests {
                 "{agent_type:?} mirrors its login first",
             );
             assert_eq!(
-                under.join(&inside),
-                login_at(&crate::sandbox::kept_in(agent_type, under)),
+                Some(under.join(&inside)),
+                login_at(&crate::sandbox::kept_in(agent_type, under).unwrap()),
                 "{agent_type:?}: a mirror is a home, so the login in it is the \
                  login of the account that home holds",
             );
         }
 
-        assert_eq!(login_inside(crate::store::AgentType::OpenCode), None);
+        assert_eq!(login_inside(crate::store::AgentType::OPENCODE), None);
     }
 }

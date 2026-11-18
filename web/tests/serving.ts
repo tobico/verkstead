@@ -10,12 +10,14 @@ import type {
   ComponentsView,
   DevicesView,
   ForwardsView,
+  HarnessEntry,
   ModelsListed,
   SetReading,
   SetView,
   UnreadableSet,
 } from "../src/api/types";
 import devices from "./fixtures/devices.json" with { type: "json" };
+import harnesses from "./fixtures/harnesses.json" with { type: "json" };
 
 /// Where the shell asks whether another device is asking to link — see the
 /// default [`serving`] holds for it.
@@ -39,6 +41,10 @@ const COMPONENTS = "/api/ui/components";
 /// And what an account can run, asked of its harness by the profile form and
 /// the wizard wherever an OpenCode account is in them — see the default below.
 const MODELS = "/api/ui/models";
+
+/// And the harnesses the server can run, which the shell reads once for every
+/// name and mark the page draws — see the default below.
+const HARNESSES = "/api/ui/harnesses";
 
 /// One answer per fetch in the order given. The last answer is repeated,
 /// because a page polls for as long as it is open and a test should not have to
@@ -94,6 +100,10 @@ export function serving(...answers: Array<Answer>) {
   // answers with a `whenever` of its own. Seeded so that the listing never
   // takes the positional answer a save was given.
   held.set(`POST ${MODELS}`, json("Unasked" satisfies ModelsListed));
+
+  // And the harnesses, as the real endpoint lists them — see `src/harnesses.ts`
+  // and `setup.ts`, which says the same list before anything is mounted.
+  held.set(`GET ${HARNESSES}`, json(harnesses as HarnessEntry[]));
 
   for (const answer of answers) {
     if (typeof answer === "function") {

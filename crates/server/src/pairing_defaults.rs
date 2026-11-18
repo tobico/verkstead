@@ -30,11 +30,11 @@ use crate::store::{self, AgentType, Picked, Profile, Role};
 /// Fixed rather than read off anything, so that saving a second harness's
 /// Profile does not quietly move every fresh Repo's default on to it.
 const HARNESSES: [AgentType; 5] = [
-    AgentType::Claude,
-    AgentType::Codex,
-    AgentType::Grok,
-    AgentType::OpenCode,
-    AgentType::Agy,
+    AgentType::CLAUDE,
+    AgentType::CODEX,
+    AgentType::GROK,
+    AgentType::OPENCODE,
+    AgentType::AGY,
 ];
 
 /// The model a harness's default Pairing runs for a role.
