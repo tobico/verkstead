@@ -6,7 +6,10 @@ use std::time::SystemTime;
 
 use verkstead_render::Broken;
 
-use super::{Carrying, Declared, HOME_REFUSED, Harness, Line, Resume, SignedOut};
+use super::{
+    Carrying, Declared, HOME_REFUSED, Harness, Line, MODEL, PROMPT, Resume, SESSION, SignedOut,
+    said,
+};
 use crate::platform::Platform;
 use crate::sandbox::root::{self, Part, Place, Whose};
 use crate::sandbox::{self, Home};
@@ -158,11 +161,14 @@ impl Harness for OpenCode {
     /// [`crate::records::carried`].
     fn line(&self, _worktree: Option<&Path>, _companions: &[PathBuf]) -> Line {
         Line {
-            model: None,
-            prompt: Some("--prompt".to_owned()),
-            names_the_session: false,
-            resume: Some(Resume::Flag("--session".to_owned())),
-            tail: vec!["--standalone".to_owned(), "--auto".to_owned()],
+            // Nothing: opencode 2's TUI rejects both `-m` and `--model`
+            // outright, so its model goes into the `opencode.json` written for
+            // the session instead — see [`Line::model`] and [`Harness::model`].
+            model: Vec::new(),
+            prompt: said(&["--prompt", PROMPT]),
+            session: None,
+            resume: Some(Resume::Flag(said(&["--session", SESSION]))),
+            tail: said(&["--standalone", "--auto"]),
         }
     }
 
@@ -215,10 +221,6 @@ impl Harness for OpenCode {
             crate::sandbox::OPENCODE_DB,
             crate::sandbox::OPENCODE_DB_FILE,
         )]
-    }
-
-    fn written_in_worktree(&self) -> Option<&str> {
-        None
     }
 
     /// A home, which is the one the XDG defaults resolve inside.
