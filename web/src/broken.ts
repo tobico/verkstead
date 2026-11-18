@@ -108,6 +108,8 @@ export function troubleReading(said: ProfileTrouble): string {
         : "No device it's bound on is reachable, so no session here can run under it.";
     case "HarnessUnknown":
       return "Its harness isn't installed on this Verkstead.";
+    case "HarnessDisabled":
+      return "Its plugin is disabled. Tick it in Plugins to run sessions under this profile.";
     case "HarnessMissing":
       return harnessAbsent(said.agent_type);
     case "HarnessTooOld":
@@ -134,6 +136,8 @@ export function brokenBriefly(broken: Broken): string {
       return "no bound device reachable";
     case "HarnessUnknown":
       return "harness not installed";
+    case "HarnessDisabled":
+      return "plugin disabled";
     case "HarnessMissing":
       return "not on this machine";
     case "HarnessTooOld":
