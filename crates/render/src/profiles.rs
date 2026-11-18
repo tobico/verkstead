@@ -139,12 +139,43 @@ pub struct HarnessEntry {
     /// rather than one that has lapsed.
     pub needs_a_login: bool,
 
+    /// Whether this harness can be **asked what an account of its can run**, so
+    /// that a Profile's models are the account's own listing rather than the
+    /// declared list above.
+    ///
+    /// OpenCode alone can say: `opencode models` prints every model that account
+    /// reaches, none of which a list kept in the viewer could know — which is
+    /// why the viewer's list for it went stale the week it was written. Where it
+    /// answers, what it lists is what the form offers; where it cannot, the
+    /// declared models are what is left. See `src/models.ts`.
+    pub lists_its_models: bool,
+
     /// Where an account of it is kept in a home, said from `~` as the human
     /// would recognise it: what onboarding draws under an account it found.
     pub found_at: Vec<String>,
 
     /// What to run in a terminal to make an account of it.
     pub first_run: String,
+
+    /// The models a Profile of it is offered, in the order the form offers
+    /// them.
+    pub models: Vec<HarnessModel>,
+
+    /// The short names it answers to beyond those — `opus` — each with what
+    /// it reads as: recognised where a Profile holds one, never offered.
+    pub aliases: Vec<HarnessModel>,
+}
+
+/// One model a harness declares: what it travels as, and what a human reads
+/// instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub struct HarnessModel {
+    /// The id the harness is launched with, and the string a Profile carries.
+    pub id: String,
+
+    /// What it reads as.
+    pub name: String,
 }
 
 /// One path an account of a harness is made of.

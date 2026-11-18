@@ -382,6 +382,12 @@ impl Harness for OpenCode {
         ))
     }
 
+    /// **It can.** `opencode models` prints every model the account reaches,
+    /// one `provider/model` id to a line — see [`crate::models`], which runs it.
+    fn lists_models(&self) -> bool {
+        true
+    }
+
     /// **None.** What an OpenCode account can run is whatever `opencode models`
     /// lists for it — the free models its own provider serves and which come and
     /// go, every provider it holds a key for, and the local servers it found
@@ -394,6 +400,19 @@ impl Harness for OpenCode {
     /// manifest declares — see [`super::plugged`].
     fn model(&self, _role: store::Role) -> Option<&str> {
         None
+    }
+
+    fn models(&self) -> Vec<(&str, &str)> {
+        vec![
+            ("minimax/minimax-m2.1", "Minimax M2.1"),
+            ("opencode/gpt-5.1-codex", "GPT-5.1 Codex"),
+        ]
+    }
+
+    /// Holding the ask in a synchronous shell call given a long enough
+    /// timeout — see [`sandbox`]'s bash timeout, which stands under it.
+    fn running(&self) -> &str {
+        include_str!("running/opencode.md")
     }
 }
 

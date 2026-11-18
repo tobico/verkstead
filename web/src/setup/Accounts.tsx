@@ -15,8 +15,8 @@
 //! is met, which is the rail's own rule and the only time there is a way back.
 //! The page ticks the card when the harness lands.
 //!
-//! **A ticked one is saved with no name and every model this build knows for
-//! its harness.** Both are the settings page's to change afterwards; nothing
+//! **A ticked one is saved with no name and every model its harness
+//! declares.** Both are the settings page's to change afterwards; nothing
 //! here asks anybody to type either, because an account found in a home is one
 //! account and needs no name to tell it from another.
 //!
@@ -61,7 +61,7 @@ import type {
   ProfileEdit,
   ProfileSaved,
 } from "../api/types";
-import { KNOWN_MODELS, LISTS_ITS_MODELS } from "../models";
+import { offeredFor } from "../models";
 import { ErrorLine } from "../notices";
 import { rowPress } from "../rows";
 import {
@@ -501,7 +501,7 @@ function runnable(reading: OnboardingView): HarnessEntry[] {
 
 /// One found account as the Profile it would be saved as: no name, memory shared,
 /// and every model its harness lists for it — or, for a harness with no
-/// listing, or one that could not answer, every model this build knows for it.
+/// listing, or one that could not answer, every model its harness declares.
 ///
 /// Unnamed because a home holds one account per harness, so there is nothing to
 /// tell it from — and the models because a Profile with none is refused, while
@@ -509,7 +509,7 @@ function runnable(reading: OnboardingView): HarnessEntry[] {
 /// the settings page's to change.
 async function asProfile(found: AccountView): Promise<ProfileEdit> {
   const agent = found.account.agent_type;
-  const said = LISTS_ITS_MODELS[agent]
+  const said = (harness(agent)?.lists_its_models ?? false)
     ? await listModels(found.account).catch(() => null)
     : null;
   const listed =
@@ -523,9 +523,7 @@ async function asProfile(found: AccountView): Promise<ProfileEdit> {
     models:
       listed.length > 0
         ? listed
-        : KNOWN_MODELS.filter((model) => model.agent === agent).map(
-            (model) => model.id,
-          ),
+        : offeredFor(found.account.agent_type).map((model) => model.id),
     memory: true,
   };
 }

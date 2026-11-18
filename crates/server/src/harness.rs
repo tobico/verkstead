@@ -399,8 +399,57 @@ pub(crate) trait Harness: Send + Sync {
     ) -> Carrying<'a>;
 
     /// The model a default Pairing on this harness runs for `role` — see
+    /// Whether this harness can be **asked what an account of its can run**, so
+    /// that a Profile's models are the account's own listing rather than a list
+    /// kept here.
+    ///
+    /// OpenCode alone can say: `opencode models` prints every model that account
+    /// reaches — the free ones its own provider serves, every provider it holds a
+    /// key for, and the local servers it found running — none of which a list in
+    /// the viewer could know, which is why the viewer's list for it went stale
+    /// the week it was written. See [`crate::models`], which runs the listing.
+    ///
+    /// Every other harness has no such command, or one behind a login a listing
+    /// would have to run, and answers the default: what it offers is what it
+    /// declares — [`Harness::models`] — and for a plugged one that is its
+    /// manifest's.
+    fn lists_models(&self) -> bool {
+        false
+    }
+
     /// [`crate::pairing_defaults`].
     fn model(&self, role: store::Role) -> Option<&str>;
+
+    /// The models a Profile of it is offered, each by its id and the name a
+    /// human reads instead, in the order the form offers them.
+    ///
+    /// **The list goes stale** the week another model ships, so nothing is
+    /// built on its being complete: a Profile may list an id it does not hold,
+    /// typed by hand, and is run under it all the same.
+    ///
+    /// Empty for a harness that can be asked what an account of its can run
+    /// instead — see [`Harness::lists_models`], which is OpenCode alone.
+    fn models(&self) -> Vec<(&str, &str)>;
+
+    /// The short names the harness answers to beyond those, each with the name
+    /// it reads as — recognised where a Profile holds one, and never offered,
+    /// since a pick that sent `opus` would be sending whichever model the
+    /// harness calls Opus this month. None, for most.
+    fn aliases(&self) -> Vec<(&str, &str)> {
+        Vec::new()
+    }
+
+    /// The Guide's *Running the ask* section for a session of it, as
+    /// markdown: how its shell tool holds `verkstead ask`, which is the
+    /// harness's own rather than its channel's — see the CLI's `guide`, which
+    /// fetches it through [`running`].
+    fn running(&self) -> &str;
+}
+
+/// The *Running the ask* section of the harness `agent_type`, with how its
+/// sessions ask — or `None` where this server has no harness of that id.
+pub(crate) fn running(agent_type: store::AgentType) -> Option<(store::Channel, &'static str)> {
+    of(agent_type).map(|harness| (harness.channel(), harness.running()))
 }
 
 /// What [`Harness::carried`] answers: the record found, once it has been
@@ -478,10 +527,8 @@ pub(crate) fn every() -> impl Iterator<Item = (store::AgentType, &'static dyn Ha
 }
 
 /// How a session of `agent_type` puts a Question Set to the human — see
-/// [`Harness::channel`] — said for the CLI's Guide, which is outside the crate
-/// the trait is reached in. Blocking for a harness this binary has not got,
-/// which is how the Guide has always been printed outside a sandbox.
-pub fn channel(agent_type: store::AgentType) -> store::Channel {
+/// [`Harness::channel`]. Blocking for a harness this server has not got.
+pub(crate) fn channel(agent_type: store::AgentType) -> store::Channel {
     of(agent_type).map_or(store::Channel::Blocking, |harness| harness.channel())
 }
 

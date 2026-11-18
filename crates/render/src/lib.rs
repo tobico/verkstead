@@ -104,7 +104,8 @@ pub use plugins::{
 };
 pub use profiles::{
     AccountFile, AccountLogin, AccountLoginTaken, AccountSignedOut, AgentType, Broken,
-    HarnessEntry, HarnessPath, LoginOver, MemoryFile, MemoryLeft, MemoryWanted, ModelsListed,
+    HarnessEntry, HarnessModel, HarnessPath, LoginOver, MemoryFile, MemoryLeft, MemoryWanted,
+    ModelsListed,
     PairingView, PickedView, ProfileAccount, ProfileChoice, ProfileChosen, ProfileDeleted,
     ProfileDevice, ProfileEdit, ProfileEntry, ProfileSaved, ProfileTrouble, RepoPairingsView,
     RoleChoice,
