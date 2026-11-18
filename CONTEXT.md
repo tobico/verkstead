@@ -1667,7 +1667,13 @@ refused and saying to take that name out of the entry — the list the sandbox
 sets itself grows, so a name written by hand to get a value the sandbox now says
 is the ordinary way an entry stops loading — and saying which of the two became
 of it.
-_Avoid_: language plugin, language definition, toolchain, language config
+**From the plugins roadmap on a descriptor is a Language Plugin's**: the
+`language` block of its `provides:` list, in the grammar above, the seven
+shipping as six built-in Plugins with Rust and C/C++ sharing one for their
+Compile Server, and an installer's `languages:` entry still merging over the
+Plugin of its name. The Plugins page's tick replaces the Build caches box, and
+`size` becomes the Plugin's declared setting. See ADR-0030.
+_Avoid_: language definition, toolchain, language config
 
 **Build Cache**:
 One directory of Verkstead's own that every Sandbox gets writable, so what a
