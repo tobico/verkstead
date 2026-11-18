@@ -648,10 +648,10 @@ async fn over(state: &AppState, conversation_id: i64, ended_badly: Option<(Strin
     // the run stops rather than waiting on an answer nothing here would act on.
     // The questions stay open across it, the reader being the one a way back in
     // brings back — see [`abandoned`].
-    if let Some(set_id) = asked(state, conversation_id).await {
-        if unanswered(state, set_id).await {
-            return abandoned(state, conversation_id, set_id, ended_badly).await;
-        }
+    if let Some(set_id) = asked(state, conversation_id).await
+        && unanswered(state, set_id).await
+    {
+        return abandoned(state, conversation_id, set_id, ended_badly).await;
     }
 
     if let Some((how, writing)) = ended_badly {
