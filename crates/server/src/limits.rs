@@ -130,8 +130,9 @@ use crate::store;
 /// window — or nothing, where no such wording has ever been seen.
 ///
 /// Matched without regard to case and to nothing around it. One phrase per
-/// backend is the whole of the coupling to somebody else's display, and they are
-/// here together so that a wording that moves is one edit rather than a search.
+/// backend is the whole of the coupling to somebody else's display, and each is
+/// its harness's own answer — see [`crate::harness::Harness::exhausted`] — so
+/// that a wording that moves is one edit rather than a search.
 ///
 /// **A backend may have none, and that is an answer rather than a gap.** The
 /// wording is read off an account actually running out, so a backend nobody has
@@ -142,83 +143,32 @@ use crate::store;
 /// nothing, and its account running out lands as the ordinary stall it would have
 /// been anyway (ADR-0011).
 fn exhausted_phrase(agent_type: store::AgentType) -> Option<&'static str> {
-    match agent_type {
-        store::AgentType::Claude => Some(CLAUDE_EXHAUSTED),
-        store::AgentType::Codex => Some(CODEX_EXHAUSTED),
-        store::AgentType::Grok => Some(GROK_EXHAUSTED),
-
-        // And OpenCode has none. It retries a provider's limit internally
-        // before anything reaches the screen (ADR-0011), so nobody has watched
-        // one surface and there is no wording to be read against — which is
-        // this mapping's other answer rather than a gap in it, and leaves such
-        // a stop landing as the ordinary stall it would have been anyway.
-        store::AgentType::OpenCode => None,
-
-        // Nor the Antigravity CLI, which nobody has watched run out yet.
-        store::AgentType::Agy => None,
-    }
+    crate::harness::of(agent_type).exhausted()
 }
-
-/// What claude 2.1.234 opens its banner with, the rest of the line being the
-/// reset words and the key to press.
-const CLAUDE_EXHAUSTED: &str = "usage limit reached";
-
-/// And what codex 0.149.0 opens its own with.
-///
-/// The stable prefix and no more: what follows it is the plan's — an upgrade to
-/// Plus, an upgrade to Pro, credits to buy, an admin to ask — and every one of
-/// those sentences carries this one in front of it. Read off the binary rather
-/// than guessed at.
-///
-/// The apostrophe is the ASCII one codex writes, which is what keeps [`says_so`]
-/// honest about it: a line of prose quoting the phrase opens with a quotation
-/// mark, and ASCII punctuation is not decoration there.
-const CODEX_EXHAUSTED: &str = "you've hit your usage limit";
-
-/// And the title grok 1.0.13 puts on the card it draws a free account that has
-/// run out, the rest of the card being three tiers to upgrade to.
-///
-/// **The card rather than the sentence, because the card is what a session
-/// sees.** Run out of window, grok retries the refused turn, gives up, and
-/// draws a bordered panel headed by this — on the frame, which is why the frame
-/// is read: see [`Watch::found`]. The sentence `You’ve reached your free Grok
-/// Build usage limit for now.` is grok's too and is *not* this: that is what its
-/// headless mode prints, and Verkstead launches the interactive one. Both read
-/// off grok 1.0.13 driven until it drew each of them.
-///
-/// A free account's card is the one that has been seen. A paid plan's is headed
-/// `You hit your weekly limit.` in the same binary and has not been watched
-/// drawn, and one phrase per backend cannot open both, so a paid stop lands as
-/// the ordinary stall until this build holds more than one wording per backend.
-const GROK_EXHAUSTED: &str = "you hit your free usage limit";
 
 /// Whether a session of `agent_type` **draws the conversation it carries on**,
 /// so that the banner the run stopped on the first time lands back on the
 /// terminal and the frame of a session whose window has come back.
 ///
-/// claude does, which is the finding this reader was corrected by: it writes
-/// the banner into its log as a line of the conversation and draws every
-/// message of one it resumes, that one among them. On the terminal the old
-/// banner and a fresh one are the same line, so a carry-on of a run that had
-/// run out was stopped on the old one as soon as its past was drawn, whatever
-/// the window was by then. A Watch on such a session is made with its latch
-/// already raised — see [`Having`] and [`Watch::raised`].
+/// Asked of the harness, the way [`exhausted_phrase`] asks for the wording: it
+/// is a fact about the backend, and a plugged one answers for itself. claude
+/// does, which is the finding this reader was corrected by: it writes the
+/// banner into its log as a line of the conversation and draws every message of
+/// one it resumes, that one among them. On the terminal the old banner and a
+/// fresh one are the same line, so a carry-on of a run that had run out was
+/// stopped on the old one as soon as its past was drawn, whatever the window was
+/// by then. A Watch on such a session is made with its latch already raised —
+/// see [`Having`] and [`Watch::raised`].
 ///
 /// The rest answer no, and that is a reading rather than a claim: nobody has
 /// watched a codex, a grok or an agy carry-on draw its own banner again, and
 /// OpenCode has no phrase to be read against at all. Each of them is read in
 /// every record from its first flush, exactly as before. The day one is watched
 /// drawing its past, this is the one line to move — the same bargain
-/// [`exhausted_phrase`] makes with the wording itself.
+/// [`exhausted_phrase`] makes with the wording itself. See
+/// [`crate::harness::Harness::draws_what_it_carries_on`].
 fn draws_what_it_carries_on(agent_type: store::AgentType) -> bool {
-    match agent_type {
-        store::AgentType::Claude => true,
-
-        store::AgentType::Codex
-        | store::AgentType::Grok
-        | store::AgentType::OpenCode
-        | store::AgentType::Agy => false,
-    }
+    crate::harness::of(agent_type).is_some_and(|harness| harness.draws_what_it_carries_on())
 }
 
 /// Which conversation the session being watched is having.
