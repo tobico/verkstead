@@ -52,17 +52,11 @@ const HARNESSES: [AgentType; 5] = [
 /// `opencode models` lists for it — free models that come and go, its keys'
 /// providers, its local servers — and its Profile is saved with that list (see
 /// [`crate::models`]), so there is no model this table could name that every
-/// such account has. Its default is the first its Profile lists.
+/// such account has. Its default is the first its Profile lists. Said by the
+/// harness itself rather than here — see [`crate::harness::Harness::model`],
+/// whose `None` is a harness with nothing of its own to name.
 fn model(harness: AgentType, role: Role) -> Option<&'static str> {
-    Some(match (harness, role) {
-        (AgentType::Claude, Role::Grilling) => "claude-fable-5",
-        (AgentType::Claude, Role::Implementation | Role::Review) => "claude-opus-5",
-        (AgentType::Codex, _) => "gpt-5-codex",
-        (AgentType::Grok, _) => "grok-4.6",
-        (AgentType::OpenCode, _) => return None,
-        (AgentType::Agy, Role::Grilling) => "gemini-3.8-flash-high",
-        (AgentType::Agy, Role::Implementation | Role::Review) => "gemini-3.8-flash-medium",
-    })
+    crate::harness::of(harness).and_then(|harness| harness.model(role))
 }
 
 /// The platform default for `role`, out of the Profiles in the order they were

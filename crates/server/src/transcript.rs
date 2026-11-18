@@ -176,7 +176,7 @@ pub(crate) struct Tail {
 /// [`crate::escapes`]. The Antigravity CLI takes none and finds its
 /// conversation as opencode's is found, in an index, and then keeps a log
 /// named for it as Claude does — see [`Brain`].
-enum Search {
+pub(crate) enum Search {
     /// Claude's: the Profile's directory of projects, and the name Verkstead
     /// gave the session, which is what the file is called.
     Named {
@@ -310,105 +310,18 @@ impl Tail {
             };
         }
 
-        // One arm per agent type rather than one path every type is assumed to
-        // keep: where a backend puts its record, and what it calls it, is that
-        // backend's own business, and a backend arriving with a fourth answer
-        // lands here.
-        let search = match (&profile.account, worktree) {
-            // Where Claude Code keeps its logs: under the directory the account
-            // is where the Profile shares its memory, and under the session's
-            // own root on the host where it does not. A shared entry is a join,
-            // and on Linux a join is a bind inside the namespace only, so on the
-            // host the log is in the account; an unshared `projects/` is the
-            // root's own directory, so the log is there and nowhere else.
-            (store::Account::Claude { claude_dir, .. }, _) => {
-                let projects = claude_projects(claude_dir, profile.memory, home);
-
-                Search::Named {
-                    // And which copy of the log is the conversation where the
-                    // store holds more than one, settled the way the filing
-                    // settles it — see [`named`].
-                    belongs: worktree
-                        .map(|worktree| {
-                            projects
-                                .join(crate::sandbox::root::worktree_entry(
-                                    crate::platform::Platform::HERE,
-                                    worktree,
-                                ))
-                                .join(format!("{session}.jsonl"))
-                        })
-                        .unwrap_or_default(),
-                    projects,
-                    session: session.to_owned(),
-                }
-            }
-
-            // And where codex keeps its rollouts: under the one directory its
-            // account is where the Profile shares its memory, and under the
-            // session's own root on the host where it does not — for Claude's
-            // reason above, `sessions/` being joined whole rather than by entry.
-            (store::Account::Codex { home: account }, Some(worktree)) => Search::Rollout {
-                sessions: codex_rollouts(account, profile.memory, home),
-                worktree: worktree.to_owned(),
-                launched: to_the_second(launched),
-            },
-
-            // A Codex session with no Worktree has nothing to match a rollout
-            // against, and a session with no Worktree never starts — see
-            // [`crate::sessions::Sessions::start`]. So this is a case that
-            // cannot happen rather than one that is given up on, and it is
-            // given up on rather than guessed at.
-            (store::Account::Codex { .. }, None) => Search::Nowhere,
-
-            // And where grok keeps its sessions: under the one directory its
-            // account is where the Profile shares its memory, and under the
-            // session's own root on the host where it does not, for Codex's
-            // reason. Grok Build names its session at launch, so the log is
-            // named rather than found — the Worktree and the moment are
-            // nothing to it.
-            (store::Account::Grok { home: account }, _) => Search::Updates {
-                sessions: match profile.memory {
-                    true => account.join(SESSIONS),
-                    false => home.grok_sessions(),
-                },
-                session: session.to_owned(),
-            },
-
-            // And where opencode keeps its sessions, which is one database
-            // under the data half of the two directories its account is where
-            // the Profile shares its memory, and in the session's own root on
-            // the host where it does not — the data directory being joined
-            // whole, for Codex's reason. The name of the file is the one the
-            // sandbox pinned rather than the one opencode would have chosen for
-            // itself — see [`crate::sandbox`].
-            (store::Account::OpenCode { home: account }, Some(worktree)) => Search::Records {
-                database: opencode_database(account, profile.memory, home),
-                worktree: worktree.to_owned(),
-                launched,
-            },
-
-            // And an OpenCode session with no Worktree has nothing to match a
-            // session in that store against, which is the Codex case above word
-            // for word: it cannot happen, and it is given up on rather than
-            // guessed at.
-            (store::Account::OpenCode { .. }, None) => Search::Nowhere,
-
-            // And where agy keeps its conversations: under the one directory of
-            // the account it writes in where the Profile shares its memory, and
-            // under the session's own root on the host where it does not, for
-            // Codex's reason. Found by Worktree and moment, as opencode's are.
-            (store::Account::Agy { home: account }, Some(worktree)) => Search::Brain(Brain {
-                store: agy_store(account, profile.memory, home),
-                index: agy_index(account, profile.memory, home),
-                worktree: worktree.to_owned(),
-                launched,
-                conversation: None,
-                unwritten: 0,
-            }),
-
-            // An agy session with no Worktree is the Codex case word for word.
-            (store::Account::Agy { .. }, None) => Search::Nowhere,
-        };
+        // Asked of the harness rather than assumed of every one: where a
+        // backend puts its record, and what it calls it, is that backend's own
+        // business, and a backend arriving with an answer of its own gives it
+        // there — see [`crate::harness::Harness::search`].
+        let search = crate::harness::of(profile.agent_type()).search(
+            profile.account.directory(),
+            profile.memory,
+            home,
+            session,
+            worktree,
+            launched,
+        );
 
         Tail {
             conversation,
@@ -828,73 +741,113 @@ pub(crate) async fn carried(
     session: &str,
     worktree: &Path,
     home: &crate::sandbox::Home,
+) -> Option<Carried> {
+    crate::harness::of(profile.agent_type())
+        .carried(
+            profile.account.directory(),
+            profile.memory,
+            session,
+            worktree,
+            home,
+        )
+        .await
+}
+
+/// Claude's log of `session`, under the account at `claude_dir` — see
+/// [`carried`], which is every harness's.
+///
+/// Filed under this Worktree's own entry, which is what tells one copy of the
+/// log from another where the store holds more than one — see [`filed`], whose
+/// [`Missing`] says whether there was no record at all or one that diverged.
+pub(crate) async fn claude_carried(
+    claude_dir: &Path,
+    memory: bool,
+    session: &str,
+    worktree: &Path,
+    home: &crate::sandbox::Home,
 ) -> Result<Carried, Missing> {
-    match &profile.account {
-        store::Account::Claude { claude_dir, .. } => {
-            as_far_as_it_got(
-                filed(
-                    &claude_projects(claude_dir, profile.memory, home),
-                    session,
-                    &crate::sandbox::root::worktree_entry(
-                        crate::platform::Platform::HERE,
-                        worktree,
-                    ),
-                )
-                .await?,
-            )
+    as_far_as_it_got(
+        filed(
+            &claude_projects(claude_dir, memory, home),
+            session,
+            &crate::sandbox::root::worktree_entry(crate::platform::Platform::HERE, worktree),
+        )
+        .await?,
+    )
+    .await
+}
+
+/// Grok Build's, moved under this Worktree's own name for it first.
+pub(crate) async fn grok_carried(
+    account: &Path,
+    memory: bool,
+    session: &str,
+    worktree: &Path,
+    home: &crate::sandbox::Home,
+) -> Result<Carried, Missing> {
+    as_far_as_it_got(
+        relocated(&grok_sessions(account, memory, home), session, worktree)
             .await
-        }
+            .ok_or(Missing::Nowhere)?,
+    )
+    .await
+}
 
-        store::Account::Grok { home: account } => {
-            as_far_as_it_got(
-                relocated(
-                    &grok_sessions(account, profile.memory, home),
-                    session,
-                    worktree,
-                )
-                .await
-                .ok_or(Missing::Nowhere)?,
-            )
+/// Codex's, picked out of the one flat directory of rollouts by the id it
+/// names for itself.
+pub(crate) async fn codex_carried(
+    account: &Path,
+    memory: bool,
+    session: &str,
+    _worktree: &Path,
+    home: &crate::sandbox::Home,
+) -> Result<Carried, Missing> {
+    as_far_as_it_got(
+        in_the_store(&codex_rollouts(account, memory, home), session)
             .await
-        }
+            .ok_or(Missing::Nowhere)?,
+    )
+    .await
+}
 
-        store::Account::Codex { home: account } => {
-            as_far_as_it_got(
-                in_the_store(&codex_rollouts(account, profile.memory, home), session)
-                    .await
-                    .ok_or(Missing::Nowhere)?,
-            )
-            .await
-        }
+/// OpenCode's, which is rows in a store rather than a log: the row is brought
+/// onto this device's Worktree before anything resumes against it — see
+/// [`records::carried`].
+pub(crate) async fn opencode_carried(
+    account: &Path,
+    memory: bool,
+    session: &str,
+    worktree: &Path,
+    home: &crate::sandbox::Home,
+) -> Result<Carried, Missing> {
+    let database = opencode_database(account, memory, home);
+    let taken = records::carried(&database, session, worktree)
+        .await
+        .ok_or(Missing::Nowhere)?;
 
-        store::Account::OpenCode { home: account } => {
-            let database = opencode_database(account, profile.memory, home);
-            let taken = records::carried(&database, session, worktree)
-                .await
-                .ok_or(Missing::Nowhere)?;
+    Ok(Carried::Records {
+        database,
+        session: session.to_owned(),
+        taken,
+    })
+}
 
-            Ok(Carried::Records {
-                database,
-                session: session.to_owned(),
-                taken,
-            })
-        }
+/// The Antigravity CLI's, whose conversation database has to be there before
+/// its log is worth reading.
+pub(crate) async fn agy_carried(
+    account: &Path,
+    memory: bool,
+    session: &str,
+    _worktree: &Path,
+    home: &crate::sandbox::Home,
+) -> Result<Carried, Missing> {
+    let store = agy_store(account, memory, home);
 
-        // agy resumes from the conversation's own database, and the
-        // Transcript carries on in the log under its brain directory — both
-        // named for the id, and both crossing with the memory sync by it. Each
-        // is proved to be here: a record without its log would be a Transcript
-        // that began again, and a log without its record a resume agy refuses.
-        store::Account::Agy { home: account } => {
-            let store = agy_store(account, profile.memory, home);
-
-            if !is_file(&store.join(AGY_CONVERSATIONS).join(format!("{session}.db"))).await {
-                return Err(Missing::Nowhere);
-            }
-
-            as_far_as_it_got(agy_log(&store, session)).await
-        }
+    if !is_file(&store.join(AGY_CONVERSATIONS).join(format!("{session}.db"))).await {
+        return Err(Missing::Nowhere);
     }
+
+    as_far_as_it_got(agy_log(&store, session)).await
 }
 
 /// A log that is there, as the record a resumed session is already part way
@@ -1407,6 +1360,154 @@ pub(crate) fn decoded(name: &str) -> Option<String> {
     String::from_utf8(read).ok()
 }
 
+/// The arguments every search below is made of: the account's directory, the
+/// Profile's memory switch, the Conversation's own home, the session id
+/// Verkstead named, the Worktree the session runs in and the moment it was
+/// launched. Each harness's search reads the ones its record is found by and
+/// none of the rest — see [`Tail::of`].
+///
+/// Where Claude Code keeps its logs: under the directory the account is where
+/// the Profile shares its memory, and under the session's own root on the host
+/// where it does not. A shared entry is a join, and on Linux a join is a bind
+/// inside the namespace only, so on the host the log is in the account; an
+/// unshared `projects/` is the root's own directory, so the log is there and
+/// nowhere else.
+pub(crate) fn claude_search(
+    claude_dir: &Path,
+    memory: bool,
+    home: &crate::sandbox::Home,
+    session: &str,
+    worktree: Option<&Path>,
+    _launched: SystemTime,
+) -> Search {
+    let projects = claude_projects(claude_dir, memory, home);
+
+    Search::Named {
+        // And which copy of the log is the conversation where the store holds
+        // more than one, settled the way the filing settles it — see [`named`].
+        belongs: worktree
+            .map(|worktree| {
+                projects
+                    .join(crate::sandbox::root::worktree_entry(
+                        crate::platform::Platform::HERE,
+                        worktree,
+                    ))
+                    .join(format!("{session}.jsonl"))
+            })
+            .unwrap_or_default(),
+        projects,
+        session: session.to_owned(),
+    }
+}
+
+/// And where codex keeps its rollouts: under the one directory its account is
+/// where the Profile shares its memory, and under the session's own root on the
+/// host where it does not — for Claude's reason above, `sessions/` being joined
+/// whole rather than by entry.
+///
+/// A Codex session with no Worktree has nothing to match a rollout against,
+/// and a session with no Worktree never starts — see
+/// [`crate::sessions::Sessions::start`]. So that is a case that cannot happen
+/// rather than one that is given up on, and it is given up on rather than
+/// guessed at.
+pub(crate) fn codex_search(
+    account: &Path,
+    memory: bool,
+    home: &crate::sandbox::Home,
+    _session: &str,
+    worktree: Option<&Path>,
+    launched: SystemTime,
+) -> Search {
+    let Some(worktree) = worktree else {
+        return Search::Nowhere;
+    };
+
+    Search::Rollout {
+        sessions: codex_rollouts(account, memory, home),
+        worktree: worktree.to_owned(),
+        launched: to_the_second(launched),
+    }
+}
+
+/// And where grok keeps its sessions: under the one directory its account is
+/// where the Profile shares its memory, and under the session's own root on the
+/// host where it does not, for Codex's reason. Grok Build names its session at
+/// launch, so the log is named rather than found — the Worktree and the moment
+/// are nothing to it.
+pub(crate) fn grok_search(
+    account: &Path,
+    memory: bool,
+    home: &crate::sandbox::Home,
+    session: &str,
+    _worktree: Option<&Path>,
+    _launched: SystemTime,
+) -> Search {
+    Search::Updates {
+        sessions: match memory {
+            true => account.join(SESSIONS),
+            false => home.grok_sessions(),
+        },
+        session: session.to_owned(),
+    }
+}
+
+/// And where opencode keeps its sessions, which is one database under the data
+/// half of the two directories its account is where the Profile shares its
+/// memory, and in the session's own root on the host where it does not — the
+/// data directory being joined whole, for Codex's reason. The name of the file
+/// is the one the sandbox pinned rather than the one opencode would have chosen
+/// for itself — see [`crate::sandbox`].
+///
+/// And an OpenCode session with no Worktree has nothing to match a session in
+/// that store against, which is the Codex case word for word: it cannot
+/// happen, and it is given up on rather than guessed at.
+pub(crate) fn opencode_search(
+    account: &Path,
+    memory: bool,
+    home: &crate::sandbox::Home,
+    _session: &str,
+    worktree: Option<&Path>,
+    launched: SystemTime,
+) -> Search {
+    let Some(worktree) = worktree else {
+        return Search::Nowhere;
+    };
+
+    Search::Records {
+        database: opencode_database(account, memory, home),
+        worktree: worktree.to_owned(),
+        launched,
+    }
+}
+
+/// And where agy keeps its conversations: under the one directory of the
+/// account it writes in where the Profile shares its memory, and under the
+/// session's own root on the host where it does not, for Codex's reason. Found
+/// by Worktree and moment, as opencode's are.
+///
+/// An agy session with no Worktree is the Codex case word for word.
+pub(crate) fn agy_search(
+    account: &Path,
+    memory: bool,
+    home: &crate::sandbox::Home,
+    _session: &str,
+    worktree: Option<&Path>,
+    launched: SystemTime,
+) -> Search {
+    let Some(worktree) = worktree else {
+        return Search::Nowhere;
+    };
+
+    Search::Brain(Brain {
+        store: agy_store(account, memory, home),
+        index: agy_index(account, memory, home),
+        worktree: worktree.to_owned(),
+        launched,
+        conversation: None,
+        unwritten: 0,
+    })
+}
+
 /// Where Claude Code keeps its logs for a session run under a Profile: under the
 /// directory the account is where that Profile shares its memory, and under the
 /// session's own root on the host where it does not.
@@ -1497,7 +1598,7 @@ fn agy_log(store: &Path, conversation: &str) -> PathBuf {
 /// for the reason Codex's and opencode's do: it is what a device that never ran
 /// this session resumes by, and a conversation can be resumed whether or not
 /// its log was ever written.
-struct Brain {
+pub(crate) struct Brain {
     /// agy's own directory inside the account, or the root's on the host.
     store: PathBuf,
 

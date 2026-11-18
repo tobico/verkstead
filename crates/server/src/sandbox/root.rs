@@ -48,6 +48,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::harness::Harness;
 use crate::platform::Platform;
 use crate::settings::AttachedServer;
 
@@ -55,21 +56,21 @@ use crate::settings::AttachedServer;
 ///
 /// Not there at all on a Mac whose login is in the Keychain, which is a root
 /// with no credentials in it — see [`Root::joined`].
-const CREDENTIALS: &str = ".credentials.json";
+pub(crate) const CREDENTIALS: &str = ".credentials.json";
 
 /// The directory of per-path entries Claude keeps memory and transcripts in.
-const PROJECTS: &str = "projects";
+pub(crate) const PROJECTS: &str = "projects";
 
 /// The settings file Claude reads for the user, inside `~/.claude`.
-const SETTINGS: &str = "settings.json";
+pub(crate) const SETTINGS: &str = "settings.json";
 
 /// The file Claude reads as its global instructions, inside `~/.claude`.
-const CLAUDE_INSTRUCTIONS: &str = "CLAUDE.md";
+pub(crate) const CLAUDE_INSTRUCTIONS: &str = "CLAUDE.md";
 
 /// The file the other three read as their global instructions: Codex's and
 /// Grok Build's inside the account's own directory, and OpenCode's inside its
 /// config directory.
-const AGENTS: &str = "AGENTS.md";
+pub(crate) const AGENTS: &str = "AGENTS.md";
 
 /// Of the account's own settings, the keys a root's settings carry over.
 ///
@@ -87,17 +88,17 @@ const CARRIED: [&str; 2] = ["apiKeyHelper", "env"];
 /// for a session's whole life: read off codex 0.154, whose `codex login` over
 /// an `auth.json` already there leaves the same inode behind. The launch line
 /// says `cli_auth_credentials_store=file`, so this file is where the login is.
-const AUTH: &str = "auth.json";
+pub(crate) const AUTH: &str = "auth.json";
 
 /// The configuration file Codex reads for the user, inside `~/.codex`.
-const CODEX_CONFIG: &str = "config.toml";
+pub(crate) const CODEX_CONFIG: &str = "config.toml";
 
 /// What Codex and Grok Build both call the directory their sessions write their
 /// logs under, inside the account's directory.
-const SESSIONS: &str = "sessions";
+pub(crate) const SESSIONS: &str = "sessions";
 
 /// The configuration file Grok Build reads for the user, inside `~/.grok`.
-const GROK_CONFIG: &str = "config.toml";
+pub(crate) const GROK_CONFIG: &str = "config.toml";
 
 /// The two directories Codex's memory is kept in, inside `~/.codex`: the
 /// rollouts every session writes, and the memory files — `MEMORY.md` and
@@ -117,7 +118,7 @@ const GROK_CONFIG: &str = "config.toml";
 /// memories feature's two phases, and `codex features list` says `memories` is
 /// off unless `[features]` in `config.toml` turns it on — which the file a root
 /// is written never carries, see [`CODEX_CARRIED`].
-const CODEX_MEMORY: [&str; 2] = [SESSIONS, "memories"];
+pub(crate) const CODEX_MEMORY: [&str; 2] = [SESSIONS, "memories"];
 
 /// Of the account's own `config.toml`, the keys a root's carries over.
 ///
@@ -126,7 +127,7 @@ const CODEX_MEMORY: [&str; 2] = [SESSIONS, "memories"];
 /// `model_providers` says where it is. Everything else is how the human works —
 /// `mcp_servers`, `profiles`, `projects`, hooks, `notify`, `[features]` — and
 /// none of it is a session's.
-const CODEX_CARRIED: [&str; 2] = ["model_provider", "model_providers"];
+pub(crate) const CODEX_CARRIED: [&str; 2] = ["model_provider", "model_providers"];
 
 /// The two directories Grok Build's memory is kept in, inside `~/.grok`: the
 /// sessions every run writes, and the memory files its memory feature writes
@@ -147,7 +148,7 @@ const CODEX_CARRIED: [&str; 2] = ["model_provider", "model_providers"];
 ///
 /// Not `skills/`, `plugins/`, `agents/`, `workflows/`, `logs/`, `docs/` or
 /// `pager.toml`, which are the human's or grok's own furniture.
-const GROK_MEMORY: [&str; 2] = [SESSIONS, "memory"];
+pub(crate) const GROK_MEMORY: [&str; 2] = [SESSIONS, "memory"];
 
 /// Of the account's own `config.toml`, what a Grok root's carries over: each a
 /// top-level key, or a `table.key` inside one.
@@ -165,7 +166,7 @@ const GROK_MEMORY: [&str; 2] = [SESSIONS, "memory"];
 ///
 /// Everything else is how the human works — `mcp_servers`, `hooks`, `skills`,
 /// `plugins`, `permission`, `memory`, `ui` — and none of it is a session's.
-const GROK_CARRIED: [&str; 7] = [
+pub(crate) const GROK_CARRIED: [&str; 7] = [
     "model",
     "model_providers",
     "auth_provider",
@@ -180,86 +181,27 @@ const GROK_CARRIED: [&str; 7] = [
 ///
 /// Not the account's `node_modules/`, `package.json`, agents, commands, themes
 /// or skills, which are how the human works.
-///
-/// **And opencode puts nothing of its own here**, read off a real 2.3.0: a
-/// fresh account that had run one session had this directory made and empty.
-/// So everything in a human's is the human's, which is what makes the mirror's
-/// allowlist one file — see [`mirrored_of`]. In particular the **background
-/// service** does not register here, the Brief's reading of the 2.4.2 docs
-/// notwithstanding: 2.3.0 resolves `service.json` out of the state directory,
-/// and reads a copy here only as a legacy registration — see
-/// [`super::OPENCODE_CONFIG_INSIDE_HOME`].
-const OPENCODE_CONFIG: &str = super::OPENCODE_CONFIG_INSIDE_HOME;
+pub(crate) const OPENCODE_CONFIG: &str = super::OPENCODE_CONFIG_INSIDE_HOME;
 
 /// The directory OpenCode keeps its login and its database in, inside its home.
 ///
 /// **Joined whole where memory is shared, and never a file at a time.** Read
-/// off opencode 2.3.0: `opencode.db` runs in write-ahead-log mode —
-/// `pragma journal_mode` on a store a session wrote answers `wal` — so
-/// `opencode.db-wal` and `opencode.db-shm` stand beside it while that session
-/// runs, and a session given the one file alone would be writing a log the
-/// account never sees.
-///
-/// **What an account at rest looks like is the platform's answer rather than
-/// opencode's**, and it is why nothing here is conditional on the siblings.
-/// Three platforms, three answers, each off one `opencode run` in a fresh
-/// account that exited nought:
-///
-/// - **Linux**, 2.3.0: both gone. The log was folded back in and removed as it
-///   exited, so an account at rest was the one file — watched, the three there
-///   mid-turn and the one there a moment after.
-/// - **macOS**, 2.4.1 off the Homebrew bottle and 2.4.2 off npm alike: both
-///   there, and `opencode.db-wal` **nought bytes** — folded in, and the empty
-///   file left behind.
-/// - **Windows**, 2.4.2: both there, and `opencode.db-wal` **14.4 MB** beside
-///   a 14.1 MB `opencode.db` — not folded in at all.
-///
-/// The same release, 2.4.2, gives the second and third answers, so it is the
-/// platform that decides rather than the release. And the Windows one is why
-/// this matters: there the log is not a mid-turn detail but most of the
-/// conversation, sitting at rest, so a carry or a join that took the file alone
-/// would land a store that comes up older and says nothing about it (see
-/// [`crate::mirroring::memory`], which takes the three whichever of them are
-/// there — a nought-byte log costs nothing to carry and a missing one is
-/// nothing to carry).
-///
-/// **And the login is *in* that database on this line**, the credentials being
-/// rows of it. What else 2.3.0 writes under here travels with it, all of it
-/// this machine's own: `log/opencode.log`, which records every run's whole
-/// command line, the Brief under `--prompt` included; `snapshot/<project
-/// id>/<sha1 of the session's directory>`, a git repository per directory whose
-/// `objects/info/alternates` borrows that directory's own `.git/objects`;
-/// `shell/`, keyed the same way; and `repos/`, which `opencode debug paths
-/// repos` names and which a local session leaves empty. **No
-/// `mcp-auth.json`** — the 1.18.30 reading this replaces named one, and the
-/// string is not in the 2.3.0 binary at all. Nor an `auth.json`: 2.3.0 reads
-/// one only once, in a `import_legacy_credentials` migration that takes a 1.x
-/// file into the `credential` table and writes none of its own.
-///
-/// Where memory is not shared, the directory is the root's own, the database in
-/// it starts empty, and the login is lent into it rather than linked — see
-/// [`crate::opencode::lent`].
-const OPENCODE_DATA: &str = super::OPENCODE_DATA_INSIDE_HOME;
+/// off opencode 1.18.30: `opencode.db` runs in write-ahead-log mode, with
+/// `opencode.db-wal` and `opencode.db-shm` beside it, and a database linked
+/// apart from those will not open. The login, `mcp-auth.json`, snapshots and
+/// logs travel with it. Where memory is not shared, the directory is the
+/// root's own, the database in it starts empty, and the login alone is linked
+/// into it.
+pub(crate) const OPENCODE_DATA: &str = super::OPENCODE_DATA_INSIDE_HOME;
 
 /// Where OpenCode keeps a login, inside its home: **the store, not a file of
 /// its own.**
 ///
-/// **The 1.x `auth.json` is gone with the 1.x line.** Read off opencode 2.3.0:
-/// the credentials are rows of a `credential` table inside `opencode.db`, and a
-/// fresh account that has logged in has no `auth.json` anywhere. So there is no
-/// file to link into a root, none to hand back, and none to carry on an account
-/// mirror; what stands in each of those places is a read-only `SELECT` or the
-/// `auth export` / `auth import` pair — see [`crate::opencode`], which is the
-/// whole of it.
-///
-/// Named all the same, because *where the login is* is still a question asked
-/// of an account — see [`login_at`] — and for OpenCode the answer is this
-/// database.
-const OPENCODE_STORE: &str = ".local/share/opencode/opencode.db";
+pub(crate) const OPENCODE_STORE: &str = ".local/share/opencode/opencode.db";
 
 /// The configuration files OpenCode reads for the user, inside its config
 /// directory, in the order it reads them: a later file's keys win.
-const OPENCODE_CONFIGS: [&str; 2] = ["opencode.json", "opencode.jsonc"];
+pub(crate) const OPENCODE_CONFIGS: [&str; 2] = ["opencode.json", "opencode.jsonc"];
 
 /// Of the account's own configuration, the keys a root's carries over: where a
 /// custom provider is and how it is reached, under either of the two names
@@ -294,11 +236,11 @@ const OPENCODE_CARRIED: [&str; 2] = ["provider", "providers"];
 /// hooks, skills, rules or servers. What agy makes for itself in either, it
 /// makes fresh: a run with neither marks its own post-onboarding steps done in
 /// `jetski_state.pbtxt` before it draws the sign-in screen.
-const AGY_CLI: &str = "antigravity-cli";
-const AGY_CUSTOMISATION: &str = "config";
+pub(crate) const AGY_CLI: &str = "antigravity-cli";
+pub(crate) const AGY_CUSTOMISATION: &str = "config";
 
 /// The settings file agy reads for the user, inside `~/.gemini`.
-const AGY_SETTINGS: &str = "antigravity-cli/settings.json";
+pub(crate) const AGY_SETTINGS: &str = "antigravity-cli/settings.json";
 
 /// Of the account's own `settings.json`, the keys a root's carries over.
 ///
@@ -313,7 +255,7 @@ const AGY_CARRIED: [&str; 3] = ["modelProvider", "customModelsConfig", "gcp"];
 
 /// The file agy reads its MCP servers from, inside `~/.gemini`: the global
 /// configuration its own documentation names, keyed `mcpServers`.
-const AGY_MCP: &str = "config/mcp_config.json";
+pub(crate) const AGY_MCP: &str = "config/mcp_config.json";
 
 /// The file agy reads as its global rules, inside `~/.gemini`.
 ///
@@ -325,7 +267,7 @@ const AGY_MCP: &str = "config/mcp_config.json";
 /// global rule. One of the two, and the first of them, written alone. Proved
 /// on a signed-in agy 1.4.12: a rule written here alone reached the model,
 /// which answered from it without reading a file.
-const AGY_INSTRUCTIONS: &str = "GEMINI.md";
+pub(crate) const AGY_INSTRUCTIONS: &str = "GEMINI.md";
 
 /// The memory agy keeps, inside `~/.gemini`: the record of each conversation,
 /// what a conversation leaves behind it, and the database of summaries that
@@ -334,7 +276,7 @@ const AGY_INSTRUCTIONS: &str = "GEMINI.md";
 /// it.
 ///
 /// Read off agy 1.4.12, which makes all three at every start.
-const AGY_MEMORY: [&str; 2] = ["antigravity-cli/conversations", "antigravity-cli/brain"];
+pub(crate) const AGY_MEMORY: [&str; 2] = ["antigravity-cli/conversations", "antigravity-cli/brain"];
 
 /// And the database of the three, which is a file rather than a directory.
 ///
@@ -357,7 +299,7 @@ const AGY_SUMMARIES: &str = "antigravity-cli/conversation_summaries.db";
 /// still joined, which is all `--conversation <id>` resumes from; what the
 /// account's own index misses is the row of a session Verkstead ran, which agy
 /// writes for itself the next time the human resumes that conversation.
-const AGY_SUMMARIES_JOINED: &[&str] = if cfg!(target_os = "macos") {
+pub(crate) const AGY_SUMMARIES_JOINED: &[&str] = if cfg!(target_os = "macos") {
     &[]
 } else {
     &[
@@ -383,8 +325,8 @@ const AGY_SUMMARIES_JOINED: &[&str] = if cfg!(target_os = "macos") {
 /// and agy keeps the file under `cache/`, so the account's own may be gone
 /// whatever the account has seen. The telemetry the second screen offers is
 /// left where agy's default leaves it, as ADR-0011 has it.
-const AGY_ONBOARDED: &str = "antigravity-cli/cache/onboarding.json";
-const AGY_ONBOARDED_AS: &str = "{\"onboardingComplete\":true}\n";
+pub(crate) const AGY_ONBOARDED: &str = "antigravity-cli/cache/onboarding.json";
+pub(crate) const AGY_ONBOARDED_AS: &str = "{\"onboardingComplete\":true}\n";
 
 /// The file agy falls to for its login where its keyring is unreachable,
 /// inside `~/.gemini`.
@@ -397,7 +339,7 @@ const AGY_ONBOARDED_AS: &str = "{\"onboardingComplete\":true}\n";
 ///
 /// **Written in place**, opened for writing and truncated rather than renamed
 /// over, so a bind of it on Linux takes the write the way a Codex login's does.
-const AGY_LOGIN: &str = "antigravity-cli/antigravity-oauth-token";
+pub(crate) const AGY_LOGIN: &str = "antigravity-cli/antigravity-oauth-token";
 
 /// Of the account's `.claude.json`, the key its MCP servers are under: at the top
 /// level, and again under each `projects` entry.
@@ -445,7 +387,7 @@ const TYPE: &str = "type";
 /// Antigravity CLI in its `mcp_config.json`. Codex alone
 /// spells it something else, which is the whole of what its form differs in:
 /// see [`CODEX_HEADERS`].
-const HEADERS: &str = "headers";
+pub(crate) const HEADERS: &str = "headers";
 
 /// Of a Codex or a Grok Build `config.toml`, the table the Conversation's
 /// servers are written under: one sub-table apiece, `[mcp_servers.<name>]`,
@@ -473,7 +415,7 @@ const MCP_SERVERS_TOML: &str = "mcp_servers";
 /// and-sandbox`, which is *YOLO mode* on its own header — called an attached
 /// server's tool with no prompt and the key absent. A key that changes nothing
 /// is a key not written.
-const CODEX_HEADERS: &str = "http_headers";
+pub(crate) const CODEX_HEADERS: &str = "http_headers";
 
 /// Of an OpenCode `opencode.json`, the key the Conversation's servers are
 /// written under, [`OPENCODE_MCP_SERVERS`] inside it.
@@ -597,62 +539,68 @@ pub(crate) struct Root {
     /// Which harness's allowlist this is.
     harness: Allowlist,
 
+    /// Where the session runs, as a harness whose store is keyed by it names
+    /// it — see [`Place`] — and `None` for every other harness.
+    place: Option<Place>,
+
     /// Whether the memory store is joined at all: the Profile's memory switch —
     /// see [`Root::remembering`].
     memory: bool,
 }
 
-/// Which harness a root is for, and what that harness's allowlist is made of.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Allowlist {
-    /// Claude Code: `.credentials.json` linked, two entries under `projects/`
-    /// as its memory, and a `settings.json` written.
-    Claude {
-        /// The `projects/` entry of the Repo's main checkout, which holds
-        /// Claude's memory of the Repo.
-        repo: String,
+/// Which harness a root is for, which is what answers what its allowlist is
+/// made of — see [`Harness`], whose account half each of [`Root`]'s answers
+/// is asked of.
+///
+/// Told apart by the binary, which is the one thing no two harnesses share.
+#[derive(Clone, Copy)]
+struct Allowlist(&'static dyn Harness);
 
-        /// And the Worktree's, where the session's transcript is written — the
-        /// same name as `repo` where the session works in the main checkout
-        /// itself.
-        ///
-        /// **Two names rather than the joined list**, because the two are two
-        /// different things wherever the machine at the other end of a link is
-        /// concerned: the memory sync carries each to the entry *that* machine
-        /// names for the same thing, and a list with the repeat already taken
-        /// out would have nothing left to say which was which — see
-        /// [`Root::synced`]. What is joined is [`Root::entries`], which is
-        /// these two with a repeat taken out.
-        worktree: String,
-
-        /// The same two paths as `.claude.json` keys its `projects` entries:
-        /// the plain path, with forward slashes on Windows. One where the two
-        /// are the same path.
-        trusted: Vec<String>,
-    },
-
-    /// Codex: `auth.json` linked, `sessions/` and `memories/` as its memory,
-    /// and a `config.toml` written — see [`CODEX_MEMORY`].
-    Codex,
-
-    /// Grok Build: `auth.json` linked, `sessions/` and `memory/` as its memory,
-    /// and a `config.toml` written — see [`GROK_MEMORY`].
-    Grok,
-
-    /// OpenCode: its data directory as its memory, joined whole, or built with
-    /// `auth.json` alone linked into it — see [`OPENCODE_DATA`]. And its config
-    /// directory built, with an `opencode.json` written.
-    OpenCode,
-
-    /// The Antigravity CLI: its conversations, `brain/` and summaries database
-    /// as its memory, joined as one, and a `settings.json` written, with the
-    /// MCP servers in `config/mcp_config.json` — see [`AGY_MEMORY`].
-    Agy,
+impl std::fmt::Debug for Allowlist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0.binary())
+    }
 }
 
-impl Root {
-    /// The Claude root for a session in `worktree`, whose Repo's common git
-    /// directory is `git_dir`, logged in as the account at `account`.
+impl PartialEq for Allowlist {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.binary() == other.0.binary()
+    }
+}
+
+impl Eq for Allowlist {}
+
+/// Where a session runs, as a harness that keys its memory store by the
+/// directory a session runs in names it: Claude Code's, which is the one that
+/// does — see [`Harness::placed`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Place {
+    /// The `projects/` entry of the Repo's main checkout, which holds
+    /// Claude's memory of the Repo.
+    pub(crate) repo: String,
+
+    /// And the Worktree's, where the session's transcript is written — the
+    /// same name as `repo` where the session works in the main checkout
+    /// itself.
+    ///
+    /// **Two names rather than the joined list**, because the two are two
+    /// different things wherever the machine at the other end of a link is
+    /// concerned: the memory sync carries each to the entry *that* machine
+    /// names for the same thing, and a list with the repeat already taken
+    /// out would have nothing left to say which was which — see
+    /// [`Root::synced`]. What is joined is [`Place::entries`], which is
+    /// these two with a repeat taken out.
+    pub(crate) worktree: String,
+
+    /// The same two paths as `.claude.json` keys its `projects` entries:
+    /// the plain path, with forward slashes on Windows. One where the two
+    /// are the same path.
+    pub(crate) trusted: Vec<String>,
+}
+
+impl Place {
+    /// The place of a session on `platform` in `worktree`, whose Repo's common
+    /// git directory is `git_dir`.
     ///
     /// **Each path as Claude will read it inside**, because the name is the
     /// path's. The main checkout is what Claude reads back out of the
@@ -666,12 +614,7 @@ impl Root {
     /// **And plain**, because resolving a path on Windows writes `\\?\` in
     /// front of it, and Claude names an entry from the path it was started in,
     /// which has no such prefix — see [`super::plainly`].
-    pub(crate) fn claude(
-        platform: Platform,
-        account: &Path,
-        git_dir: &Path,
-        worktree: &Path,
-    ) -> Root {
+    fn at(platform: Platform, git_dir: &Path, worktree: &Path) -> Place {
         let worktree = as_started_in(platform, worktree);
 
         let mut named = Vec::new();
@@ -696,66 +639,123 @@ impl Root {
             .try_into()
             .expect("one name apiece, and there are two paths");
 
+        Place {
+            repo,
+            worktree,
+            trusted,
+        }
+    }
+
+    /// The `projects/` entries a Claude root joins, in the order they are said
+    /// and with a repeat taken out: the Repo's main checkout's first, which
+    /// holds Claude's memory of the Repo, and the Worktree's after it, where
+    /// the session's transcript is written. One where the session is working in
+    /// the main checkout itself.
+    pub(crate) fn entries(&self) -> Vec<&str> {
+        if self.repo == self.worktree {
+            vec![&self.repo]
+        } else {
+            vec![&self.repo, &self.worktree]
+        }
+    }
+}
+
+impl Root {
+    /// The root for a session in `worktree`, whose Repo's common git directory
+    /// is `git_dir`, logged in as `account` — on `platform`, which is what the
+    /// two paths are read on.
+    ///
+    /// The two paths are what a harness that keys its store by the directory a
+    /// session runs in names it by — see [`Place`] — and nothing to any other
+    /// harness, none of which keeps more than one store for every directory it
+    /// runs in.
+    pub(crate) fn of(
+        account: &crate::store::Account,
+        platform: Platform,
+        git_dir: &Path,
+        worktree: &Path,
+    ) -> Root {
+        Root::with(
+            crate::harness::of(account.agent_type()),
+            account.directory(),
+            platform,
+            git_dir,
+            worktree,
+        )
+    }
+
+    /// The root `harness` gives a session logged in as the account at
+    /// `account`, sharing its memory.
+    fn with(
+        harness: &'static dyn Harness,
+        account: &Path,
+        platform: Platform,
+        git_dir: &Path,
+        worktree: &Path,
+    ) -> Root {
         Root {
             account: account.to_owned(),
-            harness: Allowlist::Claude {
-                repo,
-                worktree,
-                trusted,
-            },
+            harness: Allowlist(harness),
+            place: harness
+                .placed()
+                .then(|| Place::at(platform, git_dir, worktree)),
             memory: true,
         }
+    }
+
+    /// The Claude root for a session in `worktree`, whose Repo's common git
+    /// directory is `git_dir`, logged in as the account at `account`.
+    #[cfg(test)]
+    pub(crate) fn claude(
+        platform: Platform,
+        account: &Path,
+        git_dir: &Path,
+        worktree: &Path,
+    ) -> Root {
+        let harness = crate::harness::of(crate::store::AgentType::Claude);
+
+        Root::with(harness, account, platform, git_dir, worktree)
+    }
+
+    /// The root of a harness whose store is not keyed by where a session runs,
+    /// for a session logged in as the account at `account`.
+    #[cfg(test)]
+    fn unplaced(agent_type: crate::store::AgentType, account: &Path) -> Root {
+        let harness = crate::harness::of(agent_type);
+
+        Root::with(
+            harness,
+            account,
+            Platform::HERE,
+            Path::new(""),
+            Path::new(""),
+        )
     }
 
     /// The Codex root for a session logged in as the account at `account`.
-    ///
-    /// Nothing about the Worktree is in it: Codex keeps one `sessions/` for
-    /// every directory it runs in, and its trust is said on the launch line.
+    #[cfg(test)]
     pub(crate) fn codex(account: &Path) -> Root {
-        Root {
-            account: account.to_owned(),
-            harness: Allowlist::Codex,
-            memory: true,
-        }
+        Root::unplaced(crate::store::AgentType::Codex, account)
     }
 
     /// The Grok Build root for a session logged in as the account at `account`.
-    ///
-    /// Nothing about the Worktree is in it, for Codex's reason: grok keeps one
-    /// `sessions/` and one `memory/` for every directory it runs in.
+    #[cfg(test)]
     pub(crate) fn grok(account: &Path) -> Root {
-        Root {
-            account: account.to_owned(),
-            harness: Allowlist::Grok,
-            memory: true,
-        }
+        Root::unplaced(crate::store::AgentType::Grok, account)
     }
 
     /// The OpenCode root for a session logged in as the account whose home is
     /// `account`.
-    ///
-    /// Nothing about the Worktree is in it, for Codex's reason: opencode keeps
-    /// one database for every directory it runs in.
+    #[cfg(test)]
     pub(crate) fn opencode(account: &Path) -> Root {
-        Root {
-            account: account.to_owned(),
-            harness: Allowlist::OpenCode,
-            memory: true,
-        }
+        Root::unplaced(crate::store::AgentType::OpenCode, account)
     }
 
     /// The Antigravity CLI root for a session logged in as the account at
     /// `account`.
-    ///
-    /// Nothing about the Worktree is in it, for Codex's reason: agy keeps one
-    /// `conversations/` for every directory it runs in, and its trust is said
-    /// on the launch line.
+    #[cfg(test)]
     pub(crate) fn agy(account: &Path) -> Root {
-        Root {
-            account: account.to_owned(),
-            harness: Allowlist::Agy,
-            memory: true,
-        }
+        Root::unplaced(crate::store::AgentType::Agy, account)
     }
 
     /// The same root, sharing the account's memory or not.
@@ -776,25 +776,14 @@ impl Root {
     /// What this root is called among a Conversation's roots, which is what a
     /// launch into it is registered under — see [`super::sharing`].
     pub(crate) fn named(&self) -> &'static str {
-        match self.harness {
-            Allowlist::Claude { .. } => super::CLAUDE_DIR_INSIDE_HOME,
-            Allowlist::Codex => super::CODEX_INSIDE_HOME,
-            Allowlist::Grok => super::GROK_INSIDE_HOME,
-            Allowlist::OpenCode => "opencode",
-            Allowlist::Agy => super::AGY_INSIDE_HOME,
-        }
+        self.harness.0.root()
     }
 
     /// Where the account's directory lands inside HOME, which is what every
     /// path of the account's is under there: `.claude`, `.codex` or `.grok`,
     /// and HOME itself for OpenCode, whose account is a home.
     fn landing(&self) -> &'static Path {
-        Path::new(match self.harness {
-            Allowlist::Claude { .. } | Allowlist::Codex | Allowlist::Grok | Allowlist::Agy => {
-                self.named()
-            }
-            Allowlist::OpenCode => "",
-        })
+        Path::new(self.harness.0.landing())
     }
 
     /// The directories of Verkstead's own this root is made of, each said from
@@ -808,13 +797,7 @@ impl Root {
     /// directory. And the config directory alone where memory is shared, the
     /// data directory then being the account's, joined whole.
     pub(crate) fn built(&self) -> Vec<&'static str> {
-        match (&self.harness, self.memory) {
-            (Allowlist::Claude { .. } | Allowlist::Codex | Allowlist::Grok | Allowlist::Agy, _) => {
-                vec![self.named()]
-            }
-            (Allowlist::OpenCode, true) => vec![OPENCODE_CONFIG],
-            (Allowlist::OpenCode, false) => vec![OPENCODE_CONFIG, OPENCODE_DATA],
-        }
+        self.harness.0.built(self.memory)
     }
 
     /// The directories inside a root built in the Conversation's own directory
@@ -826,16 +809,12 @@ impl Root {
     pub(crate) fn furnished_in(&self, built: &Path) -> Vec<PathBuf> {
         let root = built.join(self.landing());
 
-        match self.harness {
-            Allowlist::Agy => vec![
-                root.join(AGY_CLI),
-                root.join(AGY_CUSTOMISATION),
-                root.join(AGY_ONBOARDED).parent().unwrap().to_owned(),
-            ],
-            Allowlist::Claude { .. } | Allowlist::Codex | Allowlist::Grok | Allowlist::OpenCode => {
-                Vec::new()
-            }
-        }
+        self.harness
+            .0
+            .furnished()
+            .into_iter()
+            .map(|inside| root.join(inside))
+            .collect()
     }
 
     /// Where the directory of `projects/` entries is in a Claude root at `root`.
@@ -868,17 +847,10 @@ impl Root {
     /// The login file `account` keeps, where a session is given it as a file
     /// of its own, whether or not the file is there.
     ///
-    /// `None` for an OpenCode account, whose login is no file at all: with
-    /// memory shared it is in the data directory joined whole, and with memory
-    /// off it is lent into a store of the root's own — see [`Root::login_alone`]
-    /// and [`crate::opencode::lent`]. **So the memory switch says nothing here
-    /// any more**, and the argument that carried it is gone: the one harness it
-    /// ever decided anything for is the one with no file either way.
     pub(crate) fn login_of(account: &crate::store::Account) -> Option<PathBuf> {
-        match account {
-            crate::store::Account::OpenCode { .. } => None,
-            account => Some(login_at(account)),
-        }
+        let harness = crate::harness::of(account.agent_type());
+
+        (!harness.login_in_memory()).then(|| login_at(account))
     }
 
     /// Whether the login is joined as a file of its own. It always is, except
@@ -889,7 +861,7 @@ impl Root {
     /// off the store is the root's own and the login crosses by
     /// `auth export` / `auth import` — see [`crate::opencode`].
     pub(crate) fn login_alone(&self) -> bool {
-        !matches!(self.harness, Allowlist::OpenCode)
+        !self.harness.0.login_in_memory()
     }
 
     /// Whether the account's login has to be **lent** into this root and taken
@@ -915,12 +887,7 @@ impl Root {
     /// Where the login is, inside the account's directory — the store itself
     /// for OpenCode, which keeps no file of its own.
     fn login(&self) -> &'static str {
-        match self.harness {
-            Allowlist::Claude { .. } => CREDENTIALS,
-            Allowlist::Codex | Allowlist::Grok => AUTH,
-            Allowlist::OpenCode => OPENCODE_STORE,
-            Allowlist::Agy => AGY_LOGIN,
-        }
+        self.harness.0.login()
     }
 
     /// The configuration files a root is given: where each goes in a root built
@@ -928,9 +895,12 @@ impl Root {
     /// is Verkstead's own, written as each session starts, and neither joined
     /// nor written back.
     ///
-    /// Read off the account's own file as it is at this moment, so a key the
-    /// human changes reaches the next session. Claude's is a `settings.json` —
-    /// see [`settings`]. Codex's and Grok Build's is a `config.toml` — see
+    /// Read off the account's own files as they are at this moment — the ones
+    /// the harness names as its configuration, see
+    /// [`Harness::configuration`] — so a key the human changes reaches the next
+    /// session, and composed by the harness out of what was found — see
+    /// [`Harness::configured`]. Claude's is a `settings.json` — see
+    /// [`settings`]. Codex's and Grok Build's is a `config.toml` — see
     /// [`toml_carrying`]. OpenCode's is an `opencode.json` — see
     /// [`opencode_config`]. The Antigravity CLI's is a `settings.json` — see
     /// [`agy_settings`] — and, where the Conversation attached any, an
@@ -961,71 +931,20 @@ impl Root {
     ) -> Vec<(PathBuf, Vec<u8>)> {
         let root = built.join(self.landing());
 
-        let written = match self.harness {
-            Allowlist::Claude { .. } => (
-                root.join(SETTINGS),
-                settings(std::fs::read(self.account.join(SETTINGS)).ok().as_deref()),
-            ),
-            Allowlist::Codex => (
-                root.join(CODEX_CONFIG),
-                toml_carrying(
-                    std::fs::read_to_string(self.account.join(CODEX_CONFIG))
-                        .ok()
-                        .as_deref(),
-                    &CODEX_CARRIED,
-                    servers,
-                    CODEX_HEADERS,
-                ),
-            ),
-            Allowlist::Grok => (
-                root.join(GROK_CONFIG),
-                toml_carrying(
-                    std::fs::read_to_string(self.account.join(GROK_CONFIG))
-                        .ok()
-                        .as_deref(),
-                    &GROK_CARRIED,
-                    servers,
-                    HEADERS,
-                ),
-            ),
-            Allowlist::OpenCode => {
-                let config = Path::new(OPENCODE_CONFIG);
+        let found = self
+            .harness
+            .0
+            .configuration()
+            .into_iter()
+            .map(|file| std::fs::read(self.account.join(file)).ok())
+            .collect();
 
-                (
-                    root.join(config).join(OPENCODE_CONFIGS[0]),
-                    opencode_config(
-                        OPENCODE_CONFIGS.map(|file| {
-                            std::fs::read_to_string(self.account.join(config).join(file)).ok()
-                        }),
-                        servers,
-                        model,
-                    ),
-                )
-            }
-            Allowlist::Agy => {
-                let settings = (
-                    root.join(AGY_SETTINGS),
-                    agy_settings(
-                        std::fs::read(self.account.join(AGY_SETTINGS))
-                            .ok()
-                            .as_deref(),
-                    ),
-                );
-
-                let onboarded = (root.join(AGY_ONBOARDED), AGY_ONBOARDED_AS.into());
-
-                return match servers.is_empty() {
-                    true => vec![settings, onboarded],
-                    false => vec![
-                        settings,
-                        (root.join(AGY_MCP), agy_servers(servers)),
-                        onboarded,
-                    ],
-                };
-            }
-        };
-
-        vec![written]
+        self.harness
+            .0
+            .configured(found, servers, model)
+            .into_iter()
+            .map(|(inside, contents)| (root.join(inside), contents))
+            .collect()
     }
 
     /// The global instructions file a root is given: where it goes in a root
@@ -1063,14 +982,9 @@ impl Root {
             return None;
         }
 
-        let root = built.join(self.landing());
-
-        let path = match self.harness {
-            Allowlist::Claude { .. } => root.join(CLAUDE_INSTRUCTIONS),
-            Allowlist::Codex | Allowlist::Grok => root.join(AGENTS),
-            Allowlist::OpenCode => root.join(OPENCODE_CONFIG).join(AGENTS),
-            Allowlist::Agy => root.join(AGY_INSTRUCTIONS),
-        };
+        let path = built
+            .join(self.landing())
+            .join(self.harness.0.instructions());
 
         Some((path, text.as_bytes().to_vec()))
     }
@@ -1095,10 +1009,7 @@ impl Root {
     /// rename replaces the link instead, which is handed back as it ends — see
     /// [`super::closing`].
     pub(crate) fn login_copied(&self, platform: Platform) -> bool {
-        matches!(
-            (&self.harness, platform),
-            (Allowlist::Grok, Platform::Linux)
-        )
+        self.harness.0.login_copied(platform)
     }
 
     /// The `.claude.json` a Claude session is given: a copy of the account's own
@@ -1116,10 +1027,10 @@ impl Root {
     ///
     /// Blocking: one read.
     pub(crate) fn config(&self, config_file: &Path, servers: &[AttachedServer]) -> Vec<u8> {
-        let trusted = match &self.harness {
-            Allowlist::Claude { trusted, .. } => trusted.as_slice(),
-            Allowlist::Codex | Allowlist::Grok | Allowlist::OpenCode | Allowlist::Agy => &[],
-        };
+        let trusted = self
+            .place
+            .as_ref()
+            .map_or(&[][..], |place| place.trusted.as_slice());
 
         config(std::fs::read(config_file).ok().as_deref(), trusted, servers)
     }
@@ -1143,7 +1054,7 @@ impl Root {
     ///
     /// Blocking.
     pub(crate) fn made_in_account(&self) -> io::Result<()> {
-        let files = self.joined_files();
+        let files = self.harness.0.memory_files();
 
         for store in self.joined_store() {
             let path = self.account.join(&store);
@@ -1210,15 +1121,12 @@ impl Root {
 
         let root = built.join(self.landing());
 
-        match self.harness {
-            Allowlist::Claude { .. } => vec![Root::projects_in(&root)],
-            Allowlist::Codex => CODEX_MEMORY.iter().map(|store| root.join(store)).collect(),
-            Allowlist::Grok => GROK_MEMORY.iter().map(|store| root.join(store)).collect(),
-            Allowlist::OpenCode => Vec::new(),
-            // The two directories, and not the database: agy makes its own
-            // where there is none, and a database of nothing is no file.
-            Allowlist::Agy => AGY_MEMORY.iter().map(|store| root.join(store)).collect(),
-        }
+        self.harness
+            .0
+            .unshared()
+            .into_iter()
+            .map(|store| root.join(store))
+            .collect()
     }
 
     /// The memory store joined from the account, each as a path relative to
@@ -1229,49 +1137,7 @@ impl Root {
             return Vec::new();
         }
 
-        match &self.harness {
-            Allowlist::Claude { .. } => self
-                .entries()
-                .into_iter()
-                .map(|entry| Path::new(PROJECTS).join(entry))
-                .collect(),
-            Allowlist::Codex => CODEX_MEMORY.iter().map(PathBuf::from).collect(),
-            Allowlist::Grok => GROK_MEMORY.iter().map(PathBuf::from).collect(),
-            Allowlist::OpenCode => vec![PathBuf::from(OPENCODE_DATA)],
-            Allowlist::Agy => AGY_MEMORY
-                .iter()
-                .chain(AGY_SUMMARIES_JOINED)
-                .map(PathBuf::from)
-                .collect(),
-        }
-    }
-
-    /// Which of [`Root::joined_store`] are files rather than directories: the
-    /// Antigravity CLI's summaries database and its two siblings, and nothing
-    /// of any other harness's.
-    fn joined_files(&self) -> Vec<PathBuf> {
-        match self.harness {
-            Allowlist::Agy => AGY_SUMMARIES_JOINED.iter().map(PathBuf::from).collect(),
-            Allowlist::Claude { .. } | Allowlist::Codex | Allowlist::Grok | Allowlist::OpenCode => {
-                Vec::new()
-            }
-        }
-    }
-
-    /// The `projects/` entries a Claude root joins, in the order they are said
-    /// and with a repeat taken out: the Repo's main checkout's first, which
-    /// holds Claude's memory of the Repo, and the Worktree's after it, where
-    /// the session's transcript is written. One where the session is working in
-    /// the main checkout itself.
-    ///
-    /// None for every other harness, none of which keys its store by the
-    /// directory a session runs in.
-    fn entries(&self) -> Vec<&str> {
-        match &self.harness {
-            Allowlist::Claude { repo, worktree, .. } if repo == worktree => vec![repo],
-            Allowlist::Claude { repo, worktree, .. } => vec![repo, worktree],
-            Allowlist::Codex | Allowlist::Grok | Allowlist::OpenCode | Allowlist::Agy => Vec::new(),
-        }
+        self.harness.0.memory(self.place.as_ref())
     }
 
     /// The **parts of the memory store** a session that runs from a copy syncs, each
@@ -1286,55 +1152,8 @@ impl Root {
     /// rewrite, done twice rather than sent: a name computed any way but the
     /// harness's own is a second entry rather than the same memory.
     ///
-    /// **The unit is the smallest one each harness's store has**, because only
-    /// one of the four keys its store by path:
-    ///
-    /// - **Claude** — the two entries a root already names, one for the Repo and
-    ///   one for the Worktree.
-    /// - **Codex** — the memory files whole, and out of the one flat directory
-    ///   of rollouts the ones this Conversation's sessions wrote, which is what
-    ///   `worktree` picks out: the store is filed by date and holds every
-    ///   repository the human has ever worked in, and none of the rest of it is
-    ///   this Repo's anything.
-    /// - **Grok Build** — the same, its sessions picked out by the ids Verkstead
-    ///   named them with, which is what its store files a session's directory
-    ///   under. Not `session_search.sqlite` at the top of it, which is the
-    ///   human's index of the whole store: a copy of a mirror's partial one
-    ///   written over it on the bound device would be a search that had lost the rest.
-    /// - **OpenCode** — the one database Verkstead pins every session it runs
-    ///   onto, and the two siblings SQLite keeps beside it: the store runs in
-    ///   write-ahead-log mode, and a database carried mid-session without its
-    ///   `-wal` and `-shm` lands at whatever state was last folded into it —
-    ///   measured on 2.3.0 as a store two messages behind, saying nothing.
-    ///   Not the data directory whole, which on
-    ///   opencode 2.3.0 also holds whatever other channel of opencode the host
-    ///   has installed and three things of this machine's own, each left off
-    ///   deliberately: `log/`, which records every run's command line and so the
-    ///   Brief with it; `snapshot/`, a git repository per directory, keyed by the
-    ///   absolute path and borrowing that directory's own object store through
-    ///   `objects/info/alternates`, so a copy of one on another device points at
-    ///   nothing; and `shell/`, keyed the same way. What `snapshot/` is *for* —
-    ///   undoing an edit — is git's job in the Worktree here anyway. See
-    ///   [`super::OPENCODE_DB_FILE`] and [`super::OPENCODE_DATA_INSIDE_HOME`].
-    ///
-    ///   **And this is the one harness whose unit is not this Repo's.** opencode
-    ///   keeps a row per session in that one database rather than a directory
-    ///   per working directory, so the sessions of every repository the human
-    ///   has run it in are inside the file, and the file is the smallest thing
-    ///   there is to carry. Narrowing further means reading and writing rows of
-    ///   a schema that is opencode's own and moves between releases — which is
-    ///   the dependency [`crate::records`] deliberately does not take, it being
-    ///   allowed to stop reading where this would have to keep writing. So what
-    ///   crosses is narrower than it was and is still the whole store, and the
-    ///   bound in [`crate::mirroring::memory::MOST_A_STORE_IS`] is what stands
-    ///   in front of a big one.
-    /// - **Antigravity CLI** — Grok's rule twice over, by the ids agy gave this
-    ///   Conversation's sessions (see [`crate::transcript`]): the one database
-    ///   per conversation under `conversations/`, and the conversation's own
-    ///   directory under `brain/`, where its Transcript is. Not the summaries
-    ///   database beside them, for the reason Grok's index stays: it is the
-    ///   human's list of every conversation, and agy 1.4.12 resumes one it has no
-    ///   row for, writing the row as it does.
+    /// **The unit is the smallest one each harness's store has** — see
+    /// [`Harness::synced`], which is each harness's list.
     ///
     /// **Nothing at all where the memory switch is off**, which is the reading
     /// [`Root::joined_store`] makes of the same switch: a session that runs from a
@@ -1350,69 +1169,9 @@ impl Root {
             return Vec::new();
         }
 
-        let part = |label: &'static str, inside: PathBuf, whose: Whose| Part {
-            label,
-            inside,
-            whose,
-        };
-
-        match &self.harness {
-            Allowlist::Claude {
-                repo,
-                worktree: written,
-                ..
-            } => vec![
-                part(REPO, Path::new(PROJECTS).join(repo), Whose::Everything),
-                part(
-                    WORKTREE,
-                    Path::new(PROJECTS).join(written),
-                    Whose::Everything,
-                ),
-            ],
-
-            Allowlist::Codex => vec![
-                part(MEMORY, PathBuf::from(CODEX_MEMORY[1]), Whose::Everything),
-                part(
-                    SESSIONS_PART,
-                    PathBuf::from(SESSIONS),
-                    Whose::Naming(worktree.unwrap_or_default().to_owned()),
-                ),
-            ],
-
-            Allowlist::Grok => vec![
-                part(MEMORY, PathBuf::from(GROK_MEMORY[1]), Whose::Everything),
-                part(
-                    SESSIONS_PART,
-                    PathBuf::from(SESSIONS),
-                    Whose::Called(sessions.to_vec()),
-                ),
-            ],
-
-            Allowlist::OpenCode => vec![part(
-                DATA,
-                PathBuf::from(OPENCODE_DATA),
-                Whose::Database(super::OPENCODE_DB_FILE),
-            )],
-
-            // The record `--conversation` resumes from and the brain directory
-            // the Transcript is followed in, each picked out by the ids agy
-            // gave this Conversation's sessions. Not the summaries database,
-            // which is the human's index of every conversation they have had:
-            // agy 1.4.12 resumes a conversation that has no row in it and
-            // writes the row itself.
-            Allowlist::Agy => vec![
-                part(
-                    CONVERSATIONS,
-                    PathBuf::from(AGY_MEMORY[0]),
-                    Whose::Databases(sessions.to_vec()),
-                ),
-                part(
-                    BRAIN,
-                    PathBuf::from(AGY_MEMORY[1]),
-                    Whose::Called(sessions.to_vec()),
-                ),
-            ],
-        }
+        self.harness
+            .0
+            .synced(self.place.as_ref(), worktree, sessions)
     }
 }
 
@@ -1526,14 +1285,9 @@ pub(crate) enum Whose {
 /// query rather than a `stat` — see [`crate::opencode::holds_a_login`], which
 /// is what asks it, and [`OPENCODE_STORE`].
 pub(crate) fn login_at(account: &crate::store::Account) -> PathBuf {
-    match account {
-        crate::store::Account::Claude { claude_dir, .. } => claude_dir.join(CREDENTIALS),
-        crate::store::Account::Codex { home } | crate::store::Account::Grok { home } => {
-            home.join(AUTH)
-        }
-        crate::store::Account::OpenCode { home } => home.join(OPENCODE_STORE),
-        crate::store::Account::Agy { home } => home.join(AGY_LOGIN),
-    }
+    let harness = crate::harness::of(account.agent_type());
+
+    account.directory().join(harness.login())
 }
 
 /// And where a **mirror** of an account of `agent_type` keeps its login, said from
@@ -1543,37 +1297,10 @@ pub(crate) fn login_at(account: &crate::store::Account) -> PathBuf {
 /// the login off its mirror at this path, and the device it was fetched from
 /// writes what arrives into its own account's own — see [`login_at`], which is the
 /// same file said of a real account.
-///
-/// **`None` for OpenCode, whose mirror carries no login.** A login there is
-/// rows in a store, and a store is not a file a mirror can carry: it is the
-/// memory channel's, whole and with its write-ahead-log siblings, and a login
-/// may not ride on memory — memory is optional, capped and newest-whole. So an
-/// OpenCode mirror holds its configuration alone — see [`mirrored_of`] — and
-/// nothing of a login crosses *this* channel: a session that logs in gives its
-/// login to the mirror it ran from, where the next session under that Profile
-/// finds it, and the device the account is bound on is told nothing about the
-/// account channel.
-///
-/// **But the memory channel carries the store, and the store holds the rows.**
-/// A Profile sharing its memory syncs `opencode.db` whole — see
-/// [`Root::synced`] — and on the 2.x line a login is rows inside that file, so
-/// the credentials ride the memory carry as a side effect. Which is within one
-/// **Account**: its own store moving between its own sessions and its own
-/// devices, under a Profile the human bound and a switch the human turned on,
-/// and not an account's credentials reaching another account. So nothing blocks
-/// it, and no version gate stands in front of a transfer or a mirror.
-///
-/// What it is not is the channel anything *relies* on. Memory is optional,
-/// capped and newest-whole, so a session whose Profile shares none, or whose
-/// store was left behind for being too big, has no login from it at all — and
-/// that is exactly the session [`crate::opencode::lent`] exists for. The
-/// `auth export` / `auth import` pair is the door; this is a thing to know
-/// about the one that is not.
 pub(crate) fn login_inside(agent_type: crate::store::AgentType) -> Option<PathBuf> {
-    match agent_type {
-        crate::store::AgentType::OpenCode => None,
-        agent_type => Some(login_at(&super::kept_in(agent_type, Path::new("")))),
-    }
+    let harness = crate::harness::of(agent_type);
+
+    (!harness.login_in_memory()).then(|| login_at(&harness.kept_in(Path::new(""))))
 }
 
 /// Every path a **mirror** of an account of `agent_type` holds, each said from
@@ -1600,52 +1327,12 @@ pub(crate) fn login_inside(agent_type: crate::store::AgentType) -> Option<PathBu
 /// a root is then built out of.
 pub(crate) fn mirrored_of(agent_type: crate::store::AgentType) -> Vec<PathBuf> {
     // The login first, by the one name both ends of the write-back hold to — see
-    // [`login_inside`] — and the configuration after it. OpenCode has no such
-    // name and its arm says so, carrying its configuration alone.
-    let login = login_inside(agent_type);
-
-    match agent_type {
-        crate::store::AgentType::Claude => {
-            let claude = Path::new(super::CLAUDE_DIR_INSIDE_HOME);
-
-            vec![
-                login.expect("Claude keeps its login in a file"),
-                claude.join(SETTINGS),
-                PathBuf::from(super::CLAUDE_CONFIG_INSIDE_HOME),
-            ]
-        }
-
-        crate::store::AgentType::Codex => {
-            vec![
-                login.expect("Codex keeps its login in a file"),
-                Path::new(super::CODEX_INSIDE_HOME).join(CODEX_CONFIG),
-            ]
-        }
-
-        crate::store::AgentType::Grok => {
-            vec![
-                login.expect("Grok Build keeps its login in a file"),
-                Path::new(super::GROK_INSIDE_HOME).join(GROK_CONFIG),
-            ]
-        }
-
-        // The configuration alone: opencode 2 keeps its login in the store,
-        // which no mirror carries — see [`login_inside`]. And one file is the
-        // whole of it rather than the start of a list, re-read off a real
-        // 2.3.0: opencode writes nothing of its own into that directory, so
-        // everything beside this file in a human's is the human's — see
-        // [`OPENCODE_CONFIG`].
-        crate::store::AgentType::OpenCode => {
-            vec![Path::new(OPENCODE_CONFIG).join(OPENCODE_CONFIGS[0])]
-        }
-
-        crate::store::AgentType::Agy => {
-            vec![
-                login.expect("the Antigravity CLI falls to a file for its login"),
-                Path::new(super::AGY_INSIDE_HOME).join(AGY_SETTINGS),
-            ]
-        }
-    }
+    // [`login_inside`] — and the configuration after it. A harness whose login
+    // is no file of its own carries its configuration alone.
+    login_inside(agent_type)
+        .into_iter()
+        .chain(crate::harness::of(agent_type).mirrored())
+        .collect()
 }
 
 /// And what a mirror of `account` holds at each of them, read off the account as
@@ -1675,52 +1362,12 @@ pub(crate) fn mirrored_of(agent_type: crate::store::AgentType) -> Vec<PathBuf> {
 ///
 /// Blocking: one read per path.
 pub(crate) fn mirrored(account: &crate::store::Account) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-    let read = |path: PathBuf| std::fs::read(path).ok();
-    let text = |path: PathBuf| std::fs::read_to_string(path).ok();
+    let harness = crate::harness::of(account.agent_type());
 
-    let composed = match account {
-        crate::store::Account::Claude {
-            claude_dir,
-            config_file,
-        } => vec![
-            read(claude_dir.join(CREDENTIALS)),
-            Some(settings(read(claude_dir.join(SETTINGS)).as_deref())),
-            Some(mirrored_config(read(config_file.clone()).as_deref())),
-        ],
-
-        crate::store::Account::Codex { home } => vec![
-            read(home.join(AUTH)),
-            Some(toml_carrying(
-                text(home.join(CODEX_CONFIG)).as_deref(),
-                &CODEX_CARRIED,
-                &[],
-                CODEX_HEADERS,
-            )),
-        ],
-
-        crate::store::Account::Grok { home } => vec![
-            read(home.join(AUTH)),
-            Some(toml_carrying(
-                text(home.join(GROK_CONFIG)).as_deref(),
-                &GROK_CARRIED,
-                &[],
-                HEADERS,
-            )),
-        ],
-
-        // The configuration alone, there being no login file to read: see
-        // [`login_inside`].
-        crate::store::Account::OpenCode { home } => vec![Some(opencode_config(
-            OPENCODE_CONFIGS.map(|file| text(home.join(OPENCODE_CONFIG).join(file))),
-            &[],
-            None,
-        ))],
-
-        crate::store::Account::Agy { home } => vec![
-            read(home.join(AGY_LOGIN)),
-            Some(agy_settings(read(home.join(AGY_SETTINGS)).as_deref())),
-        ],
-    };
+    let composed = Root::login_of(account)
+        .map(|path| std::fs::read(path).ok())
+        .into_iter()
+        .chain(harness.mirroring(account));
 
     mirrored_of(account.agent_type())
         .into_iter()
@@ -1743,7 +1390,7 @@ pub(crate) fn mirrored(account: &crate::store::Account) -> Vec<(PathBuf, Option<
 /// An account whose file is not there, or does not read as a JSON object, is a
 /// mirror holding an empty one — which is what a root built from it would be
 /// given anyway.
-fn mirrored_config(account: Option<&[u8]>) -> Vec<u8> {
+pub(crate) fn mirrored_config(account: Option<&[u8]>) -> Vec<u8> {
     let mut copy = match account.and_then(|bytes| serde_json::from_slice(bytes).ok()) {
         Some(serde_json::Value::Object(own)) => own,
         _ => Object::new(),
@@ -1777,31 +1424,13 @@ fn unnamed(copy: &mut Object) {
 /// account with neither file, or none that reads as a JSON object, is given a
 /// file with no provider in it.
 ///
-/// **And the Conversation's servers under [`OPENCODE_MCP`] and
-/// [`OPENCODE_MCP_SERVERS`]**, one entry apiece:
-/// `{"type": "remote", "url": …, "oauth": false, "codemode": false}`, with the
-/// headers it is spoken to with beside them where it has any. The account's own
-/// `mcp` is not among what is carried, so what a session finds under that key
-/// is the Conversation's and nothing else. A Conversation with none attached is
-/// no key at all, which is the file as it was written before there were any.
-///
-/// **And no `permissions` key.** That is where opencode 2 takes approvals — an
-/// ordered array of action, resource and effect rules over an allow-everything
-/// base — and the file written for a 1.x session carried nothing of the kind to
-/// port into it. The one approvals bypass is `--auto` on the launch line, which
-/// is ADR-0011's decision; measured against opencode 2.3.0, a session launched
-/// `--auto` against a file with no such key called an attached server's tool
-/// with no prompt in front of it. A key that changes nothing is a key not
-/// written, which is what [`CODEX_HEADERS`] says about codex's.
-///
-/// **And `model` under [`OPENCODE_MODEL`]**, which is where this backend is
-/// told what to run: `None` is no key at all, which is a Pairing naming no
-/// model and a login running none, and opencode then picks for itself. The
-/// account's own `model` is not among what is carried either, so what a session
-/// finds under that key is the Pairing's and nothing else — the model a session
-/// runs is the Pairing's half of the choice, not whatever the human last left
-/// in a file.
-fn opencode_config(
+/// **And `servers` under [`OPENCODE_MCP`]**, one entry apiece:
+/// `{"type": "remote", "url": …, "oauth": false}`, with the headers it is
+/// spoken to with beside them where it has any. The account's own `mcp` is not
+/// among what is carried, so what a session finds under that key is the
+/// Conversation's and nothing else. A Conversation with none attached is no key
+/// at all, which is the file as it was written before there were any.
+pub(crate) fn opencode_config(
     account: [Option<String>; 2],
     servers: &[AttachedServer],
     model: Option<&str>,
@@ -1981,7 +1610,7 @@ fn in_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, onto: &mut St
 ///
 /// A Conversation with none attached is no table at all, which is the file as
 /// it was written before there were any.
-fn toml_carrying(
+pub(crate) fn toml_carrying(
     account: Option<&str>,
     carried: &[&str],
     servers: &[AttachedServer],
@@ -2063,7 +1692,7 @@ fn toml_carrying(
 ///
 /// And the [`CARRIED`] keys of the account's own, as they are there. Nothing
 /// else of it, and nothing at all of a file that is not a JSON object.
-fn settings(account: Option<&[u8]>) -> Vec<u8> {
+pub(crate) fn settings(account: Option<&[u8]>) -> Vec<u8> {
     let mut written = serde_json::Map::new();
 
     written.insert(
@@ -2089,7 +1718,7 @@ fn settings(account: Option<&[u8]>) -> Vec<u8> {
 ///
 /// An account with no such file, or one that does not read as a JSON object, is
 /// given an empty object — which agy reads as every setting at its default.
-fn agy_settings(account: Option<&[u8]>) -> Vec<u8> {
+pub(crate) fn agy_settings(account: Option<&[u8]>) -> Vec<u8> {
     let mut written = Object::new();
 
     if let Some(serde_json::Value::Object(own)) =
@@ -2114,7 +1743,7 @@ fn agy_settings(account: Option<&[u8]>) -> Vec<u8> {
 /// reads `headers` beside it. No `type`: agy tells the transport by which of
 /// `url` and `command` an entry has. The account's own file is never read, so
 /// what a session finds here is the Conversation's and nothing else.
-fn agy_servers(servers: &[AttachedServer]) -> Vec<u8> {
+pub(crate) fn agy_servers(servers: &[AttachedServer]) -> Vec<u8> {
     let mut ours = Object::new();
 
     for server in servers {
@@ -2593,22 +2222,22 @@ mod tests {
 
     /// A Claude root's `projects/` entries.
     fn entries(root: &Root) -> Vec<String> {
-        match &root.harness {
-            Allowlist::Claude { .. } => root.entries().into_iter().map(str::to_owned).collect(),
-            Allowlist::Codex | Allowlist::Grok | Allowlist::OpenCode | Allowlist::Agy => {
-                panic!("only a Claude root has `projects/` entries")
-            }
-        }
+        let place = root
+            .place
+            .as_ref()
+            .expect("only a Claude root has `projects/` entries");
+
+        place.entries().into_iter().map(str::to_owned).collect()
     }
 
     /// And the paths its `.claude.json` copy trusts.
     fn trusted(root: &Root) -> Vec<String> {
-        match &root.harness {
-            Allowlist::Claude { trusted, .. } => trusted.clone(),
-            Allowlist::Codex | Allowlist::Grok | Allowlist::OpenCode | Allowlist::Agy => {
-                panic!("only a Claude root has a `.claude.json` to trust in")
-            }
-        }
+        let place = root
+            .place
+            .as_ref()
+            .expect("only a Claude root has a `.claude.json` to trust in");
+
+        place.trusted.clone()
     }
 
     /// The name of the entry this very checkout's memory is under, which is
