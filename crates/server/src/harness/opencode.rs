@@ -169,6 +169,7 @@ impl Harness for OpenCode {
             session: None,
             resume: Some(Resume::Flag(said(&["--session", SESSION]))),
             tail: said(&["--standalone", "--auto"]),
+            worktree: Vec::new(),
         }
     }
 
