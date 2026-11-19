@@ -281,9 +281,11 @@ pub async fn fetched(
     // OpenCode mirror's ordinary case rather than a refusal: such a mirror
     // holds its configuration alone.
     if kept_in(agent_type, &under).is_none() {
-        return Err(Refusal::ours(format!(
-            "There's no harness {agent_type} on this device to run it on."
-        )));
+        // Only a plugin's harness is ever missing, and its uuid is no name to
+        // show: the plugin that would say what it is called is what is not here.
+        return Err(Refusal::ours(
+            "The plugin its harness comes from isn't installed on this device.".to_owned(),
+        ));
     }
 
     // What came down in the login, taken before the answer is written down and off
