@@ -239,7 +239,7 @@ impl RoadmapPlaces {
     /// why a stage held back still reads *waiting for a place* either way. What
     /// they do not have in common is what to tell it, and that is read off the
     /// two arms themselves rather than off this number.
-    fn places(self) -> usize {
+    pub(crate) fn places(self) -> usize {
         match self {
             RoadmapPlaces::InSequence => 1,
             RoadmapPlaces::SideBySide(at_once) => at_once,
