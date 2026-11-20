@@ -968,39 +968,12 @@ pub(crate) fn next_stage(
             // How many are in flight is deliberately not said: three of them may
             // have started a moment ago, in this very reading, and the record the
             // count came off was read before any of that.
-            //
-            // And which of the two the roadmap is running says which sentence it
-            // gets — see [`RoadmapPlaces`]. A roadmap in sequence is not a
-            // roadmap whose one place is taken: nobody set a limit of one, so
-            // naming one would send the human to a settings field to raise a
-            // number that is not what is holding the stage.
-            //
-            // *A stage of it is already under way*, naming neither which stage
-            // holds the place nor a single settle that frees it, because in
-            // sequence neither is reliably one thing. A roadmap can be over its
-            // one place — the tick turned off while three of its stages were
-            // running, which is a flip ADR-0031 allows at any moment — and then
-            // the stage that waited is not freed by the next settle but by the
-            // last of them. Nor is the stage holding the place always the one
-            // above it in the list: a line may declare a lower-numbered stage
-            // onto a higher-numbered one, `after 03` on stage 02, so *the stage
-            // ahead* would be pointing the human at the wrong row.
-            held.push(Held::Roadmap(match roadmap_places {
-                RoadmapPlaces::InSequence => format!(
-                    "Stage {} of the `{roadmap}` roadmap, *{}*, is ready and waiting for a \
-                     place. This roadmap runs its stages in sequence, and a stage of it is \
-                     already under way. It starts when the stages under way have settled.",
-                    entry.label, entry.title,
-                ),
-                RoadmapPlaces::SideBySide(at_once) => format!(
-                    "Stage {} of the `{roadmap}` roadmap, *{}*, is ready and waiting for a \
-                     place. This roadmap runs {} at a time, and its places are taken. It \
-                     starts when one of them settles.",
-                    entry.label,
-                    entry.title,
-                    how_many_places(at_once),
-                ),
-            }));
+            held.push(Held::Roadmap(waiting_on_its_roadmap(
+                roadmap,
+                entry.label,
+                entry.title,
+                roadmap_places,
+            )));
 
             continue;
         }
@@ -1020,12 +993,10 @@ pub(crate) fn next_stage(
             // stages in flight are not: the registers were read before any of
             // this, and a Conversation may have finished since. What says the
             // number as of the moment it is asked is the settings pane.
-            held.push(Held::Server(format!(
-                "Stage {} of the `{roadmap}` roadmap, *{}*, is ready and waiting for a place \
-                 on the server. The conversations Verkstead is running have taken them all, \
-                 whatever roadmap or process they belong to. It starts when one of them comes \
-                 free.",
-                entry.label, entry.title,
+            held.push(Held::Server(waiting_on_the_server(
+                roadmap,
+                entry.label,
+                entry.title,
             )));
 
             continue;
@@ -1078,6 +1049,52 @@ pub(crate) fn next_stage(
 /// The number is a setting now — see [`crate::settings::AtOnce`] — so *at most 1
 /// stages* is a thing a Timeline can be asked to say, and a roadmap somebody set
 /// to one is the roadmap most likely to be waiting for a place at all.
+/// What a stage ready and **held by its own roadmap's limit** says: see
+/// [`Held::Roadmap`].
+pub(crate) fn waiting_on_its_roadmap(
+    roadmap: &str,
+    label: &str,
+    title: &str,
+    roadmap_places: RoadmapPlaces,
+) -> String {
+    // And which of the two the roadmap is running says which sentence it gets.
+    // A roadmap in sequence is not a roadmap whose one place is taken: nobody
+    // set a limit of one, so naming one would send the human to a settings
+    // field to raise a number that is not what is holding the stage.
+    //
+    // *A stage of it is already under way*, naming neither which stage holds
+    // the place nor a single settle that frees it, because in sequence neither
+    // is reliably one thing. A roadmap can be over its one place — the tick
+    // turned off while three of its stages were running, which is a flip
+    // ADR-0031 allows at any moment — and then the stage that waited is not
+    // freed by the next settle but by the last of them. Nor is the stage
+    // holding the place always the one above it in the list: a line may declare
+    // a lower-numbered stage onto a higher-numbered one, `after 03` on stage
+    // 02, so *the stage ahead* would be pointing the human at the wrong row.
+    match roadmap_places {
+        RoadmapPlaces::InSequence => format!(
+            "Stage {label} of the `{roadmap}` roadmap, *{title}*, is ready and waiting for a \
+             place. This roadmap runs its stages in sequence, and a stage of it is already \
+             under way. It starts when the stages under way have settled.",
+        ),
+        RoadmapPlaces::SideBySide(at_once) => format!(
+            "Stage {label} of the `{roadmap}` roadmap, *{title}*, is ready and waiting for a \
+             place. This roadmap runs {} at a time, and its places are taken. It starts when \
+             one of them settles.",
+            how_many_places(at_once),
+        ),
+    }
+}
+
+/// And one **held by the server's**: see [`Held::Server`].
+pub(crate) fn waiting_on_the_server(roadmap: &str, label: &str, title: &str) -> String {
+    format!(
+        "Stage {label} of the `{roadmap}` roadmap, *{title}*, is ready and waiting for a place on \
+         the server. The conversations Verkstead is running have taken them all, whatever \
+         roadmap or process they belong to. It starts when one of them comes free."
+    )
+}
+
 fn how_many_places(at_once: usize) -> String {
     match at_once {
         1 => "one stage".to_owned(),
