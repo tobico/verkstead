@@ -58,18 +58,20 @@
 //! anything about. Every run that ends here commits its work and pushes it
 //! afterwards, so any of them can land the whole of what it was sent for and
 //! still stop short of the push — which leaves the work built, committed and
-//! unreviewable. So *no PR on the branch* is asked for once more, by a session of
-//! its own sent to push and open one, and the stop is what is left if that comes
-//! back to the same missing thing. A pressed Resume takes the same go rather than
-//! the Notice again. See [`crate::runner`], which is where the deciding is done,
-//! and [`record`], which is this module's half of it. The other troubles are
-//! walls a session would walk into in the same place, so they stop as they always
-//! have.
+//! unreviewable. So *no PR on the branch* is asked for once more, by a session
+//! of its own sent to push and open one, and the stop is what is left if that
+//! comes back to the same missing thing. A pressed Resume takes the same go
+//! rather than the Notice again. See
+//! [`crate::activities::one_session::to_a_pull_request`], which is where the
+//! deciding is done, and [`record`], which is this module's half of it. The
+//! other troubles are walls a session would walk into in the same place, so
+//! they stop as they always have.
 //!
 //! Which is advice Resume then has to be able to take: a pull request opened in
 //! a browser is one nothing on the branch knows about, so Resume asks GitHub
-//! about it before it spends anything — see [`asked`], and [`crate::runner`] for
-//! what an inline run makes of the answer.
+//! about it before it spends anything — see [`asked`], and
+//! [`crate::activities::one_session::inline_again`] for what an inline run makes
+//! of the answer.
 
 use std::path::{Path, PathBuf};
 
@@ -156,12 +158,14 @@ pub(crate) enum Door {
 
 /// Make of an answer `gh` has already given what [`opened`] makes of its own.
 ///
-/// The same move with the asking taken out of it, for the one caller that has to
-/// look at the answer before this does: a finish step that left no pull request
-/// is sent back to open one, and only a branch GitHub says has none is worth
-/// spending a session on — see [`crate::runner`]. Everything else it may say is
-/// this function's to record or to stop over, exactly as it always was, so the
-/// deciding stays in one place and the caller hands back what it was given.
+/// The same move with the asking taken out of it, for the one caller that has
+/// to look at the answer before this does: a finish step that left no pull
+/// request is sent back to open one, and only a branch GitHub says has none is
+/// worth spending a session on — see
+/// [`crate::activities::one_session::to_a_pull_request`]. Everything else it
+/// may say is this function's to record or to stop over, exactly as it always
+/// was, so the deciding stays in one place and the caller hands back what it
+/// was given.
 ///
 /// `repo_id` is the registered Repo it was opened in, which is which of a
 /// Conversation's pull requests this one is, and `branch` is the branch that was
@@ -313,8 +317,8 @@ pub(crate) async fn record(
             // is what launched the session that opened this — so what starts is
             // the host's watchers over what it opened, and not a second one.
             match door {
-                Door::TheMove => watching(state, conversation_id),
-                Door::Beside => watchers(state, conversation_id),
+                Door::TheMove => watching(state, conversation_id, Reviewing::AsFound),
+                Door::Beside => watchers(state, conversation_id, Reviewing::AsFound),
             }
         }
         // The run was stopped from outside while the last step was landing, or
@@ -438,6 +442,30 @@ pub(crate) fn named(watched: &Watched) -> String {
     )
 }
 
+/// Which review a wrap-up's watchers start.
+///
+/// The one thing that differs between the ways of starting a wrap-up's watchers,
+/// and it differs because Resume is the human saying *have another go at all of
+/// it*. The other three watchers each read the record and decide for themselves
+/// whichever way this falls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reviewing {
+    /// Whatever there is to see to: a branch nobody has read, or a review whose
+    /// session is gone, which is a stop. What the finish step, a server coming
+    /// back up and the resolve press all mean — see [`crate::review::wanted_now`].
+    ///
+    /// The press means it for a reason the other two do not, and deliberately:
+    /// the branch *was* read, the human read the review, and the work was
+    /// carried to Done on the strength of it. A base that moved underneath it
+    /// since is not a reason to read the same branch twice, so what the wrap-up
+    /// finds is a review already settled and runs nothing for it. See
+    /// [`crate::resolving`].
+    AsFound,
+
+    /// The branch read from the start, whatever the last review left behind.
+    /// What Resume means — see [`crate::review::wanted_now`].
+    Afresh,
+}
 /// Everything a wrapping Conversation has going on: the companions it committed
 /// in carried to pull requests of their own, every pull request's checks watched
 /// and its comments read, its branch reviewed where nobody has read it yet, and
@@ -463,37 +491,23 @@ pub(crate) fn named(watched: &Watched) -> String {
 /// branch nobody has read, a review whose session went between its ask and the
 /// answers, a batch's proposal in the same state, a companion whose pull request
 /// the human has since opened by hand. Each of them asks the record what it is
-/// looking at rather than being told — see [`covering`], [`crate::review::run`]
-/// and [`crate::responding::unattended`].
+/// looking at rather than being told — see [`covering`], [`crate::review::wanted_now`]
+/// and [`crate::responding::unattended`]. All of it is the **Wrap-up**
+/// Activity's now, which asks the host each of those things in its turn.
 ///
-/// **And the ways of starting them differ over nothing at all.** They used to
-/// differ over one thing — the review, a press reading past one found asking and
-/// every other way in stopping over it a second time — and ADR-0030 took that
-/// difference away: a review whose session is gone is carried on from whichever
-/// way back in finds it, the resolve press included, which reaches a review that
-/// has already settled and starts nothing for it. So there is no argument here
-/// and the five watchers are the same five whoever starts them. See
-/// [`crate::review::picked_up`].
-pub(crate) fn watching(state: &AppState, conversation_id: i64) {
-    watchers(state, conversation_id);
+/// Start every watcher a wrap-up has, and the **Wrap-up** Activity with them.
+///
+/// **And the ways of starting them differ over nothing at all any more.** They
+/// used to differ over one thing — the review, a press reading past one found
+/// asking and every other way in stopping over it a second time — and ADR-0030
+/// took that difference away: a review whose session is gone is carried on from
+/// whichever way back in finds it, the resolve press included. So `reviewing` is
+/// plumbing the component's world still asks for rather than a fork in what
+/// happens; see [`crate::review::wanted_now`], where that is said, and
+/// [`crate::review::picked_up`], which is the carry-on itself.
+pub(crate) fn watching(state: &AppState, conversation_id: i64, reviewing: Reviewing) {
+    watchers(state, conversation_id, reviewing);
     wrap_up(state, conversation_id, None);
-}
-
-/// Start the **Wrap-up** Activity on `conversation_id`, registered as a driver
-/// of it for as long as it runs — see [`crate::runner::wrap_up`]. What ends a
-/// wrap-up is its Outcome.
-///
-/// `against` is the base a take-up over a bare branch is owed its pull request
-/// against, which the Activity opens before it watches anything.
-pub(crate) fn wrap_up(state: &AppState, conversation_id: i64, against: Option<String>) {
-    let driving = state.drivers.driving(conversation_id);
-
-    tokio::spawn(crate::runner::wrap_up(
-        state.clone(),
-        conversation_id,
-        against,
-        driving,
-    ));
 }
 
 /// The watchers the host still runs beside the Activity: every pull request's
@@ -526,11 +540,71 @@ pub(crate) fn watchers(state: &AppState, conversation_id: i64, reviewing: Review
     );
 }
 
+/// Start the **Wrap-up** Activity on `conversation_id`, registered as a driver
+/// of it for as long as it runs — see [`crate::activities::wrap_up::run`]. What
+/// ends a wrap-up is its Outcome.
+///
+/// `against` is the base a take-up over a bare branch is owed its pull request
+/// against, which the Activity opens before it watches anything.
+pub(crate) fn wrap_up(state: &AppState, conversation_id: i64, against: Option<String>) {
+    spawn(state, conversation_id, against, Reviewing::AsFound);
+}
+
+/// Forget what a Conversation's checks and conflicts have already been tried,
+/// and watch them again.
+///
+/// What Resume does to a wrap-up that stopped. The attempts go first: the human
+/// has read the Notice of what stopped and asked for another go, and a count
+/// left standing would be a watcher that stopped all over again on its next poll
+/// without dispatching anything.
+///
+/// **Both counts**, because either of them is what the Notice they read could
+/// have been about: a wrap-up stops on the checks that would not go green or on
+/// the pull request that would not merge, and a press that forgave only one of
+/// them would be a Resume that stopped again on the other. See
+/// [`store::forget_fix_attempts`], which is where the two are taken away
+/// together.
+pub(crate) async fn afresh(state: AppState, conversation_id: i64) {
+    if let Err(error) = store::forget_fix_attempts(&state.pool, conversation_id).await {
+        tracing::error!(error = ?error, conversation_id, "forgetting what a Conversation's checks and conflicts had been given failed");
+        return;
+    }
+
+    tracing::info!(
+        conversation_id,
+        "the checks and the conflicts are being tried again from no attempts spent"
+    );
+
+    // The whole wrap-up rather than the checks alone: the review stopped being
+    // run when the stop was written, because nothing advances past one, and a
+    // Conversation that came back with its checks watched and nobody reading its
+    // branch would wait on a review that was never going to happen.
+    //
+    // And its review from the start, which is the same forgetting as the
+    // attempts above: a review found already asking is what the press is an
+    // answer to, so it is read past rather than stopped over a second time. See
+    // [`crate::review::afresh`].
+    watching(&state, conversation_id, Reviewing::Afresh);
+}
+
+fn spawn(state: &AppState, conversation_id: i64, against: Option<String>, reviewing: Reviewing) {
+    let driving = state.drivers.driving(conversation_id);
+
+    tokio::spawn(crate::activities::wrap_up::run(
+        state.clone(),
+        conversation_id,
+        against,
+        reviewing,
+        driving,
+    ));
+}
+
 /// Find the pull requests the finish opened in the companions it committed in,
 /// and record each one beside the Conversation's own.
 ///
-/// The other half of [`opened`], and the reason it is a watcher rather than a
-/// step inside it: what this is looking at is a wrap-up whose companions are not
+/// The other half of [`opened`], and the reason it is the **Wrap-up**
+/// Activity's first step — its `cover` host function — rather than a step
+/// inside [`opened`]: what this is looking at is a wrap-up whose companions are not
 /// all covered yet, and that is the same situation however it arose — a finish
 /// that has just happened, a server coming back up, a human who has opened the
 /// missing pull request by hand and pressed Resume. A companion already recorded
@@ -631,22 +705,6 @@ pub(crate) async fn covering(state: AppState, conversation_id: i64) {
                     url = opened.url,
                     "a companion the work committed in is on a pull request of its own",
                 );
-
-                // And its comments are read from here, this being the moment
-                // there is something to read: the watcher this wrap-up started
-                // could only start one per pull request that was already
-                // recorded, and this one was not. A wrap-up found already
-                // covered starts none of these — a companion recorded already
-                // is read past above — so a server coming back up over one gets
-                // its watcher from [`watching`] rather than from here. Its
-                // checks are the Wrap-up Activity's, which reads the record
-                // afresh every round.
-                let repo_id = companion.repo_id;
-                let number = opened.number;
-
-                driving(&state, conversation_id, move |state, conversation_id| {
-                    crate::comments::watch(state, conversation_id, repo_id, number)
-                });
 
                 // The Timeline has something new pinned on it, and an open page
                 // should say so without being reloaded. Announced per pull
@@ -833,35 +891,6 @@ pub(crate) async fn committed_in(
     Some(committed)
 }
 
-/// Start one of them, registered as a driver of the Conversation for as long as
-/// it runs.
-///
-/// The registration goes with the task rather than around the spawning, which
-/// is the whole of what makes it worth a function: a wrap-up is driven while
-/// any one of the four is still going, and each of them ends in its own time —
-/// the companions and then the review once that has asked, the rest once the
-/// Conversation stops wrapping up. And the ones started after them:
-/// [`covering`] starts a checks watcher and a comments watcher for each
-/// companion's pull request as it finds one, through here, so the Conversation
-/// is driven while those are going too. Counted rather than flagged, so a second
-/// set started over the top of the first — which is what Resume on a stopped
-/// wrap-up does — does not have the first of them to finish taking the
-/// Conversation off the register. See [`crate::drivers`].
-fn driving<W, F>(state: &AppState, conversation_id: i64, watcher: W)
-where
-    W: FnOnce(AppState, i64) -> F,
-    F: Future<Output = ()> + Send + 'static,
-{
-    let driving = state.drivers.driving(conversation_id);
-    let watching = watcher(state.clone(), conversation_id);
-
-    tokio::spawn(async move {
-        let _driving = driving;
-
-        watching.await;
-    });
-}
-
 /// Whether the Conversation is still wrapping up, which is the only state
 /// anything a wrap-up dispatches belongs to.
 ///
@@ -898,7 +927,8 @@ pub(crate) async fn still_going(state: &AppState, conversation_id: i64) -> bool 
 /// looking again would find the same missing thing.
 ///
 /// Which is also why Resume on an inline implementation stops here rather than
-/// launching over it — see [`crate::runner`]. A `gh` that cannot answer now is
+/// launching over it — see [`crate::activities::one_session::inline_again`]. A
+/// `gh` that cannot answer now is
 /// one the session would push into later, so the account it would spend is
 /// spent on the same missing thing.
 pub(crate) async fn stopped(
@@ -929,9 +959,9 @@ pub(crate) async fn stopped(
 /// What a stop over a pull request nobody can find says the run was doing.
 const FINDING: &str = "finding the pull request the work ended on";
 
-/// The stop a watcher the host runs gave a wrap-up up with — what it wrote
-/// itself before the wrap-up was an Activity, and what is written now as the
-/// Activity's `given-up` lands.
+/// The stop a host function gave a wrap-up up with — what the watchers wrote
+/// themselves before the wrap-up was an Activity, and what is written now as
+/// the Activity's `given-up` lands.
 pub(crate) struct GaveUp {
     /// What the run was doing, which the stop's Notice opens with.
     pub(crate) what: String,
@@ -944,13 +974,14 @@ pub(crate) struct GaveUp {
 }
 
 /// Which Conversations have a **Wrap-up** Activity running, and the stops the
-/// host's watchers have given each of them up with that the Activity has not
+/// host functions have given each of them up with that the Activity has not
 /// answered yet.
 ///
-/// The watchers give up — the checks or a conflict out of goes, a companion
-/// left without a pull request — and the Activity answers `given-up` on its
-/// next round, which [`given_up`] maps to the stop as it always stood. Where no
-/// Activity is running to answer, the stop is written at once.
+/// The host gives up where the component asks it to — the checks or a conflict
+/// out of goes — or where `cover` finds a companion left without a pull
+/// request, and the Activity answers `given-up` on its next round, which
+/// [`given_up`] maps to the stop as it always stood. Where no Activity is
+/// running to answer, the stop is written at once.
 #[derive(Clone, Default)]
 pub(crate) struct WrapUps {
     held: std::sync::Arc<std::sync::Mutex<WrapUpsHeld>>,
@@ -1086,7 +1117,8 @@ async fn write_the_stop(state: &AppState, conversation_id: i64, gave_up: GaveUp)
 /// end of a run, where a pull request is what the work was carried to, and
 /// Resume on an inline implementation asks it before spending a session,
 /// because a branch that is already on a pull request has nothing left to
-/// implement — see [`crate::runner`]. What each makes of the answer is its own,
+/// implement — see [`crate::activities::one_session::inline_again`]. What each
+/// makes of the answer is its own,
 /// so the answer is what this hands back rather than anything it does about it.
 ///
 /// The Repo comes back with it because a pull request is recorded against one:

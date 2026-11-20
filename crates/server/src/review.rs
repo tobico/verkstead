@@ -37,7 +37,7 @@
 //! prompt whole and what they ask for is proposed in the same Set, beside the
 //! findings it made itself. Which is what stops them being acted on ungated: they
 //! are recorded as addressed as this session is dispatched, so no batch session is
-//! later sent to do what nobody agreed to. See [`crate::comments::for_the_review`].
+//! later sent to do what nobody agreed to. The Wrap-up Activity reads them.
 //!
 //! **A Conversation may be wrapped up with no review at all.** *No review* is a
 //! row of the Review picker on the setup card, and a Conversation whose human
@@ -160,73 +160,73 @@
 use verkstead_schema::Nudge;
 
 use crate::AppState;
-use crate::runner::Reviewed;
 use crate::store;
 
-/// See to `conversation_id`'s review: read the branch where nobody has, and take
-/// up again the review whose session is gone.
+/// Whether the **Wrap-up** Activity is to launch the review now — see
+/// `plugins/activities/wrap-up`, which asks whenever it has nothing running and
+/// the review is not settled.
 ///
-/// Both, because this is spawned by everything that might have left a wrap-up
-/// with no review running — the finish step opening the pull request, a server
-/// coming back up over a Conversation it left wrapping, a login's own carry-on
-/// after a sign-out, an arrival, the human's Resume and the resolve press — and
-/// *no review running* is two different situations. One is a branch nobody has
-/// read. The other is a review whose session is no longer there to finish it,
-/// which no amount of waiting resolves by itself and which is carried on from
-/// here rather than started over — see [`picked_up`].
+/// *No review running* is two different situations, and **ADR-0030 makes one
+/// answer of them**. One is a branch nobody has read. The other is a review
+/// whose session is no longer there to finish it, which no amount of waiting
+/// resolves by itself — and which is *carried on* rather than started over or
+/// stopped over, from whichever way back in finds it. So both are `true`, and
+/// what the launch then makes of the Set that session was idling on is
+/// [`picked_up`]'s: held for the session about to resume it rather than locked.
 ///
-/// **One entry for every way in, because they all mean the same thing by it.**
-/// This used to be two, the press reading past a review found asking and every
-/// other way in stopping over it a second time; ADR-0030 makes the carry-on the
-/// answer whoever is looking, so there is nothing left for the ways in to differ
-/// over. See [`crate::wrapping::watching`], which is what starts them all.
+/// **Which is why `afresh` decides nothing here any more.** It used to part the
+/// press from every other way in — the press reading past a review found asking
+/// and the rest stopping over it a second time — and there is nothing left for
+/// them to differ over: the carry-on is the answer whoever is looking, the
+/// resolve press included. It stays in the interface because the component's
+/// world says it; see [`crate::wrapping::watching`], which starts them all.
 ///
-/// Returns as soon as there is neither — a review already settled, a Conversation
-/// that has stopped wrapping up, or driving that has stopped. None of those is
-/// a failure: most of the time something else has already seen to it.
+/// A review there is to be none of is settled here and is `false`, as are a
+/// review already settled, a Conversation that has stopped wrapping up, and
+/// driving that has stopped. None of those is a failure: most of the time
+/// something else has already seen to it.
 ///
-/// Nothing is refused for. This runs unattended with nobody watching, and what it
-/// has to say it says on the Timeline or in the log.
-pub(crate) async fn run(state: AppState, conversation_id: i64) {
-    // Zero in a server, and a window a test holds open — see
-    // [`crate::runner::Pace::reviewing`].
-    tokio::time::sleep(state.sessions.pace().reviewing).await;
-
-    match wanted(&state, conversation_id).await {
-        Wanted::Nothing => return,
+/// **Asked with the Worktree in hand**, tried rather than waited for: a live
+/// review holds it for as long as its session lives, the wait on the human
+/// included, so anything that gets it is looking at a Worktree with no agent in
+/// it — which is what tells a review whose session is gone from one sitting on
+/// its ask. A Worktree that is busy is `false`, and the next round asks again.
+pub(crate) async fn wanted_now(state: &AppState, conversation_id: i64, afresh: bool) -> bool {
+    match wanted(state, conversation_id).await {
+        Wanted::Nothing => return false,
         // Nothing is launched and no Worktree is wanted, so this settles where
-        // it stands rather than queueing behind whatever is working — see
+        // it stands rather than waiting on whatever is working — see
         // [`skipped`].
-        Wanted::Skipped => return skipped(&state, conversation_id).await,
+        Wanted::Skipped => {
+            skipped(state, conversation_id).await;
+            return false;
+        }
         _ => {}
     }
 
-    // Waited for rather than tried for: nothing else will start this review on
-    // its behalf, so a Worktree busy with a fix session is a queue to join rather
-    // than a reason to give up. It may be a long wait — and once taken, it is
-    // held for as long as the review session lives, which is across the human's
-    // answering too. That is the shape of one agent in one Worktree.
-    //
-    // It is also what tells a review whose session is gone from one whose session
-    // is sitting on its ask: a live review holds this, so anything that gets it
-    // is looking at a Worktree with no agent in it.
-    let _turn = state.sessions.turn(conversation_id).await;
-
-    // Asked again on the other side of the wait, because everything it asked
-    // about moves while it waits: the fix session that held the Worktree may have
-    // been the last of its attempts, the review may have finished under it, and
-    // the Conversation may have been closed out from under this altogether.
-    let picked = match wanted(&state, conversation_id).await {
-        Wanted::Nothing => return,
-        Wanted::Skipped => return skipped(&state, conversation_id).await,
-        // Nothing promised: what this one is looking at is a branch nobody has
-        // read, which is a launch that settles nothing because there is nothing
-        // standing in front of it.
-        Wanted::Review => PickedUp::default(),
-        Wanted::Unattended(set_id) => picked_up(&state, conversation_id, set_id).await,
+    let Some(_turn) = state.sessions.try_turn(conversation_id) else {
+        tracing::debug!(
+            conversation_id,
+            "something is working in the Worktree, so the review is looked at later",
+        );
+        return false;
     };
 
-    reading(&state, conversation_id, &picked).await
+    // Asked again with the Worktree in hand, because everything it asked about
+    // moves while something else holds it.
+    match wanted(state, conversation_id).await {
+        Wanted::Nothing => false,
+        Wanted::Skipped => {
+            skipped(state, conversation_id).await;
+            false
+        }
+        Wanted::Review => true,
+
+        // A review whose session is gone is carried on rather than stopped over
+        // — ADR-0030 — so this launches too, and what it was idling on is held
+        // for it by [`standing_for_a_launch`] as the prompt is built.
+        Wanted::Unattended(_) => true,
+    }
 }
 
 /// Settle the review of a Conversation there is to be none of: one whose human
@@ -238,9 +238,9 @@ pub(crate) async fn run(state: AppState, conversation_id: i64) {
 /// what is on the pull request — so the wrap-up from here on is exactly the one
 /// a review that found nothing leaves behind: the checks with their two fix
 /// attempts apiece, the comments answered in batches, and Done once the suites
-/// are green. On a narrowed one there are no batches either: the comments watcher
-/// reads the same fact this does, settles what is said on its own pull request and
-/// stops — see [`crate::comments`].
+/// are green. On a narrowed one there are no batches either: its wrap-up is
+/// started with the comments watcher off — see
+/// [`crate::conversations::narrows_the_wrap_up`].
 ///
 /// Nothing is written to the Timeline for it. What the human picked is on the
 /// setup card and read on the details pane ever after, the Process is on the
@@ -254,6 +254,40 @@ async fn skipped(state: &AppState, conversation_id: i64) {
         conversation_id,
         "this Conversation is not to be reviewed, so the wrap-up carries on without one"
     );
+}
+
+/// What the one review session a wrap-up gets is told: the documents, every pull
+/// request the work ended up on where there are several — see [`across`] — and
+/// `said`, what was standing on them as it starts, which the Activity read and
+/// is about to mark addressed.
+pub(crate) async fn prompt(
+    state: &AppState,
+    conversation_id: i64,
+    said: Option<String>,
+) -> Result<String, String> {
+    let Some(documents) = crate::runner::documents(state, conversation_id).await else {
+        return Err("The documents the work is written down in couldn't be read.".to_owned());
+    };
+
+    tracing::info!(
+        conversation_id,
+        "the pull request the work is on wants reading, so a review session is starting"
+    );
+
+    // Every pull request the work ended up on, because one review reads the whole
+    // of it and the whole of it may be several branches. Read here rather than
+    // passed in for the reason everything in this module reads the record: what
+    // started this may have been a finish, a restart or a press, and none of them
+    // knows what the companions were covered with.
+    let on = across(state, conversation_id).await;
+
+    Ok(crate::skills::reviewing(
+        documents.skills,
+        &documents.brief,
+        documents.handoff(),
+        on.as_deref(),
+        said.as_deref(),
+    ))
 }
 
 /// Write down that the review session a way back in found gone is carried on,
@@ -368,13 +402,13 @@ async fn picked_up(state: &AppState, conversation_id: i64, set_id: i64) -> Picke
 /// Empty from the fresh reading, which is a launch that promises nothing and
 /// settles nothing.
 #[derive(Debug, Default, Clone)]
-struct PickedUp {
+pub(crate) struct PickedUp {
     /// The Set left open rather than locked, for the session coming back to it.
-    held: Vec<i64>,
+    pub(crate) held: Vec<i64>,
 
     /// And the Set already answered whose Answers nothing will read where the
     /// resume comes out *no* — see [`crate::carrying::stranded`].
-    stranded: Option<i64>,
+    pub(crate) stranded: Option<i64>,
 }
 
 /// Whether there is a conversation standing to be carried on here **and it is
@@ -442,68 +476,17 @@ async fn asked_by_the_last_session(state: &AppState, conversation_id: i64, set_i
     }
 }
 
-/// Run the one review session a wrap-up gets, and see out whatever it leaves.
+/// What a way back in found of this wrap's review, for the launch that is about
+/// to try the resume — see [`picked_up`], whose promise this is what keeps.
 ///
-/// `picked` is what a way back in found of this wrap's review and promised the
-/// launch about it — the Set held open for the session coming back to it, or the
-/// same Set already answered, to be said went nowhere where the resume cannot be
-/// made. Empty for every reading that is a fresh one, which is a launch that
-/// settles nothing. See [`picked_up`], and [`crate::sessions::Held`].
-async fn reading(state: &AppState, conversation_id: i64, picked: &PickedUp) {
-    tracing::info!(
-        conversation_id,
-        "the pull request the work is on wants reading, so a review session is starting"
-    );
-
-    // Every pull request the work ended up on, because one review reads the whole
-    // of it and the whole of it may be several branches. Read here rather than
-    // passed in for the reason everything in this module reads the record: what
-    // started this may have been a finish, a restart or a press, and none of them
-    // knows what the companions were covered with.
-    let on = across(state, conversation_id).await;
-
-    // Read inside the Turn, which is what makes *what was said before the review
-    // started* a fact rather than a race: nothing can dispatch about a comment
-    // while this holds the Worktree, and one that lands from here on is the next
-    // batch session's. Recorded as addressed as this session is dispatched, so
-    // nothing is later sent to do ungated what the Set is about to propose.
-    //
-    // **And not read at all where a conversation is standing to be carried on.**
-    // A launch that carries one on is primed with the note and nothing else, so
-    // the prompt everything above is folded into is one nothing ever reads — see
-    // [`crate::sessions::continuing`]. The comments would go down as addressed
-    // into that prompt, and *addressed* is exactly what the comments watcher
-    // filters a poll by, so what the human wrote on the pull request would be
-    // answered by nobody at all. Left unread they stay standing, and the batch
-    // sessions dispatched once this review settles take them up — which is where
-    // everything said after a review starts goes anyway. See
-    // [`crate::comments::for_the_review`], and [`picked_up`].
-    //
-    // Asked of the record rather than taken from what was promised, which holds
-    // nothing on a carry-on over a Set the human has already answered: what
-    // decides this is whether the launch is about to be a resume, not whether
-    // anything was held for it.
-    let said = match crate::runner::carrying_on(state, conversation_id).await {
-        true => None,
-        false => crate::comments::for_the_review(state, conversation_id).await,
-    };
-
-    match crate::runner::review(
-        state,
-        conversation_id,
-        on,
-        said,
-        &picked.held,
-        picked.stranded,
-    )
-    .await
-    {
-        Reviewed::Done => over(state, conversation_id, None).await,
-        Reviewed::Stopped { how, writing } => {
-            over(state, conversation_id, Some((how, writing))).await
-        }
-        Reviewed::NotStarted => never_started(state, conversation_id).await,
-        Reviewed::Nothing => {}
+/// Asked as the review session's prompt is built, which is the one point the
+/// Activity gives the host with the Worktree in hand and the launch still to
+/// come: see [`crate::lending`], which sets what this answers on the launch so
+/// that a Set held is left open across it and a Set stranded is said.
+pub(crate) async fn standing_for_a_launch(state: &AppState, conversation_id: i64) -> PickedUp {
+    match wanted(state, conversation_id).await {
+        Wanted::Unattended(set_id) => picked_up(state, conversation_id, set_id).await,
+        _ => PickedUp::default(),
     }
 }
 
@@ -626,6 +609,26 @@ pub(crate) async fn across(state: &AppState, conversation_id: i64) -> Option<Str
     Some(listed.join("\n"))
 }
 
+/// Pick up a review whose session is no longer there, whatever the human has or
+/// has not answered.
+///
+/// The Worktree is in hand — see [`wanted_now`] — so there is no agent left in it,
+/// and the Set on `set_id` is a proposal with nobody behind it. Which is a stop
+/// either way: the one session that could have finished this review is gone, and
+/// no other is ever sent to finish somebody else's.
+///
+/// **Unanswered**, and the questions go off as the run stops — see
+/// [`abandoned`]. **Answered**, and the deciding was done with nothing here
+/// knowing how much of the doing followed it — see [`dropped`]. Resume is the
+/// branch read again either way.
+async fn unattended(state: &AppState, conversation_id: i64, set_id: i64) {
+    if unanswered(state, set_id).await {
+        return abandoned(state, conversation_id, set_id, None).await;
+    }
+
+    dropped(state, conversation_id, set_id).await
+}
+
 /// The review session is over: settle the review, send the work back to be
 /// built, or stop the run.
 ///
@@ -642,7 +645,24 @@ pub(crate) async fn across(state: &AppState, conversation_id: i64) -> Option<Str
 /// back to one carry it on instead — see [`picked_up`] — so what is left here is
 /// the stop itself: the session has gone, and until somebody or something starts
 /// the run again there is nobody to read what the human answers.
-async fn over(state: &AppState, conversation_id: i64, ended_badly: Option<(String, i64)>) {
+///
+/// Nothing at all where the run was stopped from outside while it ran, or the
+/// Conversation is not wrapping up any more: the human closed or force-stopped
+/// it out from under the wrap-up, or the account ran out of window, and either
+/// way what happened is on the record already. See
+/// [`crate::sessions::Ended::on_purpose`].
+pub(crate) async fn over(
+    state: &AppState,
+    conversation_id: i64,
+    ended_badly: Option<(String, i64)>,
+) {
+    if !crate::wrapping::still_going(state, conversation_id).await
+        || crate::stopping::stopped(state, conversation_id).await
+    {
+        tracing::info!(
+            conversation_id,
+            "the review session was stopped from outside, so nothing is asked about it"
+        );
     // A session that put its findings up and then went — cleanly or otherwise —
     // leaves a Set with nobody behind it for as long as the run is stopped, so
     // the run stops rather than waiting on an answer nothing here would act on.
@@ -782,7 +802,7 @@ async fn backlog(state: &AppState, conversation_id: i64) -> bool {
     }
 }
 
-/// What [`run`] has to do about this Conversation's review.
+/// What [`wanted_now`] has to do about this Conversation's review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wanted {
     /// Nothing at all, which is the ordinary answer and never a failure: the
