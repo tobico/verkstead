@@ -7,8 +7,9 @@
 //! each Language plugin saying the languages it provides. A built-in has no
 //! Remove, and is always on, so its row has no checkbox — but for a Language
 //! plugin, whose tick is whether sessions get its languages, an Agent plugin,
-//! whose tick is whether its harness is offered, and a Process plugin, whose
-//! tick is whether the picker offers it. An installer's own language — a
+//! whose tick is whether its harness is offered, a Process plugin, whose tick
+//! is whether the picker offers it, and a Forge, whose tick is whether a
+//! Repo's remote is matched against it. An installer's own language — a
 //! `languages:` entry of this device's `config.yaml` that no plugin
 //! provides — is a row under Installed, saying where it comes from, with no
 //! Update or Remove: the entry is the file's.
@@ -385,7 +386,7 @@ export function PluginsPane(props: {
                           of={row}
                           pressing={enable.isPending}
                           flip={
-                            // The same three as the server's
+                            // The same four as the server's
                             // `plugins::built_in::switched`, which is what
                             // refuses the press for a built-in that has no
                             // tick: a row drawing one the endpoint would
@@ -393,7 +394,8 @@ export function PluginsPane(props: {
                             // two halves disagreeing about the same rule.
                             row.languages.length > 0 ||
                             row.processes.length > 0 ||
-                            row.provides.includes("agent")
+                            row.provides.includes("agent") ||
+                            row.provides.includes("forge")
                               ? (enabled) =>
                                   enable.mutate({ uuid: row.uuid, enabled })
                               : undefined
@@ -425,7 +427,8 @@ function Row(props: {
   of: PluginRow;
   pressing: boolean;
   /// Its checkbox, where it has one: every installed plugin, and a built-in
-  /// only where it is a Language or an Agent plugin — the rest are always on.
+  /// only where it is a Language, an Agent or a Forge plugin — the rest are
+  /// always on.
   flip?: (enabled: boolean) => void;
   /// **Update**, where the row has one: a git plugin, or a local plugin on
   /// this device.
