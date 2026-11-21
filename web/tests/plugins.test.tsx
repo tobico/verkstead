@@ -239,6 +239,7 @@ describe("the Built-in group", () => {
       "Develop",
       ".NET",
       "Fix merge issues",
+      "GitHub",
       "Go",
       "Investigate",
       "JVM",
