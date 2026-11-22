@@ -284,7 +284,7 @@ impl Harness for Grok {
         platform == Platform::Linux
     }
 
-    fn model(&self, _role: store::Role) -> Option<&str> {
+    fn model(&self, _role: &store::Role) -> Option<&str> {
         Some("grok-4.6")
     }
 

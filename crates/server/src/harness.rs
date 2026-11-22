@@ -439,7 +439,7 @@ pub(crate) trait Harness: Send + Sync {
     }
 
     /// [`crate::pairing_defaults`].
-    fn model(&self, role: store::Role) -> Option<&str>;
+    fn model(&self, role: &store::Role) -> Option<&str>;
 
     /// The models a Profile of it is offered, each by its id and the name a
     /// human reads instead, in the order the form offers them.

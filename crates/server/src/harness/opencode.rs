@@ -401,13 +401,13 @@ impl Harness for OpenCode {
     /// lists for it — the free models its own provider serves and which come and
     /// go, every provider it holds a key for, and the local servers it found
     /// running — so there is no model this harness could name that every such
-    /// account has. Its Profile is saved with that list (see
-    /// [`crate::models`]) and its default is the first model the Profile lists.
+    /// account has. Its Profile is saved with that list (see [`crate::models`])
+    /// and its default is the first model the Profile lists.
     ///
     /// Which is the one harness that answers this way. A harness with nothing of
     /// its own to list says what it declares, and a plugged one says what its
     /// manifest declares — see [`super::plugged`].
-    fn model(&self, _role: store::Role) -> Option<&str> {
+    fn model(&self, _role: &store::Role) -> Option<&str> {
         None
     }
 

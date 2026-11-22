@@ -377,7 +377,11 @@ async fn recompute(
         // went with the process it ran in, so a fresh one is the fallback rather
         // than the aim. See [`crate::grillings::again`], and [`cut_off`].
         Lifecycle::Grilling => {
-            if conversation.grilling_pairing.is_none() {
+            if conversation
+                .pairings
+                .under(&store::Role::grilling())
+                .is_none()
+            {
                 return Ok(Resumed::NoGrillingPairing);
             }
 
@@ -422,7 +426,11 @@ async fn recompute(
             // What every session of the work itself runs under. Checked here
             // rather than left to the launch, which would log it and start
             // nothing — see [`crate::runner`].
-            if conversation.implementation_pairing.is_none() {
+            if conversation
+                .pairings
+                .under(&store::Role::implementation())
+                .is_none()
+            {
                 return Ok(Resumed::NoImplementationPairing);
             }
 
@@ -660,7 +668,11 @@ async fn recompute(
         // answer and the agent reading it is what the carrying-on was written
         // for. See [`mid_round`], and [`cut_off`].
         Lifecycle::FollowUp => {
-            if conversation.implementation_pairing.is_none() {
+            if conversation
+                .pairings
+                .under(&store::Role::implementation())
+                .is_none()
+            {
                 return Ok(Resumed::NoImplementationPairing);
             }
 
@@ -707,7 +719,11 @@ async fn recompute(
         // has to be told not to: an investigation has the one job it was opened
         // with, whoever launches it.
         Lifecycle::Investigating => {
-            if conversation.implementation_pairing.is_none() {
+            if conversation
+                .pairings
+                .under(&store::Role::implementation())
+                .is_none()
+            {
                 return Ok(Resumed::NoImplementationPairing);
             }
 
