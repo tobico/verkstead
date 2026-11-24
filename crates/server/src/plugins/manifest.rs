@@ -1797,15 +1797,15 @@ provides: []
     fn a_provision_keeps_its_body() {
         let yaml = MINIMAL.replace(
             "provides: []",
-            "provides:\n  - category: process\n    states: [open]\n",
+            "provides:\n  - category: language\n    language: zig\n    label: Zig\n",
         );
 
         let provision = &read(&yaml).unwrap().provides[0];
-        assert_eq!(provision.category, Category::Process);
+        assert_eq!(provision.category, Category::Language);
         let Body::Unread(body) = &provision.body else {
-            panic!("a process's body has no grammar yet");
+            panic!("a language is read off its body after the provision is");
         };
-        assert_eq!(body["states"][0], "open");
+        assert_eq!(body["language"], "zig");
     }
 
     /// A manifest providing one forge, whose entry goes on with `rest` —

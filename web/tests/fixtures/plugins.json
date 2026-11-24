@@ -449,7 +449,7 @@
       "settings": 0,
       "source": {
         "kind": "Git",
-        "revision": "0b45903081bf9c80ee92d882d4b84df35654516d",
+        "revision": "2ee58b6366234dfb7a2c233beeb5d2ce78515af6",
         "url": "file:///home/you/src/sources/skills"
       },
       "trouble": null,

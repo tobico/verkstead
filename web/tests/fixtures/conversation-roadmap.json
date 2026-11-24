@@ -7,7 +7,7 @@
   "branch": "mvp-roadmap",
   "branch_named": true,
   "companions": [],
-  "compiles_uncached": false,
+  "compiles_uncached": true,
   "direction": "roadmap",
   "drafted_on": "aa00bb11cc22dd33ee44ff5566778899",
   "driven": false,

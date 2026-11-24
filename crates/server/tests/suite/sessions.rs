@@ -9855,7 +9855,7 @@ async fn a_backlog_on_a_repo_no_forge_answers_for_lands_done_with_nothing_watchi
     worked_to_empty(&fixture).await;
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert!(
@@ -9866,7 +9866,7 @@ async fn a_backlog_on_a_repo_no_forge_answers_for_lands_done_with_nothing_watchi
         !view
             .timeline
             .iter()
-            .any(|event| matches!(event, TimelineEvent::Moved(moved) if moved.state == Lifecycle::Wrapping)),
+            .any(|event| matches!(event, TimelineEvent::Moved(moved) if moved.state == "wrapping")),
         "it never wrapped up"
     );
     assert!(
@@ -9933,7 +9933,7 @@ async fn a_backlog_whose_author_holds_no_token_is_not_wrapped_up() {
         !view
             .timeline
             .iter()
-            .any(|event| matches!(event, TimelineEvent::Moved(moved) if moved.state == Lifecycle::Wrapping)),
+            .any(|event| matches!(event, TimelineEvent::Moved(moved) if moved.state == "wrapping")),
         "it never wrapped up"
     );
 }
@@ -11165,7 +11165,7 @@ async fn a_wrap_up_on_a_forge_declaring_nothing_waits_on_the_merge_alone_and_say
     worked_to_empty(&fixture).await;
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert!(
@@ -11254,7 +11254,7 @@ async fn a_conflict_on_a_forge_without_stacks_is_resolved_alone_and_never_synced
     );
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     let pool = open_database(&fixture.database).await.unwrap();
@@ -11314,7 +11314,7 @@ async fn a_roadmap_on_a_forge_without_stacks_opens_each_stage_against_the_one_be
     .await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let below = fixture.view().await.branch;
@@ -11325,7 +11325,7 @@ async fn a_roadmap_on_a_forge_without_stacks_opens_each_stage_against_the_one_be
         let view: ConversationView =
             get(&fixture.app, &format!("/api/ui/conversations/{}", next.id)).await;
 
-        if view.state == Lifecycle::Done {
+        if view.state == "done" {
             break view;
         }
 
@@ -39416,7 +39416,7 @@ async fn a_session_that_opens_its_own_pull_request_lands_the_tinker_in_wrapping_
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Wrapping).then(|| view.clone()))
+        .until(|view| (view.state == "wrapping").then(|| view.clone()))
         .await;
 
     assert_eq!(
@@ -51326,7 +51326,7 @@ async fn two_steps(spill: tempfile::TempDir, stub: &str) -> Grilling {
 /// The same Conversation, on the plugin with `more` states — see
 /// [`installing_two_steps_with`].
 async fn two_steps_with(spill: tempfile::TempDir, stub: &str, more: &str) -> Grilling {
-    let bench = bench_at_pace(spill, stub, PULL_REQUEST, *BRISKLY, None).await;
+    let bench = bench_at_pace(spill, stub, gh_pull_request(), *BRISKLY, None).await;
     let app = bench.app.clone();
 
     installing_two_steps_with(&app, bench.elsewhere.path(), more).await;
@@ -51484,7 +51484,7 @@ async fn a_restart_carries_a_plugins_process_on_from_the_state_it_was_in() {
     // A second server over the same database: nothing drives the
     // Conversation as far as it is concerned, and its own sessions signal
     // through a marker of their own, posted to it here.
-    let restarted = fixture.restarted(&again, PULL_REQUEST).await;
+    let restarted = fixture.restarted(&again, gh_pull_request()).await;
     let marker = handoff_directory(&fixture).join("done-again");
     let deadline = Instant::now() + *PATIENCE;
     while !marker.exists() {
@@ -52033,7 +52033,7 @@ async fn installing_sketching(app: &axum::Router, elsewhere: &std::path::Path) {
 /// A Conversation on *Sketching*, picked for each of its three roles, briefed
 /// and started — plus the Repo it is on, for the memory the start writes.
 async fn sketching(spill: tempfile::TempDir, stub: &str) -> (Grilling, i64) {
-    let bench = bench_at_pace(spill, stub, PULL_REQUEST, *BRISKLY, None).await;
+    let bench = bench_at_pace(spill, stub, gh_pull_request(), *BRISKLY, None).await;
     let app = bench.app.clone();
 
     installing_sketching(&app, bench.elsewhere.path()).await;
@@ -52339,7 +52339,7 @@ async fn installing_design(app: &axum::Router) -> std::path::PathBuf {
 /// `review` role is answered with the row that runs no session — a picture is
 /// not a branch to read, which is what the manifest marks `away` for.
 async fn designing(spill: tempfile::TempDir, stub: &str) -> Grilling {
-    let bench = bench_at_pace(spill, stub, &gh_about(GREEN, "", ""), *BRISKLY, None).await;
+    let bench = bench_at_pace(spill, stub, gh_about(GREEN, "", ""), *BRISKLY, None).await;
     let app = bench.app.clone();
 
     installing_design(&app).await;

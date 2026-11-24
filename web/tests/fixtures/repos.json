@@ -44,7 +44,7 @@
       },
       "origin": "https://github.com/tobico/verkstead.git"
     },
-    "github": "tobico/verkstead",
+    "github": null,
     "id": 1,
     "name": "verkstead",
     "path": "/srv/repos/verkstead"

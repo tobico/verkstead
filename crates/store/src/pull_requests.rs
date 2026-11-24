@@ -536,11 +536,13 @@ pub enum Unforged {
 ///
 /// The ending [`record_pull_request`] is for every other Repo, from the same
 /// states, and one transaction for its reason: a Done with no line under it
-/// saying why would read as a wrap-up that finished over nothing.
+/// saying why would read as a wrap-up that finished over nothing. `wrapping`
+/// is the state its Process wraps up in, where it declares one.
 pub async fn land_on_no_forge(
     pool: &SqlitePool,
     conversation_id: i64,
     notice: &str,
+    wrapping: Option<&State>,
 ) -> Result<Unforged> {
     let mut tx = super::writing(pool, "landing a conversation on no forge").await?;
 
@@ -554,10 +556,12 @@ pub async fn land_on_no_forge(
         return Ok(Unforged::NoSuchConversation);
     };
 
-    if !matches!(
-        Lifecycle::read(&state)?,
-        Lifecycle::Implementing | Lifecycle::Grilling | Lifecycle::FollowUp
-    ) {
+    // The states [`record_pull_request`] ends from, but for a Draft: any its
+    // Process declares but the one that wraps up, a Conversation already
+    // wrapping having nothing left to end. A Draft taken up is on a pull
+    // request, so it is never on no Forge.
+    let state = State::named(&state);
+    if state.declared().is_none() || wrapping == Some(&state) {
         return Ok(Unforged::NothingToEnd);
     }
 
@@ -574,13 +578,13 @@ pub async fn land_on_no_forge(
     .with_context(|| format!("saying why Conversation {conversation_id} has no wrap-up"))?;
 
     sqlx::query("UPDATE conversations SET state = ? WHERE id = ?")
-        .bind(Lifecycle::Done.stored())
+        .bind(State::DONE)
         .bind(conversation_id)
         .execute(&mut *tx)
         .await
         .with_context(|| format!("moving Conversation {conversation_id} to done"))?;
 
-    moved(&mut tx, conversation_id, Lifecycle::Done).await?;
+    moved(&mut tx, conversation_id, &State::done()).await?;
 
     tx.commit()
         .await

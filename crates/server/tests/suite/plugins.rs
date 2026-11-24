@@ -332,7 +332,7 @@ async fn an_activity_naming_a_skill_its_dependency_lacks_loads_in_trouble() {
 /// state over the Activity `activity` with `transitions` as its row.
 fn processing(text: &str, activity: &str, transitions: &str) -> String {
     text.replace(
-        "provides:\n  - category: forge\n  - category: forge\n",
+        "provides:\n  - category: forge\n    hosts: [git.example.com]\n    noun: merge request\n    credential:\n      username: oauth2\n  - category: forge\n    hosts: [git.example.com]\n    noun: merge request\n    credential:\n      username: oauth2\n",
         &format!(
             "provides:\n  - category: process\n    id: triage\n    name: Triage\n    \
              description: Sort what came in.\n    roles:\n      \

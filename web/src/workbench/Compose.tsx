@@ -968,7 +968,7 @@ function Compose(props: {
                                   label="Target"
                                   class={setup.target!}
                                   placeholder={targetPlaceholder(
-                                    nounOf(chosen()),
+                                    nounOf(repo()),
                                   )}
                                   value={state().target}
                                   set={(target) => change({ target })}

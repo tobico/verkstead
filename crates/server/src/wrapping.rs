@@ -945,7 +945,22 @@ pub(crate) async fn stopped(
 pub(crate) async fn unforged(state: &AppState, conversation_id: i64, host: Option<&str>) {
     let said = crate::forges::unmatched(host);
 
-    match store::land_on_no_forge(&state.pool, conversation_id, &said).await {
+    // The state that would have wrapped up, which is the one this ending is
+    // not made from: a Conversation already in it has nothing left to end.
+    let wrapping = match store::process(&state.pool, conversation_id).await {
+        Ok(process) => crate::processes::running(state, &process, crate::processes::WRAP_UP),
+        Err(error) => {
+            tracing::error!(
+                error = ?error,
+                conversation_id,
+                "reading which Process a Conversation is on failed, so it ends on no forge \
+                 without knowing which state wraps up",
+            );
+            None
+        }
+    };
+
+    match store::land_on_no_forge(&state.pool, conversation_id, &said, wrapping.as_ref()).await {
         Ok(store::Unforged::Done) => {
             tracing::info!(
                 conversation_id,
