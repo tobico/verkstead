@@ -149,6 +149,23 @@ pub enum Broken {
     /// rather than in a second vocabulary for one fact.
     HarnessMissing,
 
+    /// The harness is on this machine and is a release Verkstead no longer
+    /// runs: an opencode 1.x, where every OpenCode session is launched on the
+    /// 2.x line.
+    ///
+    /// **A refusal rather than a fallback**, because there is nothing to fall
+    /// back to: the model came off the launch line, the store's tables moved
+    /// and the login stopped being a file, and the 1.x arm went with them. A
+    /// session started on one would come up and fail somewhere strange several
+    /// minutes later, which is worse than a row saying what to go and update.
+    ///
+    /// Read off the harness's own `--version` when a press was about to start
+    /// a session, and remembered from that press the way the sign-out below is
+    /// — see [`Broken::SignedOut`]. The next press asks again, so an install
+    /// updated in between is a press that goes through. A harness that
+    /// answered with no version in it is no finding at all.
+    HarnessTooOld,
+
     /// The account bound here has no login: `claude auth status` or `agy
     /// models` said so when a press was about to start a session under it.
     ///

@@ -3204,6 +3204,7 @@ async fn the_sessions_of_before_keep_their_names_and_a_new_one_may_have_none() {
             profile,
             model: Some("claude-opus-5".to_owned()),
         }),
+        None,
     )
     .await
     .unwrap();

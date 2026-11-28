@@ -1720,6 +1720,12 @@ pub(crate) async fn start_grilling(state: &AppState, id: i64) -> Result<Grilling
     // below and is refused by name — see [`crate::logins::asked`].
     crate::logins::asked(state, chosen(&conversation)).await;
 
+    // And which release the harness each would run is, asked in the same
+    // place and for the same reason: an opencode 1.x reads as broken below and
+    // the press is refused by name, rather than a session coming up on a line
+    // that backend has never heard of — see [`crate::releases::asked`].
+    crate::releases::asked(state, chosen(&conversation)).await;
+
     // Read as rows rather than judged off the ids, which is the same reading the
     // pane gets — a Profile whose pair has gone is not one to launch a session
     // under, and the id alone cannot say so.
@@ -2645,6 +2651,12 @@ pub(crate) async fn adopt(state: &AppState, id: i64) -> Result<Adopted> {
     // And whether each Claude account among them is logged in, asked first so
     // that one with no login reads as broken — see [`crate::logins::asked`].
     crate::logins::asked(state, chosen(&conversation)).await;
+
+    // And which release the harness each would run is, asked in the same
+    // place and for the same reason: an opencode 1.x reads as broken below and
+    // the press is refused by name, rather than a session coming up on a line
+    // that backend has never heard of — see [`crate::releases::asked`].
+    crate::releases::asked(state, chosen(&conversation)).await;
 
     let grilling = crate::profiles::pairing(state, conversation.grilling_pairing.clone()).await?;
     let implementation =
@@ -3622,6 +3634,12 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
     // Whether each Claude account it would run under is logged in, asked
     // first for the reason a grill start asks — see [`crate::logins::asked`].
     crate::logins::asked(state, chosen(&conversation)).await;
+
+    // And which release the harness each would run is, asked in the same
+    // place and for the same reason: an opencode 1.x reads as broken below and
+    // the press is refused by name, rather than a session coming up on a line
+    // that backend has never heard of — see [`crate::releases::asked`].
+    crate::releases::asked(state, chosen(&conversation)).await;
 
     // Read as rows rather than judged off the ids, exactly as a grill start
     // reads them: a Profile whose pair has gone is not one to run a session

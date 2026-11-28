@@ -15515,7 +15515,7 @@ struct Archived {
 /// One session's worth of what a trim takes: a Capture with something in it, and
 /// the log the session kept of itself.
 async fn printing(pool: &SqlitePool, id: i64, session: &str) -> i64 {
-    let event = verkstead_store::start_capture(pool, id, Some(session), None)
+    let event = verkstead_store::start_capture(pool, id, Some(session), None, None)
         .await
         .unwrap();
 

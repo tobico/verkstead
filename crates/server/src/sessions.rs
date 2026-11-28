@@ -306,10 +306,12 @@ impl Agents {
             .unwrap_or_else(|| binary(agent_type).to_owned())
     }
 
-    /// And where that harness is on this machine, which is what a launch runs
-    /// something of out here rather than inside: the lend of an OpenCode login,
-    /// which is the harness's own `auth export` and `auth import` — see
-    /// [`crate::opencode`].
+    /// And where that harness is on this machine, which is what Verkstead runs
+    /// something of out here rather than inside. Two things do: the lend of an
+    /// OpenCode login, which is the harness's own `auth export` and `auth
+    /// import` — see [`crate::opencode`] — and the probe that reads which
+    /// release the install is, which is its `--version` — see
+    /// [`crate::releases`].
     ///
     /// **Whatever stands where every type's binary goes, where something
     /// does** — see [`Agents::agent`] — and taken as written where it names a
@@ -320,13 +322,13 @@ impl Agents {
     ///
     /// `None` is a harness this box has not got, which is a launch the
     /// dependencies step has already named — and a lend that is not tried
-    /// rather than one that fails. And `None` for the four harnesses that keep
-    /// a login in a file, which have nothing to lend and so nothing to look
-    /// for: a walk per launch to answer a question nobody asks is a walk per
-    /// launch.
+    /// rather than one that fails. And `None` for the four harnesses that
+    /// neither lend a login nor have two lines to tell apart, which have
+    /// nothing out here to run: a walk per launch to answer a question nobody
+    /// asks is a walk per launch.
     ///
     /// Blocks: a `PATH` walk and a handful of `stat`s.
-    fn harness_program(&self, agent_type: store::AgentType) -> Option<PathBuf> {
+    pub(crate) fn harness_program(&self, agent_type: store::AgentType) -> Option<PathBuf> {
         if agent_type != store::AgentType::OpenCode {
             return None;
         }
@@ -351,6 +353,12 @@ impl Agents {
     /// Whether a press asks — see [`Agents::checks_logins`].
     pub(crate) fn checks_logins(&self) -> bool {
         self.checks_logins
+    }
+
+    /// And the home a harness asked which release it is runs against — see
+    /// [`Homes::probing`] and [`crate::releases`].
+    pub(crate) fn probing(&self) -> PathBuf {
+        self.homes.probing()
     }
 
     /// How long a login is left waiting — see [`Agents::login_limit`].
@@ -1446,6 +1454,13 @@ pub(crate) struct Sessions {
     /// already been replaced, to be started again once it has gone — see
     /// [`crate::signouts::Late`].
     late: crate::signouts::Late,
+
+    /// And which release each harness on this machine last said it was — see
+    /// [`crate::releases`]. Here beside the harnesses themselves, which is
+    /// what it is a reading of: a press puts the answer down and a launch
+    /// reads it off, and both have this in hand where neither has the whole of
+    /// the server's state.
+    releases: crate::releases::Releases,
 }
 
 /// The Worktree of one Conversation, held for as long as one thing is using it.
@@ -2326,6 +2341,7 @@ impl Sessions {
             launching: Arc::new(Mutex::new(HashMap::new())),
             turns: Arc::new(Mutex::new(HashMap::new())),
             late: crate::signouts::Late::default(),
+            releases: crate::releases::Releases::default(),
         }
     }
 
@@ -2339,6 +2355,12 @@ impl Sessions {
     /// together.
     pub(crate) fn skills(&self) -> Option<&Skills> {
         self.agents.as_deref().map(|agents| &agents.skills)
+    }
+
+    /// And what each harness on this machine last said its release was — see
+    /// [`crate::releases`], which is what asks and what reads this.
+    pub(crate) fn releases(&self) -> &crate::releases::Releases {
+        &self.releases
     }
 
     /// How this server runs anything inside a Conversation's Sandbox, or `None`
@@ -2367,6 +2389,7 @@ impl Sessions {
             launching: Arc::new(Mutex::new(HashMap::new())),
             turns: Arc::new(Mutex::new(HashMap::new())),
             late: crate::signouts::Late::default(),
+            releases: crate::releases::Releases::default(),
         }
     }
 
@@ -3067,8 +3090,26 @@ impl Sessions {
         // launch that then fails, which is the point rather than the price: the
         // reason goes in its Capture — see [`verkstead_says`] — where until now
         // a refused launch left the log and nothing else.
-        let event_id =
-            store::start_capture(pool, conversation_id, session.as_deref(), Some(pairing)).await?;
+        // And with the release of that Pairing's harness this machine is on,
+        // which is the one thing on the record that is neither the press's nor
+        // the Profile's: an install is upgraded under Verkstead's feet, so
+        // what ran a session is knowable here and nowhere afterwards. The
+        // press that started this will have put it down already; a session a
+        // runner started unattended is where the read-through earns its keep.
+        // See [`crate::releases::Releases::ran`].
+        let release = self
+            .releases
+            .ran(&agents, nudges, pairing.profile.agent_type())
+            .await;
+
+        let event_id = store::start_capture(
+            pool,
+            conversation_id,
+            session.as_deref(),
+            Some(pairing),
+            release.as_ref().map(|release| release.version.as_str()),
+        )
+        .await?;
 
         let printing = Printing {
             conversation_id,

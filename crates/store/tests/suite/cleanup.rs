@@ -517,7 +517,7 @@ async fn a_cleanup_gives_the_space_back() {
     // Enough of it that the delete frees whole pages rather than parts of one:
     // what is being asked is whether the file is rewritten, and a database that
     // fit on one page either way could not answer.
-    let event = start_capture(&pool, worked.id, Some("session"), None)
+    let event = start_capture(&pool, worked.id, Some("session"), None, None)
         .await
         .unwrap();
 

@@ -4189,6 +4189,18 @@ the Keychain (ADR-0011), so it reads as signed out, and the card's login, which
 writes `.credentials.json` into the account, is the fix there too. **Or the harness is not on
 this machine**, which is the onboarding probe's own question answered in the
 onboarding probe's own words, rather than a second vocabulary for one fact.
+**Or it is there and is an older release than Verkstead runs**, which today is
+an opencode 1.x: the 2.x port took the model off the launch line, moved the
+store's tables and stopped the login being a file, so a session started on one
+would come up and fail somewhere strange minutes later rather than at the
+launch. Read off the harness's own `opencode --version` when a press is about
+to start a session, remembered from that press the way a sign-out is, and
+pointing at setup, which is where an install is updated; the next press asks
+again, so an install updated in between is a press that goes through. It is
+asked per harness rather than per Profile — a release is a fact about the
+install, and a session under a Profile bound anywhere runs on this machine's
+own binary — and a harness that answers with no version in it is no finding at
+all.
 **Whether an account holds a login is its binding's to say**, and the
 device bound on it is the one that looks — at every read of its Profiles, at its
 start, and as a login written back lands — writing it on its binding where it
@@ -4570,11 +4582,21 @@ The name is said only where it is what tells two of them apart, which is a
 harness with more than one Profile saved; a harness with one says "Grok 4.6" and
 stops. The harness's name is dropped where the model's own has already said it,
 so an OpenCode account on minimax reads "OpenCode Minimax M2.1" and a Grok Build
-one does not read "Grok Build Grok 4.6". It is **composed** out of the three
+one does not read "Grok Build Grok 4.6". It is **composed** out of the
 recorded facts rather than written down per Pairing — the harness, the model id,
 the Profile's name — so a Profile saved a year ago reads the way one saved today
 does, and an id this build has not learned the name of reads as the id, which is
-legible where a blank would not be. Every site shares it: the four pairing
+legible where a blank would not be. **And a finished session's reading names
+the harness's release where its record holds one**, on the harness's own word —
+"OpenCode 2.3.0 Minimax M2.1" — a release being the harness's version and
+nothing else's, so the harness's name is never dropped where there is one to
+hang on it. Which release ran a session is written down as that session's
+Event opens, beside the harness, the model and the Profile's name, because an
+install is upgraded under Verkstead's feet and what ran is knowable then and
+not afterwards: it is what makes a behaviour measured off a transcript — an
+escape shape, a store schema — attributable to a release later. OpenCode is
+the one harness whose release Verkstead reads, so every other session's record
+names none and its reading says none. Every site shares it: the four pairing
 pickers, the second line of the Agent run card on the Timeline and the details
 pane it opens, and the Brief's three pairing facts. The pickers are drawn by
 hand rather than as a `<select>` for one reason — an `<option>` holds text and

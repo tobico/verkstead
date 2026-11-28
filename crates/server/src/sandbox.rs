@@ -352,6 +352,10 @@ const VERKSTEAD: &str = "verkstead";
 /// directory per Profile under it — see [`Homes::account_mirror`].
 const ACCOUNTS: &str = "accounts";
 
+/// And the home a harness asked about itself is run against — see
+/// [`Homes::probing`].
+const PROBES: &str = "probes";
+
 /// And the verb the server runs its own image with before it equips anybody
 /// with it — see [`Executable::probe`], which is where the choice of this one
 /// is argued.
@@ -3271,6 +3275,21 @@ impl Homes {
     /// device.
     pub(crate) fn account_mirror(&self, profile_id: &str) -> PathBuf {
         accounts(&self.data).join(profile_id)
+    }
+
+    /// And the home a harness run to say which release it is gets — see
+    /// [`crate::releases`], the one thing Verkstead runs a harness for that is
+    /// about the install rather than about an account.
+    ///
+    /// **One for every harness rather than one apiece**, because what is asked
+    /// in it is a question with one answer per machine; and under the Data
+    /// Directory, because the skeleton opencode writes before it answers has
+    /// to land somewhere that is neither the human's home nor an account's.
+    /// Not a sandbox either: nothing of an agent's runs in here, and a
+    /// `--version` that had to wait on a boundary being written would be a
+    /// press waiting on it.
+    pub(crate) fn probing(&self) -> PathBuf {
+        self.data.join(PROBES)
     }
 }
 

@@ -67,6 +67,7 @@ mod profiles;
 mod push_delivery;
 mod relayed;
 mod relaying;
+mod releases;
 mod remote;
 mod renewing;
 mod replicated_profiles;

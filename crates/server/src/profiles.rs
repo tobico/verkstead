@@ -317,6 +317,7 @@ async fn entries(state: &AppState, profiles: Vec<store::Profile>) -> Result<Vec<
         .collect();
     let machine = state.onboarding.machine().clone();
     let signed_out = state.logins.signed_out();
+    let releases = state.sessions.releases().held();
 
     let mut lending = Vec::with_capacity(profiles.len());
 
@@ -356,7 +357,7 @@ async fn entries(state: &AppState, profiles: Vec<store::Profile>) -> Result<Vec<
 
                 ProfileEntry {
                     id: profile.id.clone(),
-                    broken: broken(&profile, reachable, &harnesses, &signed_out),
+                    broken: broken(&profile, reachable, &harnesses, &signed_out, &releases),
                     login: lends,
                     bound: profile.unbound.is_none(),
                     name: profile.name,
@@ -648,7 +649,7 @@ fn runnable(pairing: Option<&PairingView>) -> bool {
 /// a dangling symlink where the account was is a Profile that cannot be run
 /// under.
 ///
-/// **A Profile not bound here is answered before any of that and asks two
+/// **A Profile not bound here is answered before any of that and asks three
 /// other questions.** The paths on it are another machine's, so resolving them
 /// here would be asking the wrong filesystem a question it may well answer
 /// *yes* to — two machines set up alike hold the same paths, and the account
@@ -657,7 +658,7 @@ fn runnable(pairing: Option<&PairingView>) -> bool {
 /// fetched from a device it is bound on into a copy under this device's Data
 /// Directory before each launch. See [`crate::mirroring::account`].
 ///
-/// So what is asked instead is the two things that would stop *that*, **in the
+/// So what is asked instead is the things that would stop *that*, **in the
 /// order a launch would meet them**: a bound device is dialled and the account
 /// fetched out of it, and the harness is run here.
 ///
@@ -669,21 +670,37 @@ fn runnable(pairing: Option<&PairingView>) -> bool {
 ///    source, where the harness needs one — see [`lends`].
 /// 2. **The harness is not on this machine** — [`Broken::HarnessMissing`]. The
 ///    onboarding probe's own finding, in that step's own word.
+/// 3. **And it is a release Verkstead no longer runs** —
+///    [`Broken::HarnessTooOld`], which is a 1.x opencode. Last of the three
+///    because the harness has to be there before there is a release to read
+///    off it.
 ///
-/// **And that is the whole of it** for such a Profile: a row that passes both
-/// is a row to run under, and there is nothing about this filesystem to go and
-/// put right.
+/// **And that is the whole of it** for such a Profile: a row that passes all
+/// three is a row to run under, and there is nothing about this filesystem to
+/// go and put right.
 ///
-/// **One bound here may also have signed out** — [`Broken::SignedOut`] — where
-/// a press found its account with no login. Asked after its paths, which a
-/// login could not put right. `signed_out` is what [`crate::logins::asked`]
+/// **A Profile bound here is asked that third question too**, after its paths:
+/// which release the harness is on is a fact about this machine, and a session
+/// under either kind of Profile runs on this box's own binary. `releases` is
+/// what [`crate::releases::asked`] found.
+///
+/// **And one bound here may also have signed out** — [`Broken::SignedOut`] —
+/// where a press found its account with no login. Asked after its paths, which
+/// a login could not put right. `signed_out` is what [`crate::logins::asked`]
 /// found.
 fn broken(
     profile: &store::Profile,
     reachable: bool,
     harnesses: &HashMap<store::AgentType, bool>,
     signed_out: &HashSet<String>,
+    releases: &HashMap<store::AgentType, crate::releases::Release>,
 ) -> Option<Broken> {
+    // Which release the harness is on, which is a fact about this machine
+    // rather than about the account: a session under a Profile bound here and
+    // one under a Profile bound elsewhere both run on this box's own binary,
+    // so the one reading answers for both. See [`crate::releases`].
+    let too_old = crate::releases::too_old(releases, profile.agent_type());
+
     if profile.unbound.is_some() {
         if !reachable {
             return Some(Broken::NoBoundDevice);
@@ -701,7 +718,7 @@ fn broken(
             return Some(Broken::HarnessMissing);
         }
 
-        return None;
+        return too_old;
     }
 
     let paths: Vec<(PathBuf, Broken)> = match &profile.account {
@@ -733,9 +750,11 @@ fn broken(
         }
     }
 
-    signed_out
-        .contains(&profile.id)
-        .then_some(Broken::SignedOut)
+    too_old.or_else(|| {
+        signed_out
+            .contains(&profile.id)
+            .then_some(Broken::SignedOut)
+    })
 }
 
 /// What the human typed, checked — or the reason it is not going to be saved.

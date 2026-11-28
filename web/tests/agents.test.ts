@@ -190,6 +190,59 @@ describe("the reading of who runs a session", () => {
       ),
     ).toBe("Claude Code Fable 5");
   });
+
+  /// A record that names the backend's release says it on the backend's own
+  /// word, which is what the number is a version of: trailing it after the
+  /// account's name would be a number nobody could attribute.
+  it("says the backend's release on the backend's word", () => {
+    expect(
+      reading(
+        {
+          agent: "OpenCode",
+          model: "opencode/big-pickle",
+          profile: "Work",
+          release: "2.3.0",
+        },
+        [profile("Work", "OpenCode"), profile("Home", "OpenCode")],
+      ),
+    ).toBe("OpenCode 2.3.0 Big Pickle · Work");
+  });
+
+  /// And a pairing, or a backend whose release Verkstead does not read, says
+  /// nothing where the number would be rather than leaving a gap.
+  it("says nothing where no release was recorded", () => {
+    expect(
+      reading({ agent: "Claude", model: "claude-fable-5", profile: "Work" }, TWO),
+    ).toBe("Claude Code Fable 5 · Work");
+    expect(
+      reading(
+        {
+          agent: "Claude",
+          model: "claude-fable-5",
+          profile: "Work",
+          release: null,
+        },
+        TWO,
+      ),
+    ).toBe("Claude Code Fable 5 · Work");
+  });
+
+  /// And the backend's word is never dropped where there is a release to say,
+  /// whatever the model's own name has already said: the release hangs off that
+  /// word, and dropping it would take a recorded fact off the line with it.
+  it("keeps a backend a model would have collapsed when a release is recorded", () => {
+    const saved = [profile("Build", "Grok"), profile("Spare", "Grok")];
+
+    expect(
+      reading({ agent: "Grok", model: "grok-4.6", profile: "Build" }, saved),
+    ).toBe("Grok 4.6 · Build");
+    expect(
+      reading(
+        { agent: "Grok", model: "grok-4.6", profile: "Build", release: "9.9.9" },
+        saved,
+      ),
+    ).toBe("Grok Build 9.9.9 Grok 4.6 · Build");
+  });
 });
 
 /// The shorter reading the setup row's closed trigger draws, where the harness's

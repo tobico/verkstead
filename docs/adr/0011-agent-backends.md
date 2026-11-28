@@ -839,6 +839,46 @@ puts `codex`, `grok` and `opencode` on the system profile the sandbox
 already reads, and a Profile whose binary is missing fails at session start,
 named in the Capture.
 
+Amended (opencode 2): **which release the binary is, is a reading of its own —
+one the record keeps, and one that refuses a press.** The 1.x launch arm is
+gone with the port: the model came off the line, the store's tables moved, the
+login stopped being a file. A session started on a 1.x opencode would therefore
+not fail at the launch but several minutes later, somewhere strange — so the
+release is read in front of the press instead.
+
+- **`opencode --version`, run on the host.** Read off the two real binaries:
+  opencode **1.19.6**, the last of the 1.x line, prints `1.19.6`, and opencode
+  **2.3.0** prints `opencode v2.3.0`, both on standard output with an exit of
+  0. So the reading takes a version with an `opencode` word and a `v` in front
+  of it where they are there, and reads nothing else at all: a program
+  answering `--version` its own way is no answer rather than a release.
+- **No `--standalone` on this one**, alone among the invocations Verkstead
+  makes of opencode 2. `--version` starts no background service — measured on
+  2.3.0 — and the flag is exactly what a probe of an unknown binary cannot
+  assume.
+- **In a home of Verkstead's own**, under the Data Directory: `--version`
+  writes opencode's whole directory skeleton before it answers, and neither
+  the human's home nor an account's is the place for it. The release is a fact
+  about the install, so the answer is the same whichever account would have
+  run on it, and it is kept per harness rather than per Profile.
+- **Asked once per press and remembered in between**, which is the sign-out
+  check's own arrangement: a process spawned is not something a Profile list
+  being drawn can afford, and the next press asking again is what lets a human
+  refused over a 1.x install update it and have the press after go through.
+- **A 1.x install is a broken Profile**, refused by name through the surface
+  every other broken Profile is refused through, pointing at setup. Not an
+  error and not a silent fallback.
+- **And every session's record names the release that ran it**, beside the
+  Profile, the model and the harness. That is what makes a behaviour measured
+  off a transcript — an escape shape, a store schema — attributable to a
+  release afterwards, and it is the whole of what version-awareness buys:
+  there is no gate anywhere else, and transfer and mirror stay ungated
+  deliberately.
+
+A binary that answers with neither a 1.x nor a 2.x version, or does not answer,
+stays what the existing readings make of it — missing, or broken — and this
+adds no suspicion beyond the 1.x case.
+
 ## Parity where the backend gives less
 
 - **Transcript discovery.** Grok Build takes a session id at launch as

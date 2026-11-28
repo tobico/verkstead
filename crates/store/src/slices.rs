@@ -372,7 +372,7 @@ const CARRIED: &[Carried] = &[
         ids: &[("event_id", Holds::Event)],
     },
     // The record the session's own backend kept of itself, what Verkstead called
-    // it, what it ran under and how it ended.
+    // it, what it ran under, which release of that harness, and how it ended.
     Carried {
         table: "transcript_lines",
         found: Found::ByEvent,
@@ -390,6 +390,11 @@ const CARRIED: &[Carried] = &[
     },
     Carried {
         table: "session_agents",
+        found: Found::ByEvent,
+        ids: &[("event_id", Holds::Event)],
+    },
+    Carried {
+        table: "session_releases",
         found: Found::ByEvent,
         ids: &[("event_id", Holds::Event)],
     },

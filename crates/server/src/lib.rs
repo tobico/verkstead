@@ -291,6 +291,9 @@ mod records;
 /// A call for one of this device's members, put to that member over the Peer
 /// Listener and answered back to the browser untouched.
 mod relaying;
+/// Which release of a harness is on this machine: asked of the harness at a
+/// press, put on every session's record, and the 1.x opencode refused.
+mod releases;
 /// Whether this machine can be reached from a phone: what its Tailscale is
 /// doing, and whether the tailnet name is in front of the workbench.
 pub mod remote;

@@ -390,7 +390,24 @@ model: string | null,
  * session started before this was written down, which the reading draws
  * without a mark rather than guessing one.
  */
-agent_type: AgentType | null, };
+agent_type: AgentType | null, 
+/**
+ * And which release of that harness ran it: `2.3.0` for an OpenCode
+ * session launched on opencode 2.3.0.
+ *
+ * **What makes a behaviour read off a transcript attributable.** An
+ * escape sequence, a store schema, the shape of a tool call: each was
+ * measured against some release, and a record that said only *OpenCode*
+ * would leave a run from before an upgrade and one from after it reading
+ * alike. Off the record beside the three above and for their reason.
+ *
+ * `null` wherever there is nothing true to say: a harness whose release
+ * Verkstead does not read — which is every one but OpenCode — one that
+ * was not on this machine when the session started, and a session from
+ * before any of this was written down. The reading says nothing rather
+ * than guessing.
+ */
+release: string | null, };
 
 /**
  * Which agent a session runs, on its own rather than as an account's shape.
@@ -1030,7 +1047,7 @@ export type BriefSaved = "Saved" | "NoSuchConversation" | "NotDrafting";
  * a picker, and a Pairing made against one goes on reading as a Pairing — with
  * a broken Profile in it.
  */
-export type Broken = "DirMissing" | "ConfigMissing" | "HomeMissing" | "NoBoundDevice" | "HarnessMissing" | "SignedOut";
+export type Broken = "DirMissing" | "ConfigMissing" | "HomeMissing" | "NoBoundDevice" | "HarnessMissing" | "HarnessTooOld" | "SignedOut";
 
 /**
  * One session's Capture, whole, as the details pane receives it.

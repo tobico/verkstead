@@ -41,7 +41,7 @@ async fn worked(pool: &SqlitePool, branch: &str) -> (i64, i64) {
         .unwrap()
         .expect("the Repo is registered");
 
-    let session = start_capture(pool, id, Some("task-03"), None)
+    let session = start_capture(pool, id, Some("task-03"), None, None)
         .await
         .unwrap();
 
