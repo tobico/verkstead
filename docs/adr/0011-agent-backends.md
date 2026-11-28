@@ -611,8 +611,17 @@ above, the last of them settled in review:
   holds `opencode.db`, and the login is rows inside it. With memory off it is
   the root's own and the database starts empty.
   The config directory is built either way and
-  holds only an `opencode.json` carrying `provider`, read from `opencode.json`
-  and then `opencode.jsonc`, comments allowed, the later file's keys winning.
+  holds only an `opencode.json` carrying the account's providers, read from
+  `opencode.json` and then `opencode.jsonc`, comments allowed, the later file's
+  keys winning.
+
+  Amended (opencode 2): **that is both spellings of the key, each carried under
+  its own name.** `providers` is 2.x's and `provider` is 1.x's, and 2.3.0 reads
+  either — the same entry under either name put its model in `opencode models`,
+  and under a third name put nothing there, because what reads the older one is
+  a normaliser inside opencode that converts a 1.x entry before merging the two.
+  So neither key is moved to the other: the conversion is opencode's, on a shape
+  Verkstead does not read.
 
   **Re-read off a real opencode 2.3.0**, a fresh account in a scratch HOME that
   had run one session, the 1.18.30 list this replaces having named files 2.x

@@ -241,13 +241,23 @@ const OPENCODE_STORE: &str = ".local/share/opencode/opencode.db";
 /// directory, in the order it reads them: a later file's keys win.
 const OPENCODE_CONFIGS: [&str; 2] = ["opencode.json", "opencode.jsonc"];
 
-/// Of the account's own configuration, the key a root's carries over:
-/// `provider`, which says where a custom provider is and how it is reached.
+/// Of the account's own configuration, the keys a root's carries over: where a
+/// custom provider is and how it is reached, under either of the two names
+/// opencode reads that under.
+///
+/// **`providers` is opencode 2's own spelling and `provider` is 1.x's**, and
+/// 2.3.0 reads both: the same entry under either name put its model in
+/// `opencode models`, and under a third name put nothing there. What reads the
+/// older one is a normaliser inside opencode that converts a 1.x entry into a
+/// 2.x one before merging the two together — so both names are carried, each
+/// under the name the account wrote it under. A root that moved the key would
+/// be doing that conversion itself, on a shape it does not read, instead of
+/// leaving it where opencode does it.
 ///
 /// **An allowlist**, for [`CARRIED`]'s reason. Everything else is how the human
-/// works — `mcp`, `plugin`, `agent`, `command`, `instructions`, `theme` — and
-/// none of it is a session's.
-const OPENCODE_CARRIED: &str = "provider";
+/// works — `mcp`, `plugins`, `agents`, `commands`, `instructions`, `theme` —
+/// and none of it is a session's.
+const OPENCODE_CARRIED: [&str; 2] = ["provider", "providers"];
 
 /// The two directories of the Antigravity CLI's account a root is made of,
 /// inside `~/.gemini`, each built empty for the files written into it: agy's own
@@ -446,15 +456,33 @@ const MCP_SERVERS_TOML: &str = "mcp_servers";
 const CODEX_HEADERS: &str = "http_headers";
 
 /// Of an OpenCode `opencode.json`, the key the Conversation's servers are
-/// written under, one entry apiece.
+/// written under, [`OPENCODE_MCP_SERVERS`] inside it.
 ///
 /// **The account's own key of the same name is still left out**, for
 /// [`MCP_SERVERS_TOML`]'s reason: it is not [`OPENCODE_CARRIED`].
 const OPENCODE_MCP: &str = "mcp";
 
+/// And inside it, the key the servers are entries of, one apiece:
+/// `mcp.servers.<name>`, which is opencode 2's own shape.
+///
+/// **Read off opencode 2.3.0, which writes this itself.** `opencode mcp add
+/// --url <url> --header <name>=<value> <name>` wrote
+/// `{"mcp": {"servers": {"<name>": {"type": "remote", "url": …, "headers":
+/// …}}}}`, its schema's `Config.MCP` is `{timeout, servers}`, and what the
+/// session reads is `config.mcp.servers`.
+///
+/// The 1.x shape — an entry straight under `mcp` — is still read, by the same
+/// normaliser [`OPENCODE_CARRIED`] describes: a key under `mcp` that is
+/// neither `servers` nor `timeout` is taken as a legacy entry and moved in
+/// beside these. So what is already on the record still launches, and a new
+/// one is written the way opencode writes it.
+const OPENCODE_MCP_SERVERS: &str = "servers";
+
 /// What an entry under it says about a transport: OpenCode's own word for the
-/// one transport a declaration can be, read off opencode 1.18.31. [`HTTP`] is
-/// Claude's word for the same thing.
+/// one transport a declaration can be, read off opencode 2.3.0, whose
+/// `McpRemoteConfig` is this `type` beside the `url`, the `headers`, the
+/// [`OAUTH`] and the [`CODEMODE`] below. [`HTTP`] is Claude's word for the same
+/// thing.
 const REMOTE: &str = "remote";
 
 /// And the key that says which model a session runs, which is the one thing a
@@ -482,9 +510,28 @@ const OPENCODE_MODEL: &str = "model";
 /// finish a login in. Left to itself, opencode treats a server that answers
 /// `401` as one to register an OAuth client with — so the session would be
 /// waiting on a redirect that cannot arrive rather than reporting a server it
-/// could not reach. opencode 1.18.31's own schema gives this key for exactly
-/// that: *set to false to disable OAuth auto-detection*.
+/// could not reach. opencode 2.3.0's own schema still gives this key for
+/// exactly that, in the same words it gave in 1.18.31: *set to false to
+/// disable OAuth auto-detection*.
 const OAUTH: &str = "oauth";
+
+/// And the key that keeps a server's tools named after the server, which is
+/// written `false`.
+///
+/// **The names a Conversation's skills write down hang on this.** A skill
+/// addresses an OpenCode session's tools as `<server>_<tool>` — see
+/// [`crate::skills::tools_named`] — and opencode 2 names them that way only
+/// with this key off. Its default is on, which puts the server behind *Code
+/// Mode* instead: the session is given one `execute` tool that takes
+/// JavaScript, and the same tool is reached inside it as
+/// `tools.<server>.<tool>()`, a name no skill can say.
+///
+/// Measured against opencode 2.3.0, the same server twice over, against a
+/// session that recorded what it was asked: with the key absent the session
+/// called `execute {"code": "return await tools.verkstead.ping()"}`, and with
+/// it `false` it called `verkstead_ping`. Both reached the server and both
+/// answered; only the second answers to the name.
+const CODEMODE: &str = "codemode";
 
 /// Of the account's `.claude.json`, the key its per-path entries are under.
 const PROJECTS_CONFIG: &str = "projects";
@@ -1701,18 +1748,29 @@ fn unnamed(copy: &mut Object) {
 /// `opencode.json` and `opencode.jsonc`, in that order, where there are any to
 /// read.
 ///
-/// The account's [`OPENCODE_CARRIED`] key and nothing else. A later file's
-/// providers are merged over an earlier one's, the way opencode merges its
-/// files. A file with comments or trailing commas is read the way opencode
-/// reads it — see [`uncommented`]. An account with neither file, or none that
-/// reads as a JSON object, is given a file with no provider in it.
+/// The account's [`OPENCODE_CARRIED`] keys and nothing else, each under the
+/// name the account wrote it under. A later file's providers are merged over an
+/// earlier one's, the way opencode merges its files. A file with comments or
+/// trailing commas is read the way opencode reads it — see [`uncommented`]. An
+/// account with neither file, or none that reads as a JSON object, is given a
+/// file with no provider in it.
 ///
-/// **And `servers` under [`OPENCODE_MCP`]**, one entry apiece:
-/// `{"type": "remote", "url": …, "oauth": false}`, with the headers it is
-/// spoken to with beside them where it has any. The account's own `mcp` is not
-/// among what is carried, so what a session finds under that key is the
-/// Conversation's and nothing else. A Conversation with none attached is no key
-/// at all, which is the file as it was written before there were any.
+/// **And the Conversation's servers under [`OPENCODE_MCP`] and
+/// [`OPENCODE_MCP_SERVERS`]**, one entry apiece:
+/// `{"type": "remote", "url": …, "oauth": false, "codemode": false}`, with the
+/// headers it is spoken to with beside them where it has any. The account's own
+/// `mcp` is not among what is carried, so what a session finds under that key
+/// is the Conversation's and nothing else. A Conversation with none attached is
+/// no key at all, which is the file as it was written before there were any.
+///
+/// **And no `permissions` key.** That is where opencode 2 takes approvals — an
+/// ordered array of action, resource and effect rules over an allow-everything
+/// base — and the file written for a 1.x session carried nothing of the kind to
+/// port into it. The one approvals bypass is `--auto` on the launch line, which
+/// is ADR-0011's decision; measured against opencode 2.3.0, a session launched
+/// `--auto` against a file with no such key called an attached server's tool
+/// with no prompt in front of it. A key that changes nothing is a key not
+/// written, which is what [`CODEX_HEADERS`] says about codex's.
 ///
 /// **And `model` under [`OPENCODE_MODEL`]**, which is where this backend is
 /// told what to run: `None` is no key at all, which is a Pairing naming no
@@ -1733,11 +1791,13 @@ fn opencode_config(
             continue;
         };
 
-        if let Some(provider) = own.get(OPENCODE_CARRIED) {
-            match written.get_mut(OPENCODE_CARRIED) {
-                Some(kept) => merged_over(kept, provider),
-                None => {
-                    written.insert(OPENCODE_CARRIED.to_owned(), provider.clone());
+        for carried in OPENCODE_CARRIED {
+            if let Some(provider) = own.get(carried) {
+                match written.get_mut(carried) {
+                    Some(kept) => merged_over(kept, provider),
+                    None => {
+                        written.insert(carried.to_owned(), provider.clone());
+                    }
                 }
             }
         }
@@ -1755,6 +1815,7 @@ fn opencode_config(
                 TYPE: REMOTE,
                 URL: server.url(),
                 OAUTH: false,
+                CODEMODE: false,
             });
 
             if !server.headers().is_empty() {
@@ -1764,7 +1825,10 @@ fn opencode_config(
             ours.insert(server.name().to_owned(), entry);
         }
 
-        written.insert(OPENCODE_MCP.to_owned(), serde_json::Value::Object(ours));
+        written.insert(
+            OPENCODE_MCP.to_owned(),
+            serde_json::json!({ OPENCODE_MCP_SERVERS: serde_json::Value::Object(ours) }),
+        );
     }
 
     self::written(&serde_json::Value::Object(written))
@@ -3847,6 +3911,48 @@ mod tests {
         );
     }
 
+    /// And an account that spells it opencode 2's way is carried just the same,
+    /// under the name it wrote — see [`OPENCODE_CARRIED`], which is why the key
+    /// is not moved from one name to the other. An account holding both is
+    /// carried for both.
+    #[test]
+    fn an_account_spelling_its_providers_opencode_2s_way_is_carried_as_well() {
+        let account = serde_json::json!({
+            "providers": {
+                "proxy": { "npm": "@ai-sdk/openai-compatible" },
+            },
+            "permissions": [{ "action": "*", "resource": "*", "effect": "deny" }],
+            "plugins": ["the-humans-plugin"],
+        });
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(account.to_string()), None],
+                NONE,
+                NO_MODEL
+            )),
+            serde_json::json!({
+                "providers": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
+            }),
+            "the 2.x spelling as it is, and none of what else the human works by"
+        );
+
+        let both = serde_json::json!({
+            "provider": { "old": { "npm": "@ai-sdk/openai-compatible" } },
+            "providers": { "new": { "npm": "@ai-sdk/openai-compatible" } },
+        });
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(both.to_string()), None],
+                NONE,
+                NO_MODEL
+            )),
+            both,
+            "and an account holding both keys is carried for both, each as it is"
+        );
+    }
+
     /// An `opencode.jsonc` with comments and trailing commas still gives its
     /// provider, merged over the `opencode.json` beside it.
     #[test]
@@ -3917,15 +4023,16 @@ mod tests {
         }
     }
 
-    /// And an OpenCode root is given the Conversation's servers under `mcp`,
-    /// each as the transport opencode calls a remote server, the URL it is
-    /// reached at, the OAuth auto-detection turned off and the headers it is
+    /// And an OpenCode root is given the Conversation's servers under
+    /// `mcp.servers`, each as the transport opencode calls a remote server, the
+    /// URL it is reached at, the OAuth auto-detection turned off, Code Mode
+    /// turned off so the tools keep the names skills use, and the headers it is
     /// spoken to with.
     ///
     /// Beside the provider the account is carried for, and with none of the
     /// account's own `mcp`: that key is not carried, the same as it never was.
     #[test]
-    fn an_opencode_config_carries_the_attached_servers_under_mcp() {
+    fn an_opencode_config_carries_the_attached_servers_under_mcp_servers() {
         let account = r#"{
             "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
             "mcp": { "the-humans": { "type": "local", "command": ["npx"] } }
@@ -3947,18 +4054,23 @@ mod tests {
             serde_json::json!({
                 "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
                 "mcp": {
-                    "docs": {
-                        "type": "remote",
-                        "url": "https://mcp.example.com/docs",
-                        "oauth": false,
-                        "headers": { "Authorization": "Bearer sk-averysecretkey" },
-                    },
-                    // And one that wants no header is written without the key,
-                    // the way it was before there were headers to write.
-                    "tickets": {
-                        "type": "remote",
-                        "url": "https://mcp.example.com/tickets",
-                        "oauth": false,
+                    "servers": {
+                        "docs": {
+                            "type": "remote",
+                            "url": "https://mcp.example.com/docs",
+                            "oauth": false,
+                            "codemode": false,
+                            "headers": { "Authorization": "Bearer sk-averysecretkey" },
+                        },
+                        // And one that wants no header is written without the
+                        // key, the way it was before there were headers to
+                        // write.
+                        "tickets": {
+                            "type": "remote",
+                            "url": "https://mcp.example.com/tickets",
+                            "oauth": false,
+                            "codemode": false,
+                        },
                     },
                 },
             })
@@ -4001,10 +4113,13 @@ mod tests {
                 "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
                 "model": "opencode/big-pickle",
                 "mcp": {
-                    "docs": {
-                        "type": "remote",
-                        "url": "https://mcp.example.com/docs",
-                        "oauth": false,
+                    "servers": {
+                        "docs": {
+                            "type": "remote",
+                            "url": "https://mcp.example.com/docs",
+                            "oauth": false,
+                            "codemode": false,
+                        },
                     },
                 },
             }),

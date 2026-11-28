@@ -23,7 +23,7 @@ opencode and 2.x store fixtures, as the suite does today.
 - [x] 04: Resume and carried sessions — [details](04-resume-and-carried-sessions.md)
 - [x] 05: Logins as credential rows — [details](05-logins-as-credential-rows.md)
 - [x] 06: Memory sync and the mirror on the 2.x store — [details](06-memory-sync-and-the-mirror.md)
-- [ ] 07: MCP and permissions in the written config — [details](07-mcp-and-permissions.md)
+- [x] 07: MCP and permissions in the written config — [details](07-mcp-and-permissions.md)
 - [ ] 08: The version on the record, and the 1.x refusal — [details](08-version-on-the-record.md)
 - [ ] 09: Installs move to @opencode/cli — [details](09-installs-move-to-opencode-cli.md)
 - [ ] 10: The Windows pass — [details](10-the-windows-pass.md) — on windows

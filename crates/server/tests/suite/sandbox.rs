@@ -5195,14 +5195,18 @@ async fn an_agy_session_is_launched_with_the_servers_its_conversation_attached()
     );
 }
 
-/// And an OpenCode session, whose form is a JSON entry apiece under `mcp`:
-/// the transport opencode calls a remote server, the URL, its OAuth
-/// auto-detection turned off, and the headers beside them.
+/// And an OpenCode session, whose form is a JSON entry apiece under
+/// `mcp.servers`: the transport opencode calls a remote server, the URL, its
+/// OAuth auto-detection turned off, Code Mode turned off, and the headers
+/// beside them.
 ///
-/// Read off opencode 1.18.31 and proved the same way. `oauth: false` is that
-/// schema's own way of saying a server authenticates by header: left to itself
-/// opencode would answer a `401` by starting a login no sandbox has a browser
-/// to finish.
+/// Read off opencode 2.3.0 and proved the same way, against a session that
+/// recorded what it was asked. `oauth: false` is that schema's own way of
+/// saying a server authenticates by header: left to itself opencode would
+/// answer a `401` by starting a login no sandbox has a browser to finish.
+/// `codemode: false` is what keeps the tools named `<server>_<tool>`, which is
+/// the name a skill writes down — with it left out the session reaches the same
+/// tool as `tools.<server>.<tool>()` inside an `execute` of opencode's own.
 #[tokio::test]
 async fn an_opencode_session_is_launched_with_the_servers_its_conversation_attached() {
     let mut fixture = grilling().await;
@@ -5217,19 +5221,23 @@ async fn an_opencode_session_is_launched_with_the_servers_its_conversation_attac
     assert_eq!(
         read["mcp"],
         serde_json::json!({
-            "docs": {
-                "type": "remote",
-                "url": "https://mcp.example.com/docs",
-                "oauth": false,
-                "headers": {
-                    "Authorization": "Bearer sk-averysecretkey",
-                    "X-Tenant": "verkstead",
+            "servers": {
+                "docs": {
+                    "type": "remote",
+                    "url": "https://mcp.example.com/docs",
+                    "oauth": false,
+                    "codemode": false,
+                    "headers": {
+                        "Authorization": "Bearer sk-averysecretkey",
+                        "X-Tenant": "verkstead",
+                    },
                 },
-            },
-            "tickets": {
-                "type": "remote",
-                "url": "https://mcp.example.com/tickets",
-                "oauth": false,
+                "tickets": {
+                    "type": "remote",
+                    "url": "https://mcp.example.com/tickets",
+                    "oauth": false,
+                    "codemode": false,
+                },
             },
         }),
         "the Conversation's servers: {written}"
