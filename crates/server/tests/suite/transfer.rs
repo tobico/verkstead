@@ -7337,8 +7337,21 @@ fn opencode_line(seq: i64, data: &str) -> String {
 /// is that it is not a name anything on either machine could have chosen.
 const OPENCODE_CHOSE: &str = "ses_f0ef23221ffeeSzlvZxHdDFSqE";
 
-/// An OpenCode store at `database`, made where opencode would have made one and
-/// holding only the columns Verkstead reads.
+/// And what the row says of its directory the other way: the relative spelling
+/// opencode 2.3.0 keeps beside the absolute one, which no arrival writes.
+///
+/// A value rather than the empty one a session launched at a project's root
+/// really has, because what it is here for is to be found unchanged: a column
+/// beside the written one is how a test says the write named one column.
+const OPENCODE_SUB_PATH: &str = "crates/server";
+
+/// An OpenCode store at `database`, made where opencode would have made one.
+///
+/// The columns Verkstead reads, and one it does not: `path`, the relative
+/// spelling of a session's directory that opencode 2.3.0 keeps beside the
+/// absolute one. A resume reads the column beside it — driven on 2.3.0, which
+/// came up where `directory` said with the two disagreeing — so what an arrival
+/// writes is that one, and this is the column that says so by surviving.
 ///
 /// Its own file rather than the account's directory, because the two stores a
 /// test about a transfer touches are in two different places: A's account, and
@@ -7363,6 +7376,7 @@ async fn opencode_store(database: &Path) -> SqlitePool {
              id           TEXT PRIMARY KEY,
              parent_id    TEXT,
              directory    TEXT NOT NULL,
+             path         TEXT,
              time_created INTEGER NOT NULL
          );
          CREATE TABLE session_message (
@@ -7379,7 +7393,8 @@ async fn opencode_store(database: &Path) -> SqlitePool {
     store
 }
 
-/// A session in that store, opened in `directory` now.
+/// A session in that store, opened in `directory` now — with the relative
+/// spelling beside it that an arrival has no business touching.
 async fn opencode_session(store: &SqlitePool, session: &str, directory: &Path) {
     let created = std::time::SystemTime::now()
         .duration_since(std::time::SystemTime::UNIX_EPOCH)
@@ -7387,10 +7402,12 @@ async fn opencode_session(store: &SqlitePool, session: &str, directory: &Path) {
         .as_millis() as i64;
 
     sqlx::query(
-        "INSERT INTO session_v2 (id, parent_id, directory, time_created) VALUES (?, NULL, ?, ?)",
+        "INSERT INTO session_v2 (id, parent_id, directory, path, time_created)
+         VALUES (?, NULL, ?, ?, ?)",
     )
     .bind(session)
     .bind(directory.display().to_string())
+    .bind(OPENCODE_SUB_PATH)
     .bind(created)
     .execute(store)
     .await
@@ -7412,13 +7429,14 @@ async fn opencode_record(store: &SqlitePool, session: &str, seq: i64, data: &str
     .unwrap();
 }
 
-/// And which directory a store says one of its sessions is working in, which is
-/// the one column an arrival writes and the one a resume is resolved against.
+/// And where a store says one of its sessions is working: the directory, which
+/// is the one column an arrival writes and the one a resume is resolved
+/// against, and the relative spelling beside it, which is neither.
 ///
 /// Waited for, because the store it is asked of is one that crossed a link: the
 /// row is there once the memory sync has landed the file and the launch has
 /// brought it onto this device's Worktree.
-async fn opencode_directory_of(database: &Path, session: &str) -> String {
+async fn opencode_home_of(database: &Path, session: &str) -> (String, Option<String>) {
     let deadline = Instant::now() + WAITING;
     let mut last = None;
 
@@ -7433,8 +7451,8 @@ async fn opencode_directory_of(database: &Path, session: &str) -> String {
             .await;
 
             if let Ok(reading) = reading {
-                let found: Option<(String,)> =
-                    sqlx::query_as("SELECT directory FROM session_v2 WHERE id = ?")
+                let found: Option<(String, Option<String>)> =
+                    sqlx::query_as("SELECT directory, path FROM session_v2 WHERE id = ?")
                         .bind(session)
                         .fetch_optional(&reading)
                         .await
@@ -7442,8 +7460,8 @@ async fn opencode_directory_of(database: &Path, session: &str) -> String {
 
                 reading.close().await;
 
-                if let Some((directory,)) = found {
-                    return directory;
+                if let Some(home) = found {
+                    return home;
                 }
 
                 last = Some("no row of that id");
@@ -7480,16 +7498,18 @@ async fn opencode_directory_of(database: &Path, session: &str) -> String {
 /// recorded against the session, which is the sending device's. opencode resumes
 /// a session in the directory its row names, so that one column is brought onto
 /// this device's Worktree as the database lands, and nothing else in it is
-/// touched.
+/// touched — driven on 2.3.0, which resumed in the directory the row named
+/// rather than in the one it was started in, and read nothing of the relative
+/// spelling beside it.
 ///
 /// **Four things are read, and each is something only this could have left.** The
 /// name on A's record is the one the store gave the session rather than the one
 /// the Capture opened under. The line B's session was launched on carries that id
 /// under opencode's own session flag, with the model, the Brief's flag and the
 /// approvals all still on it. The row in the store that landed on B says B's
-/// Worktree. And B's Transcript holds what the session there added and not what
-/// the session on A had already written into the same session — which is the
-/// cursor having crossed with the row.
+/// Worktree, in that one column and no other. And B's Transcript holds what the
+/// session there added and not what the session on A had already written into
+/// the same session — which is the cursor having crossed with the row.
 #[tokio::test]
 async fn an_opencode_grilling_transferred_mid_interview_carries_on_in_the_row_the_store_kept() {
     let spill = tempfile::tempdir().unwrap();
@@ -7583,11 +7603,15 @@ async fn an_opencode_grilling_transferred_mid_interview_carries_on_in_the_row_th
     );
 
     assert_eq!(
-        opencode_directory_of(&b.opencode_mirrored(&mirror), OPENCODE_CHOSE).await,
-        over_there.display().to_string(),
+        opencode_home_of(&b.opencode_mirrored(&mirror), OPENCODE_CHOSE).await,
+        (
+            over_there.display().to_string(),
+            Some(OPENCODE_SUB_PATH.to_owned()),
+        ),
         "and the row in the store that landed here says the Worktree the work is \
          now in rather than the one it left, which is where opencode resumes a \
-         session",
+         session — in that one column, the relative spelling beside it as \
+         opencode left it",
     );
 
     assert_eq!(
@@ -7683,8 +7707,11 @@ async fn an_opencode_store_with_no_row_for_the_session_falls_through_to_verkstea
     );
 
     assert_eq!(
-        opencode_directory_of(&b.opencode_mirrored(&mirror), "ses_elsewhere").await,
-        elsewhere.display().to_string(),
+        opencode_home_of(&b.opencode_mirrored(&mirror), "ses_elsewhere").await,
+        (
+            elsewhere.display().to_string(),
+            Some(OPENCODE_SUB_PATH.to_owned()),
+        ),
         "and the store that landed here is as it arrived: a resume that found no \
          row of its own leaves somebody else's alone rather than writing a guess \
          over it",

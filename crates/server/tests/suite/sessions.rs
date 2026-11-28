@@ -5810,14 +5810,205 @@ async fn an_opencode_store_this_build_cannot_read_leaves_the_session_capture_onl
     );
 }
 
+/// The stub an OpenCode session that is going to be carried on runs: it says
+/// which of the two launches it is and, where it is the second, every word of
+/// the line it was given — the `--session` and the id among them.
+///
+/// **It writes no store**, as the transfer suite's does not: opencode's is a
+/// database and there is no `sqlite3` on the system profile for a shell script
+/// to write one with, so the records are written from outside the sandbox by
+/// the test. What is left to the stub is the half only it can say, which is the
+/// line.
+///
+/// Its prompt is `$2`: opencode takes its Brief under a flag, so `--prompt` is
+/// the first word and the Brief the next.
+const OPENCODE_CARRIES_ON: &str = r#"
+printf '%s' "$(pwd)" > RAN_IN
+
+session=
+take=
+for word in "$@"; do
+  if [ -n "$take" ]; then session=$word; take=; fi
+  if [ "$word" = "--session" ]; then take=yes; fi
+done
+
+if [ -n "$session" ]; then
+  printf 'carried on\r\n'
+  for word in "$@"; do printf 'arg=%s\r\n' "$word"; done
+else
+  printf 'Reading the brief.\r\n'
+fi
+
+sleep 300
+"#;
+
+/// **An OpenCode session ended part way through is carried on in the row it was
+/// already writing**: the resume names that row, and the Transcript of the
+/// session that picks it up opens after the conversation rather than at the top
+/// of it.
+///
+/// Which is the whole of what the records cursor crossing a session boundary
+/// means. opencode keeps one row per message in one database per account, so a
+/// resumed session is writing further rows into the *same* conversation — and a
+/// follower that opened on nothing would put the whole interview on the second
+/// session's Transcript a second time, while one that opened past the end would
+/// leave what the resume adds off it for good. What it opens on is the highest
+/// sequence the row had when the resume was built, read there rather than
+/// measured at the first poll — see the server's `records::carried`.
+///
+/// **Driven on a real opencode 2.3.0 before it was staged here.** A session
+/// ended and started again under its own id came up in the same conversation:
+/// the turns before it still its record, and the turn after written into the
+/// same row of `session_v2` under the same id, at sequences past the ones
+/// already there. What this stands is Verkstead's half — that the id goes onto
+/// the line, and that the cursor lands where that leaves it.
+///
+/// The store is written from outside the sandbox for the reason the test above
+/// writes one: there is no `sqlite3` in it for the stub to use.
+#[tokio::test]
+async fn an_ended_opencode_session_is_carried_on_in_the_row_it_was_already_writing() {
+    let spill = tempfile::tempdir().unwrap();
+    let ran_in = spill.path().join("ran-in");
+
+    let fixture = grilling_spilling_on_opencode(
+        spill,
+        &OPENCODE_CARRIES_ON.replace("RAN_IN", &ran_in.display().to_string()),
+    )
+    .await;
+
+    let worktree = until_written(&ran_in).await;
+    let first = fixture
+        .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
+        .await;
+
+    // The conversation the first session had, written into the store it would
+    // have been writing while it ran.
+    let store = opencode_store(&fixture.opencode_account()).await;
+
+    opencode_session(&store, OPENCODE_ITS_OWN, &worktree, 0).await;
+    opencode_record(
+        &store,
+        OPENCODE_ITS_OWN,
+        4,
+        "user",
+        r#"{"text":"Rate limiting"}"#,
+    )
+    .await;
+    opencode_record(
+        &store,
+        OPENCODE_ITS_OWN,
+        5,
+        "assistant",
+        OPENCODE_BEFORE_THE_STOP,
+    )
+    .await;
+
+    assert_eq!(
+        fixture.transcript_of(first, 2).await,
+        vec![
+            r#"{"kind":"user","seq":4,"record":{"text":"Rate limiting"}}"#.to_owned(),
+            format!(r#"{{"kind":"assistant","seq":5,"record":{OPENCODE_BEFORE_THE_STOP}}}"#),
+        ],
+        "the interview is on the first session's Transcript, read out of the rows \
+         opencode wrote",
+    );
+
+    assert_eq!(
+        fixture.force_stop().await,
+        ConversationStopped::Stopped,
+        "the grilling was stopped where it stood",
+    );
+
+    fixture.quiet().await;
+
+    assert_eq!(fixture.resume().await, Resumed::Resumed);
+
+    let resumed = fixture
+        .until(|view| {
+            outputs(view)
+                .get(1)
+                .filter(|output| output.lines > 0)
+                .map(|output| output.id)
+        })
+        .await;
+
+    assert_ne!(
+        resumed, first,
+        "a second session, after the one that stopped"
+    );
+
+    let said = fixture.capture(resumed).await.replace("\r\n", "\n");
+
+    assert!(
+        said.contains("carried on") && said.contains("arg=--session"),
+        "the harness was told to carry a conversation on rather than open one, \
+         and told by the flag opencode takes: {said:?}",
+    );
+    assert!(
+        said.contains(&format!("arg={OPENCODE_ITS_OWN}")),
+        "and to carry on the one the store named, which is the only name that \
+         session has: {said:?}",
+    );
+    assert!(
+        said.contains("arg=--standalone") && said.contains("arg=--auto"),
+        "with the rest of the ordinary line still on it, the private server and \
+         the approvals both: {said:?}",
+    );
+
+    // And what the session that picked it up added, written into the same row of
+    // the same conversation, at the sequence after the ones already there.
+    opencode_record(
+        &store,
+        OPENCODE_ITS_OWN,
+        9,
+        "assistant",
+        OPENCODE_AFTER_THE_RESUME,
+    )
+    .await;
+
+    assert_eq!(
+        fixture.transcript_of(resumed, 1).await,
+        vec![format!(
+            r#"{{"kind":"assistant","seq":9,"record":{OPENCODE_AFTER_THE_RESUME}}}"#
+        )],
+        "and the resumed session's Transcript is what it added and only that: the \
+         cursor crossed with the row, so the interview it is carrying on is not \
+         read again under the session carrying it on",
+    );
+
+    assert_eq!(
+        fixture.transcript(first).await.len(),
+        2,
+        "while the session that stopped keeps the two records that were its own, \
+         which is what makes the pair of Transcripts one conversation read in \
+         order",
+    );
+
+    assert_eq!(fixture.close().await, ConversationClosed::Closed);
+}
+
+/// The id **opencode's store gives the session** this pair of launches is of —
+/// Verkstead names no OpenCode session, so the only place the string exists
+/// before the store is written is here.
+const OPENCODE_ITS_OWN: &str = "ses_dddc49267ffeJh4kWUvZpZzUJR";
+
+/// A step of the conversation on either side of the stop, written the way
+/// opencode 2.3.0 writes one: finished, which is what says a row is a row to
+/// read.
+const OPENCODE_BEFORE_THE_STOP: &str = r#"{"time":{"created":1,"completed":2},"content":[{"type":"text","text":"Per key or per address?"}]}"#;
+const OPENCODE_AFTER_THE_RESUME: &str =
+    r#"{"time":{"created":3,"completed":4},"content":[{"type":"text","text":"Per key, then."}]}"#;
+
 /// opencode's store, made where opencode would have made it — under the data
 /// half of the account, in the file whose name the sandbox pinned — shaped the
 /// way opencode 2.3.0 shapes one.
 ///
-/// Only the columns Verkstead reads, for the reason the reader's own fixtures
-/// hold only those: what the rest of that database holds is opencode's business,
-/// and a fixture that copied it would be this suite claiming to know more of
-/// somebody else's schema than Verkstead reads.
+/// The columns Verkstead reads, and the one beside them a resume does not:
+/// `path`, the relative spelling of a session's directory that 2.3.0 keeps
+/// beside the absolute one, which is here for the reason the reader's own
+/// fixture has it. Nothing further: what the rest of that database holds is
+/// opencode's business, and a fixture that copied it would be this suite
+/// claiming to know more of somebody else's schema than Verkstead reads.
 async fn opencode_store(account: &Path) -> SqlitePool {
     let data = account.join(".local/share/opencode");
     std::fs::create_dir_all(&data).unwrap();
@@ -5839,6 +6030,7 @@ async fn opencode_store(account: &Path) -> SqlitePool {
                  id           TEXT PRIMARY KEY,
                  parent_id    TEXT,
                  directory    TEXT NOT NULL,
+                 path         TEXT,
                  time_created INTEGER NOT NULL
              );
              CREATE TABLE session_message (

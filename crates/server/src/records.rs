@@ -67,12 +67,13 @@
 //! **With one exception, which is an arrival** — see [`carried`]. The memory
 //! sync carries this store whole, so the row of a session whose conversation is
 //! to be carried on lands still recording the *sending* device's Worktree, and
-//! opencode resumes a session in the directory that row names. So that one
-//! column is brought onto this device's Worktree before the harness is started,
-//! and nothing else in the database is written, ever. It is a write made
-//! between two sessions rather than beside one: the session that wrote the row
-//! is on the machine the work has left, and the session about to read it has
-//! not been launched.
+//! opencode resumes a session in the directory that row names — measured on
+//! 2.3.0, which came up in the directory the row named rather than the one it
+//! was started in. So that one column is brought onto this device's Worktree
+//! before the harness is started, and nothing else in the database is written,
+//! ever. It is a write made between two sessions rather than beside one: the
+//! session that wrote the row is on the machine the work has left, and the
+//! session about to read it has not been launched.
 //!
 //! **And a store this build cannot read leaves the session Capture-only.** The
 //! layout is opencode's own and it moves between releases — a table renamed, a
@@ -418,24 +419,30 @@ const WAIT_FOR_THE_WRITER: Duration = Duration::from_millis(250);
 /// database (ADR-0006), and this is the exception the arriving half of a
 /// transfer needs: the memory sync carries the whole store, so the row for a
 /// carried session lands still recording the *sending* device's Worktree — and
-/// opencode resumes a session **in the directory that row names**, checked
-/// against 1.18.31, which started in the path the row held rather than in the
-/// one it was launched from. A resume left alone would open in a directory this
-/// machine has not got.
+/// opencode resumes a session **in the directory that row names**. A resume
+/// left alone would open in a directory this machine has not got.
 ///
-/// **One column, because one column is what says where the work is.** The
-/// project the row hangs off names a worktree of its own and the row keeps a
-/// second, relative spelling of its directory beside it, and 1.18.31 honoured
-/// neither over this one — so what is written is the column the finder above
-/// reads and nothing else. A narrower write is a smaller claim to know somebody
-/// else's schema.
+/// **Measured on opencode 2.3.0, against the two other directories that store
+/// records.** A session created in one directory, its row rewritten to a
+/// second, was resumed by `--session` from a *third* — and it came up in the
+/// second: the directory the row names beat both the directory opencode was
+/// started in and the one the `project` row the session hangs off still named.
+/// opencode said which itself, in the working directory of the environment
+/// notice it wrote into the conversation and in what `pwd` answered under its
+/// own shell tool. The 1.18.31 reading this replaces said the same, and now it
+/// is this release's.
 ///
-/// The two statements moved to the 2.x tables with the reader above them: the
-/// write has to land in the column [`whose`] reads, or an arrival would re-home
-/// a row nothing goes on to look at. **Whether 2.x really resumes in the
-/// directory this column names, and whether the `path` column beside it needs
-/// the same write, is still the 1.18.31 reading** — measured against a real 2.x
-/// where the resume itself is built.
+/// **One column, because one column is what says where the work is.** The row
+/// keeps a second, relative spelling of its directory beside this one —
+/// `path`, which 2.3.0 fills with the session's directory relative to its
+/// project's worktree and leaves empty for a session at that root, which every
+/// session Verkstead launches is. It is a key sessions are listed under rather
+/// than a home: the same resume, run with a `path` left disagreeing with the
+/// column beside it, came up where `directory` said and left `path` exactly as
+/// it found it. So what is written is the column [`whose`] reads and nothing
+/// else — the write has to land there, or an arrival would re-home a row
+/// nothing goes on to look at. A narrower write is a smaller claim to know
+/// somebody else's schema.
 ///
 /// **And the cursor comes back with it**, read here rather than measured when
 /// the store is first polled, for the reason a log's length is: a cursor taken
@@ -746,9 +753,15 @@ mod tests {
     /// A store shaped the way opencode 2.3.0 shapes one, as far as this reads
     /// it: the row per session, and the row per message within it.
     ///
-    /// Only the columns this asks for. What the rest of that database holds is
-    /// opencode's business, and a fixture that copied it would be this build
-    /// claiming to know more of somebody else's schema than it reads.
+    /// The columns this asks for, and one it does not: `path`, the relative
+    /// spelling of a session's directory that 2.3.0 keeps beside the absolute
+    /// one. It is here because the one write this module makes has to be proved
+    /// to leave the rest of a row alone, and a column beside the written one is
+    /// the detectable form of that — see
+    /// [`the_one_write_an_arrival_makes_names_one_column`]. Nothing beyond those:
+    /// what the rest of that database holds is opencode's business, and a
+    /// fixture that copied it would be this build claiming to know more of
+    /// somebody else's schema than it reads.
     async fn store(at: &Path) -> SqlitePool {
         let writing = SqlitePool::connect_with(
             SqliteConnectOptions::new()
@@ -767,6 +780,7 @@ mod tests {
                      id           TEXT PRIMARY KEY,
                      parent_id    TEXT,
                      directory    TEXT NOT NULL,
+                     path         TEXT,
                      time_created INTEGER NOT NULL
                  );
                  CREATE TABLE session_message (
@@ -795,6 +809,21 @@ mod tests {
         .execute(writing)
         .await
         .unwrap();
+    }
+
+    /// And the relative spelling of its directory, which 2.3.0 fills in for a
+    /// session opened under a project's root rather than at it.
+    ///
+    /// Written on its own because no session Verkstead launches has one — a
+    /// Worktree is a project root — and what it is here for is the rest of the
+    /// row: see [`the_one_write_an_arrival_makes_names_one_column`].
+    async fn stale(writing: &SqlitePool, session: &str, path: &str) {
+        sqlx::query("UPDATE session_v2 SET path = ? WHERE id = ?")
+            .bind(path)
+            .bind(session)
+            .execute(writing)
+            .await
+            .unwrap();
     }
 
     /// And a message it wrote inside one.
@@ -1280,6 +1309,167 @@ mod tests {
             reader.take().await,
             vec![r#"{"kind":"user","seq":4,"record":{"text":"My own."}}"#.to_owned()],
             "and the poll after it appeared reads it",
+        );
+    }
+
+    /// The whole of a session's row, as a test that cares what the one write
+    /// left behind reads it: where opencode says the work is, and the relative
+    /// spelling it keeps beside that.
+    ///
+    /// Through the module's own read-only opener, `super::opened` — the name is
+    /// taken in here by the helper that writes a row, which is why it is
+    /// spelled out.
+    async fn homed(database: &Path, session: &str) -> (String, Option<String>) {
+        let reading = super::opened(database);
+        let found: (String, Option<String>) =
+            sqlx::query_as("SELECT directory, path FROM session_v2 WHERE id = ?")
+                .bind(session)
+                .fetch_one(&reading)
+                .await
+                .unwrap();
+
+        reading.close().await;
+
+        found
+    }
+
+    /// **The one write an arrival makes names one column**, and the cursor comes
+    /// back with it: a carried session's row is brought onto this device's
+    /// Worktree, and the resume that follows opens where the work now is.
+    ///
+    /// The row lands as the memory sync leaves it — recording the Worktree on
+    /// the machine the work has left, which is a directory this device has not
+    /// got — and what comes back is the highest sequence that crossed, so the
+    /// Transcript of the session about to be launched opens after the
+    /// conversation it is picking up rather than repeating it.
+    ///
+    /// **And `path` is what says the write is narrow.** 2.3.0 keeps the
+    /// session's directory relative to its project's worktree there, and it is
+    /// a key sessions are listed under rather than a home: a resume reads the
+    /// column beside it, and one run with the two disagreeing came up where
+    /// `directory` said. So it stands here for the rest of the row — a column
+    /// the write would be touching if it named more than the one it does.
+    #[tokio::test]
+    async fn the_one_write_an_arrival_makes_names_one_column() {
+        let account = tempfile::tempdir().unwrap();
+        let database = account.path().join("opencode.db");
+        let writing = store(&database).await;
+
+        let (_, now) = launched();
+        let left = PathBuf::from("/srv/worktrees/rate-limiting");
+        let landed = PathBuf::from("/home/you/worktrees/verkstead-rate-limiting");
+
+        opened(&writing, "ses_carried", &left, now).await;
+        stale(&writing, "ses_carried", "crates/server").await;
+        wrote(
+            &writing,
+            "ses_carried",
+            4,
+            "user",
+            r#"{"text":"Rate limiting"}"#,
+        )
+        .await;
+        wrote(
+            &writing,
+            "ses_carried",
+            7,
+            "assistant",
+            r#"{"time":{"created":1,"completed":2},"content":[]}"#,
+        )
+        .await;
+        writing.close().await;
+
+        assert_eq!(
+            carried(&database, "ses_carried", &landed).await,
+            Some(7),
+            "the cursor that crossed is the highest sequence in the row, so the \
+             resumed session's Transcript opens after the conversation it is \
+             carrying on",
+        );
+
+        assert_eq!(
+            homed(&database, "ses_carried").await,
+            (
+                landed.display().to_string(),
+                Some("crates/server".to_owned()),
+            ),
+            "and the row says the Worktree the work is now in — the one column a \
+             resume is resolved against, with the relative spelling beside it \
+             exactly as opencode left it",
+        );
+    }
+
+    /// And a store the sync did not reach is a store nothing is written into:
+    /// no row of that id is Verkstead's own Resume with the session re-primed,
+    /// which is what every other way of not finding a record comes to.
+    #[tokio::test]
+    async fn a_store_holding_no_row_of_that_session_is_left_as_it_is() {
+        let account = tempfile::tempdir().unwrap();
+        let database = account.path().join("opencode.db");
+        let writing = store(&database).await;
+
+        let (_, now) = launched();
+        let left = PathBuf::from("/srv/worktrees/rate-limiting");
+
+        opened(&writing, "ses_somebody_elses", &left, now).await;
+        writing.close().await;
+
+        assert_eq!(
+            carried(
+                &database,
+                "ses_never_crossed",
+                Path::new("/home/you/worktrees/verkstead-rate-limiting"),
+            )
+            .await,
+            None,
+            "a session the store holds no row of is one there is nothing to \
+             resume against",
+        );
+
+        assert_eq!(
+            homed(&database, "ses_somebody_elses").await,
+            (left.display().to_string(), None),
+            "and the rows that are there are untouched: the write names a session \
+             rather than a store",
+        );
+    }
+
+    /// And a store whose shape this build does not know is one the write is
+    /// refused against, which leaves the row alone and the session re-primed.
+    #[tokio::test]
+    async fn a_store_this_build_cannot_write_leaves_the_row_alone() {
+        let account = tempfile::tempdir().unwrap();
+        let database = account.path().join("opencode.db");
+        let writing = store(&database).await;
+
+        let (_, now) = launched();
+
+        opened(
+            &writing,
+            "ses_carried",
+            Path::new("/srv/worktrees/rate-limiting"),
+            now,
+        )
+        .await;
+
+        // The one change that is the whole class: the column the resume is
+        // resolved against, under a name this build does not ask for.
+        writing
+            .execute("ALTER TABLE session_v2 RENAME COLUMN directory TO cwd")
+            .await
+            .unwrap();
+        writing.close().await;
+
+        assert_eq!(
+            carried(
+                &database,
+                "ses_carried",
+                Path::new("/home/you/worktrees/verkstead-rate-limiting"),
+            )
+            .await,
+            None,
+            "a store this build cannot bring onto this device's Worktree is one \
+             the resume falls through on rather than one it writes into blind",
         );
     }
 }

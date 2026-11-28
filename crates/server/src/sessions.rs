@@ -1088,6 +1088,13 @@ enum Named {
 /// carry it on: 2.3.0's `--fork` is `mini`'s alone, and the TUI's own flags do
 /// not include it.
 ///
+/// **Driven on 2.3.0, twice over.** A session ended and started again under its
+/// own id came up in the same conversation — the turns before it still its
+/// record, the new turn written after them under the same id and nothing
+/// begun again. And one whose row had been rewritten to another directory,
+/// resumed from a third, came up in the directory the row named rather than
+/// either of the others. Which is the whole of what the write below is for.
+///
 /// **Its id is the store's own, as Codex's is.** opencode names no session on the
 /// line, so what goes after the flag is the id the row in its store turned out to
 /// be under — read as the records reader finds that row and written onto the
