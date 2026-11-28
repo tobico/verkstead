@@ -306,6 +306,48 @@ impl Agents {
             .unwrap_or_else(|| binary(agent_type).to_owned())
     }
 
+    /// And where that harness is on this machine, which is what a launch runs
+    /// something of out here rather than inside: the lend of an OpenCode login,
+    /// which is the harness's own `auth export` and `auth import` — see
+    /// [`crate::opencode`].
+    ///
+    /// **Whatever stands where every type's binary goes, where something
+    /// does** — see [`Agents::agent`] — and taken as written where it names a
+    /// path, which is what a suite stands there: a lend has to run the same
+    /// program the session will. A bare name is looked for on a session's own
+    /// `PATH` rather than the server's, the way every other question about an
+    /// install is asked (see [`crate::onboarding::Machine::found`]).
+    ///
+    /// `None` is a harness this box has not got, which is a launch the
+    /// dependencies step has already named — and a lend that is not tried
+    /// rather than one that fails. And `None` for the four harnesses that keep
+    /// a login in a file, which have nothing to lend and so nothing to look
+    /// for: a walk per launch to answer a question nobody asks is a walk per
+    /// launch.
+    ///
+    /// Blocks: a `PATH` walk and a handful of `stat`s.
+    fn harness_program(&self, agent_type: store::AgentType) -> Option<PathBuf> {
+        if agent_type != store::AgentType::OpenCode {
+            return None;
+        }
+
+        let harness = self.harness(agent_type);
+        let named = Path::new(&harness);
+
+        if named.components().count() > 1 {
+            return Some(named.to_owned());
+        }
+
+        let platform = self.homes.platform();
+
+        sandbox::on_the_path(
+            platform,
+            &harness,
+            Some(&sandbox::machine_path(platform)),
+            std::env::var_os("PATHEXT").as_deref(),
+        )
+    }
+
     /// Whether a press asks — see [`Agents::checks_logins`].
     pub(crate) fn checks_logins(&self) -> bool {
         self.checks_logins
@@ -481,6 +523,17 @@ impl Agents {
             self.config.binds(),
         )?
         .compiling_through(compiles);
+
+        // And the harness on this machine that lends an OpenCode account's
+        // login into a root of its own: the login is rows in a store rather
+        // than a file, so it goes in through the harness itself — see
+        // [`Sandbox::lending_through`] and [`crate::opencode`]. Nothing for
+        // every other Profile, and nothing where the harness is not on this box
+        // at all, which is a launch the dependencies step has already named.
+        let sandbox = match self.harness_program(profile.agent_type()) {
+            Some(program) => sandbox.lending_through(program),
+            None => sandbox,
+        };
 
         let worktree = conversation.worktree.clone()?;
 

@@ -609,12 +609,83 @@ above, the last of them settled in review:
   directories under a root's name are bound again after it.
 - **OpenCode's data directory is joined whole with memory on**, as decided: it
   holds `opencode.db` with its `-wal` and `-shm` siblings, checked on opencode
-  1.18.30, and the login, `mcp-auth.json` and logs travel with it. With memory
-  off it is the root's own, `auth.json` alone is linked in, and the database
-  starts empty; `opencode auth logout` rewrites `auth.json` in place, so the
-  link stays the account's file. The config directory is built either way and
+  1.18.30 and again on 2.3.0, and the login, `mcp-auth.json` and logs travel
+  with it. With memory off it is the root's own and the database starts empty.
+  The config directory is built either way and
   holds only an `opencode.json` carrying `provider`, read from `opencode.json`
   and then `opencode.jsonc`, comments allowed, the later file's keys winning.
+
+  Amended (opencode 2): **the login is not a file, so it is lent rather than
+  linked.** The 1.x reading was that `auth.json` alone went into a root sharing
+  no memory, hard-linked or bound, and that `opencode auth logout` rewrote it in
+  place so the link stayed the account's file. Read off a real opencode 2.3.0:
+  there is no `auth.json` anywhere in an account. The credentials are rows of a
+  `credential` table — `id`, `integration_id`, `label`, `value`, `connector_id`,
+  `method_id`, `active`, `time_created`, `time_updated` — inside `opencode.db`,
+  and `value` is one of `{"type":"oauth",…}`, `{"type":"key",…}` or
+  `{"type":"external",…}`, which is what the binary's own schema annotations say
+  and what the store refuses anything else as.
+
+  So the two things Verkstead did with that file are done two other ways.
+  **Whether an account holds a login is one read-only `SELECT` against
+  `credential`**, asked of the store at the file name Verkstead pins — a row is
+  a login, an empty table or no store is none, and a store this build cannot
+  open says nothing of the kind rather than refusing anything. **And moving one
+  is `opencode auth export` and `opencode auth import`**, which 2.x grew for
+  exactly this: `export` prints the credentials as JSON on standard output and
+  `import` reads the same JSON back on standard input, so neither end has to
+  know the schema and a release that moves a column moves both halves with it.
+  The pair was chosen over writing rows directly because it is the supported
+  door and it survives the schema drifting; the cost is two runs of the harness
+  per session, each about a second on 2.3.0 and each bounded at thirty.
+
+  Measured on 2.3.0, end to end: an account holding one `{"type":"key",…}`
+  credential exported
+  `[{"id":"cred_…","integrationID":"anthropic","label":"work","active":true,"value":{…}}]`,
+  which `auth import` in an empty account answered with *Imported 1 credential*
+  and a matching row. An empty account exports `[]`, which imports as *Imported
+  0 credentials*; the same JSON imported twice says *Imported 0 credentials,
+  skipped 1 already present*, so a lend is idempotent by credential id and the
+  ending can hand back the whole set rather than work out what the session
+  added. Bad input exits 1 with a complaint on standard error that names the
+  path it failed at and never the value there.
+
+  **`--standalone` on both halves, always.** opencode 2 talks to a background
+  service of the human's unless it is told not to, and that service serves
+  whichever account started it: an `auth list` run without the flag left an
+  `opencode serve --service` behind bound to the first account asked, and every
+  later ask against another account came back *Managed service port 49374 … is
+  already in use*. A lend that reached that service would read one account's
+  credentials and write them into another.
+
+  **What `export` prints is secrets**, so it goes from one process's output
+  straight into the other's input and is dropped: no log, no record, no
+  refusal, and nothing of it written to a file of Verkstead's own. What the log
+  carries is that a login was lent, or that it could not be, and the one-line
+  complaint the harness made.
+
+  **Where it runs, and when.** A root sharing its memory has the account's own
+  store, credentials and all, so nothing is lent and nothing handed back. A root
+  sharing none has a store of its own: the export runs against the account and
+  the import against the root, immediately after the rendering has made that
+  directory — any earlier and it would be emptied with it — and only where this
+  launch built the root rather than shared one still running. As the session
+  ends, the same pair runs the other way, which is what carries a login the
+  human made *inside* a session to the session after it. A lend that fails
+  starts the session anyway: OpenCode needs no login, and a session with none
+  says so on its own screen, which beats a session refused for a login the human
+  may not have made yet.
+
+  **And an account mirror carries no OpenCode login at all.** A store is not a
+  file an allowlist can carry — it is the memory channel's, whole and with its
+  write-ahead-log siblings — and a login may not ride on memory, which is
+  optional, capped and newest-whole. So an OpenCode mirror holds its
+  `opencode.json` and nothing else, and the lend above is asked of that mirror
+  exactly as it is asked of a local account: a session that logs in gives its
+  login back to the mirror it ran from, where the next session under that
+  Profile finds it, and the device the account is bound on is told nothing. The
+  write-back across the link, and the sign-out note beside it, are the four
+  file-keeping harnesses' and not this one's.
 - **Discovery reads where the store really is on the host, not the built root.**
   The roadmap said every transcript reader would look in the session's root.
   That holds only with memory off, where the root under `homes/<id>` is the one

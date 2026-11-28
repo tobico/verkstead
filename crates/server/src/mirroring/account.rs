@@ -125,8 +125,11 @@ pub struct Lent {
     /// write-back is addressed by, the way every press over a mirror is.
     profile: String,
 
-    /// Where the mirror keeps its login, on this device.
-    login: PathBuf,
+    /// Where the mirror keeps its login, on this device — or `None` where this
+    /// harness keeps no login a mirror can carry, which is OpenCode's store:
+    /// see [`root::login_inside`]. Nothing of the login then goes home, the
+    /// login a session made having gone into the mirror it ran from.
+    login: Option<PathBuf>,
 
     /// And what came down in it, or nothing where the account it was fetched from
     /// had no login file at all — which is the case a session that logs in for the
@@ -264,11 +267,12 @@ pub async fn fetched(
     // hold, and a session running beside this one may write the mirror's own file
     // between here and there.
     let inside = root::login_inside(agent_type);
-    let came_down = said
-        .iter()
-        .find(|file| named(&file.inside).as_deref() == Some(inside.as_path()))
-        .and_then(|file| file.text.as_deref())
-        .map(|text| fingerprint(text.as_bytes()));
+    let came_down = inside.as_deref().and_then(|inside| {
+        said.iter()
+            .find(|file| named(&file.inside).as_deref() == Some(inside))
+            .and_then(|file| file.text.as_deref())
+            .map(|text| fingerprint(text.as_bytes()))
+    });
 
     let written = tokio::task::spawn_blocking({
         let under = under.clone();
@@ -294,9 +298,11 @@ pub async fn fetched(
         }
     }
 
-    let login = under.join(inside);
+    let login = inside.map(|inside| under.join(inside));
 
-    knows(&login, came_down);
+    if let Some(login) = &login {
+        knows(login, came_down);
+    }
 
     Ok(Some(Mirrored {
         profile: store::Profile {
@@ -570,6 +576,14 @@ impl Lending {
         } = self;
 
         let devices = devices.as_ref();
+
+        // A harness whose login a mirror never carried has nothing to send
+        // home: what a session made is in the mirror's own store, where the
+        // next session under this Profile finds it — see
+        // [`root::login_inside`].
+        let Some(login) = login else {
+            return;
+        };
 
         let over = known(&login).unwrap_or(came_down);
 

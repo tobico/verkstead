@@ -185,20 +185,30 @@ const OPENCODE_CONFIG: &str = super::OPENCODE_CONFIG_INSIDE_HOME;
 /// The directory OpenCode keeps its login and its database in, inside its home.
 ///
 /// **Joined whole where memory is shared, and never a file at a time.** Read
-/// off opencode 1.18.30: `opencode.db` runs in write-ahead-log mode, with
+/// off opencode 2.3.0: `opencode.db` runs in write-ahead-log mode, with
 /// `opencode.db-wal` and `opencode.db-shm` beside it, and a database linked
-/// apart from those will not open. The login, `mcp-auth.json`, snapshots and
-/// logs travel with it. Where memory is not shared, the directory is the
-/// root's own, the database in it starts empty, and the login alone is linked
-/// into it.
+/// apart from those will not open. The login is *in* that database on this
+/// line, and `mcp-auth.json`, the snapshots and the logs travel with it. Where
+/// memory is not shared, the directory is the root's own, the database in it
+/// starts empty, and the login is lent into it rather than linked — see
+/// [`crate::opencode::lent`].
 const OPENCODE_DATA: &str = super::OPENCODE_DATA_INSIDE_HOME;
 
-/// The file OpenCode keeps a login in, inside its home.
+/// Where OpenCode keeps a login, inside its home: **the store, not a file of
+/// its own.**
 ///
-/// **Written in place**, like Codex's: read off opencode 1.18.30, whose
-/// `opencode auth logout` leaves the same inode behind. So a link of it stays
-/// the account's file for the session's whole life.
-const OPENCODE_AUTH: &str = ".local/share/opencode/auth.json";
+/// **The 1.x `auth.json` is gone with the 1.x line.** Read off opencode 2.3.0:
+/// the credentials are rows of a `credential` table inside `opencode.db`, and a
+/// fresh account that has logged in has no `auth.json` anywhere. So there is no
+/// file to link into a root, none to hand back, and none to carry on an account
+/// mirror; what stands in each of those places is a read-only `SELECT` or the
+/// `auth export` / `auth import` pair — see [`crate::opencode`], which is the
+/// whole of it.
+///
+/// Named all the same, because *where the login is* is still a question asked
+/// of an account — see [`login_at`] — and for OpenCode the answer is this
+/// database.
+const OPENCODE_STORE: &str = ".local/share/opencode/opencode.db";
 
 /// The configuration files OpenCode reads for the user, inside its config
 /// directory, in the order it reads them: a later file's keys win.
@@ -763,32 +773,59 @@ impl Root {
     }
 
     /// The login file `account` keeps, where a session is given it as a file
-    /// of its own, whether or not the file is there. `memory` is the Profile's
-    /// memory switch.
+    /// of its own, whether or not the file is there.
     ///
-    /// `None` for an OpenCode account sharing its memory, whose login is inside
-    /// the data directory joined whole — see [`Root::login_alone`].
-    pub(crate) fn login_of(account: &crate::store::Account, memory: bool) -> Option<PathBuf> {
+    /// `None` for an OpenCode account, whose login is no file at all: with
+    /// memory shared it is in the data directory joined whole, and with memory
+    /// off it is lent into a store of the root's own — see [`Root::login_alone`]
+    /// and [`crate::opencode::lent`]. **So the memory switch says nothing here
+    /// any more**, and the argument that carried it is gone: the one harness it
+    /// ever decided anything for is the one with no file either way.
+    pub(crate) fn login_of(account: &crate::store::Account) -> Option<PathBuf> {
         match account {
-            crate::store::Account::OpenCode { .. } if memory => None,
+            crate::store::Account::OpenCode { .. } => None,
             account => Some(login_at(account)),
         }
     }
 
     /// Whether the login is joined as a file of its own. It always is, except
-    /// in an OpenCode root sharing its memory: there the login is inside the
-    /// data directory joined whole, so it is the account's with nothing more
-    /// said about it and nothing to hand back.
+    /// in an OpenCode root, on either memory switch: opencode 2 keeps its
+    /// credentials in its store, so there is no file to join, none to copy and
+    /// none to hand back. With memory shared the store is the account's and
+    /// whatever a session does to the login is done to the account; with memory
+    /// off the store is the root's own and the login crosses by
+    /// `auth export` / `auth import` — see [`crate::opencode`].
     pub(crate) fn login_alone(&self) -> bool {
-        !matches!((&self.harness, self.memory), (Harness::OpenCode, true))
+        !matches!(self.harness, Harness::OpenCode)
     }
 
-    /// Where the login file is, inside the account's directory.
+    /// Whether the account's login has to be **lent** into this root and taken
+    /// back out of it, which is an OpenCode root sharing no memory and no other.
+    ///
+    /// The store in such a root is its own and starts empty, so the credentials
+    /// in the account's store have to be put in it — by `auth export` and
+    /// `auth import`, the pair being the door opencode offers and the only one
+    /// that survives the schema moving (see [`crate::opencode`]). A root sharing
+    /// its memory has the account's store itself, credentials and all, so there
+    /// is nothing to lend and nothing to take back; and every other harness
+    /// keeps its login in a file, which is joined.
+    ///
+    /// **And lending has nothing to do with whether the account is this
+    /// device's.** A Profile bound elsewhere runs from a mirror of its account,
+    /// and this is asked of that mirror exactly as it is asked of a local
+    /// account — which is what makes a login made inside a session reach the
+    /// mirror the next session under that Profile runs from.
+    pub(crate) fn lends_a_login(&self) -> bool {
+        matches!(self.harness, Harness::OpenCode) && !self.memory
+    }
+
+    /// Where the login is, inside the account's directory — the store itself
+    /// for OpenCode, which keeps no file of its own.
     fn login(&self) -> &'static str {
         match self.harness {
             Harness::Claude { .. } => CREDENTIALS,
             Harness::Codex | Harness::Grok => AUTH,
-            Harness::OpenCode => OPENCODE_AUTH,
+            Harness::OpenCode => OPENCODE_STORE,
             Harness::Agy => AGY_LOGIN,
         }
     }
@@ -1368,16 +1405,20 @@ pub(crate) enum Whose {
 /// [`login_inside`].
 ///
 /// [`Root::login_of`] is the same path where a session is given the file as one of
-/// its own, which is every root but an OpenCode one sharing its memory — there
-/// the login is inside the data directory joined whole, and this is still where it
-/// is.
+/// its own, which is every root but an OpenCode one — opencode 2 keeps its
+/// credentials in the store this names, so nothing of a session's is a file
+/// there, and this is still where the login is.
+///
+/// **So for an OpenCode account this is the store**, and reading it means a
+/// query rather than a `stat` — see [`crate::opencode::holds_a_login`], which
+/// is what asks it, and [`OPENCODE_STORE`].
 pub(crate) fn login_at(account: &crate::store::Account) -> PathBuf {
     match account {
         crate::store::Account::Claude { claude_dir, .. } => claude_dir.join(CREDENTIALS),
         crate::store::Account::Codex { home } | crate::store::Account::Grok { home } => {
             home.join(AUTH)
         }
-        crate::store::Account::OpenCode { home } => home.join(OPENCODE_AUTH),
+        crate::store::Account::OpenCode { home } => home.join(OPENCODE_STORE),
         crate::store::Account::Agy { home } => home.join(AGY_LOGIN),
     }
 }
@@ -1389,8 +1430,21 @@ pub(crate) fn login_at(account: &crate::store::Account) -> PathBuf {
 /// the login off its mirror at this path, and the device it was fetched from
 /// writes what arrives into its own account's own — see [`login_at`], which is the
 /// same file said of a real account.
-pub(crate) fn login_inside(agent_type: crate::store::AgentType) -> PathBuf {
-    login_at(&super::kept_in(agent_type, Path::new("")))
+///
+/// **`None` for OpenCode, whose mirror carries no login.** A login there is
+/// rows in a store, and a store is not a file a mirror can carry: it is the
+/// memory channel's, whole and with its write-ahead-log siblings, and a login
+/// may not ride on memory — memory is optional, capped and newest-whole. So an
+/// OpenCode mirror holds its configuration alone — see [`mirrored_of`] — and
+/// nothing of a login crosses the link: a session that logs in gives its login
+/// to the mirror it ran from, where the next session under that Profile finds
+/// it, and the device the account is bound on is told nothing. Which is also
+/// what keeps that device's own credentials out of a file on this disk.
+pub(crate) fn login_inside(agent_type: crate::store::AgentType) -> Option<PathBuf> {
+    match agent_type {
+        crate::store::AgentType::OpenCode => None,
+        agent_type => Some(login_at(&super::kept_in(agent_type, Path::new("")))),
+    }
 }
 
 /// Every path a **mirror** of an account of `agent_type` holds, each said from
@@ -1417,7 +1471,8 @@ pub(crate) fn login_inside(agent_type: crate::store::AgentType) -> PathBuf {
 /// a root is then built out of.
 pub(crate) fn mirrored_of(agent_type: crate::store::AgentType) -> Vec<PathBuf> {
     // The login first, by the one name both ends of the write-back hold to — see
-    // [`login_inside`] — and the configuration after it.
+    // [`login_inside`] — and the configuration after it. OpenCode has no such
+    // name and its arm says so, carrying its configuration alone.
     let login = login_inside(agent_type);
 
     match agent_type {
@@ -1425,7 +1480,7 @@ pub(crate) fn mirrored_of(agent_type: crate::store::AgentType) -> Vec<PathBuf> {
             let claude = Path::new(super::CLAUDE_DIR_INSIDE_HOME);
 
             vec![
-                login,
+                login.expect("Claude keeps its login in a file"),
                 claude.join(SETTINGS),
                 PathBuf::from(super::CLAUDE_CONFIG_INSIDE_HOME),
             ]
@@ -1433,21 +1488,29 @@ pub(crate) fn mirrored_of(agent_type: crate::store::AgentType) -> Vec<PathBuf> {
 
         crate::store::AgentType::Codex => {
             vec![
-                login,
+                login.expect("Codex keeps its login in a file"),
                 Path::new(super::CODEX_INSIDE_HOME).join(CODEX_CONFIG),
             ]
         }
 
         crate::store::AgentType::Grok => {
-            vec![login, Path::new(super::GROK_INSIDE_HOME).join(GROK_CONFIG)]
+            vec![
+                login.expect("Grok Build keeps its login in a file"),
+                Path::new(super::GROK_INSIDE_HOME).join(GROK_CONFIG),
+            ]
         }
 
+        // The configuration alone: opencode 2 keeps its login in the store,
+        // which no mirror carries — see [`login_inside`].
         crate::store::AgentType::OpenCode => {
-            vec![login, Path::new(OPENCODE_CONFIG).join(OPENCODE_CONFIGS[0])]
+            vec![Path::new(OPENCODE_CONFIG).join(OPENCODE_CONFIGS[0])]
         }
 
         crate::store::AgentType::Agy => {
-            vec![login, Path::new(super::AGY_INSIDE_HOME).join(AGY_SETTINGS)]
+            vec![
+                login.expect("the Antigravity CLI falls to a file for its login"),
+                Path::new(super::AGY_INSIDE_HOME).join(AGY_SETTINGS),
+            ]
         }
     }
 }
@@ -1512,14 +1575,13 @@ pub(crate) fn mirrored(account: &crate::store::Account) -> Vec<(PathBuf, Option<
             )),
         ],
 
-        crate::store::Account::OpenCode { home } => vec![
-            read(home.join(OPENCODE_AUTH)),
-            Some(opencode_config(
-                OPENCODE_CONFIGS.map(|file| text(home.join(OPENCODE_CONFIG).join(file))),
-                &[],
-                None,
-            )),
-        ],
+        // The configuration alone, there being no login file to read: see
+        // [`login_inside`].
+        crate::store::Account::OpenCode { home } => vec![Some(opencode_config(
+            OPENCODE_CONFIGS.map(|file| text(home.join(OPENCODE_CONFIG).join(file))),
+            &[],
+            None,
+        ))],
 
         crate::store::Account::Agy { home } => vec![
             read(home.join(AGY_LOGIN)),
@@ -3603,11 +3665,11 @@ mod tests {
     }
 
     /// An OpenCode root shares its data directory whole and builds its config
-    /// directory; with memory off it builds both, and links the login alone
-    /// into the data directory. Nothing is made in the account for a root that
-    /// joins none of its store.
+    /// directory; with memory off it builds both and the store in it starts
+    /// empty, the login being lent into it rather than joined. Nothing is made
+    /// in the account for a root that joins none of its store.
     #[test]
-    fn an_opencode_root_joins_its_data_directory_whole_or_its_login_alone() {
+    fn an_opencode_root_joins_its_data_directory_whole_and_never_its_login() {
         let dir = tempfile::tempdir().unwrap();
         let account = dir.path().join("account");
         std::fs::create_dir_all(account.join(".local/share")).unwrap();
@@ -3621,26 +3683,18 @@ mod tests {
         );
         assert!(
             forgetting.joined(Path::new("/inside")).is_empty(),
-            "no login in the account and no memory shared, so nothing is joined"
+            "no memory shared, so nothing of the account is joined"
         );
         assert!(!account.join(".local/share/opencode").exists());
         assert!(forgetting.unshared_in(Path::new("/built")).is_empty());
 
+        // And a store in the account changes none of that: a login there is
+        // rows in it, lent by `auth export` / `auth import` rather than linked.
         std::fs::create_dir_all(account.join(".local/share/opencode")).unwrap();
-        std::fs::write(account.join(OPENCODE_AUTH), "{}\n").unwrap();
+        std::fs::write(account.join(OPENCODE_STORE), "a store\n").unwrap();
 
-        assert!(forgetting.login_alone());
-        assert_eq!(
-            forgetting.joined(Path::new("/inside")),
-            [(
-                account.join(OPENCODE_AUTH),
-                PathBuf::from("/inside/.local/share/opencode/auth.json")
-            )]
-        );
-        assert_eq!(
-            forgetting.credentials_in(Path::new("/built")),
-            Path::new("/built/.local/share/opencode/auth.json")
-        );
+        assert!(!forgetting.login_alone());
+        assert!(forgetting.joined(Path::new("/inside")).is_empty());
 
         let remembering = Root::opencode(&account);
 
@@ -3652,7 +3706,7 @@ mod tests {
                 account.join(".local/share/opencode"),
                 PathBuf::from("/inside/.local/share/opencode")
             )],
-            "the data directory whole, with the login inside it"
+            "the data directory whole, with the store the login is in inside it"
         );
         assert_eq!(
             remembering.written(Path::new("/built"), NONE, NO_MODEL)[0].0,
@@ -3660,23 +3714,35 @@ mod tests {
         );
 
         assert_eq!(
-            Root::login_of(
-                &crate::store::Account::OpenCode {
-                    home: account.clone()
-                },
-                true
-            ),
-            None
+            Root::login_of(&crate::store::Account::OpenCode {
+                home: account.clone()
+            }),
+            None,
+            "an OpenCode session is given no login file, on either switch"
         );
+    }
+
+    /// And an OpenCode mirror carries its configuration alone: the login is in
+    /// the store, which no mirror carries.
+    #[test]
+    fn an_opencode_mirror_carries_no_login() {
+        assert_eq!(login_inside(crate::store::AgentType::OpenCode), None);
         assert_eq!(
-            Root::login_of(
-                &crate::store::Account::OpenCode {
-                    home: account.clone()
-                },
-                false
-            ),
-            Some(account.join(OPENCODE_AUTH))
+            mirrored_of(crate::store::AgentType::OpenCode),
+            [PathBuf::from(".config/opencode/opencode.json")]
         );
+
+        let dir = tempfile::tempdir().unwrap();
+        let account = dir.path().join("account");
+        std::fs::create_dir_all(account.join(".local/share/opencode")).unwrap();
+        std::fs::write(account.join(OPENCODE_STORE), "a store\n").unwrap();
+
+        let held = mirrored(&crate::store::Account::OpenCode {
+            home: account.clone(),
+        });
+
+        assert_eq!(held.len(), 1, "the configuration and nothing else");
+        assert_eq!(held[0].0, PathBuf::from(".config/opencode/opencode.json"));
     }
 
     /// The provider comes over as it is, and nothing else of the account's.
@@ -4082,11 +4148,17 @@ mod tests {
             );
 
             // The login first and the configuration after it, which is the order
-            // the two halves of the list are read in.
+            // the two halves of the list are read in — and the configuration
+            // alone for OpenCode, whose login is in a store no mirror carries.
+            let least = match login_inside(agent_type) {
+                Some(_) => 2,
+                None => 1,
+            };
+
             assert!(
-                held.len() >= 2,
-                "{agent_type:?} mirrors its login and its \
-                 configuration: {held:?}"
+                held.len() >= least,
+                "{agent_type:?} mirrors its login, where it has one to mirror, \
+                 and its configuration: {held:?}"
             );
         }
     }
@@ -4094,6 +4166,10 @@ mod tests {
     /// And the login is the one path both ends of the write-back hold to: the
     /// device running from a copy reads what its session left off the mirror there,
     /// and the device it was fetched from writes it into the account's own file.
+    ///
+    /// **Apart from OpenCode, whose mirror carries none.** Its login is rows in
+    /// a store, so there is no file to be the one path and nothing of it goes
+    /// home — see [`login_inside`].
     #[test]
     fn a_mirrors_login_is_that_accounts_login_under_the_mirror() {
         let under = Path::new("/var/lib/verkstead/accounts/7");
@@ -4102,19 +4178,24 @@ mod tests {
             crate::store::AgentType::Claude,
             crate::store::AgentType::Codex,
             crate::store::AgentType::Grok,
-            crate::store::AgentType::OpenCode,
+            crate::store::AgentType::Agy,
         ] {
+            let inside = login_inside(agent_type)
+                .expect("every harness but OpenCode keeps its login in a file");
+
             assert_eq!(
                 mirrored_of(agent_type).first(),
-                Some(&login_inside(agent_type)),
+                Some(&inside),
                 "{agent_type:?} mirrors its login first",
             );
             assert_eq!(
-                under.join(login_inside(agent_type)),
+                under.join(&inside),
                 login_at(&crate::sandbox::kept_in(agent_type, under)),
                 "{agent_type:?}: a mirror is a home, so the login in it is the \
                  login of the account that home holds",
             );
         }
+
+        assert_eq!(login_inside(crate::store::AgentType::OpenCode), None);
     }
 }

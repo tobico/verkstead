@@ -221,6 +221,9 @@ mod nudging;
 /// it is a server stood up over a stated machine, which is a test standing
 /// where a start does.
 pub mod onboarding;
+/// An OpenCode login, which on the 2.x line is `credential` rows in the store
+/// rather than a file — see [`opencode::holds_a_login`] and [`opencode::lent`].
+mod opencode;
 mod own_sets;
 /// What a Repo nothing has grilled arrives with in its pickers when there is no
 /// last start to copy: one account per harness order and a model per role.

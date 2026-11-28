@@ -690,11 +690,6 @@ impl Verkstead {
         // has neither.
         std::fs::create_dir_all(home.join(".config/opencode")).unwrap();
         std::fs::create_dir_all(home.join(".local/share/opencode")).unwrap();
-        std::fs::write(
-            home.join(".local/share/opencode/auth.json"),
-            "{\"access\":\"the-desk\"}",
-        )
-        .unwrap();
 
         let said = press(
             &self.workbench,

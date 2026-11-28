@@ -21,7 +21,7 @@ opencode and 2.x store fixtures, as the suite does today.
 - [x] 02: Read the 2.x store — [details](02-read-the-2x-store.md)
 - [x] 03: The state escape — [details](03-the-state-escape.md)
 - [x] 04: Resume and carried sessions — [details](04-resume-and-carried-sessions.md)
-- [ ] 05: Logins as credential rows — [details](05-logins-as-credential-rows.md)
+- [x] 05: Logins as credential rows — [details](05-logins-as-credential-rows.md)
 - [ ] 06: Memory sync and the mirror on the 2.x store — [details](06-memory-sync-and-the-mirror.md)
 - [ ] 07: MCP and permissions in the written config — [details](07-mcp-and-permissions.md)
 - [ ] 08: The version on the record, and the 1.x refusal — [details](08-version-on-the-record.md)

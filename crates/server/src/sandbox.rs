@@ -2742,21 +2742,17 @@ pub(crate) fn kept_in(agent_type: store::AgentType, home: &Path) -> store::Accou
 /// **And the login beside them**, where a session is given it as a file of its
 /// own. A session is given a root rather than the account's directory (see
 /// [`root`]), and the login is the one file joined into it — by hard link, like
-/// the rest. `memory` is the Profile's memory switch: an OpenCode account
-/// sharing its memory has its login inside the data directory, joined whole.
-fn across_volumes(
-    platform: Platform,
-    home: &Path,
-    account: &store::Account,
-    memory: bool,
-) -> Option<PathBuf> {
+/// the rest. An OpenCode account has no such file on either memory switch, its
+/// credentials being rows in the store, so nothing of its login is asked here
+/// at all — see [`root::Root::login_of`].
+fn across_volumes(platform: Platform, home: &Path, account: &store::Account) -> Option<PathBuf> {
     if platform != Platform::Windows {
         return None;
     }
 
     let ours = volume(home);
 
-    let login = root::Root::login_of(account, memory);
+    let login = root::Root::login_of(account);
 
     account_inside(account, home)
         .into_iter()
@@ -4130,6 +4126,12 @@ pub struct Sandbox {
     /// the next session and a running one keeps what it started with.
     build_cache: Option<build_cache::Shared>,
 
+    /// The harness on this machine that lends an OpenCode account's login into
+    /// a root of its own and takes it back as the session ends — see
+    /// [`Sandbox::lending_through`] and [`crate::opencode`]. `None` is every
+    /// other harness, and a launch nothing told which binary to run.
+    lending: Option<PathBuf>,
+
     /// And which of the three renderings this description is turned into, and
     /// which platform's names its environment holds.
     ///
@@ -4328,12 +4330,7 @@ impl Sandbox {
         // here rather than found out as the session is rendered: a hard link
         // that will not be made is a session started into a profile with no
         // account in it, logged out with nothing saying why.
-        if let Some(elsewhere) = across_volumes(
-            homes.platform(),
-            home.path(),
-            &profile.account,
-            profile.memory,
-        ) {
+        if let Some(elsewhere) = across_volumes(homes.platform(), home.path(), &profile.account) {
             tracing::error!(
                 conversation_id = conversation.id,
                 account = %elsewhere.display(),
@@ -4456,6 +4453,7 @@ impl Sandbox {
             // Taken by whoever spawns, which is the one that knows it is about
             // to run something — see [`Sandbox::compiling_through`].
             compiles: None,
+            lending: None,
         })
     }
 
@@ -4504,14 +4502,7 @@ impl Sandbox {
             return None;
         }
 
-        if across_volumes(
-            homes.platform(),
-            home.path(),
-            &profile.account,
-            profile.memory,
-        )
-        .is_some()
-        {
+        if across_volumes(homes.platform(), home.path(), &profile.account).is_some() {
             return None;
         }
 
@@ -4569,6 +4560,7 @@ impl Sandbox {
             }),
             servers_home: homes.servers.clone(),
             compiles: None,
+            lending: None,
         })
     }
 
@@ -4576,6 +4568,21 @@ impl Sandbox {
     /// — see [`crate::build_cache::BuildCache::compiling`], which handed it out.
     pub fn compiling_through(mut self, compiles: Compiles) -> Sandbox {
         self.compiles = Some(Arc::new(compiles));
+        self
+    }
+
+    /// The same sandbox, with the harness on this machine that lends the
+    /// account's login into the root and takes it back again — see
+    /// [`Sandbox::lending`].
+    ///
+    /// **Only OpenCode has anything to do with it**, its login being rows in a
+    /// store rather than a file: every other harness's is joined in, and a
+    /// sandbox given no harness here lends nothing. Said by the caller rather
+    /// than looked for here, because what a launch runs is the caller's answer —
+    /// a Profile's own binary, or whatever stands where every type's goes for a
+    /// suite to prove this without an install.
+    pub fn lending_through(mut self, program: PathBuf) -> Sandbox {
+        self.lending = Some(program);
         self
     }
 
@@ -4746,6 +4753,13 @@ impl Sandbox {
                 "profile emptied and junctions made for its entries to go on",
                 began,
             );
+        }
+
+        // And an OpenCode session's login, which is no file and so is lent
+        // rather than joined: into the root the rendering has just built, and
+        // back out of it as the session ends — see [`Sandbox::lent_a_login`].
+        if let Some((program, root, account)) = self.lent_a_login(launch.builds) {
+            closing = closing.lending(program, root, account);
         }
 
         // And a Claude session's login, where the root it is in cannot be
@@ -5558,6 +5572,46 @@ impl Sandbox {
     fn login_copy(&self, root: &root::Root) -> Option<PathBuf> {
         (root.login_copied(self.platform) && root.credentials().is_file())
             .then(|| root.credentials_in(self.home.built()))
+    }
+
+    /// Lend the account's login into the root this launch has just built, and
+    /// say what the ending has to give back: the harness, the root's own home
+    /// and the account's.
+    ///
+    /// **An OpenCode root sharing no memory, and nothing else** — see
+    /// [`root::Root::lends_a_login`]. opencode 2 keeps its credentials in its
+    /// store, so a root with a store of its own starts signed out and the login
+    /// goes in through `auth export` / `auth import` rather than through a link.
+    ///
+    /// **Here, right after the rendering**, because that is the first moment
+    /// the root's data directory is really there: the renderer empties and makes
+    /// it, so an import run any earlier would be thrown away with what it wrote.
+    /// And only where this launch *built* the root: one sharing a root something
+    /// of the Conversation is still running in is sharing its store too, login
+    /// and all.
+    ///
+    /// **A lend that fails starts the session anyway.** OpenCode needs no login
+    /// to start, and what a session with none does is say so on its own screen —
+    /// which is a better answer than a session refused for a login the human may
+    /// not have made yet. What went wrong is in the log, with nothing of the
+    /// credentials in it — see [`crate::opencode::lent`].
+    ///
+    /// `None` is every other root, and a launch nothing told which harness to
+    /// run — see [`Sandbox::lending_through`].
+    ///
+    /// Blocking: two runs of opencode, each bounded.
+    fn lent_a_login(&self, builds: bool) -> Option<(PathBuf, PathBuf, PathBuf)> {
+        if !builds || !self.root.lends_a_login() {
+            return None;
+        }
+
+        let program = self.lending.clone()?;
+        let root = self.home.built().to_owned();
+        let account = self.root.account().to_owned();
+
+        crate::opencode::lent(&program, &account, &root);
+
+        Some((program, root, account))
     }
 
     /// What a session's ending has to see to about a login it was given a copy
@@ -7984,7 +8038,7 @@ mod tests {
         let elsewhere = r"D:\accounts\someone\.claude.json";
 
         assert_eq!(
-            across_volumes(Platform::Windows, profile, &claude(elsewhere), true),
+            across_volumes(Platform::Windows, profile, &claude(elsewhere)),
             Some(PathBuf::from(elsewhere)),
             "the file half is what a hard link is asked for, and it is on \
              another drive"
@@ -7995,7 +8049,6 @@ mod tests {
                 Platform::Windows,
                 profile,
                 &claude(r"C:\Users\someone\.claude.json"),
-                true
             ),
             None,
             "and one volume is the whole of what it needed"
@@ -8011,7 +8064,6 @@ mod tests {
                 r"D:\accounts\someone\.claude",
                 r"C:\Users\someone\.claude.json",
             ),
-            true,
         )
         .expect("a login on another drive is one a hard link cannot join in");
 
@@ -8022,6 +8074,13 @@ mod tests {
             std::fs::create_dir_all(account.path().join(inside)).unwrap();
         }
 
+        // On either memory switch, and that is the whole of what changed on the
+        // 2.x line: there is no login file to ask a hard link for, so what is
+        // left of an OpenCode account here is its two directories, and
+        // directories are junctioned in — which crosses volumes and asks
+        // nothing of either. Where memory is off, the login is lent into the
+        // root's own store by a command rather than linked, and a command has
+        // no volume to be on.
         assert_eq!(
             across_volumes(
                 Platform::Windows,
@@ -8029,26 +8088,10 @@ mod tests {
                 &store::Account::OpenCode {
                     home: account.path().to_owned(),
                 },
-                true
             ),
             None,
-            "an OpenCode account sharing its memory is joined in by junctions, which \
-             cross volumes and ask nothing of either"
+            "an OpenCode account is joined in by junctions alone"
         );
-
-        // With memory off, its login alone is hard-linked into a data directory of
-        // the root's own.
-        let opencode = across_volumes(
-            Platform::Windows,
-            profile,
-            &store::Account::OpenCode {
-                home: PathBuf::from(r"D:\accounts\someone"),
-            },
-            false,
-        )
-        .expect("an OpenCode login on another drive is one a hard link cannot join in");
-
-        assert_eq!(written(&opencode), Some(b"D:".to_vec()));
 
         // And a Codex account, whose root is given its login by hard link.
         let codex = across_volumes(
@@ -8057,7 +8100,6 @@ mod tests {
             &store::Account::Codex {
                 home: PathBuf::from(r"D:\accounts\someone\.codex"),
             },
-            true,
         )
         .expect("a Codex login on another drive is one a hard link cannot join in");
 
@@ -8069,7 +8111,6 @@ mod tests {
                 &store::Account::Codex {
                     home: PathBuf::from(r"C:\Users\someone\.codex"),
                 },
-                true
             ),
             None,
             "and one on the profile's drive joins in"
@@ -8082,7 +8123,6 @@ mod tests {
             &store::Account::Grok {
                 home: PathBuf::from(r"D:\accounts\someone\.grok"),
             },
-            true,
         )
         .expect("a Grok login on another drive is one a hard link cannot join in");
 
@@ -8093,7 +8133,6 @@ mod tests {
                 Platform::Linux,
                 Path::new("/home/verkstead"),
                 &claude(elsewhere),
-                true
             ),
             None,
             "and the two platforms that mount or symlink a path in ask this of \
@@ -8122,7 +8161,6 @@ mod tests {
                     Platform::Windows,
                     homes.for_conversation(7).path(),
                     &at_home,
-                    true
                 )
                 .is_some(),
                 "the account as the device it is bound on keeps it is on another drive",
@@ -8138,7 +8176,6 @@ mod tests {
                     Platform::Windows,
                     homes.for_conversation(7).path(),
                     &mirrored,
-                    true
                 ),
                 None,
                 "and the mirror of it is under the Data Directory, with the \

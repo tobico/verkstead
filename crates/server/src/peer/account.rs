@@ -198,6 +198,14 @@ pub(crate) async fn held(State(state): State<AppState>, Path(profile): Path<Stri
 /// one: a Profile this device runs from a copy of is an account bound on a third
 /// machine, and a record that has gone is a Profile removed while a session ran
 /// under it.
+///
+/// **And so is an OpenCode Profile**, whose login is no file at all: opencode 2
+/// keeps its credentials in its store, nothing of one crosses a link, and a
+/// session that logs in gives its login back to the mirror it ran from — see
+/// [`crate::sandbox::root::login_inside`]. So nothing of this cluster ever
+/// sends one, and a call that did — a device a release behind, something else
+/// through the Member Gate — would be text written over somebody's database.
+/// Refused here rather than trusted not to arrive.
 pub(crate) async fn written(
     State(state): State<AppState>,
     Path(profile): Path<String>,
@@ -229,6 +237,23 @@ pub(crate) async fn written(
         )
             .into_response();
     };
+
+    // And a harness that keeps no login a mirror could carry sends none, so
+    // nothing arrives here for one: what would be written is text over the
+    // store this device's own sessions read.
+    if crate::sandbox::root::login_inside(held.agent_type()).is_none() {
+        tracing::warn!(
+            profile = %profile,
+            "a member sent back a login for a Profile whose harness keeps none in a file, so \
+             nothing was written",
+        );
+
+        return (
+            StatusCode::NOT_FOUND,
+            "this harness keeps no login a device can send back\n",
+        )
+            .into_response();
+    }
 
     let login = crate::sandbox::root::login_at(&held.account);
 

@@ -127,19 +127,14 @@ pub(crate) async fn bind(
     };
 
     let account = account.clone();
-    let looked = tokio::task::spawn_blocking(move || {
-        inspect(&account).map(|account| {
-            let login = holds_login(&account);
+    let looked = tokio::task::spawn_blocking(move || inspect(&account)).await?;
 
-            (account, login)
-        })
-    })
-    .await?;
-
-    let (account, login) = match looked {
-        Ok(looked) => looked,
+    let account = match looked {
+        Ok(account) => account,
         Err(refusal) => return Ok(Some(refusal)),
     };
+
+    let login = holds_login(&account).await;
 
     if account.agent_type() != held.agent_type() {
         return Ok(None);
@@ -240,9 +235,12 @@ pub(crate) async fn picked(state: &AppState, picked: store::Picked) -> Result<Pi
     })
 }
 
-/// Look at whether the account of each Profile bound here holds a login file,
+/// Look at whether the account of each Profile bound here holds a login,
 /// and say so on this device's binding of it where that moved — see
 /// [`store::logins_held`] — telling the members to pull where it did.
+///
+/// **Where it looks is the harness's own place for one** — see [`holds_login`]:
+/// a file for four of them, and for OpenCode a row of its store.
 ///
 /// **The device bound on an account is the only one that can look**, and a
 /// device running the Profile from a copy of a harness that needs one fetches
@@ -260,17 +258,11 @@ pub(crate) async fn looked(state: &AppState, profiles: &[store::Profile]) {
         return;
     }
 
-    let held = tokio::task::spawn_blocking(move || {
-        bound
-            .iter()
-            .map(|profile| (profile.id.clone(), holds_login(&profile.account)))
-            .collect::<Vec<_>>()
-    })
-    .await;
+    let mut held = Vec::with_capacity(bound.len());
 
-    let Ok(held) = held else {
-        return;
-    };
+    for profile in &bound {
+        held.push((profile.id.clone(), holds_login(&profile.account).await));
+    }
 
     match store::logins_held(&state.pool, &held).await {
         Ok(true) => state.nudges.announce(verkstead_schema::Nudge::Profiles),
@@ -309,6 +301,11 @@ pub(crate) async fn looked_at_all(state: &AppState) {
 /// Profile is judged against here: whether the harness it runs is installed on
 /// this box. One probe for the batch and one `PATH` walk per harness in it,
 /// inside the same blocking hop the paths are resolved in.
+///
+/// **Whether each lends its login is asked ahead of that hop**, because one
+/// harness answers it with a query rather than a `stat` — see [`lends`] and
+/// [`crate::opencode::holds_a_login`]. Asked once apiece and carried in, so the
+/// hop stays one hop.
 async fn entries(state: &AppState, profiles: Vec<store::Profile>) -> Result<Vec<ProfileEntry>> {
     looked(state, &profiles).await;
 
@@ -320,6 +317,12 @@ async fn entries(state: &AppState, profiles: Vec<store::Profile>) -> Result<Vec<
         .collect();
     let machine = state.onboarding.machine().clone();
     let signed_out = state.logins.signed_out();
+
+    let mut lending = Vec::with_capacity(profiles.len());
+
+    for profile in &profiles {
+        lending.push(lends(profile).await);
+    }
 
     Ok(tokio::task::spawn_blocking(move || {
         // Whether each harness a Profile not bound here runs is on this
@@ -339,7 +342,8 @@ async fn entries(state: &AppState, profiles: Vec<store::Profile>) -> Result<Vec<
 
         profiles
             .into_iter()
-            .map(|profile| {
+            .zip(lending)
+            .map(|(profile, lends)| {
                 // Whether a device a launch could fetch from is answering, for
                 // one not bound here: one bound with a login, or bound at all
                 // where the harness needs none, and none being none.
@@ -353,7 +357,7 @@ async fn entries(state: &AppState, profiles: Vec<store::Profile>) -> Result<Vec<
                 ProfileEntry {
                     id: profile.id.clone(),
                     broken: broken(&profile, reachable, &harnesses, &signed_out),
-                    login: lends(&profile),
+                    login: lends,
                     bound: profile.unbound.is_none(),
                     name: profile.name,
                     account: account(&profile.account),
@@ -443,30 +447,31 @@ impl Lines {
 }
 
 /// Whether the account this row names can be used on a device it is not bound
-/// on at all: it holds a **login file**, or it runs a harness that needs none —
+/// on at all: it holds a **login**, or it runs a harness that needs none —
 /// see [`store::AgentType::needs_a_login`].
 ///
-/// One bound here is looked at here, at the one path the harness keeps a login
-/// under. One bound elsewhere can be where any device's binding of it is a
+/// One bound here is looked at here, where the harness keeps its login: the one
+/// path for four of them, and the `credential` table of its store for OpenCode.
+/// One bound elsewhere can be where any device's binding of it is a
 /// source — see [`store::Unbound::lending`].
 ///
-/// A login kept somewhere that is not a file — a Claude login in the macOS
+/// A login kept somewhere Verkstead cannot look — a Claude login in the macOS
 /// Keychain — reads the same as a sign-out, which is what it is from here: there
 /// is nothing to hand another machine. Neither stops a session here, which is
 /// why this is a fact beside [`ProfileEntry::broken`] rather than a way of being
 /// it.
 ///
-/// **What a binding says is the file, and only the file** — see [`looked`]. Which
-/// harness needs one is every device's own reading of the record, so a binding
-/// never says it holds a login it has not got.
-fn lends(profile: &store::Profile) -> bool {
+/// **What a binding says is what is there, and only what is there** — see
+/// [`looked`]. Which harness needs one is every device's own reading of the
+/// record, so a binding never says it holds a login it has not got.
+async fn lends(profile: &store::Profile) -> bool {
     match &profile.unbound {
         Some(unbound) => !unbound.lending.is_empty(),
-        None => !profile.agent_type().needs_a_login() || holds_login(&profile.account),
+        None => !profile.agent_type().needs_a_login() || holds_login(&profile.account).await,
     }
 }
 
-/// Whether an account at these paths holds its login file, looked at here.
+/// Whether an account at these paths holds its login, looked at here.
 ///
 /// **And, for a Claude account, a login that can still be used.** Claude
 /// writes when its refresh token stops being good beside the token itself, and
@@ -475,7 +480,31 @@ fn lends(profile: &store::Profile) -> bool {
 /// fetching a copy of it. So it reads as no login — the card here offers Log
 /// in, and the binding tells the members there is nothing to fetch. A login
 /// that says no such day is taken at its word, as every login was before.
-fn holds_login(account: &store::Account) -> bool {
+///
+/// **And for an OpenCode account it is not a file at all.** opencode 2 keeps
+/// its credentials in the store, so the question is one read-only `SELECT`
+/// against the `credential` table and an account with a row in it holds a login
+/// with no `auth.json` anywhere — see [`crate::opencode::holds_a_login`], which
+/// is the whole of that half.
+///
+/// Awaited rather than blocking, because that `SELECT` is: everything else here
+/// is a `stat` and a read, and those go to a blocking thread of their own.
+async fn holds_login(account: &store::Account) -> bool {
+    if let store::Account::OpenCode { home } = account {
+        return crate::opencode::holds_a_login(home).await;
+    }
+
+    let account = account.clone();
+
+    tokio::task::spawn_blocking(move || holds_a_login_file(&account))
+        .await
+        .unwrap_or(false)
+}
+
+/// The file half of the question above, which is every harness but OpenCode.
+///
+/// Blocking: the path is resolved, and a Claude login is read.
+fn holds_a_login_file(account: &store::Account) -> bool {
     let Resolved::At(login) = resolve(&crate::sandbox::root::login_at(account)) else {
         return false;
     };
@@ -729,25 +758,24 @@ async fn checked(edit: &ProfileEdit) -> Result<Result<(store::ProfileFacts, bool
     let account = edit.account.clone();
     let memory = edit.memory;
 
-    Ok(tokio::task::spawn_blocking(move || {
-        inspect(&account).map(|account| {
-            let login = holds_login(&account);
+    let looked = tokio::task::spawn_blocking(move || inspect(&account)).await?;
 
-            (account, login)
-        })
-    })
-    .await?
-    .map(|(account, login)| {
-        (
-            store::ProfileFacts {
-                name,
-                account,
-                models,
-                memory,
-            },
-            login,
-        )
-    }))
+    let account = match looked {
+        Ok(account) => account,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+
+    let login = holds_login(&account).await;
+
+    Ok(Ok((
+        store::ProfileFacts {
+            name,
+            account,
+            models,
+            memory,
+        },
+        login,
+    )))
 }
 
 /// The name and the models the human typed, tidied — or the reason they are
@@ -1241,8 +1269,8 @@ mod tests {
 
     /// Which is what the binding says: an account whose login has run out holds
     /// none, so the card offers Log in and no member fetches it.
-    #[test]
-    fn an_account_whose_login_ran_out_holds_none() {
+    #[tokio::test]
+    async fn an_account_whose_login_ran_out_holds_none() {
         let dir = tempfile::tempdir().unwrap();
         let claude_dir = dir.path().join(".claude");
         std::fs::create_dir(&claude_dir).unwrap();
@@ -1253,13 +1281,16 @@ mod tests {
         };
 
         login_until(&claude_dir, 1_759_659_206_247);
-        assert!(!holds_login(&account), "ran out in 2025");
+        assert!(!holds_login(&account).await, "ran out in 2025");
 
         // 2100.
         login_until(&claude_dir, 4_102_444_800_000);
-        assert!(holds_login(&account), "good for a long while yet");
+        assert!(holds_login(&account).await, "good for a long while yet");
 
         login_until(&claude_dir, u64::MAX);
-        assert!(holds_login(&account), "and a day past any clock is not one");
+        assert!(
+            holds_login(&account).await,
+            "and a day past any clock is not one"
+        );
     }
 }

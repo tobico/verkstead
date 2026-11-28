@@ -4175,11 +4175,11 @@ is the two that would stop a launch here, asked **in the order a launch would
 meet them**. **No device it is bound on with a login is reachable**, which is
 this device's own reading of its membership — the reading a machine is drawn
 unreachable off in the sidebar — and **names no device**: what is missing is a
-source, any of them. A binding whose account holds no login file is no source,
+source, any of them. A binding whose account holds no login is no source,
 which is what a Claude login in the macOS Keychain comes to, and a sign-out
 there with it; the fix is a login on that machine. **Except where the harness
-needs no login file**, which is OpenCode alone: its free models answer with no
-credentials, and a provider key it holds is in that file — so an OpenCode
+needs no login**, which is OpenCode alone: its free models answer with no
+credentials, and a provider key it holds is in its store — so an OpenCode
 account without one has not logged in rather than lapsed, every binding of it
 is a source, and a copy runs exactly what the bound device runs. Claude, Codex,
 Grok and the Antigravity CLI have no credentials but that file, so theirs keep
@@ -4189,11 +4189,14 @@ the Keychain (ADR-0011), so it reads as signed out, and the card's login, which
 writes `.credentials.json` into the account, is the fix there too. **Or the harness is not on
 this machine**, which is the onboarding probe's own question answered in the
 onboarding probe's own words, rather than a second vocabulary for one fact.
-**Whether an account holds a login file is its binding's to say**, and the
+**Whether an account holds a login is its binding's to say**, and the
 device bound on it is the one that looks — at every read of its Profiles, at its
 start, and as a login written back lands — writing it on its binding where it
-moved, which replicates. The binding says the file and only the file; which
-harness needs one is every device's own reading of the record. On the device it
+moved, which replicates. The binding says what is there and only what is there;
+which harness needs one is every device's own reading of the record. **Where it
+looks is the harness's own place for a login**: the file for four of them, and
+for OpenCode a `credential` row in its store, asked by one read-only query —
+opencode 2 writes no `auth.json` at all. On the device it
 is bound on an account with none, of a harness that needs one, says *it cannot
 be used from another device*, which is a note rather than a trouble: it is
 perfectly runnable there, the Mac Keychain's Claude login above aside. An
@@ -4248,10 +4251,23 @@ builds it.
 **One rule for every harness, in four parts**, each harness's own files filling
 them:
 **The login, linked**, so a login or a token refresh from inside lands in the
-account: Claude's `.credentials.json`, `auth.json` for Codex, Grok Build and
-OpenCode, and for the Antigravity CLI the file agy falls to where its keyring
+account: Claude's `.credentials.json`, `auth.json` for Codex and Grok Build,
+and for the Antigravity CLI the file agy falls to where its keyring
 is unreachable — which inside a sandbox it is made to be, on every platform.
 An account with no login gets none.
+**OpenCode's is not a file, so it is lent rather than linked.** opencode 2
+keeps its credentials as `credential` rows inside the store in its data
+directory and writes no `auth.json` at all. With the memory switch on the
+session has that store itself, credentials and all, and there is nothing to
+lend; with it off the store is the root's own and starts empty, so the login
+goes in through the harness's own `opencode auth export` and `auth import` —
+export from the account, import into the root — and comes back out the same way
+as the session ends, which is what carries a login the human made *inside* a
+session to the session after it. Both halves run with `--standalone`, so
+neither reaches the background service opencode talks to by default; what
+`export` prints is secrets and reaches no log, record or refusal. A lend that
+fails starts the session anyway: OpenCode needs no login, and a session with
+none says so on its own screen.
 **The memory store, joined read-write only where the Profile's memory switch
 is on**, and made in the account first where missing. Claude's is two entries
 under `projects/` — the Repo's main checkout's, which holds Claude's memory of
@@ -4261,9 +4277,11 @@ no other repository's. Codex's is `sessions/`, where its rollouts go, and
 `conversations/`, `brain/` and `conversation_summaries.db` under
 `antigravity-cli/`, joined as one. OpenCode's is its
 whole data directory, because the database in it runs in write-ahead-log mode
-and one joined a file at a time will not open; its login is in there too.
-With the switch off each of those is the root's own and empty, and for
-OpenCode `auth.json` alone is linked into a data directory of the root's own.
+and one joined a file at a time will not open; its login is in that database
+too.
+With the switch off each of those is the root's own and empty — and for
+OpenCode empty is where it starts, the login being lent into the store it makes
+there rather than linked in beside it.
 **A configuration file Verkstead writes**, carrying only what the account's
 own says about reaching a model. Claude's `settings.json` holds the key that
 skips the bypass-permissions consent, and the account's `apiKeyHelper` and
@@ -4358,6 +4376,16 @@ their paths and their history — and each other harness's `config.toml` or
 instructions file, or any other repository's transcripts. The memory store is not
 on the list: it is joined rather than composed, and is carried entry by entry on
 its own terms — see **Memory sync**.
+**An OpenCode mirror carries its `opencode.json` and no login at all**, and
+that is what its login being rows in a store comes to: a store is not a file an
+allowlist can carry — it is the memory channel's, whole and with its
+write-ahead-log siblings — and a login may not ride on memory, which is
+optional, capped and newest-whole. So nothing of an OpenCode login crosses a
+link in either direction: a session that logs in gives its login back to the
+mirror it ran from, where the session after it under that Profile finds it, and
+the device the account is bound on is told nothing. Which is the same door a
+local account's login goes through — see **Built Root** — asked of the mirror
+instead.
 **A member's own call rather than the viewer's**: a bound device answers it at
 `/api/peer/v1/profiles/<uuid>/account` on the **Peer Listener** behind the
 **Member Gate**, by the uuid the Profile has on every device, and only for a
