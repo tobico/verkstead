@@ -1320,6 +1320,12 @@ pub(crate) async fn open(
         let agents = agents.clone();
         let conversation = conversation.clone();
         let profile = pairing.profile.clone();
+        // Handed on for the reason [`Sessions::sandboxed`] takes it: one builder,
+        // and one backend writes its model into the configuration a sandbox
+        // carries. A terminal runs a shell rather than an agent, so nothing here
+        // reads it — and passing the Pairing's keeps a terminal's sandbox the
+        // session's.
+        let model = pairing.runs_on().map(str::to_owned);
 
         move || {
             // What this machine's own human gets at a keyboard, which is what a
@@ -1348,7 +1354,7 @@ pub(crate) async fn open(
             // the busy check has to compare a foreground process against — see
             // [`busy`].
             agents
-                .sandboxed(&conversation, &profile, &argv)
+                .sandboxed(&conversation, &profile, model.as_deref(), &argv)
                 .map(|(sandbox, argv)| (sandbox.shelled(&chosen), argv, busy::named(&chosen)))
         }
     })

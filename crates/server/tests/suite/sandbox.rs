@@ -417,6 +417,9 @@ fi
         Sandbox::for_conversation(
             &self.conversation,
             profile,
+            // The model a Pairing on this Profile would fall back to, which is
+            // what a sandbox built under it runs — see `Sandbox::model`.
+            profile.model(),
             homes,
             &Reachable::at(listening),
             &self.skills,
@@ -458,6 +461,9 @@ fi
         Sandbox::for_conversation(
             &self.conversation,
             profile,
+            // The model a Pairing on this Profile would fall back to, which is
+            // what a sandbox built under it runs — see `Sandbox::model`.
+            profile.model(),
             &Homes::on(platform, self.home.path().to_owned(), self.state.path()),
             &Reachable::at(LISTENING),
             &Skills::installed(platform, self.state.path()).expect("this binary carries skills"),
@@ -2311,8 +2317,9 @@ async fn a_windows_session_finds_the_profiles_account_inside_a_profile_of_its_ow
 
 /// An OpenCode session on Windows is given a root of Verkstead's own too: a
 /// config directory holding only the `opencode.json` Verkstead wrote, carrying
-/// the account's provider, and with memory on the account's data directory
-/// junctioned in whole. None of the human's skills, plugins or MCP servers.
+/// the account's provider and the model the session runs, and with memory on
+/// the account's data directory junctioned in whole. None of the human's
+/// skills, plugins or MCP servers.
 #[tokio::test]
 async fn a_windows_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else() {
     let fixture = grilling().await;
@@ -2332,7 +2339,7 @@ async fn a_windows_opencode_session_is_given_a_root_of_the_allowlist_and_nothing
         "the config directory is Verkstead's own, not a junction to the account"
     );
     assert_eq!(listed(&config), ["opencode.json"]);
-    assert_opencode_config_carries_the_provider_alone(
+    assert_opencode_config_carries_the_provider_and_the_model(
         &std::fs::read_to_string(config.join("opencode.json")).unwrap(),
     );
 
@@ -3782,8 +3789,9 @@ async fn a_grok_login_made_inside_an_account_with_none_is_the_accounts_once_the_
 ///
 /// **The config directory is Verkstead's own**, holding only an `opencode.json`
 /// that carries the account's provider, read out of its `opencode.jsonc`,
-/// comments and all. None of the human's skills, plugins, MCP servers or
-/// instructions.
+/// comments and all, and the model this session runs — which is the one place
+/// a 2.x session is told one, opencode 2 taking no model on its line. None of
+/// the human's skills, plugins, MCP servers or instructions.
 ///
 /// **The data directory is the account's, joined whole** with memory on: the
 /// login and the database beside its write-ahead-log siblings, so what a
@@ -3818,7 +3826,7 @@ async fn an_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else()
         reported["config"], "opencode.json ",
         "the written configuration is the whole of the config directory"
     );
-    assert_opencode_config_carries_the_provider_alone(
+    assert_opencode_config_carries_the_provider_and_the_model(
         &std::fs::read_to_string(
             fixture
                 .windows_profile()
@@ -3961,47 +3969,43 @@ async fn an_opencode_login_made_inside_an_account_with_none_is_the_accounts_once
     );
 }
 
-/// And an OpenCode session's shell tool holds a command for a day rather than
-/// for two minutes, which is what a blocking ask under this backend stands on.
+/// And an OpenCode session is told **nothing** about how long its shell tool
+/// holds a command, because opencode 2 honours no such variable.
 ///
-/// The Guide tells an OpenCode session to pass a timeout of its own, and this is
-/// what a session that did not gets: opencode's own default is two minutes, and
-/// `verkstead ask` blocks until a human on a phone answers. Without it a
-/// drifted instruction is an ask killed minutes into a wait measured in hours,
-/// with the human's answer landing where nothing is waiting for it.
+/// 1.x took `OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS`, and the sandbox
+/// raised the shell tool's two-minute default with it so that a session which
+/// ignored its Guide still held a blocking ask open. opencode 2 dropped it:
+/// with it set to a day 2.4.2 still killed a shell call at exactly 120 s, and
+/// 2.3.0's binary does not carry the name at all. No config key replaces it —
+/// that release's schema has timeouts for MCP and for a provider and none for
+/// the shell tool.
 ///
-/// This backend's alone, as the store's name is: it is opencode's spelling for
-/// opencode's tool, and a sandbox running any other backend has no such tool to
-/// tell anything.
+/// So what a blocking ask stands on here is the Guide's instruction alone: pass
+/// a timeout, which 2.x does honour. Asserted rather than simply deleted, so
+/// that a variable put back by habit is a failing test rather than a line
+/// nobody reads — see ADR-0011's amendment, where the loss is taken.
 #[tokio::test]
-async fn an_opencode_session_holds_a_shell_command_far_longer_than_opencodes_own_default() {
+async fn an_opencode_session_is_told_nothing_about_a_shell_tool_default_opencode_2_dropped() {
     let fixture = grilling().await;
     let opencode = fixture.opencode_profile().await;
 
-    let reported = probe(
-        &fixture.sandbox_under(&opencode, LISTENING, &BuildCache::none(), vec![]),
-        r#"
-            say timeout "${OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS-unset}"
-        "#,
-    );
+    for sandbox in [
+        fixture.sandbox_under(&opencode, LISTENING, &BuildCache::none(), vec![]),
+        fixture.sandbox(vec![]),
+    ] {
+        let reported = probe(
+            &sandbox,
+            r#"
+                say timeout "${OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS-unset}"
+            "#,
+        );
 
-    assert_eq!(
-        reported["timeout"], "86400000",
-        "a day in milliseconds, which is the order the wait itself is: a Set \
-         asked in the evening is answered the next morning"
-    );
-
-    let reported = probe(
-        &fixture.sandbox(vec![]),
-        r#"
-            say timeout "${OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS-unset}"
-        "#,
-    );
-
-    assert_eq!(
-        reported["timeout"], "unset",
-        "and nothing is said to a backend with no such tool to say it to"
-    );
+        assert_eq!(
+            reported["timeout"], "unset",
+            "opencode 2 honours no such variable, so no session is told it — \
+             neither one running this backend nor one running any other"
+        );
+    }
 }
 
 /// A Claude session is told not to update itself, and no other backend is told
@@ -5074,7 +5078,7 @@ async fn a_conversation_with_nothing_attached_builds_each_root_as_it_did() {
     assert_grok_config_carries_the_model_alone(
         &fixture.windows_profile().join(".grok/config.toml"),
     );
-    assert_opencode_config_carries_the_provider_alone(
+    assert_opencode_config_carries_the_provider_and_the_model(
         &std::fs::read_to_string(
             fixture
                 .windows_profile()
@@ -5396,9 +5400,15 @@ fn listed(dir: &Path) -> Vec<String> {
 }
 
 /// That the `opencode.json` an OpenCode root was written, as `written`, carries
-/// the fixture account's provider, and none of its MCP servers, plugins or
-/// instructions.
-fn assert_opencode_config_carries_the_provider_alone(written: &str) {
+/// the fixture account's provider and the model the session runs, and none of
+/// the account's MCP servers, plugins or instructions.
+///
+/// **The model is in the file because opencode 2 takes none on its line**: it
+/// rejects `-m` and `--model` outright, so the model the Pairing named is a key
+/// of the configuration Verkstead writes or it is nowhere at all. The fixture's
+/// Profile lists one model, which is what a Pairing on it falls back to — see
+/// `Bench::opencode_profile`.
+fn assert_opencode_config_carries_the_provider_and_the_model(written: &str) {
     let written: serde_json::Value = serde_json::from_str(written).unwrap();
 
     assert_eq!(
@@ -5410,8 +5420,10 @@ fn assert_opencode_config_carries_the_provider_alone(written: &str) {
                     "options": { "baseURL": "https://proxy.example/v1" },
                 },
             },
+            "model": "opencode/big-pickle",
         }),
-        "the account's provider is carried over, and nothing else of its configuration"
+        "the account's provider is carried over and the session's model is said, \
+         and nothing else of the account's configuration"
     );
 }
 

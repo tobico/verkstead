@@ -4251,6 +4251,11 @@ Grok Build's `config.toml` holds `model`, `model_providers`, `auth_provider`,
 `auth`, `grok_com_config`, and where models are listed and reached out of
 `endpoints`. OpenCode's `opencode.json`, the only file in its config
 directory, holds `provider`, read from `opencode.json` or `opencode.jsonc`.
+**And OpenCode's holds one thing no other harness's file does: the model the
+session runs**, under `model`, because opencode 2 takes none on its launch
+line — so the Pairing's model is a key of this file or it is nowhere. The
+account's own `model` is not carried, as none of the rest of its configuration
+is: what a session finds there is the Pairing's.
 The Antigravity CLI's `settings.json` holds `modelProvider`, `customModelsConfig`
 and `gcp`; what a session needs of agy's settings goes on its line as a
 session-only `--settings`, never into the account.

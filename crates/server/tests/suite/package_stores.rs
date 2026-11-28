@@ -245,6 +245,7 @@ impl Machine {
         Sandbox::for_conversation(
             &self.conversations[n],
             &self.profile,
+            self.profile.model(),
             &self.homes,
             &Reachable::at(LISTENING.parse().expect("a socket address")),
             &self.skills,

@@ -1920,9 +1920,10 @@ printf '%s\n' '{asked}' >> "$log"
 ///
 /// `opening` is the word the second of those prints, and it is a different one on
 /// each machine for [`drafted_running`]'s reason: a suite whose two devices
-/// printed the same words could not say which of them had run. Its prompt is `$3`
-/// rather than `$2` — opencode is the one backend that takes its Brief under a
-/// flag, so everything after the model is one place along.
+/// printed the same words could not say which of them had run. Its prompt is `$1`:
+/// opencode is the one backend that takes its Brief under a flag, and the one
+/// that takes no model on its line at all — so `--prompt` is the first word of
+/// the line and the Brief is the next.
 fn opencode_that_carries_on_at(gate: &Path, opening: &str) -> String {
     format!(
         r#"
@@ -1939,7 +1940,7 @@ if [ -n "$session" ]; then
   for word in "$@"; do printf 'arg=%s\r\n' "$word"; done
 else
   printf '{opening}\r\n'
-  printf 'prompt=%s\r\n' "$3"
+  printf 'prompt=%s\r\n' "$1"
 fi
 
 {waiting}
@@ -7553,9 +7554,16 @@ async fn an_opencode_grilling_transferred_mid_interview_carries_on_in_the_row_th
          beside it would have meant: {said:?}",
     );
     assert!(
-        said.contains(&format!("arg={OPENCODE_MODEL}")) && said.contains("arg=--auto"),
-        "and the rest of the ordinary line came across onto it, model and \
-         approvals both: {said:?}",
+        said.contains("arg=--standalone") && said.contains("arg=--auto"),
+        "and the rest of the ordinary line came across onto it, the private \
+         server and the approvals both: {said:?}",
+    );
+    assert!(
+        !said.contains(&format!("arg={OPENCODE_MODEL}")),
+        "and the model is not on it, here or on the opening launch: opencode 2 \
+         takes none on its line, and the model this session runs is in the \
+         configuration its root was written — which the sandbox suite is what \
+         asks after: {said:?}",
     );
 
     let over_there = b.worktree(there_id).await;

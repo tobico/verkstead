@@ -14,14 +14,15 @@
 //! and the backend's own flags after it. So `$1` is the model it was told to
 //! run, and everything Verkstead adds to that line goes on the end of it.
 //!
-//! **The Brief is `$2` on three of the four, and one place later on the
-//! fourth.** Claude Code, codex and grok each take it as the one positional
-//! argument; opencode's positional is the project to start in, so its Brief
-//! goes under `--prompt` and `$2` is the flag — see `Line::prompt` in the
-//! server's `sessions` module. The two stubs a session of that type runs put
-//! the two back into the order the rest of this reads them in, before anything
-//! looks at either, so every case below reads `$1` and `$2` whichever backend
-//! it is standing in for.
+//! **Except on the two backends whose line is not that shape.** The Antigravity
+//! CLI takes its Brief under `--prompt-interactive`, so its Brief is one place
+//! later; and opencode takes its Brief under `--prompt` and **no model at all**
+//! — opencode 2 rejects every spelling of the flag, so the model is in the
+//! `opencode.json` its root was written rather than on the line (see
+//! `Line::model` in the server's `sessions` module). The stubs that tell one
+//! session from another by its model run one line first that puts both back
+//! where the rest reads them — see [`THE_MODEL_AND_THE_BRIEF`] — so every case
+//! below reads `$1` and `$2` whichever backend it is standing in for.
 //!
 //! Watching a live session is here too, at the end, and is the one thing asked
 //! over a socket rather than of the Router: an upgrade is a connection rather
@@ -38252,6 +38253,36 @@ const AT_ITS_PROMPT: &str = "› Ask Codex to do anything";
 /// at-work line that says the same thing in words Verkstead has never seen.
 const AT_WORK_IN_OTHER_WORDS: &str = "◦ Thinking (12s • press escape to stop)";
 
+/// The line every stub below runs first, which puts the model it was launched
+/// on into `$1` and the Brief into `$2` whichever backend it is standing in
+/// for — so each case after it reads the same two whatever the line said.
+///
+/// A stub is run as `sh -c <script> <the backend's arguments>`, so the first
+/// argument is `$0` and the model flag lands there. Three of the five then have
+/// the model in `$1` and the Brief positional in `$2`, which is the shape the
+/// rest reads, and two do not:
+///
+/// - **the Antigravity CLI** takes its Brief under `--prompt-interactive`, so
+///   the Brief is `$3` and the two are moved back one;
+/// - **opencode** takes no model on its line at all — opencode 2 rejects `-m`
+///   and `--model` outright — so `--prompt` is `$0`, the Brief is `$1`, and
+///   **the model is read out of the `opencode.json` its root was written**,
+///   which is the only place a 2.x session is told one.
+///
+/// That last read is a test of its own as well as a convenience: a session that
+/// could not find its model in that file would run every one of these backlogs
+/// as the implementing step and never break the work down, which is the failure
+/// the backlog tests on this backend would show. The file is pretty-printed
+/// JSON, so one `sed` off the key is the whole of it.
+const THE_MODEL_AND_THE_BRIEF: &str = r#"
+case "$0" in
+--prompt)
+    set -- "$(sed -n 's/^  "model": "\([^"]*\)".*$/\1/p' \
+        "$HOME/.config/opencode/opencode.json")" "$1"
+    ;;
+esac
+case "$2" in --prompt-interactive) set -- "$1" "$3" ;; esac"#;
+
 /// A backlog of one worked by sessions that draw the way codex draws: an at-work
 /// line while they work, the composer when they are waiting, and — this being
 /// what makes codex codex — not one byte once they are.
@@ -38272,16 +38303,16 @@ const AT_WORK_IN_OTHER_WORDS: &str = "◦ Thinking (12s • press escape to stop
 /// `grilling_model` is the model the session that breaks the work down is
 /// launched on, which is how these stubs tell it from the ones that build it —
 /// so it is the caller's, one backend's Profile listing different models from
-/// another's.
+/// another's. It reaches a stub as `$1` wherever its backend put it, which is
+/// [`THE_MODEL_AND_THE_BRIEF`]'s job.
 ///
 /// `commits` is whether the step does what its task asked, as it is there: one
 /// that does is ended on its landing and its judgement together, and one that
 /// does not is a run nobody can move, which is the rescue's.
 ///
-/// **The Brief is read where the backend it is launched under puts it.** Three
-/// of the four take it as the one positional argument and opencode takes it
-/// under `--prompt`, so the two are put back into the order the rest of this
-/// reads them in before anything looks at either.
+/// **The Brief and the model are read where the backend it is launched under
+/// puts them** — see [`THE_MODEL_AND_THE_BRIEF`], which is the line that puts
+/// both back where the rest of this reads them.
 fn a_backlog_at_work(grilling_model: &str, at_work: &str, resting: &str, commits: bool) -> String {
     let working = if commits {
         r#"
@@ -38323,7 +38354,7 @@ resting() {{
     printf 'silent\n' > "/tmp/verkstead/silent-$1"
     sleep 300
 }}
-case "$2" in --prompt|--prompt-interactive) set -- "$1" "$3" ;; esac
+{normalised}
 case "$1" in
 {grilling_model})
     working 10
@@ -38351,7 +38382,8 @@ case "$1" in
     sleep 300
     ;;
 esac
-"#
+"#,
+        normalised = THE_MODEL_AND_THE_BRIEF,
     )
 }
 
@@ -38948,7 +38980,7 @@ working() {{
         LEFT=$((LEFT - 1))
     done
 }}
-case "$2" in --prompt|--prompt-interactive) set -- "$1" "$3" ;; esac
+{normalised}
 case "$1" in
 {grilling_model})
     working 10
@@ -38996,7 +39028,8 @@ case "$1" in
     sleep 300
     ;;
 esac
-"#
+"#,
+        normalised = THE_MODEL_AND_THE_BRIEF,
     )
 }
 

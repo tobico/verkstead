@@ -225,6 +225,24 @@ as its tool output seconds after the human answered; the same call with no
 timeout and no variable was killed at exactly 120 000 ms; and with the variable
 set and no timeout passed it held past the default and came back.
 
+Amended (opencode 2): **the variable is gone, and the Guide's instruction is
+now the whole of it.** opencode 2 honours no such name — with it set to a day
+2.4.2 still killed a shell call at exactly 120 s, and 2.3.0's binary does not
+carry the name at all; what is left of the spelling in there is the passthrough
+list for Claude Code's own `BASH_DEFAULT_TIMEOUT_MS`. No configuration key
+replaces it either: that release's schema has timeouts for MCP and for a
+provider and none for the shell tool. A timeout the agent *passes* is still
+honoured, which is the half the Guide asks for.
+
+**The loss is taken rather than worked around.** What went is the second line
+of defence — the one that held a blocking ask open under a session that ignored
+its Guide. What stands is the instruction, and behind it the unanswered Set
+itself, which counts the session as open whatever its terminal does. A session
+that ignores its Guide now loses an ask two minutes in and carries on without
+the answer; the alternative was launching through a wrapper of Verkstead's own,
+which is a shell between the agent and every command it runs for one default's
+sake.
+
 **A held ask is a session at work, and not a quiet one.** opencode animates the
 dial beside its `esc interrupt` label for as long as the shell tool holds the
 command — writing every 20–40 ms and leaving the label standing — so a session
@@ -370,6 +388,13 @@ in a status bar of its own, so the signature reads under either. It is not
 reached for here, because what it costs is the interface a human attaching to
 the Screen gets and what it buys is a record this backend does not depend on.
 It is what to reach for the day the Capture has to be that record.
+
+Amended (opencode 2): **it is a subcommand now, `opencode mini`, and it costs
+the approvals bypass.** 2.3.0's `mini` takes `--model`, `--prompt`, `--session`,
+`--fork`, `--replay` and `--agent`, and no `--auto` — so a session launched
+that way would stop at the first approval nobody is there to give. The
+alternative is still there the day the Capture has to be the record, but it is
+no longer free: it would want the bypass said some other way first.
 
 ## The skills move to a neutral path
 
@@ -594,6 +619,34 @@ builds — and nothing about approvals lives in the sandbox's environment, where
 the two things this backend *is* told there are both about something else: the
 name of its store and how long its shell tool holds a command. opencode has no
 sandbox of its own to switch off, so the flag is the whole of it.
+
+Amended again (opencode 2): **`--auto` survives, `--standalone` joins it, and
+the model comes off the line altogether.** Read off opencode 2.3.0 and the
+2.4.2 docs:
+
+- **`--standalone`**, because opencode 2 talks to a background service by
+  default — one process per machine, outside any sandbox, holding every
+  session's state. A sandboxed session must be whole in itself, so every launch
+  runs a private server instead. This is the safety half of the port and goes
+  on every line, opening or resuming.
+- **`--auto` is still the one approvals flag**, so the paragraph above stands
+  for all five backends.
+- **The model is no longer on the line.** 2.3.0's TUI rejects `-m` and
+  `--model` outright — it prints its help and exits — and the `mini` subcommand
+  that does take `--model` has no `--auto`, which is the bypass this whole
+  launch stands on. So the Pairing's model is written into the `opencode.json`
+  Verkstead already writes for the session, as its top-level `model` key:
+  `opencode debug config` read one back as the provider and the model it splits
+  into. A model the account cannot reach is *silently* dropped for the newest
+  available rather than refused; that silence is accepted, because the banner
+  opencode draws names what is really running and the human reads it on the
+  Screen.
+- **And the sandbox's environment now says one thing rather than two**: the
+  name of the store. See the amendment under *Running the ask* for the one that
+  went.
+
+So OpenCode is the one backend whose model is a file rather than an argument,
+and the one whose written configuration says anything about what to run.
 
 The host provides the binaries, as it provides `claude` today: the installer
 puts `codex`, `grok` and `opencode` on the system profile the sandbox

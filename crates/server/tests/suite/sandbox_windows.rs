@@ -397,6 +397,7 @@ impl Grilling {
         Sandbox::for_conversation(
             conversation,
             &self.profile,
+            self.profile.model(),
             &homes,
             &Reachable::at(LISTENING),
             &self.skills,
@@ -2280,10 +2281,12 @@ async fn a_grok_login_saved_by_rename_is_the_accounts_afterwards() {
 }
 
 /// An OpenCode session's config directory is Verkstead's own, holding only an
-/// `opencode.json` carrying the account's provider. With memory on its data
-/// directory is the account's, junctioned in whole, so a store a session writes
-/// is on the account. The human's skills are not in the config directory, and
-/// the account's own, reached by its real path, is refused.
+/// `opencode.json` carrying the account's provider and the model this session
+/// runs — the one place a 2.x session is told one, opencode 2 taking no model on
+/// its line. With memory on its data directory is the account's, junctioned in
+/// whole, so a store a session writes is on the account. The human's skills are
+/// not in the config directory, and the account's own, reached by its real path,
+/// is refused.
 #[tokio::test]
 async fn an_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else() {
     let mut fixture = grilling().await;
@@ -2331,8 +2334,9 @@ async fn an_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else()
 
     assert_eq!(
         read_as_json(&classified, "written"),
-        serde_json::json!({ "provider": { "proxy": {} } }),
-        "the written configuration carries the provider and nothing else"
+        serde_json::json!({ "provider": { "proxy": {} }, "model": "opencode/big-pickle" }),
+        "the written configuration carries the provider and the Pairing's model, \
+         and nothing else"
     );
     assert_eq!(
         std::fs::read_to_string(fixture.opencode_data().join("opencode.db")).unwrap(),

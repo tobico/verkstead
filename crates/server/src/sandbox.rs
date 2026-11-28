@@ -383,8 +383,9 @@ const AGY_ACCOUNT_MARK: &str = "antigravity-cli";
 
 /// And OpenCode's, which is two of them rather than one: it keeps no
 /// dot-directory of its own and reads the XDG base directories instead,
-/// appending `opencode` to each — read off opencode 1.18.25, which is the
-/// release this backend is pinned at, and which makes all four at startup.
+/// appending `opencode` to each, and makes all four at startup. First read off
+/// opencode 1.18.25 and **re-verified against 2.3.0**, whose own
+/// `opencode debug paths` named these two inside the home it was given.
 ///
 /// **These are the paths inside the Profile's home as well as inside HOME.**
 /// The sandbox's HOME is made fresh and empty, so the XDG defaults resolve
@@ -423,45 +424,15 @@ pub(crate) const OPENCODE_DATA_INSIDE_HOME: &str = ".local/share/opencode";
 /// does not.
 ///
 /// Named for the reason the idle signature and the usage-limit phrase are: it
-/// is somebody else's spelling, and moving it costs one edit here. Read off
-/// opencode 1.18.25, which is the release this backend is pinned at: a stable
-/// install of that names the file `opencode.db` on its own, so what this is
-/// worth is the day the host installs a beta.
+/// is somebody else's spelling, and moving it costs one edit here.
+/// **Re-verified against opencode 2.3.0**, which still honours it and still
+/// resolves a relative value against the data directory: `opencode debug paths`
+/// under a set `OPENCODE_DB` named the file this chose, inside the data
+/// directory it was given. A stable install of that release names the file
+/// `opencode.db` on its own, so what this is worth is the day the host installs
+/// a beta.
 const OPENCODE_DB: &str = "OPENCODE_DB";
 pub(crate) const OPENCODE_DB_FILE: &str = "opencode.db";
-
-/// And how long a command opencode's shell tool will run before it kills it,
-/// where the model passed no timeout of its own.
-///
-/// **This is what keeps a blocking ask from being killed under a session that
-/// ignored its Guide.** `verkstead ask` blocks until the human answers and the
-/// human is on a phone, so the wait is measured in hours; the shell tool's own
-/// default is two minutes, and its description tells the model that a command
-/// with no timeout is killed after it. So the Guide tells an OpenCode session
-/// to pass a large one — see the CLI's `running-opencode.md` — and this raises
-/// what a session that passed nothing gets. Both, because the instruction is
-/// the mechanism and this is what stands under a drifted instruction: an ask
-/// killed two minutes in is an answer the human gave to nobody.
-///
-/// A day, which is the same order as the wait itself: a Set asked at the end of
-/// an evening is answered the next morning, and nothing about an ask expires
-/// before that — see ADR-0001. What it costs is the tool's own guard against a
-/// command that hangs for reasons of its own: with the default in place such a
-/// command is killed after two minutes and the model carries on, and with this
-/// it is not. Nothing else here would catch one either — opencode repaints its
-/// at-work label for as long as the tool holds a command, so the session reads
-/// at work and the byte-quiet long-stop behind the screen never comes — so
-/// what is left of that case is the Stop the human presses. Taken deliberately:
-/// a hung command is rare and is drawn on the Screen while it hangs, and an ask
-/// killed under a session waiting on the human loses an answer that was given.
-///
-/// Read off opencode 1.18.25, the release this backend is pinned at, and named
-/// for the reason the store's name above is: the spelling is opencode's, it
-/// says `EXPERIMENTAL` on it, and moving it costs one edit here. A value it
-/// cannot read as a positive integer is ignored rather than refused, so the
-/// number is written out in milliseconds rather than computed into one.
-const OPENCODE_BASH_DEFAULT_TIMEOUT: &str = "OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS";
-const OPENCODE_BASH_DEFAULT_TIMEOUT_MS: &str = "86400000";
 
 /// What tells a Claude session not to update itself.
 ///
@@ -2593,7 +2564,6 @@ const SANDBOX_NAMES: &[&str] = &[
     NIXOS_ENVIRONMENT_DONE,
     DISABLE_AUTOUPDATER,
     OPENCODE_DB,
-    OPENCODE_BASH_DEFAULT_TIMEOUT,
     AGY_FILE_STORE.0,
     RUSTUP_HOME,
     "GH_TOKEN",
@@ -4017,6 +3987,21 @@ pub struct Sandbox {
     /// [`root`].
     root: root::Root,
 
+    /// And the model this session's Pairing named, where it is said in the
+    /// configuration written into that root rather than on the launch line.
+    ///
+    /// **One backend's, and on the sandbox because that is where the file is
+    /// written.** Four of the five are told their model as an argument, and for
+    /// those this changes nothing; opencode 2 rejects every spelling of the
+    /// flag, so the model is written into the `opencode.json` a root is given,
+    /// under its own `model` key — see [`root::opencode_config`], and
+    /// [`crate::sessions::Agents::sandboxed`], which is what hands it here.
+    ///
+    /// `None` is a Pairing naming no model — a Profile row somebody edited by
+    /// hand — and a Profile's login, which runs no model at all. The key is
+    /// then left out rather than written empty, and opencode picks for itself.
+    model: Option<String>,
+
     /// The bundled skills, read-only where a session is told to read them —
     /// see [`crate::skills`] for why they are Verkstead's rather than the
     /// account's, why they are read-only, and why the path is nobody's.
@@ -4297,6 +4282,13 @@ impl Sandbox {
     ///
     /// Git is asked here and the filesystem is written to, so this blocks.
     ///
+    /// `model` is the Pairing's, beside the Profile rather than read off it,
+    /// because a Pairing is the pair and the model is the half the Profile does
+    /// not decide. It is here at all because one backend is told its model by
+    /// the configuration this writes rather than on its launch line — see
+    /// [`Sandbox::model`], which is where that is said, and where `None` means
+    /// what it means.
+    ///
     /// `extra` is what the installation's Sandbox Configuration asked for,
     /// resolved once at startup. What the settings file asks for is not a
     /// parameter beside it: `config` is already here, it is already the thing
@@ -4314,6 +4306,7 @@ impl Sandbox {
     pub fn for_conversation(
         conversation: &store::Conversation,
         profile: &store::Profile,
+        model: Option<&str>,
         homes: &Homes,
         reachable: &Reachable,
         skills: &Skills,
@@ -4403,6 +4396,7 @@ impl Sandbox {
             git_dir,
             account: profile.account.clone(),
             root,
+            model: model.map(str::to_owned),
             skills: skills.clone(),
             verkstead: verkstead.clone(),
             handoff_dir: Some(handoff_dir),
@@ -4544,6 +4538,9 @@ impl Sandbox {
             git_dir: place,
             account: profile.account.clone(),
             root,
+            // A login runs no model: the human is signing an account in, and the
+            // configuration written for it names none — see [`Sandbox::model`].
+            model: None,
             skills: skills.clone(),
             verkstead: verkstead.clone(),
             handoff_dir: None,
@@ -5202,17 +5199,24 @@ impl Sandbox {
             surface.set(DISABLE_AUTOUPDATER, "1");
         }
 
-        // The two an OpenCode session is told about itself: where its store
+        // The one an OpenCode session is told about itself: where its store
         // goes, because opencode names the file after the release channel the
         // install came from and the reader that follows a Transcript opens the
-        // path this chose; and how long its shell tool holds a command the
-        // model gave no timeout of its own, which is what a blocking ask under
-        // this backend stands on — see [`OPENCODE_BASH_DEFAULT_TIMEOUT`].
+        // path this chose — see [`OPENCODE_DB`].
+        //
+        // **And not how long its shell tool holds a command.** 1.x took
+        // `OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS`, and this raised the
+        // default under a session that ignored its Guide. opencode 2 honours no
+        // such variable: with it set to a day 2.4.2 still killed a shell call
+        // at exactly 120 s, and 2.3.0's binary does not carry the name at all —
+        // what is left of the spelling in there is the passthrough list for
+        // Claude Code's own `BASH_DEFAULT_TIMEOUT_MS`. No config key replaces
+        // it either; the 2.3.0 schema's only timeouts are MCP's and a
+        // provider's. So what stands under a blocking ask here is the Guide's
+        // instruction alone — pass a timeout, which 2.x does honour — and the
+        // loss is taken in ADR-0011's amendment.
         if matches!(self.account, store::Account::OpenCode { .. }) {
-            surface.set(OPENCODE_DB, OPENCODE_DB_FILE).set(
-                OPENCODE_BASH_DEFAULT_TIMEOUT,
-                OPENCODE_BASH_DEFAULT_TIMEOUT_MS,
-            );
+            surface.set(OPENCODE_DB, OPENCODE_DB_FILE);
         }
 
         // And an Antigravity CLI process on Windows, that its login is the
@@ -5345,6 +5349,10 @@ impl Sandbox {
     /// read as the sandbox was built. A Claude session's go in its
     /// `.claude.json` copy instead — see [`Sandbox::config_described`].
     ///
+    /// **And where an OpenCode session is told which model to run**, which no
+    /// other backend's file says anything about: opencode 2 takes no model on
+    /// its line, so the Pairing's goes in here — see [`Sandbox::model`].
+    ///
     /// **And the settings page's instructions text beside it**, as the file
     /// that harness reads for global instructions — see
     /// [`root::Root::instructed`]. Written on the same terms and for the same
@@ -5369,7 +5377,7 @@ impl Sandbox {
                 surface.made(Access::Built(furnished));
             }
 
-            for (path, contents) in root.written(built, &self.mcp_servers) {
+            for (path, contents) in root.written(built, &self.mcp_servers, self.model.as_deref()) {
                 surface.made(Access::Written { path, contents });
             }
 

@@ -420,6 +420,24 @@ const OPENCODE_MCP: &str = "mcp";
 /// Claude's word for the same thing.
 const REMOTE: &str = "remote";
 
+/// And the key that says which model a session runs, which is the one thing a
+/// written configuration here says that the launch line used to.
+///
+/// **opencode 2 takes no model on its line at all**: the TUI rejects both `-m`
+/// and `--model` — driven against 2.3.0, which printed its help and exited —
+/// and the `mini` subcommand that does take `--model` has no `--auto`, which is
+/// the approvals bypass the whole launch stands on. So the model is a key of
+/// this file instead.
+///
+/// The value is the `provider/model` string the Pairing names, written whole:
+/// 2.3.0's own schema takes the key as exactly that pattern, and
+/// `opencode debug config` read one written here back as the provider and the
+/// model it splits into. A model the account cannot reach is *silently*
+/// dropped for the newest one available rather than refused, which is accepted:
+/// what the Screen draws names the model that is really running, and the human
+/// reads it there.
+const OPENCODE_MODEL: &str = "model";
+
 /// And the key that turns OpenCode's OAuth auto-detection off, which is written
 /// `false`.
 ///
@@ -797,11 +815,19 @@ impl Root {
     /// A Claude root takes none of it here: its servers go in the copy rather
     /// than in the settings beside it — see [`Root::config`].
     ///
+    /// **And `model` is where an OpenCode session is told which model to run**,
+    /// this being the one harness whose written configuration says so: opencode
+    /// 2 takes no model on its launch line, so the Pairing's is a key of its
+    /// file — see [`opencode_config`]. Every other harness's file is the same
+    /// whatever is passed, and `None` is a Pairing naming no model or a
+    /// Profile's login, which runs none.
+    ///
     /// Blocking: one read, or two for OpenCode.
     pub(crate) fn written(
         &self,
         built: &Path,
         servers: &[AttachedServer],
+        model: Option<&str>,
     ) -> Vec<(PathBuf, Vec<u8>)> {
         let root = built.join(self.landing());
 
@@ -842,6 +868,7 @@ impl Root {
                             std::fs::read_to_string(self.account.join(config).join(file)).ok()
                         }),
                         servers,
+                        model,
                     ),
                 )
             }
@@ -1490,6 +1517,7 @@ pub(crate) fn mirrored(account: &crate::store::Account) -> Vec<(PathBuf, Option<
             Some(opencode_config(
                 OPENCODE_CONFIGS.map(|file| text(home.join(OPENCODE_CONFIG).join(file))),
                 &[],
+                None,
             )),
         ],
 
@@ -1559,7 +1587,19 @@ fn unnamed(copy: &mut Object) {
 /// among what is carried, so what a session finds under that key is the
 /// Conversation's and nothing else. A Conversation with none attached is no key
 /// at all, which is the file as it was written before there were any.
-fn opencode_config(account: [Option<String>; 2], servers: &[AttachedServer]) -> Vec<u8> {
+///
+/// **And `model` under [`OPENCODE_MODEL`]**, which is where this backend is
+/// told what to run: `None` is no key at all, which is a Pairing naming no
+/// model and a login running none, and opencode then picks for itself. The
+/// account's own `model` is not among what is carried either, so what a session
+/// finds under that key is the Pairing's and nothing else — the model a session
+/// runs is the Pairing's half of the choice, not whatever the human last left
+/// in a file.
+fn opencode_config(
+    account: [Option<String>; 2],
+    servers: &[AttachedServer],
+    model: Option<&str>,
+) -> Vec<u8> {
     let mut written = Object::new();
 
     for text in account.iter().flatten() {
@@ -1575,6 +1615,10 @@ fn opencode_config(account: [Option<String>; 2], servers: &[AttachedServer]) -> 
                 }
             }
         }
+    }
+
+    if let Some(model) = model {
+        written.insert(OPENCODE_MODEL.to_owned(), model.into());
     }
 
     if !servers.is_empty() {
@@ -2263,6 +2307,11 @@ mod tests {
     /// which is most of them — and what every test here that is about
     /// something else hands in.
     const NONE: &[AttachedServer] = &[];
+
+    /// And the model a root is written for where the test is about something
+    /// else — or where the harness takes no model in its file at all, which is
+    /// four of the five.
+    const NO_MODEL: Option<&str> = None;
 
     /// A Claude root's `projects/` entries.
     fn entries(root: &Root) -> Vec<String> {
@@ -3343,7 +3392,7 @@ mod tests {
             ]
         );
 
-        let written = root.written(built, NONE);
+        let written = root.written(built, NONE, NO_MODEL);
 
         assert_eq!(written.len(), 2, "no servers, no `mcp_config.json`");
         assert_eq!(
@@ -3369,6 +3418,7 @@ mod tests {
                 ),
                 AttachedServer::of("open", "https://mcp.example.com/open", &[]),
             ],
+            NO_MODEL,
         );
 
         assert_eq!(
@@ -3390,7 +3440,7 @@ mod tests {
 
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(
-                &Root::agy(&dir.path().join("nowhere")).written(built, NONE)[0].1
+                &Root::agy(&dir.path().join("nowhere")).written(built, NONE, NO_MODEL)[0].1
             )
             .unwrap(),
             serde_json::json!({}),
@@ -3416,7 +3466,7 @@ mod tests {
                 &[],
             )][..],
         ] {
-            let written = root.written(built, servers);
+            let written = root.written(built, servers, NO_MODEL);
             let (path, bytes) = written.last().unwrap();
 
             assert_eq!(
@@ -3605,7 +3655,7 @@ mod tests {
             "the data directory whole, with the login inside it"
         );
         assert_eq!(
-            remembering.written(Path::new("/built"), NONE)[0].0,
+            remembering.written(Path::new("/built"), NONE, NO_MODEL)[0].0,
             Path::new("/built/.config/opencode/opencode.json")
         );
 
@@ -3650,7 +3700,11 @@ mod tests {
         });
 
         assert_eq!(
-            read(&opencode_config([Some(account.to_string()), None], NONE)),
+            read(&opencode_config(
+                [Some(account.to_string()), None],
+                NONE,
+                NO_MODEL
+            )),
             serde_json::json!({
                 "provider": {
                     "proxy": {
@@ -3684,6 +3738,7 @@ mod tests {
             read(&opencode_config(
                 [Some(json.to_owned()), Some(jsonc.to_owned())],
                 NONE,
+                NO_MODEL,
             )),
             serde_json::json!({
                 "provider": {
@@ -3757,6 +3812,7 @@ mod tests {
                     ),
                     AttachedServer::of("tickets", "https://mcp.example.com/tickets", &[]),
                 ],
+                NO_MODEL,
             )),
             serde_json::json!({
                 "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
@@ -3779,22 +3835,87 @@ mod tests {
         );
     }
 
+    /// And the model the Pairing named is a key of that file, which is where
+    /// this backend is told what to run at all: opencode 2 takes no model on
+    /// its launch line — see [`OPENCODE_MODEL`] — so a root that did not carry
+    /// it would be a session running whatever opencode picked.
+    ///
+    /// The `provider/model` string whole, which is what 2.3.0's own schema
+    /// takes and what the Pairing holds. Beside the provider the account is
+    /// carried for and the Conversation's servers, because all three are one
+    /// file; and over the account's own `model`, which is not carried, so what
+    /// a session finds there is the Pairing's and nothing else.
+    ///
+    /// A Pairing naming none — a Profile row somebody edited by hand — and a
+    /// Profile's login, which runs none, are no key at all rather than an empty
+    /// one: a key opencode could not read would be worse than the pick it makes
+    /// for itself.
+    #[test]
+    fn an_opencode_config_says_which_model_the_session_runs() {
+        let account = r#"{
+            "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
+            "model": "the-humans/own-pick"
+        }"#;
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(account.to_owned()), None],
+                &[AttachedServer::of(
+                    "docs",
+                    "https://mcp.example.com/docs",
+                    &[]
+                )],
+                Some("opencode/big-pickle"),
+            )),
+            serde_json::json!({
+                "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
+                "model": "opencode/big-pickle",
+                "mcp": {
+                    "docs": {
+                        "type": "remote",
+                        "url": "https://mcp.example.com/docs",
+                        "oauth": false,
+                    },
+                },
+            }),
+            "the Pairing's model is the one in the file, beside the provider and \
+             the servers, and the account's own pick is not carried"
+        );
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(account.to_owned()), None],
+                NONE,
+                NO_MODEL,
+            )),
+            serde_json::json!({
+                "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
+            }),
+            "and a launch naming no model writes no key, rather than an empty one"
+        );
+    }
+
     /// An account with no config, or one that does not read, is given a file
     /// with no provider in it.
     #[test]
     fn an_account_with_no_opencode_config_to_read_is_given_one_with_no_provider() {
         let empty = serde_json::json!({});
 
-        assert_eq!(read(&opencode_config([None, None], NONE)), empty);
+        assert_eq!(read(&opencode_config([None, None], NONE, NO_MODEL)), empty);
         assert_eq!(
             read(&opencode_config(
                 [Some("{ not json".to_owned()), None],
-                NONE
+                NONE,
+                NO_MODEL
             )),
             empty
         );
         assert_eq!(
-            read(&opencode_config([None, Some("[1, 2]".to_owned())], NONE)),
+            read(&opencode_config(
+                [None, Some("[1, 2]".to_owned())],
+                NONE,
+                NO_MODEL
+            )),
             empty
         );
     }

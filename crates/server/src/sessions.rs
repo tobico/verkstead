@@ -406,10 +406,19 @@ impl Agents {
     /// Worktree, a checkout git will not own, a companion in the same state, a
     /// handoff directory that could not be made, or a server with no image of
     /// its own to equip a sandbox with.
+    ///
+    /// `model` is the Pairing's — [`store::Pairing::runs_on`] — and it is here
+    /// because one backend is told its model by the configuration a sandbox
+    /// writes rather than on the line: see [`Line::model`], and
+    /// [`Sandbox::for_conversation`], which is where it lands. Every other
+    /// backend's sandbox is the same whatever is passed, and a terminal — which
+    /// runs a shell rather than an agent — passes its Pairing's all the same,
+    /// one surface being the point of this builder.
     pub(crate) fn sandboxed(
         &self,
         conversation: &store::Conversation,
         profile: &store::Profile,
+        model: Option<&str>,
         argv: &[String],
     ) -> Option<(Sandbox, Vec<String>)> {
         // Read here rather than held from startup: this is the moment a
@@ -459,6 +468,7 @@ impl Agents {
         let sandbox = Sandbox::for_conversation(
             conversation,
             profile,
+            model,
             &self.homes,
             &self.reachable,
             &self.skills,
@@ -538,6 +548,13 @@ impl Agents {
     /// A Profile listing no models is refused when it is saved, so the flag is
     /// only ever left off for a row somebody edited by hand — and left off
     /// rather than passed empty, for the reason the name below is.
+    ///
+    /// **And one backend takes no model here at all**, OpenCode, whose 2.x TUI
+    /// rejects every spelling of the flag: the Pairing's model is written into
+    /// the configuration that session is given instead — see [`Line::model`]
+    /// and [`Agents::sandboxed`]. Nothing of that is visible on this line,
+    /// which is the point: a model this could not say is one said somewhere
+    /// else rather than one dropped.
     ///
     /// The name comes after the prompt rather than before it, and claude reads
     /// its options on either side of the positional one. What is on the other
@@ -626,8 +643,11 @@ impl Agents {
             argv.push((*word).to_owned());
         }
 
-        if let Some(model) = pairing.runs_on() {
-            argv.push(line.model.to_owned());
+        // The model, where this backend takes one on its line at all: a
+        // backend that does not is told it in the configuration written for
+        // the session instead — see [`Line::model`].
+        if let (Some(flag), Some(model)) = (line.model, pairing.runs_on()) {
+            argv.push(flag.to_owned());
             argv.push(model.to_owned());
         }
 
@@ -802,9 +822,21 @@ fn written_in_worktree(agent_type: store::AgentType) -> Option<&'static str> {
 /// this backend's command line looks like — and a stage that lands a backend
 /// writes it once here.
 struct Line {
-    /// What the model is said with. `--model` reads as claude's own; codex
-    /// takes `-m`.
-    model: &'static str,
+    /// What the model is said with, and `None` where this backend takes no
+    /// model on its line at all.
+    ///
+    /// `--model` reads as claude's own; codex and grok take `-m`.
+    ///
+    /// **OpenCode takes none, which is a refusal rather than a choice.**
+    /// opencode 2 rejects both spellings on the TUI outright — driven against
+    /// 2.3.0, which printed its help and exited — and the one subcommand that
+    /// does take `--model` refuses `--auto`, which is the whole approvals
+    /// bypass this launch stands on. So the model moves off the line and into
+    /// the configuration Verkstead already writes for the session, under its
+    /// own `model` key — see [`crate::sandbox`], and
+    /// [`Agents::sandboxed`], which is where the Pairing's model is handed to
+    /// it.
+    model: Option<&'static str>,
 
     /// The flag the Brief goes under, or `None` where it is the one positional
     /// argument.
@@ -931,9 +963,10 @@ enum Named {
 /// then replays to is the farewell banner opencode leaves on the ordinary
 /// buffer as it exits rather than anything the session did. The record this
 /// backend is read back from is its session store, which is what the Timeline
-/// draws from. `--mini` — the minimal interface, which draws inline and carries
-/// the same at-work label — is what to reach for the day the Capture has to be
-/// that record instead.
+/// draws from. `opencode mini` — the minimal interface, a subcommand of its own
+/// on 2.x — is what to reach for the day the Capture has to be that record
+/// instead, and it costs the approvals bypass to get there: 2.3.0's `mini`
+/// takes `--model`, `--prompt` and `--session` and no `--auto`.
 ///
 /// **And every one of the four is a backend Verkstead continues a conversation
 /// on.** Claude's resume is `--resume <session-id>`, written where the session id it
@@ -1007,30 +1040,43 @@ enum Named {
 /// prompt up despite the bypass and a session stopped at a prompt is a run
 /// waiting on nobody.
 ///
-/// **OpenCode's is the shortest line here.** The model as `-m provider/model`
-/// — the whole string is what the human typed on the Profile — the Brief under
-/// `--prompt`, and `--auto` for the approvals, which is where the other three
-/// backends' bypasses sit. `--prompt` submits rather than only prefilling
-/// (checked against opencode 1.18.25: the home screen fills the prompt in and
-/// sends it as soon as the model store is ready), so nothing is typed into the
-/// terminal to start the session working. It has no sandbox of its own to
+/// **OpenCode's is the shortest line here, and it carries no model at all.**
+/// The Brief under `--prompt`, `--auto` for the approvals, where the other
+/// three backends' bypasses sit, and `--standalone` in front of it.
+/// `--prompt` submits rather than only prefilling (measured on 2.3.0, which
+/// answered the Brief with nothing typed at the terminal), so nothing is typed
+/// in to start the session working. It has no sandbox of its own to
 /// switch off, and it takes no session id at launch: `--session` means
-/// *continue this one* and is validated against the store before the TUI
-/// starts, so a fresh name would be a session that never starts rather than a
-/// session named — which is why its log is found rather than named, as codex's
+/// *continue this one, or create it if it does not exist*, so a fresh name
+/// would be a session opencode opened under a name Verkstead cannot find its
+/// store row by — which is why its log is found rather than named, as codex's
 /// is. Everything else about the account is in the directories the Profile
 /// named — see [`crate::sandbox`].
 ///
-/// **And that same flag is its resume**, the shortest line here staying the
+/// **`--standalone` is what keeps a sandboxed session whole in itself.**
+/// opencode 2 talks to a background service by default — one process per
+/// machine, outside any sandbox, holding every session's state — so a session
+/// left to the default would be reaching through the boundary for the thing
+/// the boundary is around. The flag runs a private server inside the session
+/// instead: opencode 2.3.0's own help, *run with a private server instead of
+/// the background service*. Read off that release and driven under a
+/// pseudo-terminal, which took the line whole and started the TUI on it.
+///
+/// **And the model is not on this line because 2.x will not take one** — see
+/// [`Line::model`], which is where that is said. It goes into the
+/// configuration written for the session instead, which is the one backend
+/// here whose model is a file rather than an argument.
+///
+/// **And `--session` is its resume**, the shortest line here staying the
 /// shortest: `--session <session-id>` where the name a session that took one
 /// would have gone, the prompt under its own flag exactly where it already is,
-/// and the model and the approvals unchanged. Nothing is added and nothing comes
+/// and the approvals unchanged. Nothing is added and nothing comes
 /// off — opencode has no equivalent of codex's question about which directory to
 /// resume in, because it does not ask: it resumes in the directory the session's
-/// own row records, which is why that row is what has to be put right. `--fork`
-/// beside the flag is what would make it a conversation branched rather than
-/// carried on, and it is never passed (opencode 1.18.31's own help, and driven to
-/// prove the rest of this).
+/// own row records, which is why that row is what has to be put right. And
+/// there is nothing beside the flag to branch the conversation rather than
+/// carry it on: 2.3.0's `--fork` is `mini`'s alone, and the TUI's own flags do
+/// not include it.
 ///
 /// **Its id is the store's own, as Codex's is.** opencode names no session on the
 /// line, so what goes after the flag is the id the row in its store turned out to
@@ -1068,7 +1114,7 @@ enum Named {
 fn line(agent_type: store::AgentType, worktree: Option<&Path>, companions: &[PathBuf]) -> Line {
     match agent_type {
         store::AgentType::Claude => Line {
-            model: "--model",
+            model: Some("--model"),
             prompt: None,
             names_the_session: true,
             resume: Some(Resume::Flag("--resume")),
@@ -1102,7 +1148,7 @@ fn line(agent_type: store::AgentType, worktree: Option<&Path>, companions: &[Pat
             }
 
             Line {
-                model: "-m",
+                model: Some("-m"),
                 prompt: None,
                 names_the_session: false,
                 resume: Some(Resume::Subcommand {
@@ -1113,7 +1159,7 @@ fn line(agent_type: store::AgentType, worktree: Option<&Path>, companions: &[Pat
             }
         }
         store::AgentType::Grok => Line {
-            model: "-m",
+            model: Some("-m"),
             prompt: None,
             names_the_session: true,
             resume: Some(Resume::Flag("--resume")),
@@ -1125,11 +1171,11 @@ fn line(agent_type: store::AgentType, worktree: Option<&Path>, companions: &[Pat
             ],
         },
         store::AgentType::OpenCode => Line {
-            model: "-m",
+            model: None,
             prompt: Some("--prompt"),
             names_the_session: false,
             resume: Some(Resume::Flag("--session")),
-            tail: vec!["--auto".to_owned()],
+            tail: vec!["--standalone".to_owned(), "--auto".to_owned()],
         },
         store::AgentType::Agy => {
             let mut tail = vec!["--dangerously-skip-permissions".to_owned()];
@@ -1147,7 +1193,7 @@ fn line(agent_type: store::AgentType, worktree: Option<&Path>, companions: &[Pat
             ));
 
             Line {
-                model: "--model",
+                model: Some("--model"),
                 prompt: Some("--prompt-interactive"),
                 names_the_session: false,
                 resume: Some(Resume::Flag("--conversation")),
@@ -3179,7 +3225,7 @@ impl Sessions {
                     );
                 }
 
-                agents.sandboxed(&conversation, &pairing.profile, &argv)
+                agents.sandboxed(&conversation, &pairing.profile, pairing.runs_on(), &argv)
             }
         })
         .await?;
@@ -5303,15 +5349,15 @@ mod tests {
 
     /// And a continued **OpenCode** session is told it by that backend's own
     /// spelling of the flag, on the shortest line here staying the shortest: the
-    /// model, the note under the prompt flag, the session flag with the id where
-    /// the name would have gone, and the approvals.
+    /// note under the prompt flag, the session flag with the id where the name
+    /// would have gone, and `--standalone` and the approvals behind it.
     ///
     /// **Nothing is added and nothing comes off**, which is what separates this
     /// resume from Codex's. opencode does not ask which directory to resume in: it
     /// resumes in the one its own row records, so what is put right is that row
-    /// rather than the line — see [`crate::records::carried`]. And `--fork` beside
-    /// the flag is never passed, that being a conversation branched rather than
-    /// one carried on.
+    /// rather than the line — see [`crate::records::carried`]. And nothing
+    /// branches the conversation rather than carrying it on: 2.3.0's `--fork`
+    /// belongs to `mini` and the TUI has no such flag.
     ///
     /// The id is the store's own here, as Codex's is: opencode names no session at
     /// launch, so what goes after the flag is what its row turned out to be under.
@@ -5329,12 +5375,11 @@ mod tests {
             argv,
             vec![
                 "opencode".to_owned(),
-                "-m".to_owned(),
-                "opencode/big-pickle".to_owned(),
                 "--prompt".to_owned(),
                 "This Conversation has been moved onto another machine\n".to_owned(),
                 "--session".to_owned(),
                 "ses_f0ef23221ffeeSzlvZxHdDFSqE".to_owned(),
+                "--standalone".to_owned(),
                 "--auto".to_owned(),
             ],
             "the session flag stands where a name would have, and the rest of the \
@@ -5479,18 +5524,22 @@ mod tests {
         );
     }
 
-    /// And the whole of opencode's line: the model as `-m provider/model`, the
-    /// Brief under `--prompt` rather than as a positional, and `--auto` for the
-    /// approvals.
+    /// And the whole of opencode's line: the Brief under `--prompt` rather than
+    /// as a positional, `--standalone` so the session is whole in itself, and
+    /// `--auto` for the approvals — **and no model at all**.
     ///
     /// The flagged prompt is what makes this line a shape of its own — the
     /// positional opencode takes is the project to start in, not the thing to
-    /// start on. No session id, because `--session` means *continue this one*
-    /// and is validated against the store before the TUI starts, so a fresh
-    /// name would be a session that never starts: opencode's log is found
-    /// rather than named, as codex's is. Verified against opencode 1.18.25,
-    /// which parsed this line on a pseudo-terminal, submitted the Brief without
-    /// anything being typed, and answered it.
+    /// start on. No session id, because `--session` continues a session or
+    /// creates one under that name, so a fresh name would be a session
+    /// Verkstead cannot find the store row of: opencode's log is found rather
+    /// than named, as codex's is.
+    ///
+    /// **And the model is not on it**, which is what this backend's line turns
+    /// on: opencode 2.3.0's TUI rejects `-m` and `--model` outright — it prints
+    /// its help and exits, driven on this very line — so the Pairing's model is
+    /// written into the configuration a session is given instead. See
+    /// [`Line::model`], and the sandbox suite for the file it lands in.
     #[test]
     fn an_opencode_session_takes_the_line_opencode_takes() {
         let state = tempfile::tempdir().unwrap();
@@ -5505,12 +5554,19 @@ mod tests {
             argv,
             vec![
                 "opencode".to_owned(),
-                "-m".to_owned(),
-                "opencode/big-pickle".to_owned(),
                 "--prompt".to_owned(),
                 "# Rate limiting\n".to_owned(),
+                "--standalone".to_owned(),
                 "--auto".to_owned(),
             ]
+        );
+
+        assert!(
+            !argv.iter().any(|argument| argument == "-m"
+                || argument == "--model"
+                || argument == "opencode/big-pickle"),
+            "and nothing on it names a model, by any spelling opencode 1.x took: \
+             {argv:?}",
         );
     }
 

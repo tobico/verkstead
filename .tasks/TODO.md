@@ -17,7 +17,7 @@ opencode and 2.x store fixtures, as the suite does today.
 
 ## Tasks
 
-- [ ] 01: Launch on the 2.x line — [details](01-launch-on-the-2x-line.md)
+- [x] 01: Launch on the 2.x line — [details](01-launch-on-the-2x-line.md)
 - [ ] 02: Read the 2.x store — [details](02-read-the-2x-store.md)
 - [ ] 03: The state escape — [details](03-the-state-escape.md)
 - [ ] 04: Resume and carried sessions — [details](04-resume-and-carried-sessions.md)

@@ -183,6 +183,9 @@ impl Grilling {
         Sandbox::for_conversation(
             &self.conversation,
             profile,
+            // The model a Pairing on this Profile would fall back to, which is
+            // what a sandbox built under it runs — see `Sandbox::model`.
+            profile.model(),
             homes,
             &Reachable::at(LISTENING),
             &self.skills,
@@ -215,6 +218,9 @@ impl Grilling {
         Sandbox::for_conversation(
             &self.conversation,
             profile,
+            // The model a Pairing on this Profile would fall back to, which is
+            // what a sandbox built under it runs — see `Sandbox::model`.
+            profile.model(),
             &self.homes(),
             &Reachable::at(LISTENING),
             &self.skills,
