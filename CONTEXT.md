@@ -791,6 +791,16 @@ than against the directory codex was started in. What the resume line carries
 instead is the answer to the one question a carried rollout makes codex stop and
 ask — whether to resume in the directory the rollout records or the one it was
 started in — and the answer is the Worktree the work is now in.
+**And Claude's log has to be under this Worktree's entry.** claude resumes a session
+id from whichever entry of `projects/` it is under, but inside the sandbox
+`projects/` holds two entries and nothing else — the Repo's and this Worktree's — so a
+log under a third is in the account and out of the session's sight, and `--resume`
+says *No conversation found*. Which is where one lands whenever the Worktree here is
+named differently from the one the session ran in: a branch renamed after its
+Worktree was cut arrives as a checkout named for the new name, while its log was
+written back under the entry for the old one. So a log found under another entry is
+moved, with the directory claude keeps beside it, under this Worktree's own — never
+copied, a log in two places being a conversation appended to in one of them.
 **And Grok's store has to be put right before it is anything to resume against.**
 Grok files a session's directory under its own encoding of the working directory the
 session ran in, and the sync carries that directory verbatim — so the log arrives
@@ -859,11 +869,13 @@ harness other than the one that session ran on** is the third, a Conversation wh
 Profile was changed under it having a log no other backend can read. **A log that is
 not where the harness will look for it** is the fourth, and it is proved rather than
 assumed: Claude's store crosses as a labelled
-part each machine names its own path for, so it should land under this device's own
+part each machine names its own path for, so it usually lands under this device's own
 encoding of this device's Worktree path with nothing to do — but the part the home
-device named it off is *its* worktrees directory joined onto the stem this Worktree
-carries, and a stem that came out differently here is a part asked for under a name
-the sending device never used. Grok's is the same word with the relocation above in
+device named it off is *its* worktrees directory joined onto the stem the *sending*
+device's Worktree carries, and a stem that came out differently here is a log filed
+under another entry. That one is moved under this Worktree's own entry, the one the
+sandbox joins, and what is left of the reason is a log that is nowhere in the store
+and a move the filesystem refused. Grok's is the same word with the relocation above in
 front of it: a store with no directory of this Worktree's, a session directory that
 did not cross, and a move the filesystem refused are each a log that is not there.
 Codex's is a rollout nothing in the store answers to — one that never crossed, and

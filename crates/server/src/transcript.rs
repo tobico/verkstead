@@ -669,10 +669,11 @@ pub(crate) enum Carried {
 /// `profile` could carry on from — see [`Carried`].
 ///
 /// **Four harnesses, and each looks for its record the way its own resume does.**
-/// Claude's lands where this device would have written one, so it is the lookup
-/// the Transcript makes. Grok Build's arrives still filed under the *sending*
-/// device's name for the *sending* device's Worktree, so it is relocated before
-/// there is anything here to resume against — see [`relocated`]. Codex's is filed
+/// Claude's is the lookup the Transcript makes, and filed under this Worktree's
+/// own entry where it is under another one — see [`filed`]. Grok Build's arrives
+/// still filed under the *sending* device's name for the *sending* device's
+/// Worktree, so it is relocated before there is anything here to resume against
+/// — see [`relocated`]. Codex's is filed
 /// by the date it was written rather than by anywhere, so it crosses to the same
 /// relative path it left and nothing has to be put right — but nothing names it
 /// either, codex having taken no session id at launch, so it is **searched for by
@@ -685,22 +686,26 @@ pub(crate) enum Carried {
 ///
 /// **`None` is a log that is not there**, and that is the answer a Conversation
 /// whose store did not come across gets. Claude's store crosses as a labelled part
-/// that each machine names its own path for, so it should land under this device's
-/// own encoding of this device's Worktree path with nothing further to do — and
-/// the part the bound device named it off is that device's worktrees directory
-/// joined onto the stem this Worktree carries, so a stem that came out differently
-/// here is a part that was asked for under a name the sending device never used.
-/// Proved rather than assumed, which is what this call is. Grok's answer is the
-/// same word with the relocation as a third way of arriving at it.
+/// that each machine names its own path for, so it usually lands under this
+/// device's own encoding of this device's Worktree path with nothing further to do
+/// — but the part the bound device named it off is that device's worktrees
+/// directory joined onto the stem the *sending* device's Worktree carries, and a
+/// stem that came out differently here is a log filed under another entry. Proved
+/// rather than assumed, which is what this call is, and filed under this
+/// Worktree's entry where it is anywhere else — see [`filed`]. Grok's answer is
+/// the same word with its own relocation in front of it.
 ///
-/// Looked for the way the Transcript looks for one — see [`named`] — because that
-/// is also the way *claude* looks for one: a session id is resolved across the
-/// whole of `projects/` rather than under the entry for the directory the session
-/// is being started in (checked against claude 2.1.278, which resumes a log filed
-/// under another directory's entry). Grok is the other way about, and that is what
-/// the relocation is for: it resolves a resume against the directory it is started
-/// in, so a log filed anywhere else in the store is a log it will not find. Codex
-/// is Claude's way again and further: a rollout named on its line is read out of
+/// **The entry rather than the whole of `projects/`**, though claude itself would
+/// look further: a session id is resolved across every entry claude can see
+/// (checked against claude 2.1.330, which resumes a log filed under another
+/// directory's entry). What it can see from inside the sandbox is the two entries
+/// the root joins, the Repo's and this Worktree's, so the account's other entries
+/// are the account's and not the session's — and a log proved to be there that
+/// claude then cannot find is a launch that dies, where one found to be missing is
+/// Verkstead's own Resume started straight away. Grok is stricter again, and that
+/// is what its relocation is for: it resolves a resume against the directory it is
+/// started in, so a log filed anywhere else in the store is a log it will not find.
+/// Codex is Claude's way and further: a rollout named on its line is read out of
 /// the store wherever it sits and whatever directory it records — checked against
 /// codex 0.155.1, which resumed a rollout recording another machine's path from a
 /// directory that machine never had.
@@ -717,7 +722,15 @@ pub(crate) async fn carried(
     match &profile.account {
         store::Account::Claude { claude_dir, .. } => {
             as_far_as_it_got(
-                named(&claude_projects(claude_dir, profile.memory, home), session).await?,
+                filed(
+                    &claude_projects(claude_dir, profile.memory, home),
+                    session,
+                    &crate::sandbox::root::worktree_entry(
+                        crate::platform::Platform::HERE,
+                        worktree,
+                    ),
+                )
+                .await?,
             )
             .await
         }
@@ -779,6 +792,81 @@ async fn as_far_as_it_got(log: PathBuf) -> Option<Carried> {
     let read = tokio::fs::metadata(&log).await.ok()?.len();
 
     Some(Carried::Log { log, read })
+}
+
+/// The log of a carried Claude session, **under the entry of `projects` this
+/// Worktree's sessions are filed under** — moved there first where it is under
+/// another one.
+///
+/// **Because inside the sandbox that entry and the Repo's are all there is.** The
+/// root joins two entries of the account's `projects/` and no others — see
+/// [`crate::sandbox::root`] — so a log under any third one is in the account and
+/// nowhere claude can see it, and `--resume` refuses with *No conversation found*.
+/// It is where a log lands whenever the Worktree here is named differently from
+/// the one the session ran in: the bound device names the part it is sent off
+/// the stem the *sending* device's Worktree carries, and a branch renamed after
+/// its Worktree was cut lands as a checkout named for the new name. So the
+/// session ran in `worktrees/verkstead-limits`, its log came home under that
+/// entry, and the work landed in `worktrees/verkstead-rate-limiting`.
+///
+/// **The log moves rather than being copied**, as Grok's does: a log in two places
+/// is a conversation appended to in one of them, and every other reader of it —
+/// the Transcript of each earlier Event of the session — finds it by its name
+/// wherever in the store it is, which is [`named`]. The session's own directory
+/// beside the log, its subagents' logs and the tool output it kept, goes with it
+/// where there is one; one that will not move is said in the log and left, the
+/// resume standing on the log alone.
+///
+/// `entry` is this Worktree's name in `projects`, as the root names it — see
+/// [`crate::sandbox::root::worktree_entry`]. `None` is a log that is not in the
+/// store at all, and one the filesystem would not move: both are Verkstead's own
+/// Resume, which is what [`crate::sessions`] does with a `None` from here.
+async fn filed(projects: &Path, session: &str, entry: &str) -> Option<PathBuf> {
+    let named_as = format!("{session}.jsonl");
+    let entry = projects.join(entry);
+    let belongs = entry.join(&named_as);
+
+    // Already where it belongs, which is every session that ran in this
+    // Worktree — and asked first, so that a copy somewhere else in the store is
+    // never moved on top of the log the resume would have read.
+    if is_file(&belongs).await {
+        return Some(belongs);
+    }
+
+    let held = named(projects, session).await?;
+
+    let moved = async {
+        tokio::fs::create_dir_all(&entry).await?;
+        tokio::fs::rename(&held, &belongs).await
+    };
+
+    if let Err(error) = moved.await {
+        tracing::info!(
+            error = ?error,
+            from = %held.display(),
+            to = %belongs.display(),
+            "the carried log of a Claude session could not be filed under this Worktree's own \
+             entry, which is the one claude can see from inside its sandbox, so the session is \
+             re-primed rather than resumed",
+        );
+
+        return None;
+    }
+
+    // And the directory claude keeps beside a log, named for the session.
+    if let Some(alongside) = held.parent().map(|under| under.join(session))
+        && is_directory(&alongside).await
+        && let Err(error) = tokio::fs::rename(&alongside, entry.join(session)).await
+    {
+        tracing::info!(
+            error = ?error,
+            from = %alongside.display(),
+            "the directory beside the carried log of a Claude session could not be moved with \
+             it, so the resumed session goes on without its subagents' logs and kept tool output",
+        );
+    }
+
+    Some(belongs)
 }
 
 /// The log of a carried Grok session, **under this device's own name for this
@@ -2098,6 +2186,102 @@ mod tests {
             "and a session already where it belongs is answered without being moved, \
              which is every session that ran on this machine",
         );
+    }
+
+    /// A Claude log as the memory sync leaves one: `{session}.jsonl` under an
+    /// entry of `projects`, with the directory claude keeps beside it.
+    fn logged(projects: &Path, entry: &str, session: &str, said: &str) -> PathBuf {
+        let under = projects.join(entry);
+        std::fs::create_dir_all(under.join(session).join("subagents")).unwrap();
+
+        let log = under.join(format!("{session}.jsonl"));
+        std::fs::write(&log, said).unwrap();
+
+        log
+    }
+
+    /// **A carried Claude log is filed under this Worktree's own entry**, where it
+    /// came home under the entry for the name the Worktree had on the machine it
+    /// ran on — a branch renamed after its Worktree was cut.
+    ///
+    /// Which is the entry the sandbox joins: claude resumes by id across what it
+    /// can see, and inside the sandbox that is this entry and the Repo's alone.
+    #[tokio::test]
+    async fn a_carried_claude_log_is_moved_under_this_worktree_s_own_entry() {
+        let store = tempfile::tempdir().unwrap();
+        let projects = store.path().join("projects");
+        let there = "C--Users-ada-AppData-Roaming-Verkstead-worktrees-verkstead-limits";
+        let here = "C--Users-ada-AppData-Roaming-Verkstead-worktrees-verkstead-rate-limiting";
+
+        logged(&projects, there, "bbbb-2222", "{\"said\":\"so far\"}\n");
+
+        // The root has already made this Worktree's entry, empty.
+        std::fs::create_dir_all(projects.join(here)).unwrap();
+
+        let belongs = projects.join(here).join("bbbb-2222.jsonl");
+
+        assert_eq!(
+            filed(&projects, "bbbb-2222", here).await,
+            Some(belongs.clone()),
+            "the log is where claude can see it from inside the sandbox",
+        );
+        assert_eq!(
+            std::fs::read_to_string(&belongs).unwrap(),
+            "{\"said\":\"so far\"}\n"
+        );
+        assert!(
+            projects
+                .join(here)
+                .join("bbbb-2222")
+                .join("subagents")
+                .is_dir(),
+            "and the directory beside it went with it",
+        );
+        assert!(
+            !projects.join(there).join("bbbb-2222.jsonl").exists()
+                && !projects.join(there).join("bbbb-2222").exists(),
+            "and nowhere else: a log in two places is a conversation appended to in \
+             one of them",
+        );
+    }
+
+    /// A log already under this Worktree's entry is answered where it is, which is
+    /// every session that ran in this Worktree — and a copy of it under another
+    /// entry is never moved on top of it.
+    #[tokio::test]
+    async fn a_claude_log_already_under_this_worktree_s_entry_is_left_where_it_is() {
+        let store = tempfile::tempdir().unwrap();
+        let projects = store.path().join("projects");
+        let here = "-srv-worktrees-verkstead-rate-limiting";
+
+        let log = logged(&projects, here, "bbbb-2222", "{\"said\":\"all of it\"}\n");
+        let stale = logged(
+            &projects,
+            "-srv-elsewhere",
+            "bbbb-2222",
+            "{\"said\":\"less\"}\n",
+        );
+
+        assert_eq!(filed(&projects, "bbbb-2222", here).await, Some(log.clone()));
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "{\"said\":\"all of it\"}\n"
+        );
+        assert!(stale.is_file(), "and the other copy is not touched");
+    }
+
+    /// A log that is nowhere in the store carries nothing on, and nothing is made
+    /// for it: the fallback is Verkstead's own Resume, started straight away.
+    #[tokio::test]
+    async fn a_claude_log_that_did_not_cross_carries_nothing_on() {
+        let store = tempfile::tempdir().unwrap();
+        let projects = store.path().join("projects");
+        let here = "-srv-worktrees-verkstead-rate-limiting";
+
+        logged(&projects, "-srv-elsewhere", "aaaa-1111", "{}\n");
+
+        assert_eq!(filed(&projects, "bbbb-2222", here).await, None);
+        assert!(!projects.join(here).exists());
     }
 
     /// The directory grok grouped a Worktree's sessions under is read off the

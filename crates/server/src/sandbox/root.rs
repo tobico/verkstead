@@ -550,10 +550,7 @@ impl Root {
         git_dir: &Path,
         worktree: &Path,
     ) -> Root {
-        let worktree = match platform {
-            Platform::Linux => worktree.to_owned(),
-            Platform::MacOs | Platform::Windows => resolved(worktree),
-        };
+        let worktree = as_started_in(platform, worktree);
 
         let mut named = Vec::new();
         let mut trusted = Vec::new();
@@ -2192,6 +2189,29 @@ fn main_checkout(git_dir: &Path) -> PathBuf {
     }
 }
 
+/// The `projects/` entry a Claude session started in `worktree` reads and writes
+/// its log under — the one of the two a root joins that is the Worktree's, named
+/// exactly as [`Root::claude`] names it.
+///
+/// What a carried conversation's log is filed under before claude is told to
+/// resume it — see [`crate::transcript::carried`] — because inside the sandbox
+/// `projects/` holds this entry and the Repo's and nothing else, so a log under
+/// any other entry is one the resume cannot see.
+pub(crate) fn worktree_entry(platform: Platform, worktree: &Path) -> String {
+    entry_named(&super::plainly(&as_started_in(platform, worktree)))
+}
+
+/// `worktree` as the directory Claude was started in reports it: resolved on a
+/// Mac and on Windows, where a session starts in the host's own path, and as
+/// stored on Linux, where a bind makes the Worktree at the path it was stored
+/// under — see [`Root::claude`].
+fn as_started_in(platform: Platform, worktree: &Path) -> PathBuf {
+    match platform {
+        Platform::Linux => worktree.to_owned(),
+        Platform::MacOs | Platform::Windows => resolved(worktree),
+    }
+}
+
 /// The name Claude gives the `projects/` entry for `path`.
 ///
 /// Read off Claude Code 2.1.268. Every UTF-16 unit outside `[a-zA-Z0-9]` becomes
@@ -2298,6 +2318,26 @@ mod tests {
             )),
             "-var-lib-verkstead-worktrees-verkstead-built-roots-01"
         );
+    }
+
+    /// The Worktree's entry, asked for on its own, is the one the root joins for
+    /// it — which is what a carried log is filed under, so that the resume can
+    /// see it from inside the sandbox.
+    #[test]
+    fn the_worktree_s_entry_on_its_own_is_the_one_the_root_joins() {
+        let worktree = Path::new(r"\\?\C:\ProgramData\Verkstead\worktrees\verkstead-x");
+
+        let root = Root::claude(
+            Platform::Windows,
+            Path::new(r"C:\Users\ada\.claude"),
+            Path::new(r"\\?\C:\Users\ada\src\verkstead\.git"),
+            worktree,
+        );
+
+        let named = worktree_entry(Platform::Windows, worktree);
+
+        assert_eq!(named, "C--ProgramData-Verkstead-worktrees-verkstead-x");
+        assert_eq!(entries(&root).last(), Some(&named));
     }
 
     /// One dash for each UTF-16 unit rather than for each character, which is
