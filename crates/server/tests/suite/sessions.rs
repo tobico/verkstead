@@ -5463,10 +5463,12 @@ async fn a_grok_sessions_log_is_followed_out_of_its_root_where_memory_is_off() {
 /// the record of this session, and the two beside it say so in the only way a
 /// test can — by being followed instead if the finder gets it wrong.
 ///
-/// What lands is each record whole: opencode's own kind, its place in the
+/// What lands is each message whole: opencode's own kind, its place in the
 /// session's sequence, and the payload byte for byte — and what the row counts
 /// of it is what the pane would draw, which for these two is the turn put to
-/// the session and nothing for the session's own row.
+/// the session and the words, the call and the answer of the step that followed
+/// it. Written in two goes, because a Transcript that only came out whole at
+/// the end would be no Transcript to watch.
 #[tokio::test]
 async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its_worktree() {
     let spill = tempfile::tempdir().unwrap();
@@ -5499,9 +5501,9 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
     opencode_record(
         &store,
         "ses_elsewhere",
-        0,
-        "session.created.1",
-        r#"{"info":{"title":"Another Conversation."}}"#,
+        4,
+        "user",
+        r#"{"text":"Another Conversation."}"#,
     )
     .await;
 
@@ -5511,9 +5513,9 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
     opencode_record(
         &store,
         "ses_before",
-        0,
-        "session.created.1",
-        r#"{"info":{"title":"An hour ago."}}"#,
+        4,
+        "user",
+        r#"{"text":"An hour ago."}"#,
     )
     .await;
 
@@ -5522,9 +5524,9 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
     opencode_record(
         &store,
         "ses_mine",
-        0,
-        "session.created.1",
-        &format!(r#"{{"info":{{"title":"Rate limiting","directory":"{worktree}"}}}}"#),
+        4,
+        "user",
+        &format!(r#"{{"text":"Rate limiting","directory":"{worktree}"}}"#),
     )
     .await;
 
@@ -5532,26 +5534,19 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
 
     assert_eq!(
         first,
-        [
-            r#"{"kind":"session.created.1","seq":0,"record":{"info":{"title":"Rate limiting","directory":"WORKTREE"}}}"#,
-        ]
-        .map(|line| line.replace("WORKTREE", &worktree)),
+        [r#"{"kind":"user","seq":4,"record":{"text":"Rate limiting","directory":"WORKTREE"}}"#]
+            .map(|line| line.replace("WORKTREE", &worktree)),
         "the session in the store that opened in this Worktree after this session \
-         started is the one followed, and its record should reach the Transcript \
+         started is the one followed, and its message should reach the Transcript \
          whole — opencode's own kind and its place in the sequence around the \
          payload as the store holds it",
     );
 
     // And a second poll takes what arrived since and only that, which is what a
     // cursor into a store means where a byte offset into a file meant it before.
-    opencode_record(
-        &store,
-        "ses_mine",
-        1,
-        "message.part.updated.1",
-        r#"{"part":{"type":"text","text":"Where does the counter live?"}}"#,
-    )
-    .await;
+    let step = r#"{"time":{"created":1,"completed":2},"content":[{"type":"text","text":"Where does the counter live?"},{"type":"tool","id":"call_1","name":"grep","state":{"status":"completed","input":{"pattern":"counter"},"content":[{"type":"text","text":"limits.rs:12"}]},"time":{"created":1,"ran":1,"completed":2}}]}"#;
+
+    opencode_record(&store, "ses_mine", 7, "assistant", step).await;
 
     let both = fixture.transcript_of(event, 2).await;
 
@@ -5559,9 +5554,9 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
         both,
         [
             first[0].clone(),
-            r#"{"kind":"message.part.updated.1","seq":1,"record":{"part":{"type":"text","text":"Where does the counter live?"}}}"#.to_owned(),
+            format!(r#"{{"kind":"assistant","seq":7,"record":{step}}}"#),
         ],
-        "and the record that arrived after it should be added rather than the \
+        "and the message that arrived after it should be added rather than the \
          whole of the session read again",
     );
 
@@ -5582,17 +5577,18 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
     let printed = fixture
         .until(|view| {
             output(view)
-                .filter(|printed| printed.turns.is_some())
+                .filter(|printed| printed.turns == Some(4))
                 .cloned()
         })
         .await;
 
     assert_eq!(
         printed.turns,
-        Some(1),
-        "and the row counts the reading the pane draws: the text put to the \
-         session is the one turn of it, and the session's own row is opencode's \
-         bookkeeping",
+        Some(4),
+        "and the row counts the reading the pane draws: the turn put to the \
+         session, then the words and the call and its answer out of the one step \
+         that followed — where the row saying the session had gone idle would be \
+         opencode's bookkeeping",
     );
 
     assert_eq!(fixture.close().await, ConversationClosed::Closed);
@@ -5634,9 +5630,9 @@ async fn an_opencode_sessions_records_are_followed_out_of_its_root_where_memory_
     opencode_record(
         &account,
         "ses_the_humans",
-        0,
-        "session.created.1",
-        r#"{"info":{"title":"The human's own."}}"#,
+        4,
+        "user",
+        r#"{"text":"The human's own."}"#,
     )
     .await;
 
@@ -5648,18 +5644,11 @@ async fn an_opencode_sessions_records_are_followed_out_of_its_root_where_memory_
         .join(fixture.id.to_string());
     let store = opencode_store(&root).await;
     opencode_session(&store, "ses_mine", &worktree, 0).await;
-    opencode_record(
-        &store,
-        "ses_mine",
-        0,
-        "session.created.1",
-        r#"{"info":{"title":"Rate limiting"}}"#,
-    )
-    .await;
+    opencode_record(&store, "ses_mine", 4, "user", r#"{"text":"Rate limiting"}"#).await;
 
     assert_eq!(
         fixture.transcript_of(event, 1).await,
-        [r#"{"kind":"session.created.1","seq":0,"record":{"info":{"title":"Rate limiting"}}}"#],
+        [r#"{"kind":"user","seq":4,"record":{"text":"Rate limiting"}}"#],
         "the store in the root is the one followed, and not the account's"
     );
 
@@ -5691,11 +5680,13 @@ async fn an_opencode_store_this_build_cannot_read_leaves_the_session_capture_onl
 
     // A release that renamed the column the directory is recorded under, which
     // stands for the whole class: the database is there and readable, and the
-    // question Verkstead asks of it has no answer.
+    // question Verkstead asks of it has no answer. The 1.x store this reader
+    // has left behind is that class as well — it renamed both tables — and so
+    // is the 3.x one it has not met.
     let store = opencode_store(&fixture.opencode_account()).await;
 
     store
-        .execute("ALTER TABLE session RENAME COLUMN directory TO cwd")
+        .execute("ALTER TABLE session_v2 RENAME COLUMN directory TO cwd")
         .await
         .unwrap();
 
@@ -5719,7 +5710,8 @@ async fn an_opencode_store_this_build_cannot_read_leaves_the_session_capture_onl
 }
 
 /// opencode's store, made where opencode would have made it — under the data
-/// half of the account, in the file whose name the sandbox pinned.
+/// half of the account, in the file whose name the sandbox pinned — shaped the
+/// way opencode 2.3.0 shapes one.
 ///
 /// Only the columns Verkstead reads, for the reason the reader's own fixtures
 /// hold only those: what the rest of that database holds is opencode's business,
@@ -5742,18 +5734,18 @@ async fn opencode_store(account: &Path) -> SqlitePool {
 
     store
         .execute(
-            "CREATE TABLE session (
+            "CREATE TABLE session_v2 (
                  id           TEXT PRIMARY KEY,
                  parent_id    TEXT,
                  directory    TEXT NOT NULL,
                  time_created INTEGER NOT NULL
              );
-             CREATE TABLE event (
-                 id           TEXT PRIMARY KEY,
-                 aggregate_id TEXT NOT NULL,
-                 seq          INTEGER NOT NULL,
-                 type         TEXT NOT NULL,
-                 data         TEXT NOT NULL
+             CREATE TABLE session_message (
+                 id         TEXT PRIMARY KEY,
+                 session_id TEXT NOT NULL,
+                 type       TEXT NOT NULL,
+                 seq        INTEGER NOT NULL,
+                 data       TEXT NOT NULL
              );",
         )
         .await
@@ -5771,7 +5763,7 @@ async fn opencode_session(store: &SqlitePool, session: &str, directory: &str, wh
         + when;
 
     sqlx::query(
-        "INSERT INTO session (id, parent_id, directory, time_created) VALUES (?, NULL, ?, ?)",
+        "INSERT INTO session_v2 (id, parent_id, directory, time_created) VALUES (?, NULL, ?, ?)",
     )
     .bind(session)
     .bind(directory)
@@ -5781,17 +5773,19 @@ async fn opencode_session(store: &SqlitePool, session: &str, directory: &str, wh
     .unwrap();
 }
 
-/// And a record it wrote inside one.
+/// And a message it wrote inside one.
 async fn opencode_record(store: &SqlitePool, session: &str, seq: i64, kind: &str, data: &str) {
-    sqlx::query("INSERT INTO event (id, aggregate_id, seq, type, data) VALUES (?, ?, ?, ?, ?)")
-        .bind(format!("{session}-{seq}"))
-        .bind(session)
-        .bind(seq)
-        .bind(kind)
-        .bind(data)
-        .execute(store)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO session_message (id, session_id, type, seq, data) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(format!("msg_{session}_{seq}"))
+    .bind(session)
+    .bind(kind)
+    .bind(seq)
+    .bind(data)
+    .execute(store)
+    .await
+    .unwrap();
 }
 
 /// A session that keeps no log of itself leaves no Transcript, and nothing about

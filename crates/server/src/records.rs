@@ -6,20 +6,49 @@
 //! whole lines off the end of what has arrived since (see [`crate::transcript`]).
 //! opencode keeps a database instead — one per account, under the account's own
 //! data directory, in write-ahead-log mode — with a row per session and a row
-//! per record within it. None of a byte offset survives that.
+//! per message within it. None of a byte offset survives that.
 //!
-//! What does survive is the idea. The store numbers every record within its
+//! What does survive is the idea. The store numbers every message within its
 //! session, so the cursor is the highest sequence already taken and each poll
 //! takes what has arrived past it. That is the file follower's bargain in the
 //! store's own terms, and it is the whole of what following means here.
 //!
+//! **Read off a real opencode 2.3.0 on Linux**, driven against a stand-in
+//! provider so that a session's whole shape — a turn put to it, its thinking,
+//! its prose, a tool that answered and a tool that failed — was written by
+//! opencode itself rather than described. What that store holds is
+//! `session_v2`, a row per session, and `session_message`, a row per message
+//! with the conversation inside it. The `session` and `event` tables the 1.x
+//! reader asked for are gone; `event` is still there and nothing writes to it.
+//! A `session_part` table is there too and stays empty: it is filled only under
+//! the `experimental.part_rows` flag, which is off in a release and is not
+//! something a Transcript may hang off.
+//!
+//! **A message is written over and over, and the finished one is the message.**
+//! opencode writes an assistant message as the model starts the step and
+//! rewrites that one row as the words stream, as each tool is called and as
+//! each answers — so where 1.x appended a record per growth, 2.x moves
+//! `time_updated` on a row that was already there. A poll that handed the row
+//! over as it found it would put half a sentence on the Transcript and, the
+//! poll after, the whole of it again. So what is handed over is the row the
+//! session has finished writing, said by `time.completed` being there, and the
+//! reading stops at the first row that has not — see [`past`].
+//!
+//! **One row per step, which is what keeps it live.** An opencode turn is
+//! several assistant messages rather than one: the model stops at every tool
+//! call, so each step's message finishes as its tools answer and lands on the
+//! Transcript then. The turn put to the session, being written once, lands at
+//! once.
+//!
 //! **ADR-0006 is unchanged, which is why it survives the change of medium.**
-//! Every record's payload is JSON, so a record reaches the Transcript verbatim
-//! and is parsed at render time exactly as a Claude line or a Codex rollout line
-//! is. What is stored is the payload byte for byte, with the record's own kind
-//! and its place in the session's sequence around it — the two things the
-//! renderer needs and nothing this invented on the way in. Nothing here parses
-//! a payload.
+//! Every message's payload is JSON, so a message reaches the Transcript
+//! verbatim and is parsed at render time exactly as a Claude line or a Codex
+//! rollout line is. What is stored is the payload byte for byte, with the
+//! message's own kind and its place in the session's sequence around it — the
+//! two things the renderer needs and nothing this invented on the way in.
+//! Nothing here parses a payload: the one question asked *of* a payload is
+//! asked of the store, in SQL, and it is which rows this poll may take rather
+//! than what any of them says.
 //!
 //! **The session is found rather than named.** opencode takes no session id at
 //! launch, so nothing Verkstead knows beforehand names its session; what
@@ -51,6 +80,10 @@
 //! complete record on its own and a session with no Transcript has always been
 //! an ordinary thing here (ADR 0006). So it is the deliberate failure mode:
 //! this stops reading, says so in the log, and the session runs on untouched.
+//! That covers the 1.x store this reader has left behind as much as the 3.x one
+//! it has not met: neither holds the tables this asks for, and a Profile whose
+//! opencode is still 1.x is refused at Start by name rather than read wrongly
+//! here.
 //!
 //! **But not on the first refusal.** A store opencode has made and not yet
 //! written its schema into refuses in the very words one whose shape has moved
@@ -118,9 +151,13 @@ pub(crate) struct Reader {
 
 /// What the cursor is before anything has been taken.
 ///
-/// One below the store's first record rather than zero: opencode numbers a
-/// session's records from zero, so zero is a record that has arrived rather
-/// than a session nothing has been read from.
+/// One below the store's first message rather than zero: the sequence a
+/// session's messages are numbered in is the session's own event count, which
+/// starts at zero — so zero is a message that may have arrived rather than a
+/// session nothing has been read from. (2.3.0 numbered the first message of a
+/// session four, the three before it being events that are not messages, and a
+/// cursor that assumed either number would be a cursor making opencode a
+/// promise.)
 const NOTHING_TAKEN: i64 = -1;
 
 /// How many polls running have to be refused before the store is given up on.
@@ -209,8 +246,9 @@ impl Reader {
     ///
     /// Empty is the ordinary answer rather than a fault: a store that is not
     /// there yet, a session that has not been created in it yet, a poll the
-    /// writer's lock came out on top of, and a session that simply said nothing
-    /// in the last half-second all come back with nothing.
+    /// writer's lock came out on top of, a session that simply said nothing in
+    /// the last half-second, and a session part way through saying something
+    /// all come back with nothing.
     pub(crate) async fn take(&mut self) -> Vec<String> {
         if self.unreadable {
             return Vec::new();
@@ -368,6 +406,13 @@ const WAIT_FOR_THE_WRITER: Duration = Duration::from_millis(250);
 /// reads and nothing else. A narrower write is a smaller claim to know somebody
 /// else's schema.
 ///
+/// The two statements moved to the 2.x tables with the reader above them: the
+/// write has to land in the column [`whose`] reads, or an arrival would re-home
+/// a row nothing goes on to look at. **Whether 2.x really resumes in the
+/// directory this column names, and whether the `path` column beside it needs
+/// the same write, is still the 1.18.31 reading** — measured against a real 2.x
+/// where the resume itself is built.
+///
 /// **And the cursor comes back with it**, read here rather than measured when
 /// the store is first polled, for the reason a log's length is: a cursor taken
 /// at the first poll would already have this session's own opening records
@@ -417,7 +462,7 @@ async fn brought(
     // opencode's own spelling again, and the same column [`whose`] reads: the
     // day it moves is the day this write is refused and the resume falls
     // through, which is the failure this is written to have.
-    let brought = sqlx::query("UPDATE session SET directory = ? WHERE id = ?")
+    let brought = sqlx::query("UPDATE session_v2 SET directory = ? WHERE id = ?")
         .bind(worktree.to_string_lossy().into_owned())
         .bind(session)
         .execute(writing)
@@ -431,12 +476,12 @@ async fn brought(
     }
 
     let (taken,): (Option<i64>,) =
-        sqlx::query_as("SELECT MAX(seq) FROM event WHERE aggregate_id = ?")
+        sqlx::query_as("SELECT MAX(seq) FROM session_message WHERE session_id = ?")
             .bind(session)
             .fetch_one(writing)
             .await?;
 
-    // A session whose records did not cross is one whose whole conversation is
+    // A session whose messages did not cross is one whose whole conversation is
     // still to come, which is where a reader of it starts anyway.
     Ok(Some(taken.unwrap_or(NOTHING_TAKEN)))
 }
@@ -486,7 +531,7 @@ async fn whose(
     // and the day one of them moves is the day this build stops recognising the
     // store — see [`unknown_shape`].
     let found: Option<(String,)> = sqlx::query_as(
-        "SELECT id FROM session
+        "SELECT id FROM session_v2
           WHERE directory = ? AND parent_id IS NULL AND time_created >= ?
           ORDER BY time_created DESC, id DESC
           LIMIT 1",
@@ -499,32 +544,68 @@ async fn whose(
     Ok(found.map(|(id,)| id))
 }
 
-/// The records of `session` past the sequence number `taken`, in the order the
-/// session wrote them.
+/// The messages of `session` past the sequence number `taken`, in the order the
+/// session wrote them — **as far as the first one it has not finished writing**.
 ///
 /// Everything that has arrived rather than a page of it: what bounds a poll is
 /// that the one before it was half a second ago.
+///
+/// **The stop is what makes the cursor honest**, and it is the whole of what a
+/// store that rewrites a row costs. A row is handed over the once, so the poll
+/// that catches a reply half-streamed has to hand over nothing rather than the
+/// half of it — and it has to stop there rather than skip it, because a turn
+/// typed at the prompt while the agent works is a settled row of a *higher*
+/// sequence, and a cursor that jumped to it would leave the reply behind for
+/// good.
+///
+/// **Which rows those are is asked of the store rather than worked out here.**
+/// The payload still reaches the Transcript byte for byte and nothing here
+/// reads one (ADR 0006): what the `CASE` adds is a column saying whether the
+/// row is finished, which is the same kind of question as [`whose`]'s — which
+/// rows are this poll's to take. The branches are tried in order, so a row that
+/// is not an assistant's is never asked to be JSON at all.
 async fn past(
     reading: &SqlitePool,
     session: &str,
     taken: i64,
 ) -> Result<Vec<(i64, String, String)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT seq, type, data FROM event
-          WHERE aggregate_id = ? AND seq > ?
+    let arrived: Vec<(i64, String, String, i64)> = sqlx::query_as(
+        "SELECT seq, type, data,
+                CASE WHEN type <> 'assistant' THEN 1
+                     WHEN json_extract(data, '$.time.completed') IS NOT NULL THEN 1
+                     ELSE 0 END
+           FROM session_message
+          WHERE session_id = ? AND seq > ?
           ORDER BY seq",
     )
     .bind(session)
     .bind(taken)
     .fetch_all(reading)
-    .await
+    .await?;
+
+    Ok(arrived
+        .into_iter()
+        .take_while(|(_, _, _, finished)| *finished == FINISHED)
+        .map(|(seq, kind, data, _)| (seq, kind, data))
+        .collect())
 }
+
+/// What the column above says about a row the session has finished writing.
+const FINISHED: i64 = 1;
 
 /// One record as it goes on the Transcript.
 ///
 /// The payload exactly as the store holds it, with the two things around it
 /// that a reader of the Transcript cannot work out for itself: the kind
 /// opencode filed the record under, and its place in the session's sequence.
+///
+/// **The kind is the message's own `type` column** — `user`, `assistant`,
+/// `idle` and the eight beside them — which is opencode's own word for the row
+/// as `event.type` was before it. The two that are the conversation are the
+/// two words Claude's lines carry, and the renderer is keyed on which *key* a
+/// line writes its kind under rather than on the word, which is what leaves
+/// that a collision of vocabularies and not of lines. None of the 1.x kinds,
+/// which are all dotted, is any of these.
 ///
 /// **The payload is spliced rather than parsed and written out again.** JSON
 /// read into a value and serialised back is the same document and not the same
@@ -638,8 +719,8 @@ mod tests {
 
     use super::*;
 
-    /// A store shaped the way opencode 1.18.25 shapes one, as far as this reads
-    /// it: the row per session, and the row per record within it.
+    /// A store shaped the way opencode 2.3.0 shapes one, as far as this reads
+    /// it: the row per session, and the row per message within it.
     ///
     /// Only the columns this asks for. What the rest of that database holds is
     /// opencode's business, and a fixture that copied it would be this build
@@ -658,18 +739,18 @@ mod tests {
 
         writing
             .execute(
-                "CREATE TABLE session (
+                "CREATE TABLE session_v2 (
                      id           TEXT PRIMARY KEY,
                      parent_id    TEXT,
                      directory    TEXT NOT NULL,
                      time_created INTEGER NOT NULL
                  );
-                 CREATE TABLE event (
-                     id           TEXT PRIMARY KEY,
-                     aggregate_id TEXT NOT NULL,
-                     seq          INTEGER NOT NULL,
-                     type         TEXT NOT NULL,
-                     data         TEXT NOT NULL
+                 CREATE TABLE session_message (
+                     id         TEXT PRIMARY KEY,
+                     session_id TEXT NOT NULL,
+                     type       TEXT NOT NULL,
+                     seq        INTEGER NOT NULL,
+                     data       TEXT NOT NULL
                  );",
             )
             .await
@@ -681,7 +762,8 @@ mod tests {
     /// A session opencode opened in `directory` at `created`.
     async fn opened(writing: &SqlitePool, session: &str, directory: &Path, created: i64) {
         sqlx::query(
-            "INSERT INTO session (id, parent_id, directory, time_created) VALUES (?, NULL, ?, ?)",
+            "INSERT INTO session_v2 (id, parent_id, directory, time_created)
+             VALUES (?, NULL, ?, ?)",
         )
         .bind(session)
         .bind(directory.to_string_lossy().into_owned())
@@ -691,18 +773,39 @@ mod tests {
         .unwrap();
     }
 
-    /// And a record it wrote inside one.
+    /// And a message it wrote inside one.
     async fn wrote(writing: &SqlitePool, session: &str, seq: i64, kind: &str, data: &str) {
-        sqlx::query("INSERT INTO event (id, aggregate_id, seq, type, data) VALUES (?, ?, ?, ?, ?)")
-            .bind(format!("{session}-{seq}"))
+        sqlx::query(
+            "INSERT INTO session_message (id, session_id, type, seq, data) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(format!("msg_{session}_{seq}"))
+        .bind(session)
+        .bind(kind)
+        .bind(seq)
+        .bind(data)
+        .execute(writing)
+        .await
+        .unwrap();
+    }
+
+    /// And the row rewritten where it stands, which is how opencode writes an
+    /// assistant message as the step it records goes on.
+    async fn rewrote(writing: &SqlitePool, session: &str, seq: i64, data: &str) {
+        sqlx::query("UPDATE session_message SET data = ? WHERE session_id = ? AND seq = ?")
+            .bind(data)
             .bind(session)
             .bind(seq)
-            .bind(kind)
-            .bind(data)
             .execute(writing)
             .await
             .unwrap();
     }
+
+    /// An assistant message part way through a step, and the same one finished:
+    /// what says which it is is `time.completed`, and nothing else in it has
+    /// to differ for the reader to tell them apart.
+    const STREAMING: &str =
+        r#"{"time":{"created":1795865422575},"content":[{"type":"text","text":"Two files: "}]}"#;
+    const FINISHED_STEP: &str = r#"{"time":{"created":1795865422575,"completed":1795865424337},"content":[{"type":"text","text":"Two files: 04-render.md and 05-summaries.md."}]}"#;
 
     /// The moment a session under test was launched, and the same moment in the
     /// milliseconds the store keeps.
@@ -737,20 +840,13 @@ mod tests {
         opened(&writing, "ses_rate", &rate, now).await;
         opened(&writing, "ses_tables", &tables, now + 20).await;
 
-        wrote(
-            &writing,
-            "ses_rate",
-            0,
-            "session.created.1",
-            r#"{"of":"rate"}"#,
-        )
-        .await;
+        wrote(&writing, "ses_rate", 4, "user", r#"{"text":"Of rate."}"#).await;
         wrote(
             &writing,
             "ses_tables",
-            0,
-            "session.created.1",
-            r#"{"of":"tables"}"#,
+            4,
+            "user",
+            r#"{"text":"Of tables."}"#,
         )
         .await;
 
@@ -759,13 +855,13 @@ mod tests {
 
         assert_eq!(
             of_rate.take().await,
-            vec![r#"{"kind":"session.created.1","seq":0,"record":{"of":"rate"}}"#.to_owned()],
-            "the session in the rate-limiting Worktree should take the records of \
+            vec![r#"{"kind":"user","seq":4,"record":{"text":"Of rate."}}"#.to_owned()],
+            "the session in the rate-limiting Worktree should take the messages of \
              the session opened there",
         );
         assert_eq!(
             of_tables.take().await,
-            vec![r#"{"kind":"session.created.1","seq":0,"record":{"of":"tables"}}"#.to_owned()],
+            vec![r#"{"kind":"user","seq":4,"record":{"text":"Of tables."}}"#.to_owned()],
             "and the one beside it should take the other's",
         );
     }
@@ -786,9 +882,9 @@ mod tests {
         wrote(
             &writing,
             "ses_earlier",
-            0,
-            "session.created.1",
-            r#"{"of":"earlier"}"#,
+            4,
+            "user",
+            r#"{"text":"An hour ago."}"#,
         )
         .await;
 
@@ -801,18 +897,11 @@ mod tests {
         );
 
         opened(&writing, "ses_now", &worktree, now).await;
-        wrote(
-            &writing,
-            "ses_now",
-            0,
-            "session.created.1",
-            r#"{"of":"now"}"#,
-        )
-        .await;
+        wrote(&writing, "ses_now", 4, "user", r#"{"text":"Just now."}"#).await;
 
         assert_eq!(
             reader.take().await,
-            vec![r#"{"kind":"session.created.1","seq":0,"record":{"of":"now"}}"#.to_owned()],
+            vec![r#"{"kind":"user","seq":4,"record":{"text":"Just now."}}"#.to_owned()],
             "and the one created after it is",
         );
     }
@@ -830,17 +919,11 @@ mod tests {
         let worktree = PathBuf::from("/srv/worktrees/rate-limiting");
 
         opened(&writing, "ses_own", &worktree, now).await;
-        wrote(
-            &writing,
-            "ses_own",
-            0,
-            "session.created.1",
-            r#"{"of":"own"}"#,
-        )
-        .await;
+        wrote(&writing, "ses_own", 4, "user", r#"{"text":"My own."}"#).await;
 
         sqlx::query(
-            "INSERT INTO session (id, parent_id, directory, time_created) VALUES (?, ?, ?, ?)",
+            "INSERT INTO session_v2 (id, parent_id, directory, time_created)
+             VALUES (?, ?, ?, ?)",
         )
         .bind("ses_under")
         .bind("ses_own")
@@ -854,7 +937,7 @@ mod tests {
 
         assert_eq!(
             reader.take().await,
-            vec![r#"{"kind":"session.created.1","seq":0,"record":{"of":"own"}}"#.to_owned()],
+            vec![r#"{"kind":"user","seq":4,"record":{"text":"My own."}}"#.to_owned()],
             "the session Verkstead launched is the one followed, rather than the \
              newer one it started under itself",
         );
@@ -872,40 +955,131 @@ mod tests {
         let worktree = PathBuf::from("/srv/worktrees/rate-limiting");
 
         opened(&writing, "ses_own", &worktree, now).await;
-        wrote(&writing, "ses_own", 0, "session.created.1", r#"{"at":0}"#).await;
-        wrote(&writing, "ses_own", 1, "message.updated.1", r#"{"at":1}"#).await;
+        wrote(&writing, "ses_own", 0, "user", r#"{"at":0}"#).await;
+        wrote(&writing, "ses_own", 1, "idle", r#"{"at":1}"#).await;
 
         let mut reader = Reader::of(database, worktree, launched);
 
         assert_eq!(
             reader.take().await,
             vec![
-                r#"{"kind":"session.created.1","seq":0,"record":{"at":0}}"#.to_owned(),
-                r#"{"kind":"message.updated.1","seq":1,"record":{"at":1}}"#.to_owned(),
+                r#"{"kind":"user","seq":0,"record":{"at":0}}"#.to_owned(),
+                r#"{"kind":"idle","seq":1,"record":{"at":1}}"#.to_owned(),
             ],
-            "the first poll takes the session's record from its beginning, which \
-             is the record numbered zero rather than the one numbered one",
+            "the first poll takes the session's messages from its beginning, which \
+             is the message numbered zero rather than the one numbered one",
         );
 
         assert!(
             reader.take().await.is_empty(),
             "a poll that arrived before the session said anything more takes \
-             nothing rather than the record again",
+             nothing rather than the message again",
         );
 
-        wrote(
-            &writing,
-            "ses_own",
-            2,
-            "message.part.updated.1",
-            r#"{"at":2}"#,
-        )
-        .await;
+        wrote(&writing, "ses_own", 2, "user", r#"{"at":2}"#).await;
 
         assert_eq!(
             reader.take().await,
-            vec![r#"{"kind":"message.part.updated.1","seq":2,"record":{"at":2}}"#.to_owned()],
+            vec![r#"{"kind":"user","seq":2,"record":{"at":2}}"#.to_owned()],
             "and the poll after that takes what arrived since, and only that",
+        );
+    }
+
+    /// A reply the session is still writing is not a turn yet, and the poll
+    /// that catches it takes nothing rather than half of it.
+    ///
+    /// Which is the whole of what a store that rewrites a row costs. opencode
+    /// writes an assistant message as the step opens and rewrites that one row
+    /// as the words stream and as each tool answers, so a reader that handed
+    /// the row over as it found it would put a fragment on the Transcript and
+    /// then the whole sentence again beside it.
+    #[tokio::test]
+    async fn a_reply_the_session_is_still_writing_is_not_taken_until_it_is_finished() {
+        let account = tempfile::tempdir().unwrap();
+        let database = account.path().join("opencode.db");
+        let writing = store(&database).await;
+
+        let (launched, now) = launched();
+        let worktree = PathBuf::from("/srv/worktrees/rate-limiting");
+
+        opened(&writing, "ses_own", &worktree, now).await;
+        wrote(
+            &writing,
+            "ses_own",
+            4,
+            "user",
+            r#"{"text":"The task files?"}"#,
+        )
+        .await;
+        wrote(&writing, "ses_own", 7, "assistant", STREAMING).await;
+
+        let mut reader = Reader::of(database, worktree, launched);
+
+        assert_eq!(
+            reader.take().await,
+            vec![r#"{"kind":"user","seq":4,"record":{"text":"The task files?"}}"#.to_owned()],
+            "the turn put to the session is written once and lands at once, and \
+             the reply being streamed after it is not on the Transcript yet",
+        );
+
+        rewrote(&writing, "ses_own", 7, FINISHED_STEP).await;
+
+        assert_eq!(
+            reader.take().await,
+            vec![format!(
+                r#"{{"kind":"assistant","seq":7,"record":{FINISHED_STEP}}}"#
+            )],
+            "and the poll after the step finished takes it, the once",
+        );
+
+        assert!(
+            reader.take().await.is_empty(),
+            "a row already taken is not taken again",
+        );
+    }
+
+    /// And the reading **stops** at the reply rather than stepping over it: a
+    /// turn typed at the prompt while the agent works is a finished row of a
+    /// higher sequence, and a cursor that jumped to it would leave the reply
+    /// behind for good.
+    #[tokio::test]
+    async fn a_turn_put_while_a_reply_is_unfinished_does_not_carry_the_cursor_past_it() {
+        let account = tempfile::tempdir().unwrap();
+        let database = account.path().join("opencode.db");
+        let writing = store(&database).await;
+
+        let (launched, now) = launched();
+        let worktree = PathBuf::from("/srv/worktrees/rate-limiting");
+
+        opened(&writing, "ses_own", &worktree, now).await;
+        wrote(&writing, "ses_own", 7, "assistant", STREAMING).await;
+        wrote(
+            &writing,
+            "ses_own",
+            9,
+            "user",
+            r#"{"text":"And the summaries?"}"#,
+        )
+        .await;
+
+        let mut reader = Reader::of(database, worktree, launched);
+
+        assert!(
+            reader.take().await.is_empty(),
+            "the turn put while the reply was still being written waits with it, \
+             rather than being drawn before the reply it answers",
+        );
+
+        rewrote(&writing, "ses_own", 7, FINISHED_STEP).await;
+
+        assert_eq!(
+            reader.take().await,
+            vec![
+                format!(r#"{{"kind":"assistant","seq":7,"record":{FINISHED_STEP}}}"#),
+                r#"{"kind":"user","seq":9,"record":{"text":"And the summaries?"}}"#.to_owned(),
+            ],
+            "and the poll after the reply finished takes the two in the order the \
+             session wrote them",
         );
     }
 
@@ -914,12 +1088,11 @@ mod tests {
     /// have lost.
     #[test]
     fn a_records_payload_goes_on_the_transcript_as_the_store_holds_it() {
-        let payload =
-            r#"{"sessionID":"ses_own","part":{"type":"text","text":"Reading the brief."}}"#;
+        let payload = r#"{"time":{"created":1795865422575},"agent":"build","content":[{"type":"text","text":"Reading the brief."}]}"#;
 
         assert_eq!(
-            record(9, "message.part.updated.1", payload),
-            format!(r#"{{"kind":"message.part.updated.1","seq":9,"record":{payload}}}"#),
+            record(9, "assistant", payload),
+            format!(r#"{{"kind":"assistant","seq":9,"record":{payload}}}"#),
         );
     }
 
@@ -929,8 +1102,8 @@ mod tests {
     #[test]
     fn a_payload_that_is_not_json_is_kept_rather_than_dropped() {
         assert_eq!(
-            record(9, "message.updated.1", "not json at all"),
-            r#"{"kind":"message.updated.1","seq":9,"record":"not json at all"}"#,
+            record(9, "idle", "not json at all"),
+            r#"{"kind":"idle","seq":9,"record":"not json at all"}"#,
         );
     }
 
@@ -950,17 +1123,26 @@ mod tests {
         .await
         .unwrap();
 
-        // A release that renamed the column the directory is recorded under,
-        // which is the whole class: the database is there and readable, and the
-        // question this asks of it has no answer.
+        // The store opencode 1.x kept, which is the whole class said as the one
+        // shape this build will actually meet: the database is there and
+        // readable, its tables are named a release ago, and the questions this
+        // asks of it have no answer. A Profile still on that opencode is
+        // refused at Start by name; a store left behind by one is this.
         writing
             .execute(
                 "CREATE TABLE session (
                      id           TEXT PRIMARY KEY,
                      parent_id    TEXT,
-                     cwd          TEXT NOT NULL,
+                     directory    TEXT NOT NULL,
                      time_created INTEGER NOT NULL
-                 )",
+                 );
+                 CREATE TABLE event (
+                     id           TEXT PRIMARY KEY,
+                     aggregate_id TEXT NOT NULL,
+                     seq          INTEGER NOT NULL,
+                     type         TEXT NOT NULL,
+                     data         TEXT NOT NULL
+                 );",
             )
             .await
             .unwrap();
@@ -1033,18 +1215,11 @@ mod tests {
 
         let writing = store(&database).await;
         opened(&writing, "ses_own", &worktree, now).await;
-        wrote(
-            &writing,
-            "ses_own",
-            0,
-            "session.created.1",
-            r#"{"of":"own"}"#,
-        )
-        .await;
+        wrote(&writing, "ses_own", 4, "user", r#"{"text":"My own."}"#).await;
 
         assert_eq!(
             reader.take().await,
-            vec![r#"{"kind":"session.created.1","seq":0,"record":{"of":"own"}}"#.to_owned()],
+            vec![r#"{"kind":"user","seq":4,"record":{"text":"My own."}}"#.to_owned()],
             "so the poll after the schema landed reads the session, as it would \
              have if this one had never looked early",
         );
@@ -1075,18 +1250,11 @@ mod tests {
 
         let writing = store(&database).await;
         opened(&writing, "ses_own", &worktree, now).await;
-        wrote(
-            &writing,
-            "ses_own",
-            0,
-            "session.created.1",
-            r#"{"of":"own"}"#,
-        )
-        .await;
+        wrote(&writing, "ses_own", 4, "user", r#"{"text":"My own."}"#).await;
 
         assert_eq!(
             reader.take().await,
-            vec![r#"{"kind":"session.created.1","seq":0,"record":{"of":"own"}}"#.to_owned()],
+            vec![r#"{"kind":"user","seq":4,"record":{"text":"My own."}}"#.to_owned()],
             "and the poll after it appeared reads it",
         );
     }

@@ -7310,17 +7310,18 @@ async fn a_codex_rollout_that_named_no_session_falls_through_to_verksteads_resum
     );
 }
 
-/// The kind of record opencode opens a session with, and the two this suite
-/// writes under it — the interview the session on A is part way through, and the
-/// one only a session that really carried on could have added.
+/// The kind of row the conversation of an opencode 2 session is in, and the two
+/// this suite writes under it — the interview the session on A is part way
+/// through, and the one only a session that really carried on could have added.
 ///
-/// Written as opencode writes them, which is a kind it filed the record under and
-/// the payload as JSON: what reads them back is the Transcript, which keeps a
-/// record exactly as the store held it with that kind and its place in the
-/// sequence around it.
-const OPENCODE_KIND: &str = "message.part.updated.1";
-const OPENCODE_ASKED: &str = r#"{"part":{"type":"text","text":"Where should the counter live?"}}"#;
-const OPENCODE_CARRYING_ON: &str = r#"{"part":{"type":"text","text":"So, back to the counter."}}"#;
+/// Written as opencode writes them: a step of a turn, with what the agent said
+/// among the pieces it is made of and the moment it finished the step, which is
+/// what says the row is one to read rather than one still being written. What
+/// reads them back is the Transcript, which keeps a row exactly as the store
+/// held it with that kind and its place in the sequence around it.
+const OPENCODE_KIND: &str = "assistant";
+const OPENCODE_ASKED: &str = r#"{"time":{"created":1795865422575,"completed":1795865424337},"content":[{"type":"text","text":"Where should the counter live?"}]}"#;
+const OPENCODE_CARRYING_ON: &str = r#"{"time":{"created":1795865434575,"completed":1795865436337},"content":[{"type":"text","text":"So, back to the counter."}]}"#;
 
 /// And how each of those reads once it is on the Transcript, which is the kind
 /// and the sequence Verkstead writes around what the store held.
@@ -7358,18 +7359,18 @@ async fn opencode_store(database: &Path) -> SqlitePool {
 
     sqlx::Executor::execute(
         &store,
-        "CREATE TABLE session (
+        "CREATE TABLE session_v2 (
              id           TEXT PRIMARY KEY,
              parent_id    TEXT,
              directory    TEXT NOT NULL,
              time_created INTEGER NOT NULL
          );
-         CREATE TABLE event (
-             id           TEXT PRIMARY KEY,
-             aggregate_id TEXT NOT NULL,
-             seq          INTEGER NOT NULL,
-             type         TEXT NOT NULL,
-             data         TEXT NOT NULL
+         CREATE TABLE session_message (
+             id         TEXT PRIMARY KEY,
+             session_id TEXT NOT NULL,
+             type       TEXT NOT NULL,
+             seq        INTEGER NOT NULL,
+             data       TEXT NOT NULL
          );",
     )
     .await
@@ -7386,7 +7387,7 @@ async fn opencode_session(store: &SqlitePool, session: &str, directory: &Path) {
         .as_millis() as i64;
 
     sqlx::query(
-        "INSERT INTO session (id, parent_id, directory, time_created) VALUES (?, NULL, ?, ?)",
+        "INSERT INTO session_v2 (id, parent_id, directory, time_created) VALUES (?, NULL, ?, ?)",
     )
     .bind(session)
     .bind(directory.display().to_string())
@@ -7396,17 +7397,19 @@ async fn opencode_session(store: &SqlitePool, session: &str, directory: &Path) {
     .unwrap();
 }
 
-/// And a record it wrote inside one.
+/// And a message it wrote inside one.
 async fn opencode_record(store: &SqlitePool, session: &str, seq: i64, data: &str) {
-    sqlx::query("INSERT INTO event (id, aggregate_id, seq, type, data) VALUES (?, ?, ?, ?, ?)")
-        .bind(format!("{session}-{seq}"))
-        .bind(session)
-        .bind(seq)
-        .bind(OPENCODE_KIND)
-        .bind(data)
-        .execute(store)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO session_message (id, session_id, type, seq, data) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(format!("msg_{session}_{seq}"))
+    .bind(session)
+    .bind(OPENCODE_KIND)
+    .bind(seq)
+    .bind(data)
+    .execute(store)
+    .await
+    .unwrap();
 }
 
 /// And which directory a store says one of its sessions is working in, which is
@@ -7431,7 +7434,7 @@ async fn opencode_directory_of(database: &Path, session: &str) -> String {
 
             if let Ok(reading) = reading {
                 let found: Option<(String,)> =
-                    sqlx::query_as("SELECT directory FROM session WHERE id = ?")
+                    sqlx::query_as("SELECT directory FROM session_v2 WHERE id = ?")
                         .bind(session)
                         .fetch_optional(&reading)
                         .await

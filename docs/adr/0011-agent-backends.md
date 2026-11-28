@@ -688,6 +688,47 @@ named in the Capture.
   Capture-only**, said in the log rather than silently: the layout is
   opencode's own and moves between releases, and none of that may fail a
   session when the Capture is a complete record on its own.
+
+  Amended again (opencode 2): **the tables moved, and the rule that a record is
+  appended moved with them.** Read off a real opencode 2.3.0 on Linux, driven
+  against a stand-in provider so that the store was written by opencode rather
+  than described. What is there now is `session_v2`, a row per session, and
+  `session_message`, a row per message with the conversation inside it. The
+  `session` table is gone; `event` is still there and nothing writes to it. A
+  `session_part` table is there too and stays empty — it is filled only under
+  the `experimental.part_rows` flag, which is off in a release, and a Transcript
+  may not hang off a flag.
+
+  Three of the four rules survive untouched. *Which* session is the same two
+  tests asked of `session_v2`: the row whose recorded directory is this
+  Conversation's Worktree, created at or after launch, newest first, and not one
+  opencode started under its own. *Storing* is ADR-0006 unchanged: the payload
+  reaches the Transcript byte for byte, with opencode's own kind — the message's
+  `type` column, as `event.type` was before it — and the sequence around it.
+  And the read-only, poll-again, Capture-only failure modes are as they were,
+  that last one now covering the 1.x store this reader has left behind as much
+  as the 3.x one it has not met.
+
+  **What changed is *following*, because 2 rewrites a row where 1.x appended
+  one.** opencode writes an assistant message as the model starts a step and
+  rewrites that one row as the words stream, as each tool is called and as each
+  answers. So a poll that took the row as it found it would put half a sentence
+  on the Transcript and, the poll after, the whole of it again — and nothing a
+  renderer can do fixes that, a row read twice being indistinguishable from a
+  row written twice. **So the cursor takes the row opencode has finished
+  writing and no other**, said by `time.completed` being there, and the reading
+  **stops** at the first row that has not: a turn typed at the prompt while the
+  agent works is a finished row of a *higher* sequence, and a cursor that jumped
+  to it would leave the reply behind for good.
+
+  That is still parsed at render time and not here. Which rows a poll may take
+  is asked of the store, in SQL, the way the finder's directory test is; what
+  any of them *says* is nobody's business until the renderer has it.
+
+  **And it is live at the step rather than the turn**, which is close enough to
+  what 1.x drew: opencode stops the model at every tool call, so one Brief is a
+  row per step rather than one row, and each step's words and calls land as its
+  tools answer. A turn put to the session, written once, lands at once.
 - **Usage limits.** The phrases ship as known — Codex's is confirmed, and so
   is the wording Grok Build gives a free account — and the rest are filled in
   when first observed; until then such a stop lands as an ordinary stall,

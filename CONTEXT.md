@@ -3671,11 +3671,11 @@ ever has, and the one a **Carried Conversation** on another device is resumed by
 
 **And a backend may keep no file of lines at all.** opencode writes its
 sessions into one database under its account — a row per session and a row per
-record within it — so the session is found by the same rule as a rollout asked
+message within it — so the session is found by the same rule as a rollout asked
 of a store instead of a directory: the row recording this Conversation's
 Worktree that was created after this session was launched, the newest where
 more than one matches. What is followed is the sequence number of the last
-record taken rather than a byte offset into a file, and each record still
+message taken rather than a byte offset into a file, and each one still
 reaches the Transcript verbatim, with the kind opencode filed it under and its
 place in that sequence around it.
 
@@ -3686,12 +3686,16 @@ proved was there, and the following of it opens at the end of what crossed. Each
 Event holds its own session's words, so a following that began at the top would
 draw the same conversation twice across the two machines.
 
-**And a record may be written over and over.** opencode writes a part of a
-message again every time it grows — an empty sentence, the sentence so far, the
-sentence finished — so what is drawn is the record that finished, and every one
-before it folds away with the backend's own bookkeeping. A turn is drawn once it
-is over rather than held open, which is what keeps one sentence one turn
-wherever the record is drawn, counted or quoted.
+**And a row may be written over and over.** opencode writes one step of a turn
+as a row and rewrites that row as the step goes on — the words so far, the tool
+called, the tool answered — so what reaches the Transcript is the row it has
+finished writing and no earlier state of it, and the reading stops at a row
+still being written rather than stepping over it. A turn is drawn once it is
+over rather than held open, which is what keeps one sentence one turn wherever
+the record is drawn, counted or quoted. Where that judgement is made differs:
+on a log it is the renderer's, because every emission is a line of its own and
+folding the unfinished ones is all it takes; on a rewritten row it is the
+reader's, a row read twice being indistinguishable from a row written twice.
 
 A session whose record never appears has the Capture as its whole record, which
 is what a session with no log has always had — and so does a session whose store
