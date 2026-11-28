@@ -397,14 +397,25 @@ const AGY_ACCOUNT_MARK: &str = "antigravity-cli";
 /// same shape.
 ///
 /// **The config and the data, and not the other two.** The data directory is
-/// the account — `auth.json` and the session store are in it — and the config
+/// the account — the store is in it, and the login with it, the credentials
+/// being rows of that store rather than a file of their own — and the config
 /// directory is what the human configures that account with. A session is
 /// given both as a root built out of them, which carries the login, the store
-/// and the provider and none of the rest — see [`root`]. The cache and the state directories are neither: the
-/// cache holds what opencode downloaded for this machine and the state holds
-/// the TUI's own furniture, and both are derived things that a session is
-/// welcome to make fresh in the HOME it is thrown away with. What that costs
-/// is a re-download of whatever tooling opencode fetches, once per session.
+/// and the provider and none of the rest — see [`root`].
+///
+/// **The cache and the state directories are neither**, and on 2.3.0 that is
+/// worth more than it was. The cache holds what opencode downloaded for this
+/// machine, under a `bin/` it names itself; the state holds the registration of
+/// the **background service** opencode 2 talks to unless it is told not to — a
+/// `service.json` the binary resolves out of `$XDG_STATE_HOME/opencode`, and an
+/// `opencode-drive/instances/<id>.json` beside it. Both are derived things that
+/// a session is welcome to make fresh in the HOME it is thrown away with, and
+/// the service one is a second reason: the XDG defaults resolve inside that
+/// fresh HOME, so a session cannot find the human's registration even before
+/// `--standalone` stops it looking. A fresh HOME that ran one session had both
+/// directories made and both empty, measured on opencode 2.3.0. What the pair
+/// costs is a re-download of whatever tooling opencode fetches, once per
+/// session.
 pub(crate) const OPENCODE_CONFIG_INSIDE_HOME: &str = ".config/opencode";
 pub(crate) const OPENCODE_DATA_INSIDE_HOME: &str = ".local/share/opencode";
 

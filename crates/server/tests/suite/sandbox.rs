@@ -829,9 +829,12 @@ fi
     /// exactly these — with something inside each so the test can say which
     /// landed where. The config directory holds the human's own skills,
     /// plugins and an `opencode.jsonc` with comments; the data directory holds
-    /// a database with its write-ahead-log siblings, and **no login file**: on
-    /// the 2.x line the credentials are rows in that database and opencode
-    /// writes no `auth.json` at all.
+    /// a database with its write-ahead-log siblings, the log and the snapshot
+    /// and shell directories opencode 2.3.0 keys by this machine's paths, and
+    /// **no login file**: on the 2.x line the credentials are rows in that
+    /// database and opencode writes no `auth.json` at all. Nor an
+    /// `mcp-auth.json`, which the 1.x shape of this fixture had: the string is
+    /// not in the 2.3.0 binary.
     ///
     /// The credentials themselves stand beside it, in the shape a stand-in
     /// `opencode` exports them in — see [`OPENCODE_STAND_IN_CREDENTIALS`].
@@ -851,13 +854,18 @@ fi
         std::fs::write(config.join("opencode.jsonc"), OPENCODE_ACCOUNT_CONFIG).unwrap();
 
         std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(data.join("snapshot/f481d414/9a4d17f5")).unwrap();
+        std::fs::create_dir_all(data.join("shell/9a4d17f5")).unwrap();
+        std::fs::create_dir_all(data.join("repos")).unwrap();
         for (file, contents) in [
             ("opencode.db", "the human's sessions\n"),
             ("opencode.db-wal", "\n"),
             ("opencode.db-shm", "\n"),
-            ("mcp-auth.json", "{}\n"),
+            ("log/opencode.log", "what the human's runs printed\n"),
+            ("snapshot/f481d414/9a4d17f5/HEAD", "ref: refs/heads/main\n"),
             (OPENCODE_STAND_IN_CREDENTIALS, OPENCODE_CREDENTIALS),
         ] {
+            std::fs::create_dir_all(data.join(file).parent().unwrap()).unwrap();
             std::fs::write(data.join(file), contents).unwrap();
         }
 
@@ -3931,8 +3939,11 @@ async fn an_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else()
     );
     assert_eq!(
         reported["data"],
-        "credentials-export.json mcp-auth.json opencode.db opencode.db-shm opencode.db-wal ",
-        "the account's data directory, whole"
+        "credentials-export.json log opencode.db opencode.db-shm opencode.db-wal repos shell \
+         snapshot ",
+        "the account's data directory, whole — the store with its siblings, and \
+         the log, snapshots, shell history and clones opencode 2.3.0 keeps \
+         beside it"
     );
     assert_eq!(
         reported["login"], "absent",

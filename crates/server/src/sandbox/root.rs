@@ -180,17 +180,44 @@ const GROK_CARRIED: [&str; 7] = [
 ///
 /// Not the account's `node_modules/`, `package.json`, agents, commands, themes
 /// or skills, which are how the human works.
+///
+/// **And opencode puts nothing of its own here**, read off a real 2.3.0: a
+/// fresh account that had run one session had this directory made and empty.
+/// So everything in a human's is the human's, which is what makes the mirror's
+/// allowlist one file — see [`mirrored_of`]. In particular the **background
+/// service** does not register here, the Brief's reading of the 2.4.2 docs
+/// notwithstanding: 2.3.0 resolves `service.json` out of the state directory,
+/// and reads a copy here only as a legacy registration — see
+/// [`super::OPENCODE_CONFIG_INSIDE_HOME`].
 const OPENCODE_CONFIG: &str = super::OPENCODE_CONFIG_INSIDE_HOME;
 
 /// The directory OpenCode keeps its login and its database in, inside its home.
 ///
 /// **Joined whole where memory is shared, and never a file at a time.** Read
-/// off opencode 2.3.0: `opencode.db` runs in write-ahead-log mode, with
-/// `opencode.db-wal` and `opencode.db-shm` beside it, and a database linked
-/// apart from those will not open. The login is *in* that database on this
-/// line, and `mcp-auth.json`, the snapshots and the logs travel with it. Where
-/// memory is not shared, the directory is the root's own, the database in it
-/// starts empty, and the login is lent into it rather than linked — see
+/// off opencode 2.3.0: `opencode.db` runs in write-ahead-log mode —
+/// `pragma journal_mode` on a store a session wrote answers `wal` — so
+/// `opencode.db-wal` and `opencode.db-shm` stand beside it while that session
+/// runs, and a session given the one file alone would be writing a log the
+/// account never sees. **The siblings are there only while it runs**: opencode
+/// folds them back in and removes them as it exits, so an account at rest is
+/// the one file. Watched on 2.3.0 — the three were there mid-turn and the one
+/// was there a moment after.
+///
+/// **And the login is *in* that database on this line**, the credentials being
+/// rows of it. What else 2.3.0 writes under here travels with it, all of it
+/// this machine's own: `log/opencode.log`, which records every run's whole
+/// command line, the Brief under `--prompt` included; `snapshot/<project
+/// id>/<sha1 of the session's directory>`, a git repository per directory whose
+/// `objects/info/alternates` borrows that directory's own `.git/objects`;
+/// `shell/`, keyed the same way; and `repos/`, which `opencode debug paths
+/// repos` names and which a local session leaves empty. **No
+/// `mcp-auth.json`** — the 1.18.30 reading this replaces named one, and the
+/// string is not in the 2.3.0 binary at all. Nor an `auth.json`: 2.3.0 reads
+/// one only once, in a `import_legacy_credentials` migration that takes a 1.x
+/// file into the `credential` table and writes none of its own.
+///
+/// Where memory is not shared, the directory is the root's own, the database in
+/// it starts empty, and the login is lent into it rather than linked — see
 /// [`crate::opencode::lent`].
 const OPENCODE_DATA: &str = super::OPENCODE_DATA_INSIDE_HOME;
 
@@ -1207,10 +1234,19 @@ impl Root {
     ///   written over it on the bound device would be a search that had lost the rest.
     /// - **OpenCode** — the one database Verkstead pins every session it runs
     ///   onto, and the two siblings SQLite keeps beside it: the store runs in
-    ///   write-ahead-log mode, and a database carried without its `-wal` and
-    ///   `-shm` will not open. Not the data directory whole, which also holds
-    ///   the login the account mirror carries and whatever other channel of
-    ///   opencode the host has installed — see [`super::OPENCODE_DB_FILE`].
+    ///   write-ahead-log mode, and a database carried mid-session without its
+    ///   `-wal` and `-shm` lands at whatever state was last folded into it —
+    ///   measured on 2.3.0 as a store two messages behind, saying nothing.
+    ///   Not the data directory whole, which on
+    ///   opencode 2.3.0 also holds whatever other channel of opencode the host
+    ///   has installed and three things of this machine's own, each left off
+    ///   deliberately: `log/`, which records every run's command line and so the
+    ///   Brief with it; `snapshot/`, a git repository per directory, keyed by the
+    ///   absolute path and borrowing that directory's own object store through
+    ///   `objects/info/alternates`, so a copy of one on another device points at
+    ///   nothing; and `shell/`, keyed the same way. What `snapshot/` is *for* —
+    ///   undoing an edit — is git's job in the Worktree here anyway. See
+    ///   [`super::OPENCODE_DB_FILE`] and [`super::OPENCODE_DATA_INSIDE_HOME`].
     ///
     ///   **And this is the one harness whose unit is not this Repo's.** opencode
     ///   keeps a row per session in that one database rather than a directory
@@ -1376,13 +1412,21 @@ pub(crate) enum Whose {
     /// **The one store that is a file rather than a tree.** opencode keeps a
     /// database per account, in write-ahead-log mode, and Verkstead pins the name
     /// every session it runs writes into it under — see
-    /// [`super::OPENCODE_DB_FILE`]. So the three go together or the database will
-    /// not open on the machine they land on, and nothing else in that directory
-    /// goes at all: the login is the account mirror's to carry, and another
-    /// channel's store is another channel's.
+    /// [`super::OPENCODE_DB_FILE`]. So the three go together or the store comes
+    /// up on the machine they land on at whatever state was last folded into
+    /// the file — older, and silent about it — and nothing else in that
+    /// directory goes at all: another channel's store is another channel's, and the logs,
+    /// the snapshots and the shell history are this machine's — see
+    /// [`Root::synced`], which says why each is left where it is.
+    ///
+    /// **And the login goes with the database rather than beside it**, this
+    /// being a store whose `credential` rows are the account's login on the 2.x
+    /// line. Which is the one thing here that is not narrower than it reads:
+    /// see [`login_inside`].
     ///
     /// A sibling that is not there is nothing to carry rather than a failure,
-    /// which is a database whose log has been folded back into it.
+    /// which is either a database whose log has been folded back into it or —
+    /// on opencode 2.3.0, measured — an account whose last session has exited.
     Database(&'static str),
 
     /// And a database apiece directly under the part, `<id>.db` for each of
@@ -1436,10 +1480,26 @@ pub(crate) fn login_at(account: &crate::store::Account) -> PathBuf {
 /// memory channel's, whole and with its write-ahead-log siblings, and a login
 /// may not ride on memory — memory is optional, capped and newest-whole. So an
 /// OpenCode mirror holds its configuration alone — see [`mirrored_of`] — and
-/// nothing of a login crosses the link: a session that logs in gives its login
-/// to the mirror it ran from, where the next session under that Profile finds
-/// it, and the device the account is bound on is told nothing. Which is also
-/// what keeps that device's own credentials out of a file on this disk.
+/// nothing of a login crosses *this* channel: a session that logs in gives its
+/// login to the mirror it ran from, where the next session under that Profile
+/// finds it, and the device the account is bound on is told nothing about the
+/// account channel.
+///
+/// **But the memory channel carries the store, and the store holds the rows.**
+/// A Profile sharing its memory syncs `opencode.db` whole — see
+/// [`Root::synced`] — and on the 2.x line a login is rows inside that file, so
+/// the credentials ride the memory carry as a side effect. Which is within one
+/// **Account**: its own store moving between its own sessions and its own
+/// devices, under a Profile the human bound and a switch the human turned on,
+/// and not an account's credentials reaching another account. So nothing blocks
+/// it, and no version gate stands in front of a transfer or a mirror.
+///
+/// What it is not is the channel anything *relies* on. Memory is optional,
+/// capped and newest-whole, so a session whose Profile shares none, or whose
+/// store was left behind for being too big, has no login from it at all — and
+/// that is exactly the session [`crate::opencode::lent`] exists for. The
+/// `auth export` / `auth import` pair is the door; this is a thing to know
+/// about the one that is not.
 pub(crate) fn login_inside(agent_type: crate::store::AgentType) -> Option<PathBuf> {
     match agent_type {
         crate::store::AgentType::OpenCode => None,
@@ -1501,7 +1561,11 @@ pub(crate) fn mirrored_of(agent_type: crate::store::AgentType) -> Vec<PathBuf> {
         }
 
         // The configuration alone: opencode 2 keeps its login in the store,
-        // which no mirror carries — see [`login_inside`].
+        // which no mirror carries — see [`login_inside`]. And one file is the
+        // whole of it rather than the start of a list, re-read off a real
+        // 2.3.0: opencode writes nothing of its own into that directory, so
+        // everything beside this file in a human's is the human's — see
+        // [`OPENCODE_CONFIG`].
         crate::store::AgentType::OpenCode => {
             vec![Path::new(OPENCODE_CONFIG).join(OPENCODE_CONFIGS[0])]
         }

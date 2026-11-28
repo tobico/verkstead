@@ -4277,8 +4277,8 @@ no other repository's. Codex's is `sessions/`, where its rollouts go, and
 `conversations/`, `brain/` and `conversation_summaries.db` under
 `antigravity-cli/`, joined as one. OpenCode's is its
 whole data directory, because the database in it runs in write-ahead-log mode
-and one joined a file at a time will not open; its login is in that database
-too.
+and a session given the one file would be writing a log the account never sees;
+its login is in that database too.
 With the switch off each of those is the root's own and empty — and for
 OpenCode empty is where it starts, the login being lent into the store it makes
 there rather than linked in beside it.
@@ -4379,13 +4379,20 @@ its own terms — see **Memory sync**.
 **An OpenCode mirror carries its `opencode.json` and no login at all**, and
 that is what its login being rows in a store comes to: a store is not a file an
 allowlist can carry — it is the memory channel's, whole and with its
-write-ahead-log siblings — and a login may not ride on memory, which is
-optional, capped and newest-whole. So nothing of an OpenCode login crosses a
-link in either direction: a session that logs in gives its login back to the
+write-ahead-log siblings. So nothing of an OpenCode login crosses on *this*
+channel in either direction: a session that logs in gives its login back to the
 mirror it ran from, where the session after it under that Profile finds it, and
 the device the account is bound on is told nothing. Which is the same door a
 local account's login goes through — see **Built Root** — asked of the mirror
 instead.
+**The memory channel is another matter, and it is the credentials' own file it
+carries.** A Profile sharing its memory syncs that store whole, rows and all, so
+a login does cross a link — see **Memory sync**. Within one Account: its own
+store moving between its own sessions and its own devices, under a switch the
+human turned on, and never one account's credentials reaching another's. Nothing
+blocks it and nothing relies on it: memory is optional, capped and
+newest-whole, and the session that has no login from it is the session the
+`export`/`import` pair is for.
 **A member's own call rather than the viewer's**: a bound device answers it at
 `/api/peer/v1/profiles/<uuid>/account` on the **Peer Listener** behind the
 **Member Gate**, by the uuid the Profile has on every device, and only for a
@@ -4491,10 +4498,19 @@ thing on every machine of a cluster and at a different path on each. Grok
 Build's is the same, its session directories picked out by the ids Verkstead
 named them with, and not its index of the whole store. OpenCode's is the one
 database Verkstead pins every session it runs onto, with the two siblings SQLite
-keeps beside it — the store runs in write-ahead-log mode and one carried a file
-at a time will not open — and not the data directory around it, which also holds
-the login the **Account mirror** carries and whatever other channel of opencode
-the host installed.
+keeps beside it — the store runs in write-ahead-log mode, and one carried
+mid-session a file at a time lands at whatever state was last folded into it,
+older and silent about it; opencode folds the log back in as it exits, so an
+account at rest is the one file and a missing sibling is nothing to carry rather
+than a failure. Not the data directory around it, which also holds
+whatever other channel of opencode the host installed and three things of the
+sending machine's own, each left off deliberately: its logs, which record every
+run's command line and so the Brief with it; its snapshots, a git repository per
+directory keyed by the absolute path and borrowing that directory's own object
+store, so a copy on another device points at nothing; and its shell history,
+keyed the same way. **And the login is inside what does cross**, the credentials
+being rows of that database — see **Account mirror**, which carries none, for
+what that is and is not.
 **And OpenCode is the one harness whose unit is not this Repo's.** It keeps a
 row per session in that one database rather than a directory per working
 directory, so what crosses carries the sessions of every repository the human

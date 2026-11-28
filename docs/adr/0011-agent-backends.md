@@ -608,12 +608,44 @@ above, the last of them settled in review:
   `~/.grok/bin`, where xAI's installer puts `grok`, so read-only `PATH`
   directories under a root's name are bound again after it.
 - **OpenCode's data directory is joined whole with memory on**, as decided: it
-  holds `opencode.db` with its `-wal` and `-shm` siblings, checked on opencode
-  1.18.30 and again on 2.3.0, and the login, `mcp-auth.json` and logs travel
-  with it. With memory off it is the root's own and the database starts empty.
+  holds `opencode.db`, and the login is rows inside it. With memory off it is
+  the root's own and the database starts empty.
   The config directory is built either way and
   holds only an `opencode.json` carrying `provider`, read from `opencode.json`
   and then `opencode.jsonc`, comments allowed, the later file's keys winning.
+
+  **Re-read off a real opencode 2.3.0**, a fresh account in a scratch HOME that
+  had run one session, the 1.18.30 list this replaces having named files 2.x
+  does not write. The store is in write-ahead-log mode — `pragma journal_mode`
+  answers `wal` — but its `-wal` and `-shm` siblings stand beside it **only
+  while a session runs**: watched through a turn, the three were there mid-turn
+  and the one was there a moment after opencode exited, which folds the log back
+  in and removes them. So a join still takes the directory rather than a file,
+  and a sibling that is not there is an account at rest rather than a failure.
+
+  **And what the siblings are worth was measured rather than assumed**, the 1.x
+  wording having been that a database without them will not open. Eight captures
+  taken through one real 2.3.0 session: the three files together read thirteen
+  and then fourteen `session_message` rows, where the same capture's database
+  alone read twelve throughout, with a log that grew to 342 KB. So the file
+  carried alone opens perfectly well and comes up *older*, saying nothing about
+  it — which is worse than a refusal, and is the reason the three go together as
+  a rule rather than when the timing happens to matter.
+  Beside the store 2.3.0 writes `log/opencode.log`, which records every run's
+  whole command line and so the Brief under `--prompt`; `snapshot/<project
+  id>/<sha1 of the session's directory>`, a git repository per directory whose
+  `objects/info/alternates` borrows that directory's own `.git/objects`;
+  `shell/`, keyed the same way; and `repos/`, which a local session leaves
+  empty. **No `mcp-auth.json`** — the string is not in the 2.3.0 binary at all —
+  and no `auth.json`: 2.3.0 reads one only in an `import_legacy_credentials`
+  migration that takes a 1.x file into the `credential` table, and writes none.
+  The config directory of that account was **empty**: opencode 2.3.0 puts
+  nothing of its own there, so the allowlist's one `opencode.json` is the whole
+  of what a mirror has to carry. And the **background service** registers under
+  `$XDG_STATE_HOME/opencode/service.json` rather than in the config directory —
+  with an `opencode-drive/instances/<id>.json` beside it — so a session whose
+  fresh HOME resolves the XDG defaults inside it cannot find the human's
+  registration even before `--standalone` stops it looking.
 
   Amended (opencode 2): **the login is not a file, so it is lent rather than
   linked.** The 1.x reading was that `auth.json` alone went into a root sharing
@@ -686,6 +718,20 @@ above, the last of them settled in review:
   Profile finds it, and the device the account is bound on is told nothing. The
   write-back across the link, and the sign-out note beside it, are the four
   file-keeping harnesses' and not this one's.
+
+  **But the memory channel carries the store, and so the rows ride with it.**
+  A Profile sharing its memory syncs `opencode.db` whole — narrowing further
+  means writing rows of opencode's own schema — and a login is rows of that
+  file, so credentials cross a link on the memory channel as a side effect of
+  the memory crossing it. Which is within one Account: its own store moving
+  between its own sessions and its own devices, under a Profile the human bound
+  and a switch the human turned on, and not one account's credentials reaching
+  another's. The grilling for the 2.x port ruled out version gates on transfer
+  and on the mirror, so nothing blocks it. What it is *not* is the channel
+  anything relies on — memory is optional, capped and newest-whole, and a
+  session that shares none is exactly the session the `export`/`import` pair
+  above exists for. Said here rather than left to be rediscovered: the sentence
+  before this one, read alone, says no OpenCode login ever crosses a link.
 - **Discovery reads where the store really is on the host, not the built root.**
   The roadmap said every transcript reader would look in the session's root.
   That holds only with memory off, where the root under `homes/<id>` is the one
