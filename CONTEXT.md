@@ -802,13 +802,17 @@ rather than by working out what grok would have called one. Which leaves a devic
 that has never run grok in this Worktree with nowhere to put it: that is
 Verkstead's own Resume, and the session it starts leaves the directory there for
 the visit after it.
-**And OpenCode is both of those at once: named by nothing, and keyed by the
-directory.** Its id is the store's own, as Codex's is — opencode keeps a row per
-session in one database rather than a log apiece, and the reader that follows those
-records already finds the row recording this Worktree that appeared after this
-session was launched. That row carries the id, and it goes on the record beside the
-session the moment the row is found. Its resume is the session flag with that id,
-the prompt under its own flag as it already is, and the model and the approvals
+**And OpenCode is both of those at once: named by nothing Verkstead picked, and
+keyed by the directory.** Its id is the store's own, as Codex's is — opencode
+keeps a row per session in one database rather than a log apiece — and it
+arrives two ways. **The session says it**, in the state it reports on its own
+terminal, which carries the id from the moment there is a row to carry; and
+where no report ever comes, **the reader finds it**, the row recording this
+Worktree that appeared after this session was launched being the one. Either
+way the id goes on the record beside the session the moment it is known, and the
+session's own word is preferred for being both earlier and surer than a match on
+a directory and a moment. Its resume is the session flag with that id, the
+prompt under its own flag as it already is, and the model and the approvals
 unchanged.
 **What it needs put right is one column.** The sync carries the whole database,
 because narrowing further means writing rows of a schema that is opencode's own and
@@ -869,8 +873,9 @@ did not cross, and a move the filesystem refused are each a log that is not ther
 Codex's is a rollout nothing in the store answers to — one that never crossed, and
 one whose opening line said nothing about which session it was, which is a session
 that was never named on the record at all. OpenCode's is the same said of a row: a
-store that did not come across, a store holding no row of that id, and one whose
-shape this build cannot write into.
+store that did not come across, a store holding no row of that id, one whose
+shape this build cannot write into, and a session that neither reported an id nor
+left a row the reader could find.
 **And the fifth is the harness refusing**, which is the one reason nothing can know
 before the launch: the log was proved to be there and the line was written, and the
 harness said no anyway. What says so is the shape of the ending rather than anything
@@ -3872,14 +3877,26 @@ it repaints while it works and may go on repainting its prompt after it has
 stopped — so what says one has stopped is a line on its **Screen**, read one of
 two ways: an at-the-prompt line *standing* there, or an at-work line *gone* from
 it. Which way is a fact about the backend, and every one measured so far —
-Codex, Grok Build and OpenCode — is the second: the frame each leaves when its
-turn is over and the frame it draws mid-turn are the same screen but for the
-line saying it is working. One signature per backend, kept in one place and
-accepted to drift the way the usage-limit phrase does. The at-work reading asks
-for the ordinary silence beside it, because the line is equally missing from a
-session that has drawn nothing yet; the at-the-prompt one does not, and a
+Codex, Grok Build and the Antigravity CLI — is the second: the frame each leaves
+when its turn is over and the frame it draws mid-turn are the same screen but
+for the line saying it is working. One signature per backend, kept in one place
+and accepted to drift the way the usage-limit phrase does. The at-work reading
+asks for the ordinary silence beside it, because the line is equally missing from
+a session that has drawn nothing yet; the at-the-prompt one does not, and a
 silence mid-turn is not idle either way — a TUI that stops to think would
 otherwise be reaped out from under its own work.
+
+**And OpenCode is read off neither, because it says what it is doing.** opencode
+2 writes a state on its terminal whenever what it is doing changes — an escape
+sequence a terminal that understands one draws a spinner on its tab off — and
+that word is the agent's own about its own turn, where a line on a frame is a
+guess at one made from the furniture around it. `working` holds the session at
+work and everything else starts the road to rest, which keeps a state nobody
+here has seen on the right side of the question. The three-second silence stays
+in front of it, for the at-work line's reason: the report says the agent
+believes its turn is over, and the silence says the screen it was drawing has
+settled. And until the first report arrives the session is read by its silence
+alone, which is what keeps a build that says nothing readable at all.
 
 **With a long silence behind it as the long-stop.** A signature that has drifted
 reads as a session that never stops, and nothing else here would catch one: the

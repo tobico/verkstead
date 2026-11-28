@@ -711,7 +711,7 @@ impl Agents {
     }
 
     /// What a session of `agent_type` has on its Screen that says whether it has
-    /// stopped, and `None` where its idle is the silence itself.
+    /// stopped, and `None` where what says so is not a frame at all.
     ///
     /// **One constant per backend**, the same bargain the usage-limit phrase
     /// makes — see [`crate::limits`]: the wording is the backend's and it will
@@ -722,22 +722,24 @@ impl Agents {
     ///
     /// Claude has none, and none rather than an unknown one: it draws inline
     /// rather than repainting a screen, so there is no frame to read a prompt
-    /// off, and three seconds of silence is an answer that works.
+    /// off, and three seconds of silence is an answer that works. OpenCode has
+    /// none either, and for the opposite reason: it says what it is doing
+    /// outright — see [`crate::escapes`] — so there is nothing to read off its
+    /// frames that it has not already said.
     ///
-    /// Codex's is [`CODEX_AT_WORK`], Grok Build's is [`GROK_AT_WORK`],
-    /// OpenCode's is [`OPENCODE_AT_WORK`] and the Antigravity CLI's is
-    /// [`AGY_AT_WORK`], and all four are the same one of the two readings — see
-    /// [`Signature`]. Every backend that draws a screen has now been measured
-    /// and every one of them came out that way round, so
-    /// the at-the-prompt reading stands unused: what it is there for is the
-    /// backend that turns out to differ, and none has. What stands where any of
-    /// the three goes instead is whatever the suite handed in, which is the
-    /// prompt drawn by the stub it stands where an agent goes: no backend here
-    /// draws a prompt of its own, so that reading is proved against a stub
+    /// Codex's is [`CODEX_AT_WORK`], Grok Build's is [`GROK_AT_WORK`] and the
+    /// Antigravity CLI's is [`AGY_AT_WORK`], and all three are the same one of
+    /// the two readings — see [`Signature`]. Every backend that is read off its
+    /// screen has now been measured and every one of them came out that way
+    /// round, so the at-the-prompt reading stands unused: what it is there for
+    /// is the backend that turns out to differ, and none has. What stands where
+    /// any of the three goes instead is whatever the suite handed in, which is
+    /// the prompt drawn by the stub it stands where an agent goes: no backend
+    /// here draws a prompt of its own, so that reading is proved against a stub
     /// rather than against an account.
     fn signature(&self, agent_type: store::AgentType) -> Option<Signature> {
         match agent_type {
-            store::AgentType::Claude => None,
+            store::AgentType::Claude | store::AgentType::OpenCode => None,
             store::AgentType::Codex => Some(
                 self.signature
                     .clone()
@@ -748,11 +750,6 @@ impl Agents {
                     .clone()
                     .unwrap_or_else(|| Signature::AtWork(GROK_AT_WORK.to_owned())),
             ),
-            store::AgentType::OpenCode => Some(
-                self.signature
-                    .clone()
-                    .unwrap_or_else(|| Signature::AtWork(OPENCODE_AT_WORK.to_owned())),
-            ),
             store::AgentType::Agy => Some(
                 self.signature
                     .clone()
@@ -762,7 +759,20 @@ impl Agents {
     }
 
     /// And how a session of that type is judged idle — see [`Judged`].
+    ///
+    /// Three answers for five backends, and which one a backend gets is a fact
+    /// about what it leaves behind: the state it reports where it reports one,
+    /// the frame it draws where it draws one, and the silence otherwise.
     fn judged(&self, agent_type: store::AgentType) -> Judged {
+        // What a backend says about itself beats what it draws, where it says
+        // anything: a report is the agent's own word about its own turn, and a
+        // frame is a guess at one made from the furniture around it.
+        if crate::escapes::reports(agent_type) {
+            return Judged::Reported {
+                long_stop: self.pace.long_stop,
+            };
+        }
+
         match self.signature(agent_type) {
             Some(signature) => Judged::Drawing {
                 signature,
@@ -1312,42 +1322,6 @@ const CODEX_AT_WORK: &str = "esc to interrupt";
 /// moving it costs one edit here.
 const GROK_AT_WORK: &str = "Esc:cancel";
 
-/// What opencode has on its Screen while it is working, and nothing of what it
-/// has there when it is waiting for a human — see [`Signature::AtWork`].
-///
-/// Read off opencode 1.18.25 driven on a hundred-column terminal rather than
-/// guessed at, and it comes out where the two before it came out: the frame
-/// opencode leaves when its turn is over and the frame it draws mid-turn are
-/// the same screen but for the status bar at its foot. Mid-turn that bar is a
-/// progress dial and this label — `⬝⬝⬝⬝⬝■■■  esc interrupt` — and at rest it is
-/// the project's path instead. The composer above it, the `Build auto ·
-/// <model>` label on its border and the `tab agents` and `ctrl+p commands`
-/// hints beside this one stand in both, so none of them says whether the
-/// session has stopped. Across two turns of one session sampled once a second —
-/// a tool call and then a streamed reply, twice — the label was in every
-/// working frame and in none of the resting ones.
-///
-/// The label rather than the dial in front of it, which goes and comes with it:
-/// the dial's cells fill and empty every frame where this does not move, and a
-/// keybinding label is a harder thing to find by accident in what the session
-/// printed than a run of block characters is.
-///
-/// Two words where codex's is three — opencode writes `esc interrupt` where
-/// codex writes `esc to interrupt` — so neither backend's constant reads the
-/// other's frame, which is what the tests on this reading turn on.
-///
-/// **And it is the same label in either interface opencode offers.** The
-/// minimal one — `--mini`, which is what draws inline rather than taking the
-/// alternate screen — puts it in a status bar of its own, and it goes there
-/// when the turn is over exactly as it goes here. So the reading does not turn
-/// on which of the two a session was started in, whatever a later stage
-/// decides about the Capture (ADR-0011).
-///
-/// Named for the same reason [`CODEX_AT_WORK`] is, and it is the same bargain
-/// the usage-limit phrase makes: the wording is opencode's and it will move,
-/// and moving it costs one edit here.
-const OPENCODE_AT_WORK: &str = "esc interrupt";
-
 /// What the Antigravity CLI has on its Screen while it is working, and nothing
 /// of what it has there when it is waiting for a human — see
 /// [`Signature::AtWork`].
@@ -1621,9 +1595,9 @@ pub(crate) struct Idle {
 
 /// How a session's backend says it has stopped.
 ///
-/// Two readings of the one terminal, and which of them a session gets is its
-/// agent type's — see [`Agents::signature`], which is where each backend's
-/// answer is kept.
+/// Three readings of the one terminal, and which of them a session gets is its
+/// agent type's — see [`Agents::judged`], which is where each backend's answer
+/// is kept.
 #[derive(Debug, Clone)]
 enum Judged {
     /// By what it prints: [`IDLE_AFTER`] with nothing arriving. Claude's, and
@@ -1652,6 +1626,50 @@ enum Judged {
         signature: Signature,
         long_stop: Duration,
     },
+
+    /// By what it says: the state the session reports on its own terminal, with
+    /// the same long byte-quiet behind it.
+    ///
+    /// OpenCode's, and the one reading that is the agent's own word rather than
+    /// Verkstead's reading of its furniture — see [`crate::escapes`], where the
+    /// sequence it says it in is set out. What that word is worth is settled
+    /// there; what is settled here is what is made of it.
+    ///
+    /// **Byte-quiet until the first report arrives**, which is the same rule a
+    /// backend with no signature at all is read by. A build that stops
+    /// reporting, or an interface of it that never did, would otherwise be a
+    /// session nothing but the long-stop ever judged — and the quiet is an
+    /// answer that works, Claude having been read by it alone since before
+    /// there was a second backend.
+    ///
+    /// **And the three-second quiet stays in front of it once reports flow**,
+    /// deliberately, which is the same bargain [`Signature::AtWork`] makes: the
+    /// report says the agent believes its turn is over, and the quiet says the
+    /// screen it was drawing has settled. A turn that ends and goes straight on
+    /// is a report of `working` again inside the three seconds, and nothing
+    /// above ever saw the session stop.
+    Reported { long_stop: Duration },
+}
+
+impl Judged {
+    /// How this reading turns a session's own word into a moment, and the
+    /// long-stop behind it — and `None` where the silence is the whole of the
+    /// judgement and there is no word to turn.
+    ///
+    /// One answer for the two readings that have one, because what the clock
+    /// below does with them is the same: a session is at rest once what it says
+    /// says so and [`Settled`] is satisfied, or once it has printed nothing for
+    /// `long_stop` whatever it says.
+    fn settling(&self) -> Option<(Settled, Duration)> {
+        match self {
+            Judged::Printing => None,
+            Judged::Drawing {
+                signature,
+                long_stop,
+            } => Some((signature.settles(), *long_stop)),
+            Judged::Reported { long_stop } => Some((Settled::OnceQuiet, *long_stop)),
+        }
+    }
 }
 
 /// The one line a backend draws that says whether it has stopped, and which of
@@ -1698,42 +1716,58 @@ impl Signature {
         }
     }
 
-    /// And when a session whose frame has said so since `at_rest` — having last
-    /// printed at `printed` — is idle.
-    ///
-    /// At once for a prompt, which is an answer on its own; [`IDLE_AFTER`] after
-    /// the last byte for an at-work line, which is half of one.
-    fn settled(&self, at_rest: Instant, printed: Instant) -> Instant {
+    /// Whether what this backend says about having stopped is a whole answer
+    /// or half of one — see [`Settled`].
+    fn settles(&self) -> Settled {
         match self {
-            Signature::AtThePrompt(_) => at_rest,
-            Signature::AtWork(_) => printed + IDLE_AFTER,
+            Signature::AtThePrompt(_) => Settled::AtOnce,
+            Signature::AtWork(_) => Settled::OnceQuiet,
+        }
+    }
+}
+
+/// Whether a backend's own word that it has stopped settles the question on its
+/// own, or wants the ordinary quiet beside it.
+///
+/// The arithmetic the two readings of a [`Signature`] differ by, lifted out of
+/// it because a third thing is read the same way: a session's own report of its
+/// state — see [`Judged::Reported`] — is half an answer for the reason an
+/// at-work line gone is one, and wants the same three seconds in front of it.
+#[derive(Debug, Clone, Copy)]
+enum Settled {
+    /// At once. The backend has said the one thing it says only when it is
+    /// waiting, and nothing else has to agree with it.
+    AtOnce,
+
+    /// Once [`IDLE_AFTER`] of quiet says so too. What the backend said is
+    /// equally what it was saying before it had started, and equally what it
+    /// says while doing something Verkstead has never seen — so the quiet is
+    /// what tells those apart from a turn that is over.
+    OnceQuiet,
+}
+
+impl Settled {
+    /// When a session that has said so since `at_rest` — having last printed at
+    /// `printed` — is idle.
+    fn settled(self, at_rest: Instant, printed: Instant) -> Instant {
+        match self {
+            Settled::AtOnce => at_rest,
+            Settled::OnceQuiet => printed + IDLE_AFTER,
         }
     }
 
-    /// And the moment such a session stopped, which is what every span of idle
-    /// is measured from and what *last seen at work* answers with.
+    /// And the moment it stopped, which is what every span of idle is measured
+    /// from and what *last seen at work* answers with.
     ///
-    /// When its prompt first stood, for a backend that draws one — it has been
+    /// When it first said so, where saying so is the whole answer — it has been
     /// sitting there since, whatever else its terminal has done. Its last byte
-    /// for a backend read by its at-work line, because a backend that draws only
-    /// while it works was working right up to the moment it went quiet.
-    fn stopped_at(&self, at_rest: Instant, printed: Instant) -> Instant {
+    /// where the quiet is asked for beside it, because a backend that says so
+    /// and goes on printing was working right up to the moment it went quiet.
+    fn stopped_at(self, at_rest: Instant, printed: Instant) -> Instant {
         match self {
-            Signature::AtThePrompt(_) => at_rest,
-            Signature::AtWork(_) => printed,
+            Settled::AtOnce => at_rest,
+            Settled::OnceQuiet => printed,
         }
-    }
-
-    /// Whether a session that has drawn nothing at all is at rest under this
-    /// reading.
-    ///
-    /// It is under an at-work one: a session that has drawn nothing is not
-    /// drawing that it is at work, and what says it has stopped is then the
-    /// quiet alone — which is Claude's own rule, and the right one for a
-    /// launched session that never got going. Under a prompt it is not: nothing
-    /// drawn is no prompt drawn.
-    fn at_rest_undrawn(&self) -> bool {
-        matches!(self, Signature::AtWork(_))
     }
 }
 
@@ -1761,9 +1795,12 @@ struct Silence {
     /// on rather than a new one, so a signature already standing keeps the
     /// moment it first stood.
     ///
-    /// Set from the launch under an at-work reading, where a session that has
-    /// drawn nothing is a session not drawing that it is at work — see
-    /// [`Signature::at_rest_undrawn`].
+    /// Set from the launch under either reading that asks for the quiet beside
+    /// it — see [`Settled::OnceQuiet`]: a session that has drawn nothing is a
+    /// session not drawing that it is at work, and one that has reported
+    /// nothing has not said it is. Which leaves the quiet as the whole of the
+    /// judgement until it does, Claude's own rule standing in until the
+    /// backend's own has anything to say.
     ///
     /// Never set at all under [`Judged::Printing`], where the silence itself is
     /// the judgement and [`Silence::at`] is the whole of it.
@@ -1788,17 +1825,14 @@ struct Wait {
 impl Idle {
     fn started(judged: Judged) -> Idle {
         let now = Instant::now();
-        let undrawn = match &judged {
-            Judged::Printing => false,
-            Judged::Drawing { signature, .. } => signature.at_rest_undrawn(),
-        };
+        let unsaid = matches!(judged.settling(), Some((Settled::OnceQuiet, _)));
 
         Idle {
             judged,
             silence: Arc::new(Mutex::new(Silence {
                 at: now,
                 spoke: false,
-                idling_since: undrawn.then_some(now),
+                idling_since: unsaid.then_some(now),
                 wait: None,
             })),
             rejudged: Arc::new(tokio::sync::Notify::new()),
@@ -1806,25 +1840,37 @@ impl Idle {
     }
 
     /// The session printed, and `screen` has what it printed on it: put the
-    /// clock back, and read the judgement off the frame it left.
+    /// clock back, and read the judgement off the frame it left — or off
+    /// `said`, where this backend says what it is doing rather than drawing it.
     ///
     /// After the Screen has been fed rather than before it, which is the whole
     /// of what makes the reading exact — the frame a backend's prompt appears on
-    /// is drawn by the very text this is being told about.
-    fn printed(&self, screen: &Live) {
+    /// is drawn by the very text this is being told about. And `said` is the
+    /// last state the same text reported, where it reported any: see
+    /// [`crate::escapes`], and [`relay`], which is where the two are read out
+    /// of one chunk.
+    fn printed(&self, screen: &Live, said: Option<crate::escapes::State>) {
         // Outside the lock, because it takes the Screen's: two locks held at
         // once are two locks that can be taken in two orders.
         let at_rest = match &self.judged {
-            Judged::Printing => false,
-            Judged::Drawing { signature, .. } => signature.at_rest(screen),
+            Judged::Printing => Some(false),
+            Judged::Drawing { signature, .. } => Some(signature.at_rest(screen)),
+
+            // Nothing on the screen says anything under this reading, and a
+            // chunk that carried no report leaves the judgement exactly where
+            // it was: what moves it is the session's own word, and what arrived
+            // was the session going on drawing.
+            Judged::Reported { .. } => said.map(crate::escapes::State::at_rest),
         };
 
         self.arrived(at_rest);
     }
 
-    /// Something arrived, leaving the frame `at_rest` or not — the half of
-    /// [`Idle::printed`] that is the clock's rather than the Screen's.
-    fn arrived(&self, at_rest: bool) {
+    /// Something arrived, leaving the session at rest or not — the half of
+    /// [`Idle::printed`] that is the clock's rather than the Screen's. `None`
+    /// is what arrived saying neither, which leaves that half of the judgement
+    /// as it stood.
+    fn arrived(&self, at_rest: Option<bool>) {
         let mut silence = self.silence();
 
         // Whether it had gone quiet behind its wait before this arrived: stopped
@@ -1840,10 +1886,12 @@ impl Idle {
         silence.at = now;
         silence.spoke = true;
 
-        if at_rest {
-            silence.idling_since.get_or_insert(now);
-        } else {
-            silence.idling_since = None;
+        match at_rest {
+            Some(true) => {
+                silence.idling_since.get_or_insert(now);
+            }
+            Some(false) => silence.idling_since = None,
+            None => {}
         }
 
         // Seen at work once it would have been idle but for the wait, or at all
@@ -1995,69 +2043,60 @@ impl Idle {
     /// The backend's own judgement, with no wait in it: whether the session has
     /// stopped as of now.
     fn stopped(&self, silence: &Silence) -> bool {
-        match &self.judged {
-            Judged::Printing => silence.at.elapsed() >= IDLE_AFTER,
-            Judged::Drawing {
-                signature,
-                long_stop,
-            } => {
-                let settled = silence
-                    .idling_since
-                    .is_some_and(|since| signature.settled(since, silence.at) <= Instant::now());
+        let Some((settles, long_stop)) = self.judged.settling() else {
+            return silence.at.elapsed() >= IDLE_AFTER;
+        };
 
-                settled || silence.at.elapsed() >= *long_stop
-            }
-        }
+        let settled = silence
+            .idling_since
+            .is_some_and(|since| settles.settled(since, silence.at) <= Instant::now());
+
+        settled || silence.at.elapsed() >= long_stop
     }
 
     /// And for how long, by the same reading — see [`Idle::for_how_long`].
     fn stopped_for(&self, silence: &Silence) -> Duration {
-        match &self.judged {
-            Judged::Printing => silence.at.elapsed(),
-            Judged::Drawing {
-                signature,
-                long_stop,
-            } => {
-                let drawn = silence
-                    .idling_since
-                    .filter(|since| signature.settled(*since, silence.at) <= Instant::now())
-                    .map(|since| signature.stopped_at(since, silence.at).elapsed())
-                    .unwrap_or_default();
-                let printed = silence.at.elapsed();
+        let Some((settles, long_stop)) = self.judged.settling() else {
+            return silence.at.elapsed();
+        };
 
-                if printed >= *long_stop {
-                    drawn.max(printed)
-                } else {
-                    drawn
-                }
-            }
+        let said = silence
+            .idling_since
+            .filter(|since| settles.settled(*since, silence.at) <= Instant::now())
+            .map(|since| settles.stopped_at(since, silence.at).elapsed())
+            .unwrap_or_default();
+        let printed = silence.at.elapsed();
+
+        if printed >= long_stop {
+            said.max(printed)
+        } else {
+            said
         }
     }
 
     /// And when it will have stopped — see [`Idle::crossing`].
     fn crosses(&self, silence: &Silence) -> Instant {
-        match &self.judged {
-            Judged::Printing => silence.at + IDLE_AFTER,
-            Judged::Drawing {
-                signature,
-                long_stop,
-            } => match silence.idling_since {
-                Some(since) => signature.settled(since, silence.at),
-                None => silence.at + *long_stop,
-            },
+        let Some((settles, long_stop)) = self.judged.settling() else {
+            return silence.at + IDLE_AFTER;
+        };
+
+        match silence.idling_since {
+            Some(since) => settles.settled(since, silence.at),
+            None => silence.at + long_stop,
         }
     }
 
     /// And when it was last at work — see [`Idle::since`].
     fn stopped_since(&self, silence: &Silence) -> Instant {
-        match &self.judged {
-            Judged::Printing => silence.at,
-            Judged::Drawing { signature, .. } => silence
-                .idling_since
-                .filter(|since| signature.settled(*since, silence.at) <= Instant::now())
-                .map(|since| signature.stopped_at(since, silence.at))
-                .unwrap_or(silence.at),
-        }
+        let Some((settles, _)) = self.judged.settling() else {
+            return silence.at;
+        };
+
+        silence
+            .idling_since
+            .filter(|since| settles.settled(*since, silence.at) <= Instant::now())
+            .map(|since| settles.stopped_at(since, silence.at))
+            .unwrap_or(silence.at)
     }
 
     fn silence(&self) -> std::sync::MutexGuard<'_, Silence> {
@@ -3518,6 +3557,13 @@ impl Sessions {
             self.late.clone(),
         );
 
+        // And the same output read for what the session says about itself, on
+        // the one backend that says anything: the state it is in, which is how
+        // it is judged, and the id its harness is keeping it under, which is
+        // what a resume of it elsewhere is told. Nothing at all on the four
+        // that say nothing — see [`crate::escapes`].
+        let reporting = crate::escapes::Watch::of(pairing.profile.agent_type());
+
         let (stop, stopping) = oneshot::channel();
 
         // The two halves of what a driver holds a session by: the judgement the
@@ -3597,6 +3643,7 @@ impl Sessions {
                         tail,
                         resuming,
                         Watches { limits, signouts },
+                        reporting,
                         stopping,
                     )
                     .await;
@@ -4398,6 +4445,7 @@ async fn relay(
     mut tail: Option<Tail>,
     resuming: Option<Resuming>,
     mut watches: Watches,
+    mut reporting: Option<crate::escapes::Watch>,
     mut stopping: oneshot::Receiver<()>,
 ) -> Ended {
     // The Event alone here: what this loop says for itself it says in the log,
@@ -4435,10 +4483,34 @@ async fn relay(
                 Ok(taken) => {
                     let text = reading.take(&buffer[..taken]);
 
+                    // What the session said about itself in it, where this
+                    // backend says anything: nought, one or several reports,
+                    // this being a read off a terminal rather than a message
+                    // queue — see [`crate::escapes`].
+                    let said = reporting
+                        .as_mut()
+                        .map(|reporting| reporting.printed(&text))
+                        .unwrap_or_default();
+
                     // The grid first and the judgement off it, which on a
                     // backend read by what it draws is one act — see [`Idle`].
+                    // The last state reported goes with it, that being where
+                    // the session had got to by the end of what arrived.
                     screen.printed(&text);
-                    idle.printed(screen);
+                    idle.printed(screen, said.last().map(|said| said.state));
+
+                    // And the id the first report that carried one named, which
+                    // is the row this session turned out to be in its harness's
+                    // store. Handed to whatever is following that store, which
+                    // is what puts it on the record — the finder there answers
+                    // the same question, and is what a session that never
+                    // reports an id is left with. See
+                    // [`crate::transcript::Tail::said_its_name`].
+                    if let Some(tail) = tail.as_mut()
+                        && let Some(session) = said.iter().find_map(|said| said.session.as_deref())
+                    {
+                        tail.said_its_name(session);
+                    }
 
                     // Coming back out of the silence is a crossing too, and the
                     // sidebar hears about it on nothing else: what a session
@@ -6006,9 +6078,9 @@ exit 1
     fn declared(length: Duration) -> Idle {
         let idle = Idle::started(Judged::Printing);
 
-        idle.arrived(false);
+        idle.arrived(Some(false));
         idle.waiting(length);
-        idle.arrived(false);
+        idle.arrived(Some(false));
 
         idle
     }
@@ -6030,7 +6102,7 @@ exit 1
         let idle = declared(Duration::from_secs(45));
 
         // Printing on straight after the declaration, before any quiet.
-        idle.arrived(false);
+        idle.arrived(Some(false));
         quiet_for(&idle, IDLE_AFTER * 2);
         assert!(
             !idle.idling(),
@@ -6038,7 +6110,7 @@ exit 1
         );
 
         // Then the background work comes back and the session takes a turn.
-        idle.arrived(false);
+        idle.arrived(Some(false));
         quiet_for(&idle, IDLE_AFTER * 2);
 
         assert!(idle.idling(), "released by work seen after the quiet");
@@ -6094,21 +6166,110 @@ exit 1
             long_stop: Duration::from_secs(5),
         });
 
-        idle.arrived(false);
+        idle.arrived(Some(false));
         idle.waiting(Duration::from_secs(60));
-        idle.arrived(true);
+        idle.arrived(Some(true));
         quiet_for(&idle, IDLE_AFTER * 2);
-        idle.arrived(true);
+        idle.arrived(Some(true));
         quiet_for(&idle, Duration::from_secs(30));
 
         assert!(!idle.idling());
         assert_eq!(idle.for_how_long(), Duration::ZERO);
 
         // And the work coming back does release it.
-        idle.arrived(false);
-        idle.arrived(true);
+        idle.arrived(Some(false));
+        idle.arrived(Some(true));
 
         assert!(idle.idling());
+    }
+
+    /// A backend that says what it is doing is read byte-quiet until it has
+    /// said anything.
+    ///
+    /// Which is the whole of what keeps a build that reports nothing readable:
+    /// without it a session would be at work from its launch to the long-stop,
+    /// and every ender and the Rescue alike wait on this judgement.
+    #[test]
+    fn a_session_that_has_reported_nothing_is_read_by_its_silence() {
+        let idle = Idle::started(Judged::Reported {
+            long_stop: Duration::from_secs(300),
+        });
+
+        // Frames arriving and nothing said in any of them.
+        idle.arrived(None);
+        idle.arrived(None);
+
+        assert!(!idle.idling(), "it has only just printed");
+
+        quiet_for(&idle, IDLE_AFTER * 2);
+
+        assert!(
+            idle.idling(),
+            "and three seconds of quiet is the answer, as it is for a backend \
+             that says nothing at all",
+        );
+    }
+
+    /// And once it has, what it says is what it is read by — through the
+    /// three-second quiet, which is kept in front of it.
+    #[test]
+    fn a_reported_state_is_read_through_the_quiet_behind_it() {
+        let idle = Idle::started(Judged::Reported {
+            long_stop: Duration::from_secs(300),
+        });
+
+        idle.arrived(Some(false));
+        quiet_for(&idle, IDLE_AFTER * 2);
+
+        assert!(
+            !idle.idling(),
+            "working is at work however long it goes on saying so",
+        );
+
+        // A frame carrying no report of its own, which is most of them: the
+        // state is where the session left it.
+        idle.arrived(None);
+        quiet_for(&idle, IDLE_AFTER * 2);
+
+        assert!(
+            !idle.idling(),
+            "still at work, nothing having said otherwise"
+        );
+
+        // And the turn ends.
+        idle.arrived(Some(true));
+
+        assert!(
+            !idle.idling(),
+            "at rest by its own word, and not yet idle: the quiet in front of \
+             it has not passed",
+        );
+
+        quiet_for(&idle, IDLE_AFTER * 2);
+
+        assert!(idle.idling(), "and now it has");
+        assert!(idle.for_how_long() >= IDLE_AFTER * 2);
+    }
+
+    /// And a session whose reported state never clears is caught by the
+    /// long-stop, as a drifted signature is.
+    #[test]
+    fn a_working_state_that_never_clears_is_caught_by_the_long_stop() {
+        let idle = Idle::started(Judged::Reported {
+            long_stop: Duration::from_secs(5),
+        });
+
+        idle.arrived(Some(false));
+        quiet_for(&idle, Duration::from_secs(4));
+
+        assert!(!idle.idling(), "short of the long-stop, its word stands");
+
+        quiet_for(&idle, Duration::from_secs(2));
+
+        assert!(
+            idle.idling(),
+            "and past it the silence is the answer whatever the session said",
+        );
     }
 
     /// And a launch in flight is one the register cannot answer for, so it is

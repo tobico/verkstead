@@ -109,6 +109,9 @@ mod drivers;
 /// three arms are spawned commands with no toolkit behind them, so the asking
 /// lives with the server rather than with the app that has the screen.
 pub mod elevate;
+/// What a session says about itself in an escape on its own terminal — the
+/// state it is in, and the name its harness gave it.
+mod escapes;
 /// The sweep that keeps each language's store under its size.
 ///
 /// Public for [`units`]'s reason: the proofs that fill a store with each tool

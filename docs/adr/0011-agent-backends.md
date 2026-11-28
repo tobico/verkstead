@@ -244,15 +244,15 @@ which is a shell between the agent and every command it runs for one default's
 sake.
 
 **A held ask is a session at work, and not a quiet one.** opencode animates the
-dial beside its `esc interrupt` label for as long as the shell tool holds the
-command — writing every 20–40 ms and leaving the label standing — so a session
-waiting on the human reads *at work* by this backend's own signature, and
-neither the enders nor Rescue nor the byte-quiet long-stop is anywhere near it.
-The unanswered Set that holds such a session open is therefore the second line
-of defence here rather than the only one, which is the right way round: it is
-what stands the day the label moves or the renderer settles, and it is what
-Verkstead's own suite proves against a session that is quiet and shows no label
-at all.
+dial beside its status bar for as long as the shell tool holds the command —
+writing every 20–40 ms — and on 2.x it has said `state=working` before the turn
+started and says nothing else until the turn is over, so a session waiting on
+the human reads *at work* by this backend's own word, and neither the enders nor
+Rescue nor the byte-quiet long-stop is anywhere near it. The unanswered Set that
+holds such a session open is therefore the second line of defence here rather
+than the only one, which is the right way round: it is what stands the day the
+report stops coming or the renderer settles, and it is what Verkstead's own
+suite proves against a session that has said its turn is over and gone quiet.
 
 ## Quiet is read off the screen for a full-screen TUI
 
@@ -363,6 +363,66 @@ behind it.
 So every backend that draws a screen has now been measured and every one of them
 reads by an at-work line. The at-the-prompt reading stands unused: what it is
 there for is the backend that turns out to differ, and none has.
+
+Amended a fourth time (opencode 2): **OpenCode is no longer read off its screen
+at all, because it says what it is doing.** Measured against opencode **2.3.0**
+on Linux, driven under a pseudo-terminal with a stand-in provider behind it.
+
+opencode 2 writes an operating system command numbered 7501 whenever what it is
+doing changes — the sequence a terminal that understands one draws a spinner on
+its tab off. Across one session it wrote these, in this order:
+
+```text
+ESC ] 7501 ; ? ESC \
+ESC ] 7501 ; state=idle:app=opencode ESC \
+ESC ] 7501 ; state=working:app=opencode:title=R3JlZXRpbmc= ESC \
+ESC ] 7501 ; state=working:id=ses_dddf2a62cffeBPZywTtkczzkHj:app=opencode:title=R3JlZXRpbmc= ESC \
+ESC ] 7501 ; state=clear:id=ses_dddf2a62cffeBPZywTtkczzkHj ESC \
+ESC ] 7501 ; state=idle:app=opencode ESC \
+```
+
+- **The payload is colon-separated `key=value` fields.** The keys 2.3.0's own
+  emitter carries are `state`, `id`, `app`, `title`, `msg`, `progress` and
+  `kind`; `title` and `msg` are base64, which is what keeps a colon out of a
+  value. Two are read and the rest are decoration.
+- **`state` is the judgement.** The states 2.3.0 wrote are `idle`, `working` and
+  `clear`, and the ones it names in its own capability handshake are `idle`,
+  `working`, `done`, `blocked` and `error`. `working` alone is a session with
+  something going on, so the reading is that one word against all the others —
+  which puts a sixth word opencode adds on the right side of the question
+  without an edit.
+- **`id` is the row in the store**, `ses_` and thirty characters, and it is the
+  same string `session_v2.id` holds. It appears once there is a session to name:
+  the first two reports of the session above carried none. So the id arrives on
+  the terminal rather than being looked for, and the finder in the store reader
+  stays behind it as the answer for a session that never reports one.
+- **It is unconditional.** The `?` sequence is a query, and a terminal that
+  handles it answers with the states it supports. Verkstead's pseudo-terminal
+  answers nothing, and 2.3.0 reported throughout anyway. The query carries no
+  `state`, so it reads as nothing to say.
+- **It is byte-silent once the turn is over.** The reports above landed at
+  1.70 s, 1.86 s and 3.99 s after launch, and the session then printed not one
+  byte for the forty seconds it was left sitting there. So the three-second quiet
+  asked for beside the report is met at rest and never met mid-turn.
+
+The reading is therefore the at-work line's arithmetic with the agent's own word
+where the frame was: `working` holds the session at work, anything else starts
+the three-second quiet, and the long-stop stays behind all of it for the session
+whose `working` never clears. **And a session that has reported nothing is read
+by its silence**, which is Claude's own rule standing in: the sequence is
+opencode's and will move, and a build that stopped writing it would otherwise be
+a build every session of which was at work from its launch to the long-stop.
+
+**What it costs is a scanner that buffers across reads.** A read off a
+pseudo-terminal lands wherever the kernel put it, so a sequence falling across
+the boundary is the ordinary case — the same thing the Capture already holds the
+beginning of a character for. Nothing else in the server extracted an escape
+before this: the Capture only *skips* them, and the screen model's vt crate
+keeps the grid without exposing a payload.
+
+**And the at-work label retires with it.** `esc interrupt` was read off
+opencode 1.18.25 and is not what this build launches; what replaces it is the
+word above, and nothing is left reading opencode's status bar.
 
 **And opencode takes the alternate screen, with no flag to keep it inline.**
 codex and grok each take `--no-alt-screen` because the Capture is the record of
@@ -729,6 +789,16 @@ named in the Capture.
   what 1.x drew: opencode stops the model at every tool call, so one Brief is a
   row per step rather than one row, and each step's words and calls land as its
   tools answer. A turn put to the session, written once, lands at once.
+
+  Amended a third time (opencode 2.3.0): **the finder is no longer the first
+  answer to *which* session, only the standing one.** opencode 2 reports the
+  row's id on its own terminal, in the state sequence above, from the moment
+  there is a row — so the id arrives before anything has been written into it,
+  and it is the session's own word rather than a match on a directory and a
+  moment. Where it comes, the reader is told which row to read and the two
+  tests are never asked; where it never comes — a build that stopped reporting,
+  an interface of one that never did — the finder answers exactly as it did
+  before, which is why it stays.
 - **Usage limits.** The phrases ship as known — Codex's is confirmed, and so
   is the wording Grok Build gives a free account — and the rest are filled in
   when first observed; until then such a stop lands as an ordinary stall,

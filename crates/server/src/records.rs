@@ -222,14 +222,38 @@ impl Reader {
         }
     }
 
+    /// The session said which row of the store is its own, so there is nothing
+    /// to find — see [`crate::escapes`], and [`Reader::found_itself`], which is
+    /// what goes on to put it on the record.
+    ///
+    /// **The finder stays**, and this is why it is not replaced: what says a
+    /// session's own word is better than the finder's answer is that it is
+    /// earlier and it is certain, rather than that the finder was wrong. A
+    /// build that stops saying it, and an interface of one that never did, are
+    /// a session the finder answers for exactly as it did before — see
+    /// [`whose`].
+    ///
+    /// Ignored where a row is already in hand, which is the session being
+    /// carried on: that one's row was settled before it was launched and the
+    /// cursor into it with it, and a reader re-pointed at the row it is already
+    /// reading would be told nothing it does not know. The word arrives on
+    /// every report a session makes, so this is said many times over and takes
+    /// the first.
+    pub(crate) fn said_to_be(&mut self, session: &str) {
+        if self.session.is_none() {
+            self.session = Some(session.to_owned());
+        }
+    }
+
     /// The id the store turned out to have this session under, **the once**.
     ///
     /// opencode takes no session id at launch, so the Capture was opened under a
-    /// name nothing ever uses and what identifies the session is the row it wrote
-    /// about itself. The moment [`whose`] answers, that row's id is the session's
-    /// name — the id `opencode --session` takes — and the caller puts it on the
-    /// record, which is what leaves a device that never ran the session able to
-    /// carry its conversation on.
+    /// name nothing ever uses and what identifies the session is the row it is
+    /// in. The moment [`whose`] answers — or the session says so itself, which
+    /// is sooner and surer, see [`Reader::said_to_be`] — that row's id is the
+    /// session's name, the id `opencode --session` takes, and the caller puts it
+    /// on the record. Which is what leaves a device that never ran the session
+    /// able to carry its conversation on.
     ///
     /// `None` on every poll but that one: before the store answers there is no
     /// name to give, and afterwards it has already been written down.
