@@ -3289,7 +3289,7 @@ impl Homes {
     /// `--version` that had to wait on a boundary being written would be a
     /// press waiting on it.
     pub(crate) fn probing(&self) -> PathBuf {
-        self.data.join(PROBES)
+        probing(&self.data)
     }
 }
 
@@ -3297,6 +3297,18 @@ impl Homes {
 /// Profile — see [`Homes::account_mirror`].
 pub(crate) fn accounts(data_dir: &Path) -> PathBuf {
     data_dir.join(ACCOUNTS)
+}
+
+/// And the home a harness run to say which release it is gets, in `data_dir` —
+/// see [`Homes::probing`], which is the same directory reached the way a
+/// session's homes are.
+///
+/// Free of the homes as well, because the dependencies step asks the same
+/// question off a [`crate::onboarding::Machine`], which knows its Data
+/// Directory and has no [`Homes`] of its own — and two directories would be
+/// two skeletons of opencode's for one reading.
+pub(crate) fn probing(data_dir: &Path) -> PathBuf {
+    data_dir.join(PROBES)
 }
 
 /// The directory `~` means inside one sandbox, and the handoff directory that

@@ -368,12 +368,14 @@ pub enum Barred {
 
 /// Where a program was seen that a session still cannot run.
 ///
-/// The half of *absent* that is worth a sentence. A name is missing in four
+/// The half of *absent* that is worth a sentence. A name is missing in five
 /// ways that are not the same thing to do anything about, and a row saying only
 /// *absent* would send somebody to install what they have already got: a
 /// program on the server's own `PATH` and not on a session's is a shell profile
-/// and a restart rather than an install, and a `claude` that is the desktop app
-/// is Claude Code already on the machine with no CLI on the end of its name.
+/// and a restart rather than an install, a `claude` that is the desktop app is
+/// Claude Code already on the machine with no CLI on the end of its name, and
+/// an `opencode` on the 1.x line is an install to replace rather than one to
+/// start.
 ///
 /// Flat on the wire — `{"seen": "Beyond", "at": "…"}` — the way
 /// [`DependencyState`] is, so the viewer narrows on a field rather than
@@ -421,6 +423,29 @@ pub enum Seen {
     Desktop {
         /// The desktop app, where the name resolved.
         at: String,
+    },
+
+    /// Where a session looks, and the program there is a release Verkstead
+    /// cannot run a session on: an opencode on the 1.x line, which the port to
+    /// opencode 2 left behind.
+    ///
+    /// **The one row whose tick is a question about a version.** Every other
+    /// answer here is a program found or not found; this one is found, runs,
+    /// and is the wrong line — the launch, the store, the login and the idle reading
+    /// are all opencode 2's now — so a row that ticked on it would be a wizard
+    /// saying this machine was set up for work the first press refuses. See
+    /// `releases`, where the release is read, and ADR-0011's *which release the
+    /// binary is*.
+    ///
+    /// What is here is the file and what it answered; the sentence is the
+    /// viewer's, like the rest, and what to do about it is the row's own
+    /// instruction underneath — the install that replaces it.
+    TooOld {
+        /// Where the name resolved, which is the install to be replaced.
+        at: String,
+
+        /// And the release it answered with, as it said it: `1.19.6`.
+        version: String,
     },
 }
 

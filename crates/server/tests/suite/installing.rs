@@ -36,7 +36,7 @@ use sqlx::SqlitePool;
 use tower::ServiceExt;
 use verkstead_render::{
     Dependency, DependencyState, DependencyView, InstallPress, InstallState, OnboardingView,
-    RunPhase,
+    RunPhase, Seen,
 };
 use verkstead_server::github::Gh;
 use verkstead_server::onboarding::Machine;
@@ -140,9 +140,7 @@ fn stood_up(
     dialog: Option<Arc<Dialog>>,
 ) -> Router {
     let searches = match platform {
-        Platform::MacOs => {
-            std::env::join_paths([bin(dir), local_bin(dir), opencode_bin(dir)]).unwrap()
-        }
+        Platform::MacOs => std::env::join_paths([bin(dir), local_bin(dir)]).unwrap(),
         Platform::Linux | Platform::Windows => OsString::from(bin(dir).as_os_str()),
     };
 
@@ -198,16 +196,6 @@ fn local_bin(dir: &Path) -> PathBuf {
     home(dir).join(".local/bin")
 }
 
-/// And the one OpenCode's own installer writes into, which a Mac session
-/// reaches for the other reason: it is on no floor at all, and what puts it on
-/// a session's `PATH` is the `session_path` write the unit makes when it lands
-/// — see `tests/vendor_installers.rs`, where that write is followed through a
-/// machine composing its own `PATH`. Stated here, this machine's `PATH` being
-/// a word of the suite's that stands still.
-fn opencode_bin(dir: &Path) -> PathBuf {
-    home(dir).join(".opencode/bin")
-}
-
 /// A script at `path`, executable.
 fn program(path: &Path, script: &str) {
     std::fs::write(path, script).unwrap();
@@ -236,6 +224,53 @@ fn a_package_manager(dir: &Path) {
 const REFRESHED: i32 = 0;
 const ONE_SOURCE_GONE: i32 = 1;
 
+/// A stub `npm` installing into `into`, as a script.
+///
+/// **It installs and it uninstalls**, both of them really writing or really
+/// removing the program the package carries, because a ticked OpenCode row is
+/// both: the 1.x package comes off the machine and the 2.x one goes on, and an
+/// `npm` that only ever wrote would report success over a row still standing
+/// on the program it was meant to replace.
+///
+/// **And what it writes for each opencode package answers `--version` the way
+/// that release really does** — `1.19.6` for the 1.x package and
+/// `opencode v2.4.2` for the 2.x one, read off the two real binaries and the
+/// registry. Which is what makes the OpenCode row's reading real here: the row
+/// says *too old* or ticks off what the program it found said about itself, and
+/// a stub that printed nothing would prove neither — see
+/// `crate::releases`, and `onboarding::Machine::harness_row`.
+///
+/// Every other package's program is the `exit 0` it always was: no other row
+/// is a question about a version.
+///
+/// `chmod` and `rm` are named in full, for [`an_installer`]'s reason: a unit
+/// that runs as the user searches the machine's own `PATH`, which here holds
+/// the stubs and nothing else.
+fn an_npm(into: &str) -> String {
+    format!(
+        "#!/bin/sh\n\
+         verb=$1\n\
+         test \"$2\" = -g || exit 2\n\
+         shift 2\n\
+         for package in \"$@\"; do\n\
+         case \"$package\" in\n\
+         @openai/codex) name=codex; says='exit 0';;\n\
+         @opencode/cli) name=opencode; says=\"echo 'opencode v2.4.2'\";;\n\
+         opencode-ai) name=opencode; says='echo 1.19.6';;\n\
+         *) name=$package; says='exit 0';;\n\
+         esac\n\
+         case \"$verb\" in\n\
+         install) printf '#!/bin/sh\\n%s\\n' \"$says\" > '{into}'/$name;\
+         '{chmod}' 755 '{into}'/$name;;\n\
+         uninstall) '{rm}' -f '{into}'/$name;;\n\
+         *) exit 2;;\n\
+         esac\n\
+         done\n",
+        chmod = found("chmod").display(),
+        rm = found("rm").display(),
+    )
+}
+
 /// The same, where the refresh in front of the install exits with `refresh`.
 fn package_manager(dir: &Path, refresh: i32) {
     let into = bin(dir).to_string_lossy().into_owned();
@@ -246,23 +281,7 @@ fn package_manager(dir: &Path, refresh: i32) {
     // `apt-get` below installing the package it belongs to.
     let once_installed = dir.join("npm-once-installed");
 
-    program(
-        &once_installed,
-        &format!(
-            "#!/bin/sh\n\
-             test \"$1 $2\" = 'install -g' || exit 2\n\
-             shift 2\n\
-             for package in \"$@\"; do\n\
-             case \"$package\" in\n\
-             @openai/codex) name=codex;;\n\
-             opencode-ai) name=opencode;;\n\
-             *) name=$package;;\n\
-             esac\n\
-             printf '#!/bin/sh\\nexit 0\\n' > '{into}'/$name\n\
-             chmod 755 '{into}'/$name\n\
-             done\n"
-        ),
-    );
+    program(&once_installed, &an_npm(&into));
 
     program(
         &bin(dir).join("apt-get"),
@@ -350,22 +369,23 @@ fn an_installer(dir: &Path) {
     let installed = dir.join("what-the-installer-lands");
     program(&installed, "#!/bin/sh\nexit 0\n");
 
-    // Whose installer it is, is the address it was asked for: the one stub
-    // answers for Anthropic and for OpenCode, each with the program and the
-    // directory that vendor's own script really leaves behind. Which is the
-    // one thing a unit says about itself that this suite can check — a `curl`
-    // that answered the same script whatever it was asked would prove nothing
-    // about which line a ticked row runs.
+    // Whose installer it is, is the address it was asked for, and this one
+    // answers for Anthropic alone: a `curl` asked for anything else writes
+    // nothing, so a row that landed a `claude` landed it because the line it
+    // ran was Anthropic's. OpenCode's own script was the other answer here
+    // until the port to opencode 2 — that script installs the 1.x line and
+    // refuses 2.x outright, and the row comes off npm now on every machine but
+    // Homebrew's Mac.
     program(
         &bin(dir).join("curl"),
         &format!(
             "#!/bin/sh\n\
              case \"$*\" in\n\
-             *opencode.ai*) into='{opencode}'; name=opencode ;;\n\
-             *) into='{into}'; name=claude ;;\n\
+             *claude.ai*) ;;\n\
+             *) exit 0 ;;\n\
              esac\n\
-             printf '%s\n' \"'{mkdir}' -p '$into'\" \"'{cp}' '{installed}' '$into/$name'\"\n",
-            opencode = opencode_bin(dir).display(),
+             printf '%s\n' \"'{mkdir}' -p '{into}'\" \
+             \"'{cp}' '{installed}' '{into}/claude'\"\n",
             into = local_bin(dir).display(),
             mkdir = found("mkdir").display(),
             cp = found("cp").display(),
@@ -878,6 +898,137 @@ fn started(dialog: &Dialog) -> String {
     path.to_owned()
 }
 
+/// A machine whose `opencode` is the 1.x line comes out of a press on the 2.x
+/// package, with one `opencode` where there was one and the row ticked off what
+/// it answered.
+///
+/// **Which is the whole of the upgrade path the port to opencode 2 left.** The
+/// 1.x backend went with that port, so a 1.x install is a program that is
+/// there, runs, and is refused at the first press — and setup is where it is
+/// put right. Three things are held here, each of them a half of that:
+///
+/// - the row reads *too old* before anything is pressed, naming the install and
+///   what it answered, so the step is unmet and the row is there to be ticked;
+/// - the one raised line takes `opencode-ai` off the machine before it installs
+///   `@opencode/cli`, both packages shipping a program called `opencode`;
+/// - and the row ticks afterwards, which it only can because the `opencode`
+///   standing there now answers with a 2.x version.
+#[tokio::test]
+async fn a_machine_on_opencode_1_comes_out_of_a_press_on_opencode_2() {
+    let (dir, pool) = ready().await;
+    a_package_manager(dir.path());
+
+    // The 1.x install this machine is on, answering `--version` the way the
+    // last of that line really does.
+    let opencode = bin(dir.path()).join("opencode");
+    program(&opencode, "#!/bin/sh\necho 1.19.6\n");
+
+    let dialog = Dialog::answered(dir.path(), Answer::Typed);
+    let app = served(dir.path(), &pool, Some(dialog.clone()));
+
+    let before = reading(&app).await;
+
+    assert_eq!(
+        row(&before, Dependency::OpenCode).state,
+        DependencyState::Absent {
+            trouble: None,
+            seen: Some(Seen::TooOld {
+                at: opencode.to_string_lossy().into_owned(),
+                version: "1.19.6".to_owned(),
+            }),
+        },
+        "the install is there and is the wrong line, which is work to do rather \
+         than a row that ticks: {before:?}",
+    );
+
+    install(&app, &[Dependency::OpenCode]).await;
+
+    let landed = over(&app).await;
+
+    assert_eq!(
+        dialog.line(),
+        format!(
+            ": > '{}' && apt-get update; apt-get install -y nodejs npm && \
+             npm uninstall -g opencode-ai && npm install -g @opencode/cli",
+            started(&dialog),
+        ),
+        "the 1.x package comes off in front of the 2.x one, on the one line one \
+         press is",
+    );
+
+    assert_eq!(
+        row(&landed, Dependency::OpenCode).state,
+        DependencyState::Present {
+            at: Some(opencode.to_string_lossy().into_owned()),
+            target: None,
+        },
+        "and the row ticks, which it only can on a 2.x answer: {landed:?}",
+    );
+    assert_eq!(
+        install_state(&landed, Dependency::OpenCode),
+        &InstallState::Idle
+    );
+
+    // And what is standing there is the 2.x install rather than the 1.x one it
+    // replaced: one `opencode`, answering as that release does.
+    let said = std::process::Command::new(&opencode)
+        .arg("--version")
+        .output()
+        .expect("the opencode the run installed");
+
+    assert_eq!(
+        String::from_utf8_lossy(&said.stdout).trim(),
+        "opencode v2.4.2"
+    );
+}
+
+/// And a machine with no `opencode` at all comes out of the same press on the
+/// same package: the removal in front of the install is a line that does
+/// nothing where there is nothing to remove.
+///
+/// Measured against the real npm: `npm uninstall -g opencode-ai` on a prefix
+/// that has no such package answers `up to date` and exits 0, which is what
+/// lets the removal stand in front of every install of this row rather than
+/// behind a question about what is installed.
+#[tokio::test]
+async fn a_clean_machine_comes_out_of_a_press_on_opencode_2() {
+    let (dir, pool) = ready().await;
+    a_package_manager(dir.path());
+
+    let dialog = Dialog::answered(dir.path(), Answer::Typed);
+    let app = served(dir.path(), &pool, Some(dialog.clone()));
+
+    let before = reading(&app).await;
+
+    assert_eq!(
+        row(&before, Dependency::OpenCode).state,
+        DependencyState::Absent {
+            trouble: None,
+            seen: None,
+        },
+        "nothing was seen anywhere: {before:?}",
+    );
+
+    install(&app, &[Dependency::OpenCode]).await;
+
+    let landed = over(&app).await;
+
+    assert!(
+        present(&landed, Dependency::OpenCode),
+        "the row ticks: {landed:?}",
+    );
+
+    let said = std::process::Command::new(bin(dir.path()).join("opencode"))
+        .arg("--version")
+        .output()
+        .expect("the opencode the run installed");
+
+    assert_eq!(
+        String::from_utf8_lossy(&said.stdout).trim(),
+        "opencode v2.4.2"
+    );
+}
+
 /// Ticking git and Claude Code on a Mac with Homebrew runs a `brew` line for
 /// the one Homebrew carries and Anthropic's own installer for the other, both
 /// as the user, and both rows go present.
@@ -942,9 +1093,9 @@ async fn a_mac_installs_its_packages_with_homebrew_and_claude_with_anthropics() 
     );
 }
 
-/// And ticking Claude Code, OpenCode and git on an Intel Mac runs the two
-/// vendors' own installers as the user, raises nothing at all, and sends the
-/// row it has no command for to the hint screen with what to do about it.
+/// And ticking Claude Code and git on an Intel Mac runs the vendor's own
+/// installer as the user, raises nothing at all, and sends the row it has no
+/// command for to the hint screen with what to do about it.
 ///
 /// **Which is the press that failed on the release.** This machine used to be
 /// the other Mac: every ticked row was Homebrew's, so the run began by making
@@ -952,7 +1103,11 @@ async fn a_mac_installs_its_packages_with_homebrew_and_claude_with_anthropics() 
 /// Mac since Catalina allows — and a human watching it got
 /// `Operation not permitted` and a hint screen telling them to run the
 /// installer Homebrew refuses this machine with. There is no dialog here at
-/// all now, and what the two units install is under this user's own home.
+/// all now, and what the one unit installs is under this user's own home.
+///
+/// OpenCode is not among the vendors any more: it comes off npm on this Mac as
+/// it does on every other machine but Homebrew's — see
+/// [`an_intel_mac_installs_opencode_off_npm`].
 #[tokio::test]
 async fn an_intel_mac_installs_with_the_vendors_own_and_raises_nothing() {
     let (dir, pool) = ready().await;
@@ -961,21 +1116,21 @@ async fn an_intel_mac_installs_with_the_vendors_own_and_raises_nothing() {
     let dialog = Dialog::answered(dir.path(), Answer::Typed);
     let app = served_intel_mac(dir.path(), &pool, Some(dialog.clone()));
 
-    let ticked = [Dependency::Claude, Dependency::OpenCode, Dependency::Git];
+    let ticked = [Dependency::Claude, Dependency::Git];
 
     let pressed = install(&app, &ticked).await;
     let run = pressed.run.expect("a press makes a run");
 
     assert_eq!(
-        run.total, 3,
+        run.total, 2,
         "every ticked row is a row of the run, the one nothing installs included: {run:?}",
     );
 
     let landed = over(&app).await;
     let run = landed.run.clone().expect("the run it was started with");
 
-    assert_eq!(run.done, 3);
-    assert_eq!(run.status, "1 of 3 couldn't be installed.");
+    assert_eq!(run.done, 2);
+    assert_eq!(run.status, "1 of 2 couldn't be installed.");
 
     assert!(
         dialog.commands().is_empty(),
@@ -983,37 +1138,28 @@ async fn an_intel_mac_installs_with_the_vendors_own_and_raises_nothing() {
         dialog.commands(),
     );
 
-    // The two rows a vendor installs are present where that vendor's own
-    // installer puts them, both of them under this user's home.
-    for (installed, at) in [
-        (Dependency::Claude, local_bin(dir.path()).join("claude")),
-        (
-            Dependency::OpenCode,
-            opencode_bin(dir.path()).join("opencode"),
-        ),
-    ] {
-        assert_eq!(install_state(&landed, installed), &InstallState::Idle);
-        assert_eq!(
-            row(&landed, installed).state,
-            DependencyState::Present {
-                at: Some(at.to_string_lossy().into_owned()),
-                target: None,
-            },
-            "{installed:?} is there, where its vendor's installer puts it",
-        );
-    }
+    // The row a vendor installs is present where that vendor's own installer
+    // puts it, under this user's home.
+    let at = local_bin(dir.path()).join("claude");
 
-    // And both directories are written down, so that the next start reads them
-    // back and the next session's `PATH` leads with them — which for
-    // `~/.opencode/bin` is the whole of how a session reaches it, it being on
-    // no floor.
+    assert_eq!(
+        install_state(&landed, Dependency::Claude),
+        &InstallState::Idle,
+    );
+    assert_eq!(
+        row(&landed, Dependency::Claude).state,
+        DependencyState::Present {
+            at: Some(at.to_string_lossy().into_owned()),
+            target: None,
+        },
+        "Claude Code is there, where Anthropic's installer puts it",
+    );
+
+    // And the directory is written down, so that the next start reads it back
+    // and the next session's `PATH` leads with it.
     assert_eq!(
         Settings::in_data_dir(dir.path()).config().session_path(),
-        [
-            local_bin(dir.path()).to_string_lossy().into_owned(),
-            opencode_bin(dir.path()).to_string_lossy().into_owned(),
-        ],
-        "in the order the units ran",
+        [local_bin(dir.path()).to_string_lossy().into_owned()],
     );
 
     // And the row nothing here installs is the hint screen's, in the words that
@@ -1035,6 +1181,50 @@ async fn an_intel_mac_installs_with_the_vendors_own_and_raises_nothing() {
     assert!(
         !why.contains("brew") && !why.contains("Homebrew"),
         "and says nothing about a Homebrew this Mac cannot have: {why}",
+    );
+}
+
+/// And ticking OpenCode on an Intel Mac that has an `npm` installs the 2.x
+/// package with it, as the user, raising nothing.
+///
+/// **The row that was this arm's third vendor script.** That script installs
+/// the 1.x line and refuses 2.x outright, and `@opencode/cli` names a
+/// `-darwin-x64` native package of its own — so the row is npm's here as it is
+/// everywhere but Homebrew's Mac. Nothing is raised, this arm raising nothing
+/// at all, and nothing goes on `session_path`: a `-g` install under the node a
+/// Mac without Homebrew has is `/usr/local/bin`, which is on the Mac floor
+/// already.
+#[tokio::test]
+async fn an_intel_mac_installs_opencode_off_npm() {
+    let (dir, pool) = ready().await;
+
+    // This Mac's own npm, which is the one thing this arm cannot install: node
+    // here is the human's, Homebrew having dropped the machine.
+    program(
+        &bin(dir.path()).join("npm"),
+        &an_npm(&bin(dir.path()).to_string_lossy()),
+    );
+
+    let dialog = Dialog::answered(dir.path(), Answer::Typed);
+    let app = served_intel_mac(dir.path(), &pool, Some(dialog.clone()));
+
+    install(&app, &[Dependency::OpenCode]).await;
+
+    let landed = over(&app).await;
+
+    assert!(
+        dialog.commands().is_empty(),
+        "an Intel Mac raises nothing, this row included: {:?}",
+        dialog.commands(),
+    );
+    assert!(
+        present(&landed, Dependency::OpenCode),
+        "the row ticks off what npm installed: {landed:?}",
+    );
+    assert_eq!(
+        Settings::in_data_dir(dir.path()).config().session_path(),
+        [] as [String; 0],
+        "a -g install is on the Mac floor already, so nothing is written down",
     );
 }
 

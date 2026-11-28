@@ -47,12 +47,23 @@
 //! update it and have the next press go through, rather than the one after a
 //! restart.
 //!
-//! **What it feeds is two things.** A Profile whose harness answered 1.x is
+//! **And asked again every poll by the dependencies step**, which is the one
+//! reader of this that is not a press — see [`read`]. What that step says is
+//! whether this machine has what a session needs, and for opencode having it
+//! means having a 2.x: a row that ticked on a 1.x install would be a wizard
+//! calling this machine ready for work the first press refuses. It asks
+//! blocking and remembers nothing, because somebody is standing at that step
+//! waiting for an install to land.
+//!
+//! **What it feeds is three things.** A Profile whose harness answered 1.x is
 //! [`Broken::HarnessTooOld`] on its row and the press that would have started
-//! a session under it is refused by name, the way every broken Profile is. And
-//! every session's record names the release that ran it — see
-//! [`crate::store::RanUnder`] — which is what makes a behaviour measured off a
-//! transcript attributable to a release afterwards.
+//! a session under it is refused by name, the way every broken Profile is. The
+//! dependencies step's OpenCode row says the install is there and is the wrong
+//! line, and the setup that replaces it is the upgrade path the port left
+//! (ADR-0016's *Installing what is missing*). And every session's record names
+//! the release that ran it — see [`crate::store::RanUnder`] — which is what
+//! makes a behaviour measured off a transcript attributable to a release
+//! afterwards.
 //!
 //! **Neither answer is a new suspicion.** A harness this box has not got, and
 //! one that answered with no version in it, leave the reading as it was: those
@@ -60,10 +71,10 @@
 //! module adds nothing to them.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use verkstead_render::Broken;
 use verkstead_schema::Nudge;
@@ -82,6 +93,13 @@ use crate::unseen::Unseen;
 /// binary that hangs — a shim that goes to a network to work out which native
 /// package it is — and what waits on this is a press.
 const LIMIT: Duration = Duration::from_secs(10);
+
+/// How often the blocking reading looks to see whether it has answered yet —
+/// see [`read`], which has no runtime to hand the waiting to.
+const TICK: Duration = Duration::from_millis(25);
+
+/// What the harness is asked, which is the whole of the command line.
+const VERSION: &str = "--version";
 
 /// The release of one harness, as it answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,7 +122,7 @@ impl Release {
     /// rather than refused: what Verkstead knows about it is nothing, and
     /// refusing every release it has not been told about would be a Verkstead
     /// that stopped working the day opencode shipped one.
-    fn runnable(&self) -> bool {
+    pub(crate) fn runnable(&self) -> bool {
         self.major >= 2
     }
 
@@ -207,8 +225,144 @@ impl Releases {
 }
 
 /// Which harnesses are a release worth asking about — see the module note.
-fn reads_a_release(agent_type: store::AgentType) -> bool {
+pub(crate) fn reads_a_release(agent_type: store::AgentType) -> bool {
     agent_type == store::AgentType::OpenCode
+}
+
+/// Which release the harness at `program` is, read now and read blocking,
+/// against the probe home under `data_dir`.
+///
+/// **The dependencies step's own asker**, where everything above is a press's.
+/// The wizard's first step asks whether this machine has what a session needs,
+/// and for opencode having it means having a 2.x — so the row is read off the
+/// same `--version` the press is, rather than off a second rule of its own.
+/// See [`crate::onboarding::Machine::rows`].
+///
+/// **Blocking rather than remembered**, which is the other half of how it
+/// differs. The step is polled while somebody stands at it waiting for an
+/// install to land, and a reading put down once would be a row that went on
+/// saying *1.x* over the 2.x the press had just installed. So it is asked
+/// again every poll, the way the `PATH` is walked and the way `bwrap` is run
+/// again every poll — see [`crate::onboarding::trivially`].
+///
+/// `None` where nothing could answer, exactly as above: a program that could
+/// not be run, one that did not answer within [`LIMIT`], and one whose answer
+/// carried no version. None of those is a row under suspicion.
+pub(crate) fn read(program: &Path, data_dir: &Path) -> Option<Release> {
+    let probing = crate::sandbox::probing(data_dir);
+
+    // Made first, for [`probed`]'s reason: it is the directory the probe is
+    // started *in* as well as the one it writes under.
+    if let Err(why) = std::fs::create_dir_all(&probing) {
+        tracing::warn!(
+            error = ?why,
+            probing = %probing.display(),
+            "the directory a harness is asked its release in could not be made, so no release \
+             was read",
+        );
+
+        return None;
+    }
+
+    let mut command = std::process::Command::new(program);
+
+    command
+        .arg(VERSION)
+        .current_dir(&probing)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .unseen();
+
+    for (name, at) in probe_home(&probing) {
+        command.env(name, at);
+    }
+
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(why) => {
+            tracing::warn!(
+                error = ?why,
+                program = %program.display(),
+                "a harness could not be run to read which release it is",
+            );
+
+            return None;
+        }
+    };
+
+    // The same bound the press's reading has, kept by looking rather than by a
+    // timer: there is no runtime under this one to hand the waiting to. What
+    // the harness printed is read after it has exited, which is what one line
+    // on a pipe allows — a program that filled the pipe instead would be one
+    // this waits out and kills, and a `--version` is not that program.
+    let deadline = Instant::now() + LIMIT;
+
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+
+                tracing::warn!(
+                    program = %program.display(),
+                    seconds = LIMIT.as_secs(),
+                    "a harness did not say which release it is in time",
+                );
+
+                return None;
+            }
+
+            Ok(None) => std::thread::sleep(TICK),
+
+            Err(why) => {
+                tracing::warn!(
+                    error = ?why,
+                    program = %program.display(),
+                    "a harness being asked which release it is could not be waited on",
+                );
+
+                return None;
+            }
+        }
+    }
+
+    let output = child.wait_with_output().ok()?;
+
+    if !output.status.success() {
+        tracing::warn!(
+            program = %program.display(),
+            status = %output.status,
+            "a harness refused to say which release it is",
+        );
+
+        return None;
+    }
+
+    said(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The home a `--version` is run against, as the variables that say so.
+///
+/// One list rather than one per asker: opencode writes its whole skeleton
+/// before it answers, and two askers pointing it at two directories would be
+/// two of those under one Data Directory for one question. See
+/// [`crate::sandbox::probing`].
+fn probe_home(probing: &Path) -> [(&'static str, PathBuf); 4] {
+    // **Absolute**, because the probe is started *in* this directory as well as
+    // pointed at it: a Data Directory named relatively — `--data-dir .`, which
+    // is what a checkout is run from — would otherwise have the harness resolve
+    // each of these against the one it was started in and write the skeleton a
+    // directory deeper than anybody asked for.
+    let probing = std::path::absolute(probing).unwrap_or_else(|_| probing.to_owned());
+
+    [
+        ("XDG_CONFIG_HOME", probing.join("config")),
+        ("XDG_DATA_HOME", probing.join("data")),
+        ("XDG_CACHE_HOME", probing.join("cache")),
+        ("XDG_STATE_HOME", probing.join("state")),
+    ]
 }
 
 /// Ask the harness each of `profiles` runs which release it is, before a press
@@ -309,11 +463,8 @@ async fn asking(program: &Path, probing: &Path, limit: Duration) -> Option<Strin
     let mut command = tokio::process::Command::new(program);
 
     command
-        .arg("--version")
-        .env("XDG_CONFIG_HOME", probing.join("config"))
-        .env("XDG_DATA_HOME", probing.join("data"))
-        .env("XDG_CACHE_HOME", probing.join("cache"))
-        .env("XDG_STATE_HOME", probing.join("state"))
+        .arg(VERSION)
+        .envs(probe_home(probing))
         .current_dir(probing)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

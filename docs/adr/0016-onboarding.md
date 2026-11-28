@@ -141,6 +141,47 @@ Windows install goes through the runas arm. A run is a
 sequence of units, one command each; cancel finishes the unit under way and
 skips the rest.
 
+*Amended (opencode 2).* **The OpenCode row is where setup became an upgrade
+path**, and it is the only row that is.
+
+The port to opencode 2 dropped the 1.x backend rather than keeping it beside
+the new one, which leaves every 1.x install on every machine something setup
+has to lift — a Profile whose `opencode` reports 1.x is refused at Start by
+name, pointing here (ADR-0011's *which release the binary is*). Four things
+follow, each read off the real packages and the real npm:
+
+- **The row's "is it there" became "is it there and 2.x".** The dependencies
+  step runs `opencode --version` on what its `PATH` walk found, which is the
+  same reading the press makes, and a 1.x answer is the row saying what it
+  found and offering the install that replaces it. A harness that would not
+  answer, or answered with no version in it, is left exactly as the walk found
+  it: this adds the one suspicion it can name and no others.
+- **The npm package changed, so the old one is removed first.**
+  `@opencode/cli` is opencode 2 and `opencode-ai` is opencode 1 — whose
+  `latest` is still `1.19.6` — and both ship a program called `opencode`.
+  Measured against npm 11.19 and `@opencode/cli` 2.4.2: an install onto a
+  prefix whose `bin/opencode` is the other package's exits non-zero with
+  `EEXIST … Remove the existing file and try again` and lands nothing at all,
+  so an upgrade that left the old package where it was would be a press that
+  changed nothing. `npm uninstall -g opencode-ai` on a machine that never had
+  it answers `up to date` and exits 0, which is what lets the removal stand in
+  front of every install of this row rather than behind a question about what
+  is installed. One removal line and one install line, inside the one dialog a
+  press is.
+- **The Intel Mac's vendor script is retired for npm.** `@opencode/cli` names
+  twelve native packages as optional dependencies, `-darwin-x64` among them, so
+  that machine has a package where it had none; the script it ran installs the
+  1.x line and refuses 2.x outright. The unit runs as the user like everything
+  else on that arm, and where that Mac has no `npm` — node being the human's
+  own there, Homebrew having dropped the machine — the row goes to the hint
+  screen saying so. What a `-g` install lands in is nowhere worth writing down,
+  as on a Linux: `/usr/local/bin` is on the Mac floor already.
+- **And Apple silicon stays Homebrew's.** Its stable formula is already 2.x and
+  `brew install` upgrades a formula that is installed and outdated unless
+  `HOMEBREW_NO_INSTALL_UPGRADE` says otherwise, so that arm is an upgrade path
+  without naming a second command. The Annex is untouched: its nix expression
+  already lands a 2.x opencode.
+
 **A directory Verkstead installs into is `session_path`**, a list in
 `config.yaml` composed ahead of the server's own `PATH` entries under the same
 rules, read at startup and grown mid-run when an install lands. This is the
@@ -226,9 +267,11 @@ each other because the strip scrolls on a phone and the human reading it is the
 one the detection went wrong about, so the other Mac is the tab next door
 rather than the one past every Linux. The Intel tab has no Homebrew line above
 it and says in one sentence why it differs. Its planner runs no
-`brew` and raises nothing: Claude, Grok and OpenCode run their vendors' own
+`brew` and raises nothing: Claude and Grok run their vendors' own
 installers as the user, each landing under the home and written to
-`session_path`; `gh` is GitHub's release zip, the version taken from the
+`session_path`, and OpenCode is an `npm install -g` as the user — see the
+opencode 2 amendment above, which is also why it is no longer the third of
+those scripts; `gh` is GitHub's release zip, the version taken from the
 `releases/latest` redirect at install time, unpacked into `~/.local/bin` as the
 user; `git` and Codex go to the hint screen — `xcode-select --install` opens
 Apple's own dialog, and Codex has neither a script nor a package a Mac without

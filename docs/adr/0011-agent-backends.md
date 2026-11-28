@@ -868,6 +868,13 @@ release is read in front of the press instead.
 - **A 1.x install is a broken Profile**, refused by name through the surface
   every other broken Profile is refused through, pointing at setup. Not an
   error and not a silent fallback.
+- **And setup is what it points at**, so the dependencies step asks the same
+  question: its OpenCode row reads *there, and the wrong line* on a 1.x
+  install, and the press replaces the install — the npm package having changed
+  with the major. That row asks blocking and remembers nothing, somebody
+  standing at that step waiting for an install to land, where the press's
+  reading is remembered between presses. See ADR-0016's *Installing what is
+  missing*.
 - **And every session's record names the release that ran it**, beside the
   Profile, the model and the harness. That is what makes a behaviour measured
   off a transcript — an escape shape, a store schema — attributable to a

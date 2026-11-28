@@ -111,7 +111,7 @@ use crate::platform::{Environment, Platform, hostname};
 use crate::remote::Elevate;
 use crate::settings::Settings;
 use crate::unseen::Unseen;
-use crate::{github, profiles, sandbox, sessions, store};
+use crate::{github, profiles, releases, sandbox, sessions, store};
 
 mod install;
 
@@ -596,8 +596,9 @@ impl Machine {
     /// Every row of the dependencies step, in the order it is drawn: the
     /// sandbox, `git`, the five harnesses, `gh`, and WSL on Windows.
     ///
-    /// Blocks: a `PATH` walk apiece, one `bwrap` run on Linux, and one
-    /// `xcode-select` on a Mac whose `git` is Apple's.
+    /// Blocks: a `PATH` walk apiece, one `bwrap` run on Linux, one
+    /// `xcode-select` on a Mac whose `git` is Apple's, and one
+    /// `opencode --version` where there is an `opencode` to ask.
     ///
     /// Reachable from outside the crate because one row is a question about the
     /// machine that no router can be stood up to ask: the Windows sandbox row
@@ -610,9 +611,11 @@ impl Machine {
 
         rows.push(row(Dependency::Git, self.git()));
 
-        rows.extend(HARNESSES.iter().map(|(dependency, agent_type)| {
-            row(*dependency, self.installed(sessions::binary(*agent_type)))
-        }));
+        rows.extend(
+            HARNESSES
+                .iter()
+                .map(|(dependency, agent_type)| row(*dependency, self.harness_row(*agent_type))),
+        );
 
         rows.push(row(Dependency::Gh, self.installed(sandbox::GH)));
 
@@ -634,6 +637,15 @@ impl Machine {
     /// there, read off the row that was already probed rather than probed
     /// again: one answer, so the tick and the row cannot disagree.
     ///
+    /// **What a card asks of that row is whether the harness is installed at
+    /// all** — see [`installed_at_all`] — which is the one place that differs
+    /// from the row's own tick. An opencode on the 1.x line is a row with work
+    /// to do and an account that can perfectly well be taken on as a Profile:
+    /// what that Profile says until the install is lifted is
+    /// [`verkstead_render::Broken::HarnessTooOld`] on its own row, pointing at
+    /// setup, and a card saying *OpenCode isn't on this machine* would be the
+    /// one sentence here that is not true.
+    ///
     /// Nothing at all where the platform names no home, which is a machine
     /// there is nowhere to look in.
     fn accounts(&self, dependencies: &[DependencyView]) -> Vec<AccountView> {
@@ -643,7 +655,9 @@ impl Machine {
 
         HARNESSES
             .iter()
-            .map(|(dependency, agent_type)| (*agent_type, there(dependencies, *dependency)))
+            .map(|(dependency, agent_type)| {
+                (*agent_type, installed_at_all(dependencies, *dependency))
+            })
             .filter_map(|(agent_type, harness)| {
                 Some(AccountView {
                     account: profiles::account(&sandbox::account_in_home(agent_type, home)?),
@@ -674,6 +688,59 @@ impl Machine {
     /// than walk for it twice.
     fn installed(&self, program: &str) -> DependencyState {
         stood(self.reaches(program))
+    }
+
+    /// And one harness's row, which is that walk and — for the one harness
+    /// that has two lines to tell apart — what the program it found answered
+    /// when it was asked which release it is.
+    ///
+    /// **opencode's alone**, and the whole of why: the port to opencode 2 took
+    /// the 1.x launch arm with it, so a 1.x install is a program that is there,
+    /// runs, and is not one a session can be started on — refused by name at
+    /// the press (ADR-0011's *which release the binary is*). A row that ticked
+    /// on it would be a wizard calling this machine ready for work the first
+    /// press refuses, so the row says what was found and the tick installs the
+    /// 2.x that replaces it — see [`Seen::TooOld`], and [`releases::read`],
+    /// which is the reading.
+    ///
+    /// **A reading that could not be made changes nothing.** A harness that
+    /// would not run, did not answer in time, or answered with no version in
+    /// it is the walk's own answer and nothing more: this adds the one
+    /// suspicion it can name and no others, which is the rule the press's
+    /// reading is held to as well.
+    ///
+    /// Blocks: one `PATH` walk, and one `--version` where that walk found an
+    /// opencode and this server knows its Data Directory.
+    fn harness_row(&self, agent_type: store::AgentType) -> DependencyState {
+        let standing = self.reaches(sessions::binary(agent_type));
+
+        if !releases::reads_a_release(agent_type) {
+            return stood(standing);
+        }
+
+        // A machine nothing told a Data Directory has nowhere to run the probe
+        // in: the probe writes opencode's whole directory skeleton before it
+        // answers, and a server given *nowhere* to keep anything would have it
+        // land in whatever directory the process happens to be standing in. So
+        // the row is the walk's own answer there, which is what every router
+        // built with no Data Directory reads — `lib`'s `nowhere`, an empty path
+        // rather than a directory.
+        let probing = self
+            .data_dir()
+            .filter(|data_dir| !data_dir.as_os_str().is_empty());
+
+        let (sandbox::Standing::Found { at, landed, .. }, Some(data_dir)) = (&standing, probing)
+        else {
+            return stood(standing);
+        };
+
+        match releases::read(landed, data_dir) {
+            Some(release) if !release.runnable() => absent(Seen::TooOld {
+                at: shown_path(at),
+                version: release.version,
+            }),
+            _ => stood(standing),
+        }
     }
 
     /// And whether one harness is on this machine, which is the same probe
@@ -1505,6 +1572,30 @@ fn there(dependencies: &[DependencyView], dependency: Dependency) -> bool {
     dependencies
         .iter()
         .any(|row| row.dependency == dependency && present(&row.state))
+}
+
+/// And whether the machine has the program at all, which is the same row read
+/// one step less strictly: a release this build does not run is a program that
+/// is installed.
+///
+/// **The accounts step's question rather than the objective's.** A card asks
+/// whether there is a harness here for an account to become a Profile under,
+/// and an opencode 1.x is one — the Profile reads
+/// [`verkstead_render::Broken::HarnessTooOld`] until the install is lifted,
+/// which is the surface that finding belongs on. Nothing else reads a row this
+/// way: the tick, the step and the verdict are all [`present`]'s.
+fn installed_at_all(dependencies: &[DependencyView], dependency: Dependency) -> bool {
+    dependencies.iter().any(|row| {
+        row.dependency == dependency
+            && (present(&row.state)
+                || matches!(
+                    &row.state,
+                    DependencyState::Absent {
+                        seen: Some(Seen::TooOld { .. }),
+                        ..
+                    }
+                ))
+    })
 }
 
 /// Whether a row is one the objective can be met with, which is that the
@@ -3107,6 +3198,149 @@ echo {token}
             accounts[1..].iter().all(|found| !found.harness),
             "and the four whose binaries are missing are not accounts to make a \
              Profile of yet",
+        );
+    }
+
+    /// An `opencode` on the 1.x line is a row with work to do rather than a row
+    /// that ticks, and the row says which release it found.
+    ///
+    /// **The one row that asks a version.** The port to opencode 2 took the 1.x
+    /// backend with it, so a session started on a 1.x binary is refused at the
+    /// press (see [`releases`]) — and a row that ticked on it would call this
+    /// machine ready for work that press refuses. The reading is the press's
+    /// own, run against a probe home under this machine's Data Directory.
+    #[cfg(unix)]
+    #[test]
+    fn an_opencode_on_the_1x_line_is_a_row_with_work_to_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("opencode");
+
+        // What the last of the 1.x line really prints for `--version`.
+        program(&at, "#!/bin/sh\necho 1.19.6\n");
+
+        let machine = machine(Platform::Linux, dir.path()).against(dir.path());
+
+        assert_eq!(
+            machine.harness_row(store::AgentType::OpenCode),
+            DependencyState::Absent {
+                trouble: None,
+                seen: Some(Seen::TooOld {
+                    at: at.to_string_lossy().into_owned(),
+                    version: "1.19.6".to_owned(),
+                }),
+            },
+        );
+
+        // And the 2.x line, which prints its own name and a `v` in front of the
+        // version, is the row ticking with the file named the way every other
+        // present row names one.
+        program(&at, "#!/bin/sh\necho 'opencode v2.4.2'\n");
+
+        assert_eq!(
+            machine.harness_row(store::AgentType::OpenCode),
+            DependencyState::Present {
+                at: Some(at.to_string_lossy().into_owned()),
+                target: None,
+            },
+        );
+    }
+
+    /// And a harness that answers with no version in it is the walk's own
+    /// answer and nothing more: this adds the one suspicion it can name and no
+    /// others.
+    ///
+    /// Which is also every other harness's row. A `claude` is asked nothing at
+    /// all — there being no two lines of it to tell apart — so a `claude` that
+    /// printed `1.0.0` would tick like any other.
+    #[cfg(unix)]
+    #[test]
+    fn a_harness_that_says_no_version_is_left_as_the_walk_found_it() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // An `opencode` that answers `--version` the way a program that is not
+        // opencode answers it, and a `claude` on the 1.x line of its own.
+        program(
+            &dir.path().join("opencode"),
+            "#!/bin/sh\necho 'GNU bash, version 5.2.37(1)-release'\n",
+        );
+        program(&dir.path().join("claude"), "#!/bin/sh\necho 1.19.6\n");
+
+        let machine = machine(Platform::Linux, dir.path()).against(dir.path());
+
+        for (agent_type, program) in [
+            (store::AgentType::OpenCode, "opencode"),
+            (store::AgentType::Claude, "claude"),
+        ] {
+            assert_eq!(
+                machine.harness_row(agent_type),
+                DependencyState::Present {
+                    at: Some(dir.path().join(program).to_string_lossy().into_owned()),
+                    target: None,
+                },
+            );
+        }
+    }
+
+    /// And a machine with no Data Directory asks the harness nothing, however
+    /// old the install is.
+    ///
+    /// **Because the probe writes before it answers.** `opencode --version`
+    /// puts its whole directory skeleton down first, so a reading made with
+    /// *nowhere* to keep anything — `lib`'s own `nowhere`, which is an empty
+    /// path and what every router built with no Data Directory carries — would
+    /// land that skeleton in whatever directory the process was standing in.
+    /// The row is the `PATH` walk's own answer there.
+    #[cfg(unix)]
+    #[test]
+    fn a_machine_with_nowhere_to_keep_anything_asks_no_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("opencode");
+
+        program(&at, "#!/bin/sh\necho 1.19.6\n");
+
+        let machine = machine(Platform::Linux, dir.path()).against(Path::new(""));
+
+        assert_eq!(
+            machine.harness_row(store::AgentType::OpenCode),
+            DependencyState::Present {
+                at: Some(at.to_string_lossy().into_owned()),
+                target: None,
+            },
+        );
+    }
+
+    /// And an account whose `opencode` is the 1.x line is still an account to
+    /// take on: a card is about whether the harness is installed, and the
+    /// release is the Profile's own row to say.
+    ///
+    /// **Which is the one place a card reads its row less strictly than the
+    /// tick does** — see [`installed_at_all`]. The Profile made here reads
+    /// `HarnessTooOld` until the install is lifted, pointing at setup, and a
+    /// card saying *OpenCode isn't on this machine* over an opencode that is
+    /// on it would be the one sentence in this step that is not true.
+    #[cfg(unix)]
+    #[test]
+    fn an_account_whose_opencode_is_the_1x_line_is_still_offered() {
+        let dir = tempfile::tempdir().unwrap();
+
+        an_account(dir.path(), store::AgentType::OpenCode);
+        program(&dir.path().join("opencode"), "#!/bin/sh\necho 1.19.6\n");
+
+        let machine = machine(Platform::Linux, dir.path()).against(dir.path());
+        let probed = machine.probed();
+
+        let [found] = probed.accounts.as_slice() else {
+            panic!("the one account in this home: {:?}", probed.accounts);
+        };
+
+        assert!(
+            found.harness,
+            "the harness is installed, which is what the card asks",
+        );
+
+        assert!(
+            !there(&probed.dependencies, Dependency::OpenCode),
+            "and the row it was read off still says there is work to do",
         );
     }
 

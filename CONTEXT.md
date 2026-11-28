@@ -2872,10 +2872,12 @@ distribution's `claude` too old to connect and the human's own under
 `~/.local/bin` are the same tick and two different programs. One that is not
 there says where the name was seen, where it was seen at all — on an entry of
 the server's own `PATH` that a session's is not composed with, at the end of a
-link a session could not follow, or standing as the Claude Code **desktop app**
-rather than the CLI — because the first two are a `PATH` to fix rather than a
-program to install, and the third is Claude Code already on the machine with no
-CLI on the end of that name. The desktop app is recognised by shape and nothing
+link a session could not follow, standing as the Claude Code **desktop app**
+rather than the CLI, or answering as an opencode on the 1.x line — because the
+first two are a `PATH` to fix rather than a program to install, the third is
+Claude Code already on the machine with no CLI on the end of that name, and the
+fourth is an install to replace rather than one to start. The desktop app is
+recognised by shape and nothing
 is run to find out: a `claude` under `%LOCALAPPDATA%\AnthropicClaude`, or beside
 Squirrel's `Update.exe`. Two shapes and both of them seen — a shape guessed at
 would refuse a session on a machine it was wrong about, with nothing on the
@@ -2883,7 +2885,18 @@ Profile to overrule it. Its row says
 which of the two programs the file is and leaves the install to the row's own
 instruction beneath it, and a session whose Profile resolves to one is refused
 rather than started, with the same line in the log and in its Capture — that
-line naming an install, having no row under it to read one off. A name on no list at
+line naming an install, having no row under it to read one off. **And the
+OpenCode row is the one that asks a version**: the port to opencode 2 took the
+1.x backend with it, so a 1.x install is a program that is there, runs, and is
+refused at the first press — and a row that ticked on it would call this machine
+ready for work that press refuses. What it answered is read off
+`opencode --version`, which is the same reading the press makes, so the row and
+the refusal cannot disagree; a harness that would not answer, or that answered
+with no version in it, is left exactly as the walk found it. **The step after
+reads that row less strictly**, a card there asking whether the harness is
+installed at all: an account under a 1.x opencode is one to take on as a
+Profile, and what that Profile says until the install is lifted is its own row's
+to say. A name on no list at
 all is absent with nothing said. And where a session looks is the composed list
 itself, drawn
 above the rows on every platform, a session's `PATH` being the server's own
@@ -2895,10 +2908,11 @@ re-entry: nothing inside a run puts it back on, so deleting the last Profile
 mid-run is the settings page's own empty state to say rather than a first-run
 page thrown over work somebody has, and finishing the wizard is the one thing
 that ends it. What the wizard *shows* is a different thing from the verdict and
-is probed at every read — a `PATH` walked, one trivial `bwrap` run, the
-server's home looked in — so an install that lands in another window ticks its
-row within ten seconds without anybody touching the page, and a workbench
-nobody has open asks the machine nothing at all.
+is probed at every read — a `PATH` walked, one trivial `bwrap` run, one
+`opencode --version` where there is an opencode to ask, the server's home
+looked in — so an install that lands in another window ticks its row within ten
+seconds without anybody touching the page, and a workbench nobody has open asks
+the machine nothing at all.
 
 **Three steps, in the order a machine is set up in**, and the order is not the
 human's to pick: an account is an account under a harness, and the harness has
