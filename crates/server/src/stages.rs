@@ -479,6 +479,16 @@ pub(crate) enum Next {
         /// for a place is indistinguishable, from the sidebar, from a scheduler
         /// that forgot about it.
         held: Vec<Held>,
+
+        /// And how many stages of the roadmap the record has **in flight** —
+        /// [`Ready::Stages`]'s count, handed on.
+        ///
+        /// Which is what says whether anything of this roadmap will settle and
+        /// read it again. A roadmap with a stage in flight is carried on by that
+        /// stage's settle; one with none is carried on by a look alone, and a
+        /// look reads from a Conversation that may be closed — see
+        /// `crate::continuing::closed`, which is the reader that asks.
+        in_flight: usize,
     },
 
     /// Every stage of it is done. The roadmap finished, and its directory stays
@@ -950,7 +960,11 @@ pub(crate) fn next_stage(
         });
     }
 
-    Next::Stages { starting, held }
+    Next::Stages {
+        starting,
+        held,
+        in_flight,
+    }
 }
 
 /// How many places a roadmap has, said in a sentence.
@@ -2719,7 +2733,10 @@ mod tests {
     /// roadmap that suddenly starts two fails the test that says it starts one.
     #[track_caller]
     fn only(next: Next, said: &str) -> Stage {
-        let Next::Stages { mut starting, held } = next else {
+        let Next::Stages {
+            mut starting, held, ..
+        } = next
+        else {
             panic!("{said} — and the reading started nothing at all: {next:?}");
         };
 

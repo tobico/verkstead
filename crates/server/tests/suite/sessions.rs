@@ -23893,6 +23893,58 @@ async fn stage_states(fixture: &Grilling) -> Vec<(String, StageState)> {
 /// without a restart and without stopping what was already running.
 #[tokio::test]
 async fn the_settings_say_how_many_conversations_the_server_runs_at_once() {
+    let (fixture, investigating) = a_root_waiting_for_the_one_place().await;
+
+    assert_eq!(
+        conversations(&fixture.app).await.len(),
+        2,
+        "the roadmap's own Conversation and the investigation, and no stage at all",
+    );
+    assert!(
+        !git(
+            &fixture.repo(),
+            &["branch", "--list", "roadmaps/rate-limiting/01-counter"],
+        )
+        .contains("01-counter"),
+        "and no branch was cut for the root that waited",
+    );
+
+    // And now the place comes free the other way about: the number is raised
+    // rather than the investigation ended, which is the human at the settings
+    // page deciding the machine can take one more.
+    //
+    // Nothing lets go of anything for it, so nothing wakes a look — this is the
+    // slow look behind the wake-up, and the whole of what that one is for. A
+    // limit changed under a full server frees a place and says so to nobody.
+    configure(&fixture, "at_once:\n  conversations: 2\n");
+
+    let stages = stages_of(&fixture, 1).await;
+
+    assert_eq!(
+        stages[0].branch, "roadmaps/rate-limiting/01-counter",
+        "the stage that waited started once the raised limit left a place for it",
+    );
+
+    // And the investigation is still going, which is what says the place was made
+    // rather than freed: nothing on this server has finished at all.
+    let still: ConversationView = get(
+        &fixture.app,
+        &format!("/api/ui/conversations/{investigating}"),
+    )
+    .await;
+
+    assert_eq!(still.state, Lifecycle::Investigating);
+}
+
+/// A bench whose roadmap's first root is **waiting for the server's one place**,
+/// with no stage of the roadmap in flight at all.
+///
+/// One place across the whole server, said while the roadmap was being planned,
+/// and an investigation holding it when the roadmap settles — so the settle that
+/// would ordinarily start both roots starts neither, and the roadmap is carried
+/// on by a look alone. Hands back the investigation, which is what holds the
+/// place.
+async fn a_root_waiting_for_the_one_place() -> (Grilling, i64) {
     let spill = tempfile::tempdir().unwrap();
     let planning = spill.path().join("stage-prompts");
     let worked = spill.path().join("task-prompts");
@@ -23951,45 +24003,85 @@ esac
         "and not on its roadmap, which has three places and two roots: {said:?}",
     );
 
+    (fixture, investigating)
+}
+
+/// Closing the Conversation a waiting stage would be started from **says the
+/// stage won't start by itself**, and it doesn't.
+///
+/// A look reads a roadmap from the foot of its chain — here the roadmap's own
+/// Conversation, no stage of it having settled — and stops at a foot with no
+/// worktree, which a closed Conversation is. So the settle's *it starts when one
+/// of them comes free* stops being true the moment the foot is closed, and with
+/// no stage of the roadmap in flight nothing else will ever read it again. The
+/// close is where that is said, on the Timeline the waiting was said on.
+///
+/// Then a place is made — the limit raised, which a look finds on its own — and
+/// the stage is still not started: what the close said is the case.
+#[tokio::test]
+async fn closing_the_conversation_a_waiting_stage_starts_from_says_it_wont_start() {
+    let (fixture, _investigating) = a_root_waiting_for_the_one_place().await;
+
+    assert_eq!(fixture.close().await, ConversationClosed::Closed);
+
+    let said = said_on(&fixture, fixture.id, "now that this conversation is closed").await;
+
+    // Both roots, the roadmap's three places holding them both were the server's
+    // one free — which is what the close is about: what it stranded, not what
+    // the machine has room for this moment.
+    let stranded = said
+        .lines()
+        .find(|notice| notice.contains("now that this conversation is closed"))
+        .expect("the line is there, said_on having found it");
+
+    assert!(
+        stranded.contains("Stages 01 and 02")
+            && stranded.contains("rate-limiting")
+            && stranded.contains("Continue a roadmap"),
+        "the close names the stages, the roadmap, and the press that starts them: {stranded:?}",
+    );
+
+    // A place made rather than freed, so that nothing but a look comes of it —
+    // and many looks' worth of waiting, this bench looking every tenth of a
+    // second.
+    configure(&fixture, "at_once:\n  conversations: 2\n");
+
+    tokio::time::sleep(LOOKING.places * 30).await;
+
     assert_eq!(
         conversations(&fixture.app).await.len(),
         2,
-        "the roadmap's own Conversation and the investigation, and no stage at all",
+        "the roadmap's own Conversation and the investigation, and still no stage",
     );
+}
+
+/// And closing it **while a stage of the roadmap is in flight** says nothing,
+/// because that stage's settle reads the roadmap off its own Conversation and
+/// starts what waited.
+///
+/// Three stages running and the fourth waiting behind an investigation, the
+/// foot being the roadmap's own Conversation. Closing that leaves the look with
+/// nothing to read from, and the three in flight are still the roadmap carrying
+/// itself on — so a sentence saying stage 04 won't start by itself would be
+/// untrue.
+#[tokio::test]
+async fn closing_the_foot_while_a_stage_is_in_flight_says_nothing() {
+    let (fixture, _investigating, _stub) = a_stage_waiting_behind_an_investigation(*BRISKLY).await;
+
+    assert_eq!(fixture.close().await, ConversationClosed::Closed);
+
+    // Long enough for the close's own reading to have run, which waits on
+    // nothing here: no start is under way.
+    pause(paced(Duration::from_millis(500))).await;
+
+    let said = notices_on(&fixture, fixture.id).await;
+
     assert!(
-        !git(
-            &fixture.repo(),
-            &["branch", "--list", "roadmaps/rate-limiting/01-counter"],
-        )
-        .contains("01-counter"),
-        "and no branch was cut for the root that waited",
+        !said
+            .iter()
+            .any(|notice| notice.contains("now that this conversation is closed")),
+        "nothing was said about a stage that three settles will still carry on: {said:?}",
     );
-
-    // And now the place comes free the other way about: the number is raised
-    // rather than the investigation ended, which is the human at the settings
-    // page deciding the machine can take one more.
-    //
-    // Nothing lets go of anything for it, so nothing wakes a look — this is the
-    // slow look behind the wake-up, and the whole of what that one is for. A
-    // limit changed under a full server frees a place and says so to nobody.
-    configure(&fixture, "at_once:\n  conversations: 2\n");
-
-    let stages = stages_of(&fixture, 1).await;
-
-    assert_eq!(
-        stages[0].branch, "roadmaps/rate-limiting/01-counter",
-        "the stage that waited started once the raised limit left a place for it",
-    );
-
-    // And the investigation is still going, which is what says the place was made
-    // rather than freed: nothing on this server has finished at all.
-    let still: ConversationView = get(
-        &fixture.app,
-        &format!("/api/ui/conversations/{investigating}"),
-    )
-    .await;
-
-    assert_eq!(still.state, Lifecycle::Investigating);
 }
 
 /// And a server restarted while a stage was waiting starts it when a place comes

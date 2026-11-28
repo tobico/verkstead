@@ -5463,6 +5463,12 @@ async fn ending(state: &AppState, id: i64) -> Result<ConversationClosed> {
     if closing == store::Closing::Closed {
         asked(state, id).await;
         read(state, id).await;
+
+        // And what closing it leaves with nothing to start it: a roadmap whose
+        // waiting stages a look would have started from this Conversation, and
+        // now never will. A task of its own, because it waits on whatever start
+        // is under way — see [`crate::continuing::closed`].
+        tokio::spawn(crate::continuing::closed(state.clone(), id));
     }
 
     // And then the backstop under all of it: every directory under the worktrees
