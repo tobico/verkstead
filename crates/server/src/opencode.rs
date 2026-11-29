@@ -91,10 +91,30 @@ pub(crate) fn store_of(home: &Path) -> PathBuf {
 /// `false` is every way the answer is no and every way it cannot be had: an
 /// account that has never run a session has no store, a store this build cannot
 /// open is one that says nothing, and a store with no such table is a shape
-/// this does not recognise. None of them stops a session — OpenCode needs no
-/// login to start, see [`crate::store::AgentType::needs_a_login`] — so what
-/// this decides is what a card offers and whether a binding says there is
-/// anything to lend.
+/// this does not recognise.
+///
+/// **What the answer is is the record, not a decision.** None of those stops a
+/// session, because OpenCode needs no login to start — see
+/// [`crate::store::AgentType::needs_a_login`] — and every reading of the answer
+/// short-circuits on that same question: a Profile's `login` comes from
+/// `crate::profiles::lends`, which never asks this unless the harness needs a
+/// login, and the binding column it is written to has one reader,
+/// `binding.login || !harness.needs_a_login()`. So nothing an OpenCode Profile
+/// offers turns on this today, and nothing here should be read as deciding what
+/// a card offers or what a binding says it can lend. What it is for is the
+/// account's state written down truthfully, against the day the answer is acted
+/// on — which is also why it has to hold for an account **at rest**, the state
+/// a Profile list asks it in and the one its first test never reached.
+///
+/// **A read-only open reaches that store**, which is not obvious and is worth
+/// the sentence: opencode keeps its store in write-ahead-log mode, and an
+/// account at rest has had the log folded back in and both siblings removed as
+/// its last session exited, so what is left is the one file. SQLite opens a WAL
+/// database read-only when the `-wal` is missing or empty and the directory can
+/// be written — since 3.22.0, and the 3.46.0 `sqlx` links is measured doing it
+/// in [`tests::an_account_at_rest_holds_the_login_its_last_session_left`]. Not
+/// every SQLite will: the `sqlite3` Apple ships refuses the same file. Which is
+/// what the test is there to catch, the day the linked one changes its mind.
 pub(crate) async fn holds_a_login(home: &Path) -> bool {
     let store = store_of(home);
 
@@ -450,6 +470,58 @@ mod tests {
         );
 
         store.close().await;
+    }
+
+    /// And the account **at rest** holds it too, which is the state a Profile
+    /// list asks in.
+    ///
+    /// A session that has exited folds the write-ahead log back into the store
+    /// and takes both siblings away — measured on Linux, and written down at
+    /// [`crate::sandbox::root`] — so what the reader is handed is the one file.
+    /// The test above keeps the writing pool open throughout and so never sees
+    /// that: it proves the `SELECT` against a store somebody is holding, which
+    /// is the one state no Profile list is ever in.
+    ///
+    /// What this pins is that a read-only open still reaches such a store. It
+    /// does on the SQLite `sqlx` links, and not on every SQLite there is — see
+    /// [`holds_a_login`].
+    #[tokio::test]
+    async fn an_account_at_rest_holds_the_login_its_last_session_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+
+        let store = a_store(home).await;
+
+        sqlx::query(
+            "INSERT INTO credential
+                 (id, integration_id, label, value, connector_id, method_id,
+                  active, time_created, time_updated)
+             VALUES ('cred_01', 'anthropic', 'work', '{}', NULL, NULL, 1, 0, 0)",
+        )
+        .execute(&store)
+        .await
+        .unwrap();
+
+        // The last session of that account ending.
+        sqlx::raw_sql("PRAGMA wal_checkpoint(TRUNCATE);")
+            .execute(&store)
+            .await
+            .unwrap();
+        store.close().await;
+
+        let at = store_of(home);
+        for sibling in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{sibling}", at.display()));
+        }
+
+        assert!(
+            !at.with_extension("db-wal").exists(),
+            "the store is the one file an account at rest is left with"
+        );
+        assert!(
+            holds_a_login(home).await,
+            "and the login in it is still a login"
+        );
     }
 
     /// And a store this build cannot make sense of says nothing of the kind:
