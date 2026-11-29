@@ -795,6 +795,16 @@ fn stranded(roadmap: &str, stages: &[Stage]) -> String {
 /// question: nothing in flight, which the reading counts, and no other foot with
 /// a worktree left, which is a row [`closed`] reads.
 ///
+/// **And nothing of a roadmap the human walked away from.** A roadmap whose own
+/// Conversation was closed before it ever wrapped up is one that was decided
+/// against, and every root of it reads as ready for exactly that reason — see
+/// [`stages::ready`], which holds a root back only while the roadmap's
+/// Conversation is in flight. So the close of that Conversation is the human
+/// saying they want none of it, and *stages 01 and 02 won't start by themselves
+/// now* would be Verkstead offering the work back at the moment it was dropped.
+/// What *Continue a roadmap* offers standing is the offer, and the notice under
+/// the compose box is where it is made.
+///
 /// `stage` is the label the record holds this Conversation under, and `None` is
 /// the roadmap's own Conversation or a stage started before the labels were
 /// written down — neither of which has a stage's standing to be asked for here.
@@ -805,6 +815,10 @@ fn strands(
     stage: Option<&str>,
     foot: Option<i64>,
 ) -> bool {
+    if record.planner(roadmap) == Some(store::StageStanding::Abandoned) {
+        return false;
+    }
+
     foot == Some(conversation_id)
         || stage
             .is_some_and(|stage| record.of(roadmap, stage) == Some(store::StageStanding::Abandoned))
@@ -3096,5 +3110,64 @@ mod tests {
     #[test]
     fn a_roadmap_with_neither_is_read_off_the_branch_that_settled() {
         assert_eq!(declaring(&[], None, "rate-limiting"), ["rate-limiting"]);
+    }
+
+    /// [`strands`] at that same roadmap, as the close of Conversation 9 asks it:
+    /// what the record says, which stage of the roadmap 9 is, and which
+    /// Conversation the foot of its chain is now.
+    fn strands_at(record: &store::StageStandings, stage: Option<&str>, foot: Option<i64>) -> bool {
+        strands("rate-limiting", record, 9, stage, foot)
+    }
+
+    /// The foot of the chain closed, which is where a look reads the roadmap
+    /// and nowhere else: this close is what took that away.
+    #[test]
+    fn closing_the_foot_a_look_reads_the_roadmap_at_strands_it() {
+        let record = standings(&[("01", store::StageStanding::Settled)])
+            .with_planner("rate-limiting", store::StageStanding::Settled);
+
+        assert!(strands_at(&record, Some("01"), Some(9)));
+    }
+
+    /// And so does closing the last stage in flight under a foot that went
+    /// first: the stage never settled, so it was never the foot, and its settle
+    /// was the whole of what was left to carry the roadmap on.
+    #[test]
+    fn closing_a_stage_that_was_in_flight_strands_the_roadmap() {
+        let record = standings(&[
+            ("01", store::StageStanding::Settled),
+            ("02", store::StageStanding::Abandoned),
+        ])
+        .with_planner("rate-limiting", store::StageStanding::Settled);
+
+        assert!(
+            strands_at(&record, Some("02"), Some(7)),
+            "stage 02 is the Conversation being closed, and 7 is the foot it left behind",
+        );
+    }
+
+    /// A stage that settled long ago took nothing with it: a look reads the
+    /// roadmap at the foot, and this is not it. Such a roadmap was the press's
+    /// before this close as well, so there is nothing here to say.
+    #[test]
+    fn closing_a_stage_that_settled_long_ago_strands_nothing() {
+        let record = standings(&[
+            ("01", store::StageStanding::Settled),
+            ("02", store::StageStanding::Settled),
+        ])
+        .with_planner("rate-limiting", store::StageStanding::Settled);
+
+        assert!(!strands_at(&record, Some("01"), Some(7)));
+    }
+
+    /// And nothing is said of a roadmap whose own Conversation never wrapped up,
+    /// though that Conversation is the foot and closing it is what freed every
+    /// root of it: a roadmap the human decided against is not work to offer back
+    /// at the moment it was dropped.
+    #[test]
+    fn closing_a_roadmap_that_never_wrapped_up_strands_nothing() {
+        let record = standings(&[]).with_planner("rate-limiting", store::StageStanding::Abandoned);
+
+        assert!(!strands_at(&record, None, Some(9)));
     }
 }
