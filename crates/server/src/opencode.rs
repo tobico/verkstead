@@ -169,6 +169,15 @@ pub(crate) fn lent(program: &Path, from: &Path, into: &Path) -> bool {
 
     // An account with no login exports an empty list, which is nothing to
     // import rather than something that failed.
+    //
+    // **Which is also why a sign-out does not travel.** The ending runs this
+    // the other way round, root to account, and an empty export there is the
+    // human having signed out inside the session: the account keeps what it
+    // lent and lends it back to the next one. 1.x carried it, the rewritten
+    // `auth.json` being the account's own file through the link. Recorded in
+    // ADR-0011's login amendment rather than fixed — undoing it means working
+    // out which ids went and running a logout apiece, which is the schema
+    // knowledge this pair exists to avoid.
     if empty(&credentials) {
         tracing::debug!(
             program = %program.display(),

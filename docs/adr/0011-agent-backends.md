@@ -717,6 +717,21 @@ above, the last of them settled in review:
   says so on its own screen, which beats a session refused for a login the human
   may not have made yet.
 
+  **But a sign-out made inside such a session stays inside it.** The pair
+  carries credentials one way only: `auth import` adds rows and deletes none,
+  and an export that comes back `[]` is nothing to import rather than something
+  that failed — so the ending stops there and the account keeps what it lent.
+  Somebody who signs out inside a memory-off session to change provider finds
+  the old login lent straight back to the session after it. The 1.x reading did
+  propagate it, `auth logout` rewriting the hard-linked `auth.json` in place so
+  that the sign-out was the account's own, and this is the one thing that
+  reading bought which this one does not. Carrying it across would mean working
+  out which credential ids the root no longer has and running a logout per id,
+  which is exactly the schema knowledge the `export`/`import` pair was chosen to
+  avoid. A session sharing its memory is unaffected: its store *is* the
+  account's, so a sign-out in it is the account's at once. Taken rather than
+  paid for, and written here so that it is read rather than rediscovered.
+
   **And an account mirror carries no OpenCode login at all.** A store is not a
   file an allowlist can carry — it is the memory channel's, whole and with its
   write-ahead-log siblings — and a login may not ride on memory, which is
