@@ -432,7 +432,7 @@ fn named(pull: &verkstead_render::MissedOut) -> String {
 }
 
 /// A few of them in a row, said the way a sentence says them.
-fn listed(names: impl Iterator<Item = String>) -> String {
+pub(crate) fn listed(names: impl Iterator<Item = String>) -> String {
     let names: Vec<String> = names.collect();
 
     match names.split_last() {

@@ -444,88 +444,8 @@ pub(crate) async fn reading(state: AppState, conversation_id: i64, brought: Brou
         }
     }
 
-    // And what the record says each stage of that roadmap has got to, which is
-    // half of what says a stage is done — see [`stages::next_stage`]. The Repo's
-    // rows in one read rather than a lookup per stage, and read here rather than
-    // inside the reading so that the reading stays a reading.
-    let record = match store::stage_standings(&state.pool, conversation.repo.id).await {
-        Ok(record) => record,
-        Err(error) => {
-            tracing::error!(error = ?error, conversation_id, "reading what this roadmap's stages had got to failed");
-            return;
-        }
-    };
-
-    // And the chain that roadmap has built so far, which is what the new stage
-    // is cut from the top of — see [`cut_from`]. A read that fails is not a
-    // record saying there is a chain, and an empty one is the branch that has
-    // just settled: today's answer, which is the safe one to fall back on.
-    let chain = match store::stage_chain(&state.pool, conversation.repo.id, &roadmap).await {
-        Ok(chain) => chain,
-        Err(error) => {
-            tracing::error!(
-                error = ?error,
-                conversation_id,
-                "reading the chain the next stage would be cut from the top of failed",
-            );
-            Vec::new()
-        }
-    };
-
-    let base = cut_from(&chain, &record, &roadmap, &conversation.branch).to_owned();
-
-    // And the branch the roadmap's own **declarations** are read off, which is not
-    // the same question — see [`declaring`]. Where a stage is cut from is about what
-    // its work stands on; what is read here is the roadmap as it is newest written,
-    // and while nothing has joined that is the branch of the Conversation that
-    // planned it. A read that fails leaves the chain and the settling branch to
-    // answer, which is what a roadmap whose foot has merged already comes to.
-    let wrote = match store::roadmap_planner(&state.pool, conversation.repo.id, &roadmap).await {
-        Ok(wrote) => wrote.map(|planned| planned.branch),
-        Err(error) => {
-            tracing::error!(
-                error = ?error,
-                conversation_id,
-                "reading the branch this roadmap was written on failed",
-            );
-            None
-        }
-    };
-
-    let branch = conversation.branch.clone();
-    let repo = conversation.repo.path.clone();
-
-    // The roadmap's name kept back for the log below, the reading itself taking
-    // the string.
-    let named = roadmap.clone();
-
-    let reading: Vec<String> = declaring(&chain, wrote.as_deref(), &conversation.branch)
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-
-    // And how much Verkstead runs at once, which is a setting on both counts: read
-    // at the moment of the start rather than held from startup, so a limit changed
-    // on the settings page is in force at the next settle and nothing already
-    // running is stopped by it. The read is a file read, so it happens on the
-    // blocking thread below with the git reads.
-    let settings = state.settings.clone();
-
-    // And how many of the server's places are **taken**, which is the other limit
-    // in front of a start — see [`stages::CONVERSATIONS_AT_ONCE`] for how many
-    // there are. Counted here rather than inside the reading, so that where a start
-    // is permitted stays the one place and how many are permitted stays this
-    // caller's to say.
-    //
-    // Two in-process registers read as they stand this moment, which is why it
-    // happens on the runtime's threads rather than on the blocking one below: a
-    // count taken before a handful of git reads would be a count taken a moment
-    // too early, and both are locks rather than syscalls. How many places there
-    // are is the file's, and that is read below beside the roadmap's own limit.
-    let mut taking = state.drivers.taking(&state.sessions.working());
-
     // The Conversation whose settle brought this reading about is holding one of
-    // those registrations — the watcher running this very call — and it is Done.
+    // the registrations the server's places are counted off — the watcher running this very call — and it is Done.
     // The place it is holding is the place this settle freed, so counting it here
     // would be the roadmap waiting for a place it already has.
     //
@@ -534,80 +454,36 @@ pub(crate) async fn reading(state: AppState, conversation_id: i64, brought: Brou
     // whatever it is holding it is holding for its own reasons — a stage that
     // settled long ago holds nothing at all, and one the human has steered back
     // into Implementing is genuinely running.
-    if brought == Brought::Settle {
-        taking.remove(&conversation_id);
-    }
+    let freed = (brought == Brought::Settle).then_some(conversation_id);
 
-    let taken = taking.len();
+    // The roadmap's name kept back for the log below, the reading itself taking
+    // the string.
+    let named = roadmap.clone();
 
-    // Both readings together, off the runtime's threads: a handful of git reads
-    // against a local directory, and a file read for the workflow.
-    let read = tokio::task::spawn_blocking({
-        let worktree = worktree.clone();
-        move || {
-            // One read of `config.yaml` for both limits: they are two answers to
-            // the one question and a start weighed against a file read twice could
-            // be weighed against two different files.
-            let config = settings.config();
-            let at_once = config.at_once();
+    let Some(Found { base, next, .. }) = find(
+        &state,
+        conversation_id,
+        &conversation,
+        roadmap,
+        Places::Counted { freed },
+    )
+    .await
+    else {
+        return;
+    };
 
-            // The first of them git still holds, which is what makes the list an
-            // order of preference rather than a guess: a branch deleted once its
-            // pull request merged is no longer somewhere a roadmap can be read,
-            // and the one below it in the chain is the next newest.
-            let at = reading
-                .into_iter()
-                .find_map(|named| worktrees::resolve(&repo, &named).map(|commit| (named, commit)));
-
-            let next = match at {
-                Some((named, commit)) => stages::next_stage(
-                    &repo,
-                    stages::Declaring {
-                        branch: &named,
-                        commit: &commit,
-                    },
-                    &roadmap,
-                    &branch,
-                    &record,
-                    // How many of one roadmap run at once, off the settings file
-                    // as it stands this moment — three where nobody has said, and
-                    // never fewer than one whatever the file holds. See
-                    // [`crate::settings::AtOnce`].
-                    at_once.roadmap_stages(),
-                    // And how many places the server has left over: how many it
-                    // has, off the same read of the same file, less the ones its
-                    // two registers were holding a moment ago. Four where nobody
-                    // has said, whatever roadmap or Process is holding them.
-                    at_once.conversations().saturating_sub(taken),
-                ),
-
-                // Nothing left to read the roadmap at: not the top of its chain,
-                // not the branch it was planned on, and not even the branch that
-                // has just settled. Said rather than guessed past, for the reason
-                // a roadmap that is not there at all is said.
-                None => Next::Unstartable {
-                    why: format!(
-                        "this conversation is a stage of the `{roadmap}` roadmap, and no branch \
-                         of this repository holds its declarations to read"
-                    ),
-                },
-            };
-
-            (next, stages::stacks(&worktree))
-        }
-    })
-    .await;
-
-    let (next, stacks) = match read {
-        Ok(read) => read,
+    // And whether this repository stacks a stage on its unmerged predecessor,
+    // which is a file in the worktree and so off the runtime's threads too.
+    let stacks = match tokio::task::spawn_blocking(move || stages::stacks(&worktree)).await {
+        Ok(stacks) => stacks,
         Err(error) => {
-            tracing::error!(error = ?error, conversation_id, "reading what a roadmap had left failed");
+            tracing::error!(error = ?error, conversation_id, "reading whether this repository stacks its stages failed");
             return;
         }
     };
 
     let (starting, held) = match next {
-        Next::Stages { starting, held } => (starting, held),
+        Next::Stages { starting, held, .. } => (starting, held),
         Next::Complete { roadmap } => {
             tracing::info!(
                 conversation_id,
@@ -729,6 +605,432 @@ pub(crate) async fn reading(state: AppState, conversation_id: i64, brought: Brou
 
     for notice in held {
         brought.held(&state, conversation_id, &notice, full).await;
+    }
+}
+
+/// Say what closing `conversation_id` leaves with nothing to start it, where it
+/// leaves anything.
+///
+/// A stage held for a place on the server is started by a **look** — see
+/// [`crate::places`] — and a look reads each roadmap from the foot of its chain,
+/// stopping at a foot with no worktree left. Which a closed Conversation is. So
+/// a close is where a roadmap stops being carried on by itself, and the stage
+/// the settle said would start *when a place comes free* would sit waiting for
+/// ever, with that sentence the last word on it.
+///
+/// Said here, once, on the Conversation being closed: that is the Timeline the
+/// waiting was said on, and the one a look would have said a start on. Nothing is
+/// stored for it — a close happens once, and a Conversation steered back out of
+/// Closed is a foot a look reads again.
+///
+/// **Only where nothing else will carry the roadmap on.** A stage of it in
+/// flight settles in time, and its settle reads the roadmap off its own
+/// Conversation and starts what the places then hold; telling the human a stage
+/// won't start by itself there would be untrue. And a foot that is some other
+/// Conversation with its worktree still there is a foot a look goes on reading,
+/// whatever this close took away.
+///
+/// **And only where this close is what took the last of it away**: the foot, or
+/// the last stage in flight. Which the foot alone is not — a stage closed
+/// part-way through never settled, so it was never the foot, and the close of
+/// the last of those is exactly the close that strands the rest. Nor is every
+/// close on such a roadmap one that took anything from it: a stage that settled
+/// long ago carried nothing, and neither did the roadmap's planning Conversation
+/// once a stage of it had settled. See [`strands`], which is that question.
+///
+/// What would start is read as though every place were free — see
+/// [`Places::Free`] — because the question is what this close has stranded, not
+/// what the machine has room for this moment. Which also covers the stage no
+/// settle ever said was waiting: a Conversation closed from its wrap-up counts
+/// as settled, so the close itself is what makes the stage after it ready.
+///
+/// Under [`AppState::starting`], as every reading is, so that a look part-way
+/// through a start off this Conversation — one that read it before the close took
+/// its worktree away — has recorded that stage before this reads the record. Run
+/// as a task of its own for the same reason: a start can take a while, and the
+/// close is not what waits for it.
+pub(crate) async fn closed(state: AppState, conversation_id: i64) {
+    let _starting = state.starting.clone().lock_owned().await;
+
+    let Some(conversation) = load(&state, conversation_id).await else {
+        return;
+    };
+
+    // And which stage of the roadmap it is, read here beside the name: what the
+    // record holds that stage under is half of what says this close took the
+    // roadmap's last carrier away — see [`strands`].
+    let (roadmap, stage) = match store::stage_roadmap(&state.pool, conversation_id).await {
+        Ok(Some(store::StageOf { roadmap, stage })) => (roadmap, stage),
+        Ok(None) => return,
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id, "reading which roadmap a closed Conversation is a stage of failed");
+            return;
+        }
+    };
+
+    let driven = store::Driven {
+        repo_id: conversation.repo.id,
+        roadmap,
+    };
+
+    // A roadmap a look reads at all: one in a Repo still registered, and driven
+    // from this device rather than from the home of a stage moved here. See
+    // [`store::driven_roadmaps`], which is exactly the list a look walks.
+    match store::driven_roadmaps(&state.pool, &state.device).await {
+        Ok(driving) if driving.contains(&driven) => {}
+        Ok(_) => return,
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id, "listing the roadmaps a look reads failed");
+            return;
+        }
+    }
+
+    // The Conversation a look reads this roadmap at, and whether this close
+    // leaves it anything to read. A foot with no worktree is one [`reading`]
+    // stops at, so a foot that is this Conversation is a look with nowhere to
+    // start from — and so is a foot the human closed before this one, which is
+    // what makes the close of the last stage in flight the close that strands a
+    // roadmap whose foot had already gone.
+    //
+    // Any other foot and the roadmap is carried on without this Conversation,
+    // whatever this close took: the look reads it there as a place comes free.
+    let foot = crate::places::foot(&state, &driven).await;
+
+    if let Some(other) = foot.filter(|foot| *foot != conversation_id) {
+        if load(&state, other)
+            .await
+            .is_some_and(|foot| foot.worktree.is_some())
+        {
+            return;
+        }
+    }
+
+    let Some(Found { next, record, .. }) = find(
+        &state,
+        conversation_id,
+        &conversation,
+        driven.roadmap.clone(),
+        Places::Free,
+    )
+    .await
+    else {
+        return;
+    };
+
+    let Next::Stages {
+        starting,
+        in_flight: 0,
+        ..
+    } = next
+    else {
+        return;
+    };
+
+    if starting.is_empty() {
+        return;
+    }
+
+    if !strands(
+        &driven.roadmap,
+        &record,
+        conversation_id,
+        stage.as_deref(),
+        foot,
+    ) {
+        return;
+    }
+
+    tracing::info!(
+        conversation_id,
+        roadmap = driven.roadmap,
+        stranded = starting.len(),
+        "a closed Conversation was the last thing its roadmap's waiting stages would have started from",
+    );
+
+    say(
+        &state,
+        conversation_id,
+        &stranded(&driven.roadmap, &starting),
+    )
+    .await;
+}
+
+/// What [`closed`] says: the stages that won't start by themselves, and the
+/// press that starts them.
+fn stranded(roadmap: &str, stages: &[Stage]) -> String {
+    match stages {
+        [stage] => format!(
+            "Stage {} of the `{roadmap}` roadmap, *{}*, won't start by itself now that this \
+             conversation is closed. Start it with **Continue a roadmap** under **Other \
+             actions**.",
+            stage.label, stage.title,
+        ),
+        _ => format!(
+            "Stages {} of the `{roadmap}` roadmap won't start by themselves now that this \
+             conversation is closed. Start each one with **Continue a roadmap** under **Other \
+             actions**.",
+            crate::settling::listed(stages.iter().map(|stage| stage.label.clone())),
+        ),
+    }
+}
+
+/// Whether closing `conversation_id` is what left `roadmap` with nothing to
+/// carry it on, which is what [`closed`] says its sentence on the strength of.
+///
+/// Two things carry a roadmap on with nobody asked: the **foot** of its chain,
+/// which a look reads it from, and a **stage in flight**, whose settle reads it
+/// off its own Conversation. So a close strands the roadmap where what it closed
+/// was one of those — and a stage the record now calls abandoned is a stage that
+/// was in flight until this close, abandoned being what a Conversation closed
+/// before it ever wrapped up comes to.
+///
+/// Everything else closed on such a roadmap took nothing from it. A stage that
+/// settled long ago is read from only where it is the foot, and the roadmap's
+/// planning Conversation stops being the foot as soon as a stage of it settles:
+/// a roadmap already down to the press was down to the press before this close
+/// as well, and a sentence said at every close of anything on it would be said
+/// again and again.
+///
+/// Whether anything *else* is still carrying it on is the caller's half of the
+/// question: nothing in flight, which the reading counts, and no other foot with
+/// a worktree left, which is a row [`closed`] reads.
+///
+/// **And nothing of a roadmap the human walked away from.** A roadmap whose own
+/// Conversation was closed before it ever wrapped up is one that was decided
+/// against, and every root of it reads as ready for exactly that reason — see
+/// [`stages::ready`], which holds a root back only while the roadmap's
+/// Conversation is in flight. So the close of that Conversation is the human
+/// saying they want none of it, and *stages 01 and 02 won't start by themselves
+/// now* would be Verkstead offering the work back at the moment it was dropped.
+/// What *Continue a roadmap* offers standing is the offer, and the notice under
+/// the compose box is where it is made.
+///
+/// `stage` is the label the record holds this Conversation under, and `None` is
+/// the roadmap's own Conversation or a stage started before the labels were
+/// written down — neither of which has a stage's standing to be asked for here.
+fn strands(
+    roadmap: &str,
+    record: &store::StageStandings,
+    conversation_id: i64,
+    stage: Option<&str>,
+    foot: Option<i64>,
+) -> bool {
+    if record.planner(roadmap) == Some(store::StageStanding::Abandoned) {
+        return false;
+    }
+
+    foot == Some(conversation_id)
+        || stage
+            .is_some_and(|stage| record.of(roadmap, stage) == Some(store::StageStanding::Abandoned))
+}
+
+/// What a reading finds of one roadmap: what it has left to start, and the
+/// branch a stage of it would be cut from — see [`find`].
+struct Found {
+    /// The branch a stage started now is cut from — see [`cut_from`].
+    base: String,
+
+    /// And what the roadmap has left, which is [`stages::next_stage`]'s answer.
+    next: Next,
+
+    /// And what the record said each stage of it had got to, which is what the
+    /// reading was made against. Handed back rather than read again, so that a
+    /// caller asking anything more of the same reading asks it of the same
+    /// record — see [`closed`], which asks which standing the Conversation being
+    /// closed is on it under.
+    record: store::StageStandings,
+}
+
+/// Which of the server's places a reading counts as taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Places {
+    /// The ones the two registers hold as the reading is made, less the place
+    /// `freed` is holding where a settle is what freed it — see [`reading`],
+    /// which is where that discount is explained.
+    Counted { freed: Option<i64> },
+
+    /// None of them: what the roadmap would start **were every place free**,
+    /// which is a question about the roadmap rather than about the machine. See
+    /// [`closed`], which is the one reading that asks it and starts nothing.
+    Free,
+}
+
+/// Read what `roadmap` has left, as the stage `conversation` would read it: off
+/// the record, the chain and the declarations, with the server's places counted
+/// as `places` says.
+///
+/// The whole of a reading but the starts, shared by the two that ask it — a
+/// settle's or a look's in [`reading`], and a close's in [`closed`] — so that what
+/// a closed Conversation says would have started is exactly what a look would
+/// have started from it.
+///
+/// Nothing here needs `conversation`'s worktree: the record is the database's
+/// and the declarations are read out of the Repo's own git directory. `None`
+/// where a read failed, which is logged here.
+async fn find(
+    state: &AppState,
+    conversation_id: i64,
+    conversation: &store::Conversation,
+    roadmap: String,
+    places: Places,
+) -> Option<Found> {
+    // And what the record says each stage of that roadmap has got to, which is
+    // half of what says a stage is done — see [`stages::next_stage`]. The Repo's
+    // rows in one read rather than a lookup per stage, and read here rather than
+    // inside the reading so that the reading stays a reading.
+    let record = match store::stage_standings(&state.pool, conversation.repo.id).await {
+        Ok(record) => record,
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id, "reading what this roadmap's stages had got to failed");
+            return None;
+        }
+    };
+
+    // And the chain that roadmap has built so far, which is what the new stage
+    // is cut from the top of — see [`cut_from`]. A read that fails is not a
+    // record saying there is a chain, and an empty one is the branch that has
+    // just settled: today's answer, which is the safe one to fall back on.
+    let chain = match store::stage_chain(&state.pool, conversation.repo.id, &roadmap).await {
+        Ok(chain) => chain,
+        Err(error) => {
+            tracing::error!(
+                error = ?error,
+                conversation_id,
+                "reading the chain the next stage would be cut from the top of failed",
+            );
+            Vec::new()
+        }
+    };
+
+    let base = cut_from(&chain, &record, &roadmap, &conversation.branch).to_owned();
+
+    // And the branch the roadmap's own **declarations** are read off, which is not
+    // the same question — see [`declaring`]. Where a stage is cut from is about what
+    // its work stands on; what is read here is the roadmap as it is newest written,
+    // and while nothing has joined that is the branch of the Conversation that
+    // planned it. A read that fails leaves the chain and the settling branch to
+    // answer, which is what a roadmap whose foot has merged already comes to.
+    let wrote = match store::roadmap_planner(&state.pool, conversation.repo.id, &roadmap).await {
+        Ok(wrote) => wrote.map(|planned| planned.branch),
+        Err(error) => {
+            tracing::error!(
+                error = ?error,
+                conversation_id,
+                "reading the branch this roadmap was written on failed",
+            );
+            None
+        }
+    };
+
+    let branch = conversation.branch.clone();
+    let repo = conversation.repo.path.clone();
+
+    let reading: Vec<String> = declaring(&chain, wrote.as_deref(), &conversation.branch)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+
+    // And how much Verkstead runs at once, which is a setting on both counts: read
+    // at the moment of the start rather than held from startup, so a limit changed
+    // on the settings page is in force at the next settle and nothing already
+    // running is stopped by it. The read is a file read, so it happens on the
+    // blocking thread below with the git reads.
+    let settings = state.settings.clone();
+
+    // And how many of the server's places are **taken**, which is the other limit
+    // in front of a start — see [`stages::CONVERSATIONS_AT_ONCE`] for how many
+    // there are. Counted here rather than inside the reading, so that where a start
+    // is permitted stays the one place and how many are permitted stays this
+    // caller's to say.
+    //
+    // Two in-process registers read as they stand this moment, which is why it
+    // happens on the runtime's threads rather than on the blocking one below: a
+    // count taken before a handful of git reads would be a count taken a moment
+    // too early, and both are locks rather than syscalls. How many places there
+    // are is the file's, and that is read below beside the roadmap's own limit.
+    //
+    // Or none of them at all, where the question is what the roadmap would start
+    // were every place free — see [`Places::Free`], and [`closed`], which asks it.
+    let taken = match places {
+        Places::Counted { freed } => {
+            let mut taking = state.drivers.taking(&state.sessions.working());
+
+            if let Some(freed) = freed {
+                taking.remove(&freed);
+            }
+
+            Some(taking.len())
+        }
+        Places::Free => None,
+    };
+
+    // Off the runtime's threads: a handful of git reads against a local
+    // directory, and the settings file.
+    let read = tokio::task::spawn_blocking({
+        move || {
+            // One read of `config.yaml` for both limits: they are two answers to
+            // the one question and a start weighed against a file read twice could
+            // be weighed against two different files.
+            let config = settings.config();
+            let at_once = config.at_once();
+
+            // The first of them git still holds, which is what makes the list an
+            // order of preference rather than a guess: a branch deleted once its
+            // pull request merged is no longer somewhere a roadmap can be read,
+            // and the one below it in the chain is the next newest.
+            let at = reading
+                .into_iter()
+                .find_map(|named| worktrees::resolve(&repo, &named).map(|commit| (named, commit)));
+
+            let next = match at {
+                Some((named, commit)) => stages::next_stage(
+                    &repo,
+                    stages::Declaring {
+                        branch: &named,
+                        commit: &commit,
+                    },
+                    &roadmap,
+                    &branch,
+                    &record,
+                    // How many of one roadmap run at once, off the settings file
+                    // as it stands this moment — three where nobody has said, and
+                    // never fewer than one whatever the file holds. See
+                    // [`crate::settings::AtOnce`].
+                    at_once.roadmap_stages(),
+                    // And how many places the server has left over: how many it
+                    // has, off the same read of the same file, less the ones its
+                    // two registers were holding a moment ago. Four where nobody
+                    // has said, whatever roadmap or Process is holding them.
+                    taken.map_or(usize::MAX, |taken| {
+                        at_once.conversations().saturating_sub(taken)
+                    }),
+                ),
+
+                // Nothing left to read the roadmap at: not the top of its chain,
+                // not the branch it was planned on, and not even the branch that
+                // has just settled. Said rather than guessed past, for the reason
+                // a roadmap that is not there at all is said.
+                None => Next::Unstartable {
+                    why: format!(
+                        "this conversation is a stage of the `{roadmap}` roadmap, and no branch \
+                         of this repository holds its declarations to read"
+                    ),
+                },
+            };
+
+            // The record back out with the answer: the reading is this caller's
+            // to ask anything more of — see [`Found::record`].
+            (next, record)
+        }
+    })
+    .await;
+
+    match read {
+        Ok((next, record)) => Some(Found { base, next, record }),
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id, "reading what a roadmap had left failed");
+            None
+        }
     }
 }
 
@@ -2808,5 +3110,64 @@ mod tests {
     #[test]
     fn a_roadmap_with_neither_is_read_off_the_branch_that_settled() {
         assert_eq!(declaring(&[], None, "rate-limiting"), ["rate-limiting"]);
+    }
+
+    /// [`strands`] at that same roadmap, as the close of Conversation 9 asks it:
+    /// what the record says, which stage of the roadmap 9 is, and which
+    /// Conversation the foot of its chain is now.
+    fn strands_at(record: &store::StageStandings, stage: Option<&str>, foot: Option<i64>) -> bool {
+        strands("rate-limiting", record, 9, stage, foot)
+    }
+
+    /// The foot of the chain closed, which is where a look reads the roadmap
+    /// and nowhere else: this close is what took that away.
+    #[test]
+    fn closing_the_foot_a_look_reads_the_roadmap_at_strands_it() {
+        let record = standings(&[("01", store::StageStanding::Settled)])
+            .with_planner("rate-limiting", store::StageStanding::Settled);
+
+        assert!(strands_at(&record, Some("01"), Some(9)));
+    }
+
+    /// And so does closing the last stage in flight under a foot that went
+    /// first: the stage never settled, so it was never the foot, and its settle
+    /// was the whole of what was left to carry the roadmap on.
+    #[test]
+    fn closing_a_stage_that_was_in_flight_strands_the_roadmap() {
+        let record = standings(&[
+            ("01", store::StageStanding::Settled),
+            ("02", store::StageStanding::Abandoned),
+        ])
+        .with_planner("rate-limiting", store::StageStanding::Settled);
+
+        assert!(
+            strands_at(&record, Some("02"), Some(7)),
+            "stage 02 is the Conversation being closed, and 7 is the foot it left behind",
+        );
+    }
+
+    /// A stage that settled long ago took nothing with it: a look reads the
+    /// roadmap at the foot, and this is not it. Such a roadmap was the press's
+    /// before this close as well, so there is nothing here to say.
+    #[test]
+    fn closing_a_stage_that_settled_long_ago_strands_nothing() {
+        let record = standings(&[
+            ("01", store::StageStanding::Settled),
+            ("02", store::StageStanding::Settled),
+        ])
+        .with_planner("rate-limiting", store::StageStanding::Settled);
+
+        assert!(!strands_at(&record, Some("01"), Some(7)));
+    }
+
+    /// And nothing is said of a roadmap whose own Conversation never wrapped up,
+    /// though that Conversation is the foot and closing it is what freed every
+    /// root of it: a roadmap the human decided against is not work to offer back
+    /// at the moment it was dropped.
+    #[test]
+    fn closing_a_roadmap_that_never_wrapped_up_strands_nothing() {
+        let record = standings(&[]).with_planner("rate-limiting", store::StageStanding::Abandoned);
+
+        assert!(!strands_at(&record, None, Some(9)));
     }
 }
