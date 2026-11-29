@@ -247,7 +247,9 @@ pub(crate) fn reads_a_release(agent_type: store::AgentType) -> bool {
 ///
 /// `None` where nothing could answer, exactly as above: a program that could
 /// not be run, one that did not answer within [`LIMIT`], and one whose answer
-/// carried no version. None of those is a row under suspicion.
+/// carried no version. None of those is a row under suspicion. A program that
+/// outran the bound is killed **and waited on**, because this one is polled
+/// rather than asked once.
 pub(crate) fn read(program: &Path, data_dir: &Path) -> Option<Release> {
     let probing = crate::sandbox::probing(data_dir);
 
@@ -304,6 +306,14 @@ pub(crate) fn read(program: &Path, data_dir: &Path) -> Option<Release> {
 
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
+
+                // And reaped, which the kill alone does not do: `Child` has no
+                // `Drop` of its own, so a harness killed and not waited on is
+                // left in the process table for the life of the server — and
+                // this is the asker a wizard polls, every half second, for as
+                // long as somebody stands at the step. See
+                // [`crate::opencode::bounded`], which is the same pair.
+                let _ = child.wait();
 
                 tracing::warn!(
                     program = %program.display(),
