@@ -167,7 +167,16 @@ pub(crate) struct Tail {
 enum Search {
     /// Claude's: the Profile's directory of projects, and the name Verkstead
     /// gave the session, which is what the file is called.
-    Named { projects: PathBuf, session: String },
+    Named {
+        projects: PathBuf,
+        session: String,
+
+        /// And where the copy under this Worktree's own entry would be, which
+        /// is the copy preferred where the store holds more than one of them —
+        /// see [`named`]. Empty for a session with no Worktree, which is a
+        /// session that never starts.
+        belongs: PathBuf,
+    },
 
     /// Codex's: the account's store of rollouts, the Worktree this session is
     /// working in, and the moment it was launched — see [`rollout`].
@@ -297,10 +306,27 @@ impl Tail {
             // and on Linux a join is a bind inside the namespace only, so on the
             // host the log is in the account; an unshared `projects/` is the
             // root's own directory, so the log is there and nowhere else.
-            (store::Account::Claude { claude_dir, .. }, _) => Search::Named {
-                projects: claude_projects(claude_dir, profile.memory, home),
-                session: session.to_owned(),
-            },
+            (store::Account::Claude { claude_dir, .. }, _) => {
+                let projects = claude_projects(claude_dir, profile.memory, home);
+
+                Search::Named {
+                    // And which copy of the log is the conversation where the
+                    // store holds more than one, settled the way the filing
+                    // settles it — see [`named`].
+                    belongs: worktree
+                        .map(|worktree| {
+                            projects
+                                .join(crate::sandbox::root::worktree_entry(
+                                    crate::platform::Platform::HERE,
+                                    worktree,
+                                ))
+                                .join(format!("{session}.jsonl"))
+                        })
+                        .unwrap_or_default(),
+                    projects,
+                    session: session.to_owned(),
+                }
+            }
 
             // And where codex keeps its rollouts: under the one directory its
             // account is where the Profile shares its memory, and under the
@@ -448,7 +474,11 @@ impl Tail {
     async fn find(&mut self, pool: &SqlitePool, event_id: i64) -> Following {
         match &mut self.search {
             Search::Nowhere => Following::Looking,
-            Search::Named { projects, session } => following(named(projects, session).await),
+            Search::Named {
+                projects,
+                session,
+                belongs,
+            } => following(named(projects, session, belongs).await),
             Search::Rollout {
                 sessions,
                 worktree,
@@ -848,12 +878,12 @@ async fn as_far_as_it_got(log: PathBuf) -> Result<Carried, Missing> {
 /// entry, and the work landed in `worktrees/verkstead-rate-limiting`.
 ///
 /// **The log moves rather than being copied**, as Grok's does: a log in two places
-/// is a conversation appended to in one of them, and every other reader of it —
-/// the Transcript of each earlier Event of the session — finds it by its name
-/// wherever in the store it is, which is [`named`]. The session's own directory
-/// beside the log, its subagents' logs and the tool output it kept, goes with it
-/// where there is one; one that will not move is said in the log and left, the
-/// resume standing on the log alone.
+/// is a conversation appended to in one of them, and the Tail that writes the
+/// Transcript down looks the log up by name wherever in the store it is, which
+/// is [`named`]. The session's own directory beside the log, its subagents'
+/// logs and the tool output it kept, goes with it where there is one; one that
+/// will not move is said in the log and left, the resume standing on the log
+/// alone.
 ///
 /// **And one log is what the store is left holding**, which is the other half of
 /// the same rule. A store written by an older Verkstead holds two: the copy a
@@ -862,9 +892,11 @@ async fn as_far_as_it_got(log: PathBuf) -> Result<Carried, Missing> {
 /// it is looked for rather than the first one taken — [`the_whole_of_it`] says
 /// which of them is the conversation, the rest being its opening and nothing
 /// more — and once the one kept is under this Worktree's entry, the others are
-/// taken away. Not for tidiness: a reader that finds a log by its name finds
-/// whichever copy the directory happens to list first, so a Transcript following
-/// one left lying about would stop where that copy stopped.
+/// taken away. Not for tidiness: a resumed claude appends to the copy the resume
+/// named, so a copy left lying about is one the Tail may follow instead — a
+/// Transcript stopping where that copy stopped. [`named`] makes the same reading
+/// for that reason, and a store left holding one copy is what keeps the two
+/// answers the same whatever either of them is asked first.
 ///
 /// `entry` is this Worktree's name in `projects`, as the root names it — see
 /// [`crate::sandbox::root::worktree_entry`]. [`Missing::Nowhere`] is a log that
@@ -951,9 +983,10 @@ async fn filed(projects: &Path, session: &str, entry: &str) -> Result<PathBuf, M
 
 /// Every copy of the log of `session` in the store at `projects`.
 ///
-/// **Where [`named`] looks**, which is where claude keeps one: beside the project
-/// directories as well as inside one of them, which of the two being the
-/// backend's business.
+/// **Everywhere claude keeps one**: beside the project directories as well as
+/// inside one of them, which of the two being the backend's business. What
+/// [`named`] reads as well as what the filing does, so that the Tail and the
+/// resume cannot land on two different copies of one log.
 ///
 /// More than one is a store written before a carried log was filed under one
 /// entry — see [`filed`] — and the ordinary answer is the one copy or none at
@@ -1440,30 +1473,24 @@ const AGY_CONVERSATIONS: &str = "conversations";
 const AGY_LOG: &str = ".system_generated/logs/transcript_full.jsonl";
 
 /// The log Claude Code keeps of a session, which is the file named for the name
-/// Verkstead gave it.
-async fn named(projects: &Path, session: &str) -> Option<PathBuf> {
-    let named = format!("{session}.jsonl");
-
-    // Beside the project directories as well as inside one of them, because
-    // which of the two the backend chooses is the backend's business — what
-    // Verkstead knows is the directory it keeps them under and the name it
-    // gave the session.
-    let beside = projects.join(&named);
-    if is_file(&beside).await {
-        return Some(beside);
-    }
-
-    let mut projects = tokio::fs::read_dir(projects).await.ok()?;
-
-    while let Ok(Some(project)) = projects.next_entry().await {
-        let inside = project.path().join(&named);
-
-        if is_file(&inside).await {
-            return Some(inside);
-        }
-    }
-
-    None
+/// Verkstead gave it — **the copy of it that is the conversation**, where the
+/// store holds more than one.
+///
+/// **The same reading the filing makes**, through [`copies_of`] and
+/// [`the_whole_of_it`] — see [`filed`], which is what leaves a store holding one
+/// copy or none. The two cannot be allowed to disagree: a resumed claude appends
+/// to the log the resume named, so a Tail that followed another copy of it would
+/// be following a file nothing writes to any more, and the Transcript would stop
+/// where that copy stopped. Which copy is which is read off the bytes, so the
+/// answer is the one holding everything the others do, and `belongs` settles it
+/// between copies that are the same file twice — the one under this Worktree's
+/// own entry, which is the one claude is writing.
+///
+/// `None` is no copy of it in the store, as it always was, and copies that have
+/// gone different ways: neither is the conversation, and a Tail that followed
+/// one would be writing down a branch of it as though it were the whole.
+async fn named(projects: &Path, session: &str, belongs: &Path) -> Option<PathBuf> {
+    the_whole_of_it(&copies_of(projects, session).await, belongs).await
 }
 
 /// The rollout a Codex session is keeping of itself: the log under the
@@ -2610,6 +2637,56 @@ mod tests {
             Err(Missing::Nowhere),
         );
         assert!(!projects.join(here).exists());
+    }
+
+    /// **The Tail follows the copy the resume reads.** A store holding a log
+    /// twice over answers with the one that holds the other rather than with
+    /// whichever copy the directory happens to list first: a resumed claude
+    /// appends to the copy the resume named, so a Tail following the opening
+    /// would be writing down a Transcript that stops where that copy stopped.
+    #[tokio::test]
+    async fn the_claude_log_the_tail_follows_is_the_copy_the_resume_reads() {
+        let store = tempfile::tempdir().unwrap();
+        let projects = store.path().join("projects");
+        let here = "-srv-worktrees-verkstead-rate-limiting";
+
+        let opening = logged(
+            &projects,
+            "-srv-elsewhere",
+            "bbbb-2222",
+            "{\"said\":\"so far\"}\n",
+        );
+        let whole = logged(
+            &projects,
+            here,
+            "bbbb-2222",
+            "{\"said\":\"so far\"}\n{\"said\":\"and the rest\"}\n",
+        );
+
+        assert_eq!(
+            named(&projects, "bbbb-2222", &whole).await,
+            Some(whole.clone()),
+            "the copy every turn of the conversation is in",
+        );
+        assert_eq!(
+            named(&projects, "bbbb-2222", &opening).await,
+            Some(whole),
+            "and the same answer whichever is preferred: the bytes say which of \
+             them is the conversation, and no tiebreak is reached",
+        );
+
+        std::fs::write(
+            &opening,
+            "{\"said\":\"so far\"}\n{\"said\":\"the other way\"}\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            named(&projects, "bbbb-2222", Path::new("")).await,
+            None,
+            "and copies that have gone different ways are followed in neither \
+             branch, the resume being refused for the same reason",
+        );
     }
 
     /// **The entry the device holding the account answers the sync with is the one
