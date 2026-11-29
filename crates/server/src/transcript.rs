@@ -2215,8 +2215,11 @@ mod tests {
 
         logged(&projects, there, "bbbb-2222", "{\"said\":\"so far\"}\n");
 
-        // The root has already made this Worktree's entry, empty.
-        std::fs::create_dir_all(projects.join(here)).unwrap();
+        // And nothing has made this Worktree's entry yet: the carrying decision
+        // is asked before the sandbox is built, so the root makes it after this
+        // — and on the device the account is on there is no memory sync to have
+        // made it either. The move is what makes it.
+        assert!(!projects.join(here).exists());
 
         let belongs = projects.join(here).join("bbbb-2222.jsonl");
 
