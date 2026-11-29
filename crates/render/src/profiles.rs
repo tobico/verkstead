@@ -667,8 +667,20 @@ pub struct MemoryWanted {
     /// findable when the work comes home.
     pub worktree: Option<String>,
 
-    /// And every session id Verkstead has given this Conversation, for the one
-    /// harness whose store files a session's directory under it.
+    /// And every session id Verkstead has given this Conversation, in the order
+    /// it had them, for the three stores that are keyed by one.
+    ///
+    /// **Which files to carry**, for the two harnesses that file a session's own
+    /// directory or database under its id: Grok Build's sessions, and the
+    /// Antigravity CLI's conversations and brain.
+    ///
+    /// **And which directory to carry them out of**, for Claude's — the one
+    /// thing the two ends of the sync name differently on purpose. The answering
+    /// device names the Worktree's part off whichever entry of its own
+    /// `projects/` keeps the newest of these sessions' log, rather than off
+    /// `worktree` above, because a checkout keeps the name it was cut under and a
+    /// renamed branch leaves the stem naming an entry that holds nothing. Which
+    /// is why the order matters.
     pub sessions: Vec<String>,
 }
 
