@@ -882,9 +882,10 @@ async fn as_far_as_it_got(log: PathBuf) -> Result<Carried, Missing> {
 /// is a conversation appended to in one of them, and the Tail that writes the
 /// Transcript down looks the log up by name wherever in the store it is, which
 /// is [`named`]. The session's own directory beside the log, its subagents'
-/// logs and the tool output it kept, goes with it where there is one; one that
-/// will not move is said in the log and left, the resume standing on the log
-/// alone.
+/// logs and the tool output it kept, goes with it where there is one — over the
+/// directory this entry already holds, which is the opening's and holds nothing
+/// the one coming does, see [`beside_the_log`]; one that will not move is said
+/// in the log and left, the resume standing on the log alone.
 ///
 /// **And one log is what the store is left holding**, which is the other half of
 /// the same rule. A store written by an older Verkstead holds two: the copy a
@@ -893,11 +894,11 @@ async fn as_far_as_it_got(log: PathBuf) -> Result<Carried, Missing> {
 /// it is looked for rather than the first one taken — [`the_whole_of_it`] says
 /// which of them is the conversation, the rest being its opening and nothing
 /// more — and once the one kept is under this Worktree's entry, the others are
-/// taken away. Not for tidiness: a resumed claude appends to the copy the resume
-/// named, so a copy left lying about is one the Tail may follow instead — a
-/// Transcript stopping where that copy stopped. [`named`] makes the same reading
-/// for that reason, and a store left holding one copy is what keeps the two
-/// answers the same whatever either of them is asked first.
+/// taken away, each with the directory beside it. Not for tidiness: a resumed
+/// claude appends to the copy the resume named, so a copy left lying about is one
+/// the Tail may follow instead — a Transcript stopping where that copy stopped.
+/// [`named`] makes the same reading for that reason, and a store left holding one
+/// copy is what keeps the two answers the same whatever either is asked first.
 ///
 /// `entry` is this Worktree's name in `projects`, as the root names it — see
 /// [`crate::sandbox::root::worktree_entry`]. [`Missing::Nowhere`] is a log that
@@ -947,17 +948,18 @@ async fn filed(projects: &Path, session: &str, entry: &str) -> Result<PathBuf, M
             return Err(Missing::Nowhere);
         }
 
-        // And the directory claude keeps beside a log, named for the session.
+        // And the directory claude keeps beside a log, named for the session —
+        // over whatever this entry holds under that name, which is the opening's.
         if let Some(alongside) = held.parent().map(|under| under.join(session))
             && is_directory(&alongside).await
-            && let Err(error) = tokio::fs::rename(&alongside, entry.join(session)).await
+            && let Err(error) = beside_the_log(&alongside, &entry.join(session)).await
         {
             tracing::info!(
                 error = ?error,
                 from = %alongside.display(),
                 "the directory beside the carried log of a Claude session could not be moved \
-                 with it, so the resumed session goes on without its subagents' logs and kept \
-                 tool output",
+                 with it, so the resumed session goes on without the subagents' logs and kept \
+                 tool output that came back with the log",
             );
         }
     }
@@ -977,11 +979,69 @@ async fn filed(projects: &Path, session: &str, entry: &str) -> Result<PathBuf, M
                  account, so a reader looking the log up by name may find that one instead",
             );
         }
+
+        // And the directory beside it, which holds nothing the kept one's does
+        // either. Never this entry's own, which is the one the resume reads, and
+        // never one named off `projects` itself, where a copy beside the project
+        // directories has no entry of its own to be under.
+        if let Some(beside) = stale
+            .parent()
+            .filter(|under| *under != projects && *under != entry.as_path())
+            .map(|under| under.join(session))
+            && is_directory(&beside).await
+            && let Err(error) = tokio::fs::remove_dir_all(&beside).await
+        {
+            tracing::info!(
+                error = ?error,
+                at = %beside.display(),
+                "the directory beside a copy of the carried log of a Claude session could not \
+                 be taken off this account, so its subagents' logs and kept tool output are \
+                 left under an entry nothing reads",
+            );
+        }
     }
 
     Ok(belongs)
 }
 
+/// Move the directory claude keeps beside a log — its subagents' logs and the
+/// tool output it kept — from `alongside` to `under`, **over whatever is there**.
+///
+/// **Because what is there is the opening's.** A destination already holding one
+/// is this entry's own copy of the log having been the shorter of the two, and
+/// the directory beside a copy that is only the opening of another holds nothing
+/// that one does not: it crossed with the log, and the session on the far device
+/// went on writing into it. So the one that came back supersedes it.
+///
+/// Said as a move onto an occupied name rather than left to the rename, which
+/// will not make one: a directory that exists stops it with `ENOTEMPTY` on Unix
+/// and refuses it outright on Windows. So the one there is put aside first and
+/// taken away once the move is made, and a move that fails all the same puts it
+/// back — the resume then going on with what this device already had, which is
+/// what the line beside the call says.
+async fn beside_the_log(alongside: &Path, under: &Path) -> std::io::Result<()> {
+    if !is_directory(under).await {
+        return tokio::fs::rename(alongside, under).await;
+    }
+
+    let aside = crate::mirroring::aside(under);
+
+    tokio::fs::rename(under, &aside).await?;
+
+    match tokio::fs::rename(alongside, under).await {
+        Ok(()) => {
+            let _ = tokio::fs::remove_dir_all(&aside).await;
+
+            Ok(())
+        }
+
+        Err(error) => {
+            let _ = tokio::fs::rename(&aside, under).await;
+
+            Err(error)
+        }
+    }
+}
 /// Every copy of the log of `session` in the store at `projects`.
 ///
 /// **Everywhere claude keeps one**: beside the project directories as well as
@@ -2557,6 +2617,81 @@ mod tests {
         assert!(
             !stale.exists(),
             "and the copy that was its opening is not in the store any more",
+        );
+        assert!(
+            !projects.join("-srv-elsewhere").join("bbbb-2222").exists(),
+            "nor the directory beside it, which held nothing this one's does not",
+        );
+        assert!(
+            projects
+                .join(here)
+                .join("bbbb-2222")
+                .join("subagents")
+                .is_dir(),
+            "and this entry's own is untouched, being the one the resume reads",
+        );
+    }
+
+    /// **And the directory that came back with the log is the one the resume
+    /// gets**, over the one this entry already held.
+    ///
+    /// The copy here was the opening of the one that came home, so the directory
+    /// beside it is the opening's too: it crossed with the log and the session on
+    /// the far device went on writing into it, so what came back holds everything
+    /// this one did. A rename will not land on a directory that exists, so the
+    /// one here is put aside for the move — see [`beside_the_log`].
+    #[tokio::test]
+    async fn the_directory_that_came_back_with_a_claude_log_is_the_one_kept() {
+        let store = tempfile::tempdir().unwrap();
+        let projects = store.path().join("projects");
+        let here = "-srv-worktrees-verkstead-rate-limiting";
+        let there = "-srv-worktrees-verkstead-limits";
+
+        let ours = logged(&projects, here, "bbbb-2222", "{\"said\":\"so far\"}\n");
+        logged(
+            &projects,
+            there,
+            "bbbb-2222",
+            "{\"said\":\"so far\"}\n{\"said\":\"and the rest\"}\n",
+        );
+
+        // What each of them kept beside its copy: this device's own from before
+        // the work moved, and the one that came back with the log, which holds
+        // that and what the session over there added to it.
+        let kept = |entry: &str, named: &str| {
+            projects
+                .join(entry)
+                .join("bbbb-2222")
+                .join("subagents")
+                .join(named)
+        };
+
+        std::fs::write(kept(here, "one.jsonl"), "{}\n").unwrap();
+        std::fs::write(kept(there, "one.jsonl"), "{}\n").unwrap();
+        std::fs::write(kept(there, "two.jsonl"), "{}\n").unwrap();
+
+        assert_eq!(filed(&projects, "bbbb-2222", here).await, Ok(ours));
+
+        assert!(
+            kept(here, "one.jsonl").is_file() && kept(here, "two.jsonl").is_file(),
+            "the resumed session reads every subagent log and every kept tool \
+             output the conversation has, this side of the move and the other",
+        );
+        assert!(
+            !projects.join(there).join("bbbb-2222").exists(),
+            "and nothing of it is left under the entry it came home under",
+        );
+
+        let mut left: Vec<String> = std::fs::read_dir(projects.join(here))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+
+        assert_eq!(
+            left,
+            ["bbbb-2222", "bbbb-2222.jsonl"],
+            "and what was put aside for the move was taken away with it",
         );
     }
 
