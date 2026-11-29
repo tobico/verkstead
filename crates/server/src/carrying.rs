@@ -142,10 +142,10 @@ pub(crate) enum Instead {
     /// relocation could not name a destination on it.
     NoRecord(AgentType),
 
-    /// The record is there more than once and the copies have gone different
-    /// ways: two branches of one conversation, which is what an account written
-    /// by an older Verkstead holds. Resuming one of them would pick a
-    /// conversation up where it was not left, so none of them is — see
+    /// The record is there more than once and nothing says which of the copies
+    /// is the conversation, which is what an account written by an older
+    /// Verkstead holds. Resuming one of them would pick a conversation up where
+    /// it was not left, so none of them is — see
     /// [`crate::transcript::Missing::Diverged`].
     Diverged(AgentType),
 
@@ -248,8 +248,8 @@ impl Instead {
             ),
 
             Self::Diverged(harness) => format!(
-                "this account holds {harness}'s record of that conversation twice over, and the \
-                 two copies have gone different ways, so neither of them is where it was left",
+                "this account holds {harness}'s record of that conversation more than once, and \
+                 there's no telling which of them is the conversation",
                 harness = harness.word(),
             ),
 
@@ -416,6 +416,15 @@ mod tests {
         assert!(
             said.contains("grok") && said.contains("isn't on this device"),
             "the record that is not here is named by the harness that keeps it: {said:?}",
+        );
+
+        let said = Instead::Diverged(AgentType::Claude).saying(Occasion::Arrived);
+
+        assert!(
+            said.contains("more than once")
+                && said.contains("no telling which of them is the conversation"),
+            "the record being there more than once is named, and not a count or a \
+             cause nothing here knows: {said:?}",
         );
 
         let said = Instead::Refused {

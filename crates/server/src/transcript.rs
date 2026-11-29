@@ -701,7 +701,7 @@ pub(crate) enum Carried {
 /// **Both are Verkstead's own Resume, and they are not the same sentence.** What
 /// the human sees either way is a session appearing, so the arrival says on the
 /// Timeline which of the two it was: a record that is not there and a record
-/// that is there twice over are one outcome and two reasons. See
+/// that is there more than once are one outcome and two reasons. See
 /// [`crate::carrying::Instead`], which writes each of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Missing {
@@ -710,8 +710,9 @@ pub(crate) enum Missing {
     /// filesystem would not move under the entry it has to be under.
     Nowhere,
 
-    /// There more than once, and the copies have gone different ways — two
-    /// branches of one conversation, and nothing here picks one of them to be
+    /// There more than once, and nothing says which of the copies is the
+    /// conversation — ones that have gone different ways, and ones a copy of
+    /// which could not be read — so nothing here picks one of them to be
     /// carried on. See [`the_whole_of_it`].
     Diverged,
 }
@@ -748,12 +749,12 @@ pub(crate) enum Missing {
 /// [`filed`]. Grok's answer is the same word with its own relocation in front of
 /// it.
 ///
-/// **And [`Missing::Diverged`] is a log that is there twice over**, which is a
-/// store an older Verkstead wrote: a copy carried home under the entry for one
+/// **And [`Missing::Diverged`] is a log that is there more than once**, which is
+/// a store an older Verkstead wrote: a copy carried home under the entry for one
 /// name while the device that ran it kept its own under another. One that holds
-/// the other is the conversation and is carried on from; two that have gone
-/// different ways are Verkstead's own Resume, with the Timeline saying so — see
-/// [`the_whole_of_it`].
+/// every other is the conversation and is carried on from; copies nothing says
+/// that of are Verkstead's own Resume, with the Timeline saying no more than
+/// that — see [`the_whole_of_it`].
 ///
 /// **The entry rather than the whole of `projects/`**, though claude itself would
 /// look further: a session id is resolved across every entry claude can see
@@ -919,9 +920,9 @@ async fn filed(projects: &Path, session: &str, entry: &str) -> Result<PathBuf, M
         tracing::info!(
             session = %session,
             copies = copies.len(),
-            "this account holds the carried log of a Claude session more than once and the \
-             copies have gone different ways, so the session is re-primed rather than resumed \
-             against one branch of it",
+            "this account holds the carried log of a Claude session more than once and nothing \
+             says which of the copies is the conversation, so the session is re-primed rather \
+             than resumed against one of them",
         );
 
         return Err(Missing::Diverged);
@@ -1035,9 +1036,12 @@ async fn copies_of(projects: &Path, session: &str) -> Vec<PathBuf> {
 /// copies of the same length, which are the same file twice wherever they are an
 /// answer at all.
 ///
-/// `None` is copies that have gone different ways: two sessions that resumed one
-/// id against two logs, which is what an older Verkstead left behind. Neither is
-/// the conversation and nothing here chooses — see [`Missing::Diverged`].
+/// `None` is nothing that can be said to hold the rest: copies that have gone
+/// different ways, which is two sessions that resumed one id against two logs
+/// and what an older Verkstead left behind, and copies one of which could not be
+/// read, a file nothing can be read of being one nothing can be said about.
+/// Neither is the conversation and nothing here chooses — see
+/// [`Missing::Diverged`], which says no more than that on the Timeline.
 async fn the_whole_of_it(copies: &[PathBuf], preferred: &Path) -> Option<PathBuf> {
     let mut held = Vec::new();
 

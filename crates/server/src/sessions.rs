@@ -4065,8 +4065,9 @@ async fn carried_on(
     };
 
     // And the record itself, which is where the two ways of not having one part:
-    // a record that is not there, and one that is there twice over with the
-    // copies gone different ways — see [`crate::transcript::Missing`].
+    // a record that is not there, and one that is there more than once with
+    // nothing saying which copy is the conversation — see
+    // [`crate::transcript::Missing`].
     let carried =
         match crate::transcript::carried(&pairing.profile, &continued.session_id, worktree, home)
             .await

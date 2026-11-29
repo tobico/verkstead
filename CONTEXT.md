@@ -905,13 +905,16 @@ one whose opening line said nothing about which session it was, which is a sessi
 that was never named on the record at all. OpenCode's is the same said of a row: a
 store that did not come across, a store holding no row of that id, and one whose
 shape this build cannot write into.
-**The record there twice over is the fifth**, and it is Claude's alone: an account
-written before a store held one log of a session or none keeps two, and where
-neither of them holds the other they are two branches of one conversation. Picking
-one would be a conversation carried on from where it was not left, so neither is,
-and both are left in the account for somebody to look at. The Notice says that
-rather than that the record is missing, which it is not: the two are one outcome
-and two reasons, and the human reading the Timeline is owed the one that happened.
+**The record there more than once is the fifth**, and it is Claude's alone: an
+account written before a store held one log of a session or none keeps a second,
+and where none of the copies holds every other nothing says which of them is the
+conversation — ones that have gone different ways, and ones a copy of which could
+not be read. Picking one would be a conversation carried on from where it was not
+left, so none is, and all of them are left in the account for somebody to look
+at. The Notice says that much and no more — the record is there more than once
+and which copy is the conversation is not known — rather than that the record is
+missing, which it is not: the two are one outcome and two reasons, and the human
+reading the Timeline is owed the one that happened.
 **And the sixth is the harness refusing**, which is the one reason nothing can know
 before the launch: the log was proved to be there and the line was written, and the
 harness said no anyway. What says so is the shape of the ending rather than anything
