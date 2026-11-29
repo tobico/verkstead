@@ -502,24 +502,33 @@ mod tests {
         .await
         .unwrap();
 
-        // The last session of that account ending.
+        // The last session of that account ending: the log folded back into
+        // the store, and the store let go of.
         sqlx::raw_sql("PRAGMA wal_checkpoint(TRUNCATE);")
             .execute(&store)
             .await
             .unwrap();
         store.close().await;
 
-        let at = store_of(home);
-        for sibling in ["-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{sibling}", at.display()));
-        }
+        // And the account as that leaves it, made by **copying the one file**
+        // rather than by taking the siblings away beside it. The same state,
+        // and the only way to reach it that every platform allows: Windows
+        // refuses to unlink a file something still holds, and whether SQLite
+        // has let go of a `-wal` by the time a pool says it is closed is its
+        // business rather than this test's.
+        let resting = tempfile::tempdir().unwrap();
+        let at = store_of(resting.path());
 
-        assert!(
-            !at.with_extension("db-wal").exists(),
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::copy(store_of(home), &at).unwrap();
+
+        assert_eq!(
+            std::fs::read_dir(at.parent().unwrap()).unwrap().count(),
+            1,
             "the store is the one file an account at rest is left with"
         );
         assert!(
-            holds_a_login(home).await,
+            holds_a_login(resting.path()).await,
             "and the login in it is still a login"
         );
     }
