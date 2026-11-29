@@ -19,6 +19,14 @@
 //! word for word, so it is drawn above the rows too — see `Dependencies.tsx`'s
 //! `RESTART`.
 //!
+//! **And one row's command takes something off the machine first.** OpenCode's,
+//! on every tab that installs it from npm: `@opencode/cli` is opencode 2 and
+//! `opencode-ai` is opencode 1, both ship a program called `opencode`, and npm
+//! refuses to overwrite one it did not install — so the line that works on a
+//! machine already on the 1.x package is the removal and then the install. It
+//! does nothing on a machine that has neither, which is what lets one line be
+//! the line for both. See [`opencodeFromNpm`].
+//!
 //! **A row may lead with one install and keep another under it.** Claude Code is
 //! the row that does, on every tab but the Mac's: the vendor's own installer
 //! first, because a distribution's package can be too old to connect at all —
@@ -260,24 +268,6 @@ const AGY_WINDOWS: Instruction = {
     "once it is installed.",
 };
 
-/// OpenCode the way OpenCode installs it, which is what the one tab with no
-/// package manager on it has.
-///
-/// **It lands under the home and nowhere a Mac already looks.** Anthropic's
-/// installer writes into `~/.local/bin`, which is on the Mac floor; this one
-/// writes into `~/.opencode/bin`, which is on nobody's. So a tick is the way to
-/// run it — Verkstead puts what it installed on every session's `PATH` — and a
-/// run by hand is the sentence every other tab's note says: the directory has
-/// to be on the `PATH` Verkstead is started from.
-const OPENCODE_NATIVE: Instruction = {
-  command: "curl -fsSL https://opencode.ai/install | bash",
-  note:
-    "OpenCode's own installer. It puts opencode in ~/.opencode/bin, which a " +
-    "Mac session doesn't look in by itself. Tick the row and Verkstead puts it " +
-    "on every session's PATH, or run this by hand and add it to the PATH of " +
-    "the shell Verkstead is started from.",
-};
-
 /// A harness from npm, installed for the whole machine rather than for a user.
 ///
 /// `-g` under the distribution's own node lands the binary in `/usr/local/bin`
@@ -293,6 +283,66 @@ function npm(pkg: string, node: string): Instruction {
       `session reaches with nothing else to set. Without npm yet: ${node}.`,
   };
 }
+
+/// The two packages opencode comes in: 2.x, and the 1.x one it replaces.
+const OPENCODE_2 = "@opencode/cli";
+const OPENCODE_1 = "opencode-ai";
+
+/// And opencode's, which takes the package it replaces off the machine first.
+///
+/// **One line rather than two, and in that order.** `@opencode/cli` is opencode
+/// 2 and `opencode-ai` is opencode 1; both ship a program called `opencode`,
+/// and npm refuses to overwrite one it did not install — so an install with the
+/// old package still there exits with `EEXIST` and lands nothing. Taking off a
+/// package that was never installed costs nothing, so the one line is right on
+/// a machine that has neither.
+///
+/// This is what the wizard's own run does too, and the two say it the same way
+/// — see `crates/server/src/onboarding/install.rs`'s `npm_lines`.
+function opencodeFromNpm(node: string): Instruction {
+  return {
+    command: `sudo npm uninstall -g ${OPENCODE_1} && sudo npm install -g ${OPENCODE_2}`,
+    from: "npm",
+    note:
+      "A -g install puts the binary in /usr/local/bin or /usr/bin, which a " +
+      `session reaches with nothing else to set; ${OPENCODE_1} is opencode 1 ` +
+      "and ships the same program, so it comes off first. Without npm yet: " +
+      `${node}.`,
+  };
+}
+
+/// And the same on the Mac with no package manager, where the install is this
+/// user's own rather than the machine's.
+///
+/// **No `sudo`, because nothing here is root's.** This Mac's node is the
+/// human's own — Homebrew, which carries it on the other Mac, has dropped this
+/// one — so where its `npm` puts a `-g` install is where that node says, and
+/// asking for root would only break the one it installed. The vendor script
+/// this row used to carry installs opencode 1 and refuses 2.x outright, which
+/// is why the row is a package here as well.
+const OPENCODE_ON_INTEL: Instruction = {
+  command: `npm uninstall -g ${OPENCODE_1} && npm install -g ${OPENCODE_2}`,
+  from: "npm",
+  note:
+    `${OPENCODE_1} is opencode 1 and ships the same program, so it comes off ` +
+    "first. Without npm yet: install node from nodejs.org, this Mac having no " +
+    "package manager to fetch it.",
+};
+
+/// And the same on Windows, where there is no `sudo` and no `&&`.
+///
+/// `;` rather than `&&`: the shell is PowerShell, where `&&` is not a word. The
+/// removal failing leaves the old program where it is, so the install behind it
+/// says so itself.
+const OPENCODE_WINDOWS: Instruction = {
+  command: `npm uninstall -g ${OPENCODE_1}; npm install -g ${OPENCODE_2}`,
+  from: "npm",
+  note:
+    "A -g install puts the binary in %APPDATA%\\npm, which Node's own " +
+    `installer puts on your PATH; ${OPENCODE_1} is opencode 1 and ships the ` +
+    "same program, so it comes off first. Without npm yet: winget install " +
+    "--id OpenJS.NodeJS.",
+};
 
 /// And the same on Windows, which has no `sudo` and takes its node from winget.
 function windowsNpm(pkg: string): Instruction {
@@ -470,7 +520,7 @@ export const GUIDES: Record<Distro, Guide> = {
       },
 
       Grok: GROK_UNIX,
-      OpenCode: OPENCODE_NATIVE,
+      OpenCode: OPENCODE_ON_INTEL,
       Agy: AGY_ON_A_MAC,
 
       Gh: {
@@ -502,7 +552,7 @@ export const GUIDES: Record<Distro, Guide> = {
       ),
       Codex: windowsNpm("@openai/codex"),
       Grok: GROK_WINDOWS,
-      OpenCode: windowsNpm("opencode-ai"),
+      OpenCode: OPENCODE_WINDOWS,
       Agy: AGY_WINDOWS,
       Gh: { command: "winget install --id GitHub.cli" },
       Wsl: WSL_ON_WINDOWS,
@@ -540,7 +590,7 @@ export const GUIDES: Record<Distro, Guide> = {
       ),
       Codex: npm("@openai/codex", "sudo apt install nodejs npm"),
       Grok: GROK_UNIX,
-      OpenCode: npm("opencode-ai", "sudo apt install nodejs npm"),
+      OpenCode: opencodeFromNpm("sudo apt install nodejs npm"),
       Agy: AGY_UNIX,
       Gh: { command: "sudo apt install gh" },
       Wsl: WSL_ELSEWHERE,
@@ -558,7 +608,7 @@ export const GUIDES: Record<Distro, Guide> = {
       ),
       Codex: npm("@openai/codex", "sudo dnf install nodejs npm"),
       Grok: GROK_UNIX,
-      OpenCode: npm("opencode-ai", "sudo dnf install nodejs npm"),
+      OpenCode: opencodeFromNpm("sudo dnf install nodejs npm"),
       Agy: AGY_UNIX,
       Gh: { command: "sudo dnf install gh" },
       Wsl: WSL_ELSEWHERE,
@@ -576,7 +626,7 @@ export const GUIDES: Record<Distro, Guide> = {
       ),
       Codex: npm("@openai/codex", "sudo apt install nodejs npm"),
       Grok: GROK_UNIX,
-      OpenCode: npm("opencode-ai", "sudo apt install nodejs npm"),
+      OpenCode: opencodeFromNpm("sudo apt install nodejs npm"),
       Agy: AGY_UNIX,
       Gh: { command: "sudo apt install gh" },
       Wsl: WSL_ELSEWHERE,
@@ -594,7 +644,7 @@ export const GUIDES: Record<Distro, Guide> = {
       ),
       Codex: npm("@openai/codex", "sudo pacman -S npm"),
       Grok: GROK_UNIX,
-      OpenCode: npm("opencode-ai", "sudo pacman -S npm"),
+      OpenCode: opencodeFromNpm("sudo pacman -S npm"),
       Agy: AGY_UNIX,
       Gh: { command: "sudo pacman -S github-cli" },
       Wsl: WSL_ELSEWHERE,
@@ -622,7 +672,7 @@ export const GUIDES: Record<Distro, Guide> = {
       ),
       Codex: npm("@openai/codex", "install your distribution's nodejs and npm"),
       Grok: GROK_UNIX,
-      OpenCode: npm("opencode-ai", "install your distribution's nodejs and npm"),
+      OpenCode: opencodeFromNpm("install your distribution's nodejs and npm"),
       Agy: AGY_UNIX,
       Gh: {
         note:

@@ -849,8 +849,23 @@ describe("a member's account that cannot be run from here", () => {
     expect(card.textContent).not.toContain(said);
   });
 
+  /// And a harness that is there and is an older release than Verkstead runs
+  /// says so beside it, pointing at the one place an install is updated — the
+  /// opencode 1.x whose launch line, store and login all moved under the 2.x
+  /// port. See `src/broken.ts`.
+  it("says a harness too old to run a session on, and where to update it", async () => {
+    serving(whenever("/api/ui/profiles", json(troubled("HarnessTooOld"))));
+    mountCards();
+
+    await waitFor(() => screen.getByText(reads(MIRROR)));
+
+    const said = `The ${AGENT_NAME[MIRROR.account.agent_type]} on this machine is an older release than Verkstead runs. Update it in setup.`;
+
+    expect(marks(theCard(reads(MIRROR)))).toEqual([{ label: said, red: true }]);
+  });
+
   /// And none of them takes the row off the list: two rows in, two rows drawn.
-  it.each(["NoBoundDevice", "HarnessMissing"] as const)(
+  it.each(["NoBoundDevice", "HarnessMissing", "HarnessTooOld"] as const)(
     "leaves a row reading %s on the list",
     async (broken) => {
       serving(whenever("/api/ui/profiles", json(troubled(broken))));

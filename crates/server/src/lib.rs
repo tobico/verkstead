@@ -117,6 +117,9 @@ mod drivers;
 /// three arms are spawned commands with no toolkit behind them, so the asking
 /// lives with the server rather than with the app that has the screen.
 pub mod elevate;
+/// What a session says about itself in an escape on its own terminal — the
+/// state it is in, and the name its harness gave it.
+mod escapes;
 /// The sweep that keeps each language's store under its size.
 ///
 /// Public for [`units`]'s reason: the proofs that fill a store with each tool
@@ -226,6 +229,9 @@ mod nudging;
 /// it is a server stood up over a stated machine, which is a test standing
 /// where a start does.
 pub mod onboarding;
+/// An OpenCode login, which on the 2.x line is `credential` rows in the store
+/// rather than a file — see [`opencode::holds_a_login`] and [`opencode::lent`].
+mod opencode;
 mod own_sets;
 /// What a Repo nothing has grilled arrives with in its pickers when there is no
 /// last start to copy: one account per harness order and a model per role.
@@ -293,6 +299,9 @@ mod records;
 /// A call for one of this device's members, put to that member over the Peer
 /// Listener and answered back to the browser untouched.
 mod relaying;
+/// Which release of a harness is on this machine: asked of the harness at a
+/// press, put on every session's record, and the 1.x opencode refused.
+mod releases;
 /// Whether this machine can be reached from a phone: what its Tailscale is
 /// doing, and whether the tailnet name is in front of the workbench.
 pub mod remote;

@@ -2293,7 +2293,7 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     // It reads as a session that has stopped: the fixture is a payload rather
     // than a moment, and a running one would be a page drawing a spinner over
     // something that has not moved since 2026.
-    let capture = store::start_capture(&pool, grilling, None, None)
+    let capture = store::start_capture(&pool, grilling, None, None, None)
         .await
         .unwrap();
     store::append_capture(
@@ -2614,7 +2614,7 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     // back, and one from before titles. The second is retired straight in rather than through
     // `retire_memo`, so its moment is a fixed one and the fixture does not move
     // with the clock.
-    let session = store::start_capture(&pool, directing, Some("task-02"), None)
+    let session = store::start_capture(&pool, directing, Some("task-02"), None, None)
         .await
         .unwrap();
     store::leave_memo(

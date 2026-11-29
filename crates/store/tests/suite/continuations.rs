@@ -99,7 +99,7 @@ async fn killed(pool: &SqlitePool, id: i64, session: &str, agent_type: AgentType
         model: Some("claude-opus-5".to_owned()),
     };
 
-    start_capture(pool, id, Some(session), Some(&pairing))
+    start_capture(pool, id, Some(session), Some(&pairing), None)
         .await
         .unwrap()
 }

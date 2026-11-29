@@ -1351,6 +1351,36 @@ describe("where each program was found", () => {
     );
   });
 
+  /// And an `opencode` on the 1.x line: a program the human really has and no
+  /// session can be started on, the port to opencode 2 having taken the 1.x
+  /// backend with it. So the row says which release it found and goes on
+  /// drawing the install that replaces it.
+  it("says when the opencode found is the line before this one", () => {
+    const { container } = hinted(
+      stating(
+        PART_WAY,
+        "OpenCode",
+        elsewhere({
+          seen: "TooOld",
+          at: "/usr/bin/opencode",
+          version: "1.19.6",
+        }),
+      ),
+    );
+    const opencode = row(container, "OpenCode");
+    const note = opencode.querySelector('[data-seen="TooOld"]')!;
+
+    expect(opencode.dataset.state).toBe("Absent");
+    expect(note.textContent).toContain("/usr/bin/opencode");
+    expect(note.textContent).toContain("is opencode 1.19.6");
+    expect(note.textContent).toContain("needs opencode 2");
+
+    // And it names no command of its own: the row's own instruction is
+    // directly under it, and that is a different line on each of the nine
+    // tabs.
+    expect(note.textContent).not.toContain("npm");
+  });
+
   /// And a name on no `PATH` at all was seen nowhere: nothing is said under it
   /// but what to install.
   it("says nothing under a name that was seen nowhere", () => {
@@ -1452,11 +1482,39 @@ describe("what each machine is told to run", () => {
     expect(GUIDES.MacOs.rows.Codex.command).toBe("brew install --cask codex");
     expect(GUIDES.MacOs.rows.OpenCode.command).toBe("brew install opencode");
 
-    // And OpenCode's own installer on the Mac that has no Homebrew to install
-    // the formula with.
+    // And opencode 2's package on the Mac that has no Homebrew to install the
+    // formula with: its vendor script installs the 1.x line and refuses 2.x,
+    // so this row is npm's here as it is on every other tab — without the
+    // sudo, this Mac's node being the human's own.
     expect(GUIDES.MacOsIntel.rows.OpenCode.command).toBe(
-      "curl -fsSL https://opencode.ai/install | bash",
+      "npm uninstall -g opencode-ai && npm install -g @opencode/cli",
     );
+  });
+
+  /// Both packages ship a program called `opencode` and npm refuses to
+  /// overwrite one it did not install, so an install with `opencode-ai` still
+  /// there lands nothing at all — which is why every tab that installs the
+  /// package takes the old one off in front of it, and the wizard's own run
+  /// does the same.
+  it("takes opencode 1 off the machine before installing opencode 2", () => {
+    for (const distro of DISTROS) {
+      const opencode = GUIDES[distro].rows.OpenCode;
+
+      // Homebrew's formula is already 2.x and `brew install` upgrades an
+      // outdated install, and NixOS installs from its configuration rather
+      // than from a command: neither names a package to remove.
+      if (distro === "MacOs" || distro === "NixOs") {
+        expect(opencode.command).not.toContain("opencode-ai");
+        continue;
+      }
+
+      expect(opencode.command).toContain("@opencode/cli");
+      expect(opencode.command).toMatch(/npm uninstall -g opencode-ai(;| &&)/);
+      expect(opencode.command?.indexOf("uninstall")).toBeLessThan(
+        opencode.command?.indexOf("install -g @opencode/cli") ?? 0,
+      );
+      expect(opencode.note).toContain("opencode 1");
+    }
   });
 
   /// The `grok-cli` in nixpkgs is somebody else's agent and the one on npm is a

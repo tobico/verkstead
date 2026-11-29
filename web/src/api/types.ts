@@ -390,7 +390,24 @@ model: string | null,
  * session started before this was written down, which the reading draws
  * without a mark rather than guessing one.
  */
-agent_type: AgentType | null, };
+agent_type: AgentType | null, 
+/**
+ * And which release of that harness ran it: `2.3.0` for an OpenCode
+ * session launched on opencode 2.3.0.
+ *
+ * **What makes a behaviour read off a transcript attributable.** An
+ * escape sequence, a store schema, the shape of a tool call: each was
+ * measured against some release, and a record that said only *OpenCode*
+ * would leave a run from before an upgrade and one from after it reading
+ * alike. Off the record beside the three above and for their reason.
+ *
+ * `null` wherever there is nothing true to say: a harness whose release
+ * Verkstead does not read — which is every one but OpenCode — one that
+ * was not on this machine when the session started, and a session from
+ * before any of this was written down. The reading says nothing rather
+ * than guessing.
+ */
+release: string | null, };
 
 /**
  * Which agent a session runs, on its own rather than as an account's shape.
@@ -1049,7 +1066,7 @@ export type BriefSaved = "Saved" | "NoSuchConversation" | "NotDrafting";
  * a picker, and a Pairing made against one goes on reading as a Pairing — with
  * a broken Profile in it.
  */
-export type Broken = "DirMissing" | "ConfigMissing" | "HomeMissing" | "NoBoundDevice" | "HarnessMissing" | "SignedOut";
+export type Broken = "DirMissing" | "ConfigMissing" | "HomeMissing" | "NoBoundDevice" | "HarnessMissing" | "HarnessTooOld" | "SignedOut";
 
 /**
  * One session's Capture, whole, as the details pane receives it.
@@ -6173,12 +6190,14 @@ export type Screen = { repaint: string, columns: number, rows: number, };
 /**
  * Where a program was seen that a session still cannot run.
  *
- * The half of *absent* that is worth a sentence. A name is missing in four
+ * The half of *absent* that is worth a sentence. A name is missing in five
  * ways that are not the same thing to do anything about, and a row saying only
  * *absent* would send somebody to install what they have already got: a
  * program on the server's own `PATH` and not on a session's is a shell profile
- * and a restart rather than an install, and a `claude` that is the desktop app
- * is Claude Code already on the machine with no CLI on the end of its name.
+ * and a restart rather than an install, a `claude` that is the desktop app is
+ * Claude Code already on the machine with no CLI on the end of its name, and
+ * an `opencode` on the 1.x line is an install to replace rather than one to
+ * start.
  *
  * Flat on the wire — `{"seen": "Beyond", "at": "…"}` — the way
  * [`DependencyState`] is, so the viewer narrows on a field rather than
@@ -6206,7 +6225,15 @@ at: string, } | { "seen": "Desktop",
 /**
  * The desktop app, where the name resolved.
  */
-at: string, };
+at: string, } | { "seen": "TooOld", 
+/**
+ * Where the name resolved, which is the install to be replaced.
+ */
+at: string, 
+/**
+ * And the release it answered with, as it said it: `1.19.6`.
+ */
+version: string, };
 
 /**
  * Where the serve switch is being put.

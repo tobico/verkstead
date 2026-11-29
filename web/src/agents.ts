@@ -71,8 +71,8 @@ export const NEEDS_A_LOGIN: Record<AgentType, boolean> = {
   Agy: true,
 };
 
-/// What one session was, or would be, run under: the three recorded facts the
-/// reading is made of.
+/// What one session was, or would be, run under: the recorded facts the reading
+/// is made of.
 ///
 /// Plain fields rather than a Pairing, because half the sites that draw this
 /// have no Pairing to hand — a finished run holds the profile's *name* and the
@@ -94,6 +94,14 @@ export type Said = {
   /// an unnamed Profile alike — and reads as nothing: there is no account to
   /// point at, so there is nothing to call it.
   profile: string | null;
+  /// And which release of the backend ran it: `2.3.0` for a session launched
+  /// on opencode 2.3.0.
+  ///
+  /// `null` wherever there is nothing true to say, which is most of the time:
+  /// a backend whose release Verkstead does not read, and a *pairing* rather
+  /// than a record — nothing has run yet, so no release has. The reading drops
+  /// it where it is absent rather than leaving a gap where a version would be.
+  release?: string | null;
 };
 
 /// What an unnamed Profile is called where a name has to be shown.
@@ -111,10 +119,15 @@ export const DEFAULT_PROFILE = "Default";
 /// How one of them reads: the backend, the model, and the Profile's own name
 /// where that is what tells two of them apart.
 ///
-/// "Claude Code Fable 5 — Work", "Grok 4.6", "OpenCode Minimax M2.1". The
-/// model's name comes first in nobody's reading: what a human is choosing
+/// "Claude Code Fable 5 — Work", "Grok 4.6", "OpenCode 2.3.0 Minimax M2.1".
+/// The model's name comes first in nobody's reading: what a human is choosing
 /// between is accounts on backends, and the backend is the word that sorts
 /// them.
+///
+/// **The release goes on the backend's word**, where a record names one: it is
+/// the backend's version and nothing else's, and a number on its own at the
+/// end of the line would be a number nobody could attribute. A pairing names
+/// none, nothing has run yet.
 ///
 /// `saved` is the Profiles as they stand, which decides one thing only — whether
 /// the Profile's name is worth saying. A backend with one account needs no name
@@ -126,23 +139,31 @@ export function reading(said: Said, saved: ProfileEntry[] | undefined): string {
 
   // Joined rather than appended, so that a record holding nothing but a profile
   // name reads as the name rather than as an em dash with a name after it.
-  return [words(harness, said.model, model), named(said, saved)]
+  return [
+    words(harness, said.model, model, said.release ?? null),
+    named(said, saved),
+  ]
     .filter((part) => part !== "")
     .join(" · ");
 }
 
-/// The reading's first half: the backend and the model, with the backend dropped
-/// where the model's name has already said it.
+/// The reading's first half: the backend with its release, and the model, with
+/// the backend dropped where the model's name has already said it.
 ///
 /// Dropped on the model's *name* rather than on its id, which is why an id the
 /// build does not know keeps the backend beside it: `claude-opus-9` under Claude
 /// Code would collapse to itself, and a reading that quietly stopped naming the
 /// backend on every model that shipped after the build would be the list going
 /// stale in the one place it is not allowed to.
+///
+/// **And never dropped where there is a release to say**, which is the one
+/// thing that holds the backend's word in place: the release hangs off it, and
+/// dropping the word would take a recorded fact off the line with it.
 function words(
   harness: string | null,
   id: string | null,
   model: string | null,
+  release: string | null,
 ): string {
   if (harness === null) {
     // Nothing recorded at all is not this function's to invent a word for: what
@@ -151,13 +172,15 @@ function words(
     return model ?? "";
   }
 
+  const backend = release === null ? harness : `${harness} ${release}`;
+
   if (model === null) {
-    return harness;
+    return backend;
   }
 
-  return id !== null && known(id) && brands(harness, model)
+  return release === null && id !== null && known(id) && brands(harness, model)
     ? model
-    : `${harness} ${model}`;
+    : `${backend} ${model}`;
 }
 
 /// Whether a model's name already names its backend's brand: the first word of
@@ -238,7 +261,7 @@ export function briefly(said: Said, saved: ProfileEntry[] | undefined): string {
 /// What one finished or running session was launched under, off the record it
 /// wrote as it started.
 ///
-/// The three fields under three other names, and one coercion: a record with no
+/// The recorded fields under other names, and one coercion: a record with no
 /// name in it becomes the empty one, which the reading drops rather than drawing
 /// an em dash with nothing after it. Two things arrive that way — a session from
 /// before Verkstead wrote a Profile's name down, and one launched under a
@@ -251,5 +274,6 @@ export function ran(output: AgentOutputEvent): Said {
     agent: output.agent_type,
     model: output.model,
     profile: output.profile ?? "",
+    release: output.release,
   };
 }

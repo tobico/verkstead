@@ -1347,22 +1347,24 @@ function Where(props: { of: Found }): JSX.Element {
 /// And where a row that is *not* there saw the name: a program the human has
 /// that no session can open.
 ///
-/// Four sentences for the four ways that happens, because they are four
+/// Five sentences for the five ways that happens, because they are five
 /// different things to do about it — a directory to put on the `PATH` Verkstead
 /// is started with, an install to move somewhere a session can reach, a link
-/// left behind by an install that has gone, and the Claude Code desktop app
-/// standing where the CLI would. A row with none of them saw the name nowhere
-/// at all, and what it says is the instruction under it.
+/// left behind by an install that has gone, the Claude Code desktop app
+/// standing where the CLI would, and an opencode on the 1.x line the port to
+/// opencode 2 left behind. A row with none of them saw the name nowhere at all,
+/// and what it says is the instruction under it.
 ///
-/// The desktop app is the one of the four that is really there and really runs,
-/// so its sentence says which of the two programs the file is and leaves the
+/// The desktop app and the old opencode are the two that are really there and
+/// really run, so each sentence says which program the file is and leaves the
 /// install to the row's own instruction directly beneath it. **Naming a command
-/// here would name the wrong one**: the only platform this row appears on is
-/// Windows, where the row leads with Anthropic's own installer and keeps npm as
-/// the alternative under it, so a sentence with `npm install` in it would put
-/// the row's second choice above the row's first. The server's half of the same
-/// answer does name a command — see `sessions::desktop_app` — because a Notice
-/// has no row under it to read one off.
+/// here would name the wrong one**: the desktop app's row appears on Windows
+/// alone, where it leads with Anthropic's own installer and keeps npm as the
+/// alternative under it, so a sentence with `npm install` in it would put the
+/// row's second choice above the row's first — and the OpenCode row is a
+/// different command on every one of the nine tabs. The server's half of the
+/// desktop answer does name a command — see `sessions::desktop_app` — because a
+/// Notice has no row under it to read one off.
 function Seen(props: { at: SeenSomewhere }): JSX.Element {
   return (
     <Note class={styles.seen}>
@@ -1388,6 +1390,15 @@ function Seen(props: { at: SeenSomewhere }): JSX.Element {
         <Show when={props.at.seen === "Desktop"}>
           <code>{props.at.at}</code> is the Claude Code desktop app, not the
           command-line tool. The CLI is installed separately, as below.
+        </Show>
+
+        <Show when={props.at.seen === "TooOld" ? props.at : null}>
+          {(old) => (
+            <>
+              <code>{old().at}</code> is opencode {old().version}. A session
+              needs opencode 2, which replaces it.
+            </>
+          )}
         </Show>
       </span>
     </Note>

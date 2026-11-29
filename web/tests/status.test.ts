@@ -57,6 +57,7 @@ function ran(over: Partial<AgentOutputEvent>): AgentOutputEvent {
     profile: "Work",
     model: "claude-fable-5",
     agent_type: "Claude",
+    release: null,
     ...over,
   };
 }

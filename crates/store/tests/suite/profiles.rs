@@ -1138,6 +1138,7 @@ async fn removing_a_profile_leaves_what_ran_under_it_on_the_record() {
             profile: profile.clone(),
             model: Some(MODEL.to_owned()),
         }),
+        None,
     )
     .await
     .unwrap();
@@ -1200,6 +1201,7 @@ async fn a_session_under_a_profile_nobody_named_records_no_name() {
             profile,
             model: Some(MODEL.to_owned()),
         }),
+        None,
     )
     .await
     .unwrap();
@@ -1218,6 +1220,67 @@ async fn a_session_under_a_profile_nobody_named_records_no_name() {
     assert_eq!(ran.profile, None);
     assert_eq!(ran.model.as_deref(), Some(MODEL));
     assert_eq!(ran.agent_type, Some(AgentType::Claude));
+    assert_eq!(
+        ran.release, None,
+        "and no release, this harness having none Verkstead reads",
+    );
+}
+
+/// And the release the harness was on, where there was one to write down: the
+/// version as the harness printed it, which is what makes a behaviour measured
+/// off a transcript attributable to a release months later.
+///
+/// Beside the other three rather than in them, so a session from before this
+/// was written down and one whose harness would not say read alike — as
+/// nothing — rather than as a guess.
+#[tokio::test]
+async fn a_session_records_the_release_its_harness_was_on() {
+    let (_dir, pool) = fresh_pool().await;
+    let id = conversation(&pool).await;
+    let profile = saved(&pool, "work").await;
+
+    set_grilling_pairing(&pool, id, &profile.id, Some(MODEL))
+        .await
+        .unwrap();
+
+    start_grilling(
+        &pool,
+        id,
+        "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
+        Path::new("/var/lib/verkstead/worktrees/verkstead-amber-kestrel"),
+        &[],
+    )
+    .await
+    .unwrap();
+
+    let pairing = Pairing {
+        profile,
+        model: Some(MODEL.to_owned()),
+    };
+
+    start_capture(&pool, id, Some("on-2-3-0"), Some(&pairing), Some("2.3.0"))
+        .await
+        .unwrap();
+    start_capture(&pool, id, Some("on-nothing"), Some(&pairing), None)
+        .await
+        .unwrap();
+
+    let releases: Vec<Option<String>> = timeline(&pool, id)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|on| match on.event {
+            Event::AgentOutput(_, ran) => Some(ran.and_then(|ran| ran.release)),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        releases,
+        vec![Some("2.3.0".to_owned()), None],
+        "the one that was told a release keeps it, and the one that was not \
+         has none rather than an empty one",
+    );
 }
 
 /// Nothing anywhere still names a removed Profile, and the schema is what says

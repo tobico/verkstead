@@ -14,14 +14,15 @@
 //! and the backend's own flags after it. So `$1` is the model it was told to
 //! run, and everything Verkstead adds to that line goes on the end of it.
 //!
-//! **The Brief is `$2` on three of the four, and one place later on the
-//! fourth.** Claude Code, codex and grok each take it as the one positional
-//! argument; opencode's positional is the project to start in, so its Brief
-//! goes under `--prompt` and `$2` is the flag — see `Line::prompt` in the
-//! server's `sessions` module. The two stubs a session of that type runs put
-//! the two back into the order the rest of this reads them in, before anything
-//! looks at either, so every case below reads `$1` and `$2` whichever backend
-//! it is standing in for.
+//! **Except on the two backends whose line is not that shape.** The Antigravity
+//! CLI takes its Brief under `--prompt-interactive`, so its Brief is one place
+//! later; and opencode takes its Brief under `--prompt` and **no model at all**
+//! — opencode 2 rejects every spelling of the flag, so the model is in the
+//! `opencode.json` its root was written rather than on the line (see
+//! `Line::model` in the server's `sessions` module). The stubs that tell one
+//! session from another by its model run one line first that puts both back
+//! where the rest reads them — see [`THE_MODEL_AND_THE_BRIEF`] — so every case
+//! below reads `$1` and `$2` whichever backend it is standing in for.
 //!
 //! Watching a live session is here too, at the end, and is the one thing asked
 //! over a socket rather than of the Router: an upgrade is a connection rather
@@ -5448,11 +5449,18 @@ async fn a_grok_sessions_log_is_followed_out_of_its_root_where_memory_is_off() {
     assert_eq!(fixture.close().await, ConversationClosed::Closed);
 }
 
-/// An OpenCode session's record is found rather than named, and it is not a
-/// file: opencode takes no session id, and it keeps its sessions in one database
-/// under its account. So what says a session in there is this one is the
-/// directory it recorded opening in and its having been created after this
-/// session was launched — Codex's rule, against a store of another shape.
+/// An OpenCode session that said nothing about itself has its record found
+/// rather than named, and it is not a file: opencode takes no session id, and
+/// it keeps its sessions in one database under its account. So what says a
+/// session in there is this one is the directory it recorded opening in and its
+/// having been created after this session was launched — Codex's rule, against
+/// a store of another shape.
+///
+/// **This is the finder behind the reading**, rather than the reading itself: a
+/// real opencode 2 says which row is its own on its own terminal, and the test
+/// under this one is that. What this one stands is the build that says nothing
+/// — and the finder is what answers for it, exactly as it did before there was
+/// anything to say.
 ///
 /// The store is written from outside the sandbox, because there is no `sqlite3`
 /// on the system profile for a stub to write one with — and it is written the
@@ -5462,10 +5470,12 @@ async fn a_grok_sessions_log_is_followed_out_of_its_root_where_memory_is_off() {
 /// the record of this session, and the two beside it say so in the only way a
 /// test can — by being followed instead if the finder gets it wrong.
 ///
-/// What lands is each record whole: opencode's own kind, its place in the
+/// What lands is each message whole: opencode's own kind, its place in the
 /// session's sequence, and the payload byte for byte — and what the row counts
 /// of it is what the pane would draw, which for these two is the turn put to
-/// the session and nothing for the session's own row.
+/// the session and the words, the call and the answer of the step that followed
+/// it. Written in two goes, because a Transcript that only came out whole at
+/// the end would be no Transcript to watch.
 #[tokio::test]
 async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its_worktree() {
     let spill = tempfile::tempdir().unwrap();
@@ -5498,9 +5508,9 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
     opencode_record(
         &store,
         "ses_elsewhere",
-        0,
-        "session.created.1",
-        r#"{"info":{"title":"Another Conversation."}}"#,
+        4,
+        "user",
+        r#"{"text":"Another Conversation."}"#,
     )
     .await;
 
@@ -5510,9 +5520,9 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
     opencode_record(
         &store,
         "ses_before",
-        0,
-        "session.created.1",
-        r#"{"info":{"title":"An hour ago."}}"#,
+        4,
+        "user",
+        r#"{"text":"An hour ago."}"#,
     )
     .await;
 
@@ -5521,9 +5531,9 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
     opencode_record(
         &store,
         "ses_mine",
-        0,
-        "session.created.1",
-        &format!(r#"{{"info":{{"title":"Rate limiting","directory":"{worktree}"}}}}"#),
+        4,
+        "user",
+        &format!(r#"{{"text":"Rate limiting","directory":"{worktree}"}}"#),
     )
     .await;
 
@@ -5531,26 +5541,19 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
 
     assert_eq!(
         first,
-        [
-            r#"{"kind":"session.created.1","seq":0,"record":{"info":{"title":"Rate limiting","directory":"WORKTREE"}}}"#,
-        ]
-        .map(|line| line.replace("WORKTREE", &worktree)),
+        [r#"{"kind":"user","seq":4,"record":{"text":"Rate limiting","directory":"WORKTREE"}}"#]
+            .map(|line| line.replace("WORKTREE", &worktree)),
         "the session in the store that opened in this Worktree after this session \
-         started is the one followed, and its record should reach the Transcript \
+         started is the one followed, and its message should reach the Transcript \
          whole — opencode's own kind and its place in the sequence around the \
          payload as the store holds it",
     );
 
     // And a second poll takes what arrived since and only that, which is what a
     // cursor into a store means where a byte offset into a file meant it before.
-    opencode_record(
-        &store,
-        "ses_mine",
-        1,
-        "message.part.updated.1",
-        r#"{"part":{"type":"text","text":"Where does the counter live?"}}"#,
-    )
-    .await;
+    let step = r#"{"time":{"created":1,"completed":2},"content":[{"type":"text","text":"Where does the counter live?"},{"type":"tool","id":"call_1","name":"grep","state":{"status":"completed","input":{"pattern":"counter"},"content":[{"type":"text","text":"limits.rs:12"}]},"time":{"created":1,"ran":1,"completed":2}}]}"#;
+
+    opencode_record(&store, "ses_mine", 7, "assistant", step).await;
 
     let both = fixture.transcript_of(event, 2).await;
 
@@ -5558,9 +5561,9 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
         both,
         [
             first[0].clone(),
-            r#"{"kind":"message.part.updated.1","seq":1,"record":{"part":{"type":"text","text":"Where does the counter live?"}}}"#.to_owned(),
+            format!(r#"{{"kind":"assistant","seq":7,"record":{step}}}"#),
         ],
-        "and the record that arrived after it should be added rather than the \
+        "and the message that arrived after it should be added rather than the \
          whole of the session read again",
     );
 
@@ -5581,17 +5584,191 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
     let printed = fixture
         .until(|view| {
             output(view)
-                .filter(|printed| printed.turns.is_some())
+                .filter(|printed| printed.turns == Some(4))
                 .cloned()
         })
         .await;
 
     assert_eq!(
         printed.turns,
-        Some(1),
-        "and the row counts the reading the pane draws: the text put to the \
-         session is the one turn of it, and the session's own row is opencode's \
-         bookkeeping",
+        Some(4),
+        "and the row counts the reading the pane draws: the turn put to the \
+         session, then the words and the call and its answer out of the one step \
+         that followed — where the row saying the session had gone idle would be \
+         opencode's bookkeeping",
+    );
+
+    assert_eq!(fixture.close().await, ConversationClosed::Closed);
+}
+
+/// And a session whose words opencode wrote as rows of their own reaches the
+/// Transcript whole, which is what a 2.4 store's conversation is.
+///
+/// Read off a real **opencode 2.4.2 on Windows**: an assistant row's `content`
+/// is `[]` on every step and what the model said is a `session_part` apiece
+/// beside it. So the row alone is an empty step, and what has to arrive is the
+/// row *with its parts* — which is what this asks, through the whole chain
+/// rather than at the reader: the store, the poll, the line, and the count the
+/// row draws off it.
+#[tokio::test]
+async fn an_opencode_sessions_words_reach_the_transcript_out_of_the_rows_beside_the_message() {
+    let spill = tempfile::tempdir().unwrap();
+    let ran_in = spill.path().join("ran-in");
+
+    let fixture = grilling_spilling_on_opencode(
+        spill,
+        &format!(
+            r#"
+            printf '%s' "$(pwd)" > {ran_in}
+            printf 'Reading the brief.\n'
+            sleep 300
+            "#,
+            ran_in = ran_in.display(),
+        ),
+    )
+    .await;
+
+    let worktree = until_written(&ran_in).await;
+    let event = fixture.until(|view| output(view).map(|o| o.id)).await;
+
+    let store = opencode_store(&fixture.opencode_account()).await;
+
+    opencode_session(&store, "ses_mine", &worktree, 0).await;
+    opencode_record(&store, "ses_mine", 4, "user", r#"{"text":"Rate limiting"}"#).await;
+
+    // The step as 2.4.2 writes one: everything about it, and nothing of what
+    // was said.
+    let step = r#"{"time":{"created":1,"completed":2},"agent":"build","content":[]}"#;
+    let reasoning = r#"{"type":"reasoning","text":"The counter is the awkward part."}"#;
+    let words = r#"{"type":"text","text":"Where does the counter live?"}"#;
+    let call = r#"{"type":"tool","id":"call_1","name":"grep","state":{"status":"completed","input":{"pattern":"counter"},"content":[{"type":"text","text":"limits.rs:12"}]},"time":{"created":1,"ran":1,"completed":2}}"#;
+
+    opencode_record(&store, "ses_mine", 7, "assistant", step).await;
+    opencode_part(&store, "ses_mine", 7, 0, "reasoning", reasoning).await;
+    opencode_part(&store, "ses_mine", 7, 1, "text", words).await;
+    opencode_part(&store, "ses_mine", 7, 2, "tool", call).await;
+
+    let said = fixture.transcript_of(event, 2).await;
+
+    assert_eq!(
+        said,
+        [
+            r#"{"kind":"user","seq":4,"record":{"text":"Rate limiting"}}"#.to_owned(),
+            format!(
+                r#"{{"kind":"assistant","seq":7,"record":{step},"parts":[{reasoning},{words},{call}]}}"#
+            ),
+        ],
+        "the step should arrive with the rows opencode wrote beside it, each byte \
+         for byte and in opencode's own order",
+    );
+
+    let printed = fixture
+        .until(|view| {
+            output(view)
+                .filter(|printed| printed.turns == Some(5))
+                .cloned()
+        })
+        .await;
+
+    assert_eq!(
+        printed.turns,
+        Some(5),
+        "and the row counts what the pane draws out of them: the turn put, the \
+         thinking, the words, the call and its answer",
+    );
+
+    assert_eq!(fixture.close().await, ConversationClosed::Closed);
+}
+
+/// And an OpenCode session that *did* say which row is its own is known by
+/// that, rather than by the row the finder would have picked.
+///
+/// opencode 2 reports the id as soon as it has one — see the server's `escapes`
+/// module — and that is both earlier and surer than the finder: earlier,
+/// because the row is named before anything has been written into it, and
+/// surer, because it is the session's own word rather than a match on a
+/// directory and a moment.
+///
+/// What says the word was taken is that the two answers are made to differ.
+/// The row the session names is in another directory altogether and was created
+/// an hour before this session started, so no finder would ever pick it; the
+/// row beside it is this very Worktree a moment ago, which is precisely what
+/// the finder picks. The Transcript that arrives is the named one's, and the
+/// name on the record is the one the session said.
+#[tokio::test]
+async fn an_opencode_session_is_known_by_the_id_it_reports_rather_than_by_the_row_a_finder_picks() {
+    let spill = tempfile::tempdir().unwrap();
+    let ran_in = spill.path().join("ran-in");
+
+    let fixture = grilling_spilling_on_opencode(
+        spill,
+        &format!(
+            r#"
+            printf '%s' '{reported}'
+            printf 'Reading the brief.\n'
+
+            # Said, and read off the terminal, before anything is in the store
+            # for a finder to find: what this test is about is which of the two
+            # answers is taken, rather than which arrives first.
+            sleep 0.5
+
+            printf '%s' "$(pwd)" > {ran_in}
+            sleep 300
+            "#,
+            reported = OPENCODE_WORKING,
+            ran_in = ran_in.display(),
+        ),
+    )
+    .await;
+
+    let worktree = until_written(&ran_in).await;
+    let event = fixture.until(|view| output(view).map(|o| o.id)).await;
+
+    let store = opencode_store(&fixture.opencode_account()).await;
+
+    // The row the session named: somewhere else, an hour ago.
+    opencode_session(
+        &store,
+        OPENCODE_SESSION,
+        "/srv/worktrees/tables",
+        -3_600_000,
+    )
+    .await;
+    opencode_record(
+        &store,
+        OPENCODE_SESSION,
+        4,
+        "user",
+        r#"{"text":"Rate limiting"}"#,
+    )
+    .await;
+
+    // And the row the finder would have picked: this Worktree, now.
+    opencode_session(&store, "ses_found", &worktree, 0).await;
+    opencode_record(
+        &store,
+        "ses_found",
+        4,
+        "user",
+        r#"{"text":"Somebody else's conversation."}"#,
+    )
+    .await;
+
+    assert_eq!(
+        fixture.transcript_of(event, 1).await,
+        [r#"{"kind":"user","seq":4,"record":{"text":"Rate limiting"}}"#],
+        "the row the session said it was in is the one followed, whatever the \
+         finder would have made of the store",
+    );
+
+    let pool = open_database(&fixture.database).await.unwrap();
+
+    assert_eq!(
+        verkstead_store::session_id(&pool, event).await.unwrap(),
+        Some(OPENCODE_SESSION.to_owned()),
+        "and that id is the one Verkstead wrote down beside the session's Event, \
+         which is what leaves a device that never ran this session able to carry \
+         its conversation on",
     );
 
     assert_eq!(fixture.close().await, ConversationClosed::Closed);
@@ -5633,9 +5810,9 @@ async fn an_opencode_sessions_records_are_followed_out_of_its_root_where_memory_
     opencode_record(
         &account,
         "ses_the_humans",
-        0,
-        "session.created.1",
-        r#"{"info":{"title":"The human's own."}}"#,
+        4,
+        "user",
+        r#"{"text":"The human's own."}"#,
     )
     .await;
 
@@ -5647,18 +5824,11 @@ async fn an_opencode_sessions_records_are_followed_out_of_its_root_where_memory_
         .join(fixture.id.to_string());
     let store = opencode_store(&root).await;
     opencode_session(&store, "ses_mine", &worktree, 0).await;
-    opencode_record(
-        &store,
-        "ses_mine",
-        0,
-        "session.created.1",
-        r#"{"info":{"title":"Rate limiting"}}"#,
-    )
-    .await;
+    opencode_record(&store, "ses_mine", 4, "user", r#"{"text":"Rate limiting"}"#).await;
 
     assert_eq!(
         fixture.transcript_of(event, 1).await,
-        [r#"{"kind":"session.created.1","seq":0,"record":{"info":{"title":"Rate limiting"}}}"#],
+        [r#"{"kind":"user","seq":4,"record":{"text":"Rate limiting"}}"#],
         "the store in the root is the one followed, and not the account's"
     );
 
@@ -5690,11 +5860,13 @@ async fn an_opencode_store_this_build_cannot_read_leaves_the_session_capture_onl
 
     // A release that renamed the column the directory is recorded under, which
     // stands for the whole class: the database is there and readable, and the
-    // question Verkstead asks of it has no answer.
+    // question Verkstead asks of it has no answer. The 1.x store this reader
+    // has left behind is that class as well — it renamed both tables — and so
+    // is the 3.x one it has not met.
     let store = opencode_store(&fixture.opencode_account()).await;
 
     store
-        .execute("ALTER TABLE session RENAME COLUMN directory TO cwd")
+        .execute("ALTER TABLE session_v2 RENAME COLUMN directory TO cwd")
         .await
         .unwrap();
 
@@ -5717,13 +5889,212 @@ async fn an_opencode_store_this_build_cannot_read_leaves_the_session_capture_onl
     );
 }
 
-/// opencode's store, made where opencode would have made it — under the data
-/// half of the account, in the file whose name the sandbox pinned.
+/// The stub an OpenCode session that is going to be carried on runs: it says
+/// which of the two launches it is and, where it is the second, every word of
+/// the line it was given — the `--session` and the id among them.
 ///
-/// Only the columns Verkstead reads, for the reason the reader's own fixtures
-/// hold only those: what the rest of that database holds is opencode's business,
-/// and a fixture that copied it would be this suite claiming to know more of
-/// somebody else's schema than Verkstead reads.
+/// **It writes no store**, as the transfer suite's does not: opencode's is a
+/// database and there is no `sqlite3` on the system profile for a shell script
+/// to write one with, so the records are written from outside the sandbox by
+/// the test. What is left to the stub is the half only it can say, which is the
+/// line.
+///
+/// Its prompt is `$2`: opencode takes its Brief under a flag, so `--prompt` is
+/// the first word and the Brief the next.
+const OPENCODE_CARRIES_ON: &str = r#"
+printf '%s' "$(pwd)" > RAN_IN
+
+session=
+take=
+for word in "$@"; do
+  if [ -n "$take" ]; then session=$word; take=; fi
+  if [ "$word" = "--session" ]; then take=yes; fi
+done
+
+if [ -n "$session" ]; then
+  printf 'carried on\r\n'
+  for word in "$@"; do printf 'arg=%s\r\n' "$word"; done
+else
+  printf 'Reading the brief.\r\n'
+fi
+
+sleep 300
+"#;
+
+/// **An OpenCode session ended part way through is carried on in the row it was
+/// already writing**: the resume names that row, and the Transcript of the
+/// session that picks it up opens after the conversation rather than at the top
+/// of it.
+///
+/// Which is the whole of what the records cursor crossing a session boundary
+/// means. opencode keeps one row per message in one database per account, so a
+/// resumed session is writing further rows into the *same* conversation — and a
+/// follower that opened on nothing would put the whole interview on the second
+/// session's Transcript a second time, while one that opened past the end would
+/// leave what the resume adds off it for good. What it opens on is the highest
+/// sequence the row had when the resume was built, read there rather than
+/// measured at the first poll — see the server's `records::carried`.
+///
+/// **Driven on a real opencode 2.3.0 before it was staged here.** A session
+/// ended and started again under its own id came up in the same conversation:
+/// the turns before it still its record, and the turn after written into the
+/// same row of `session_v2` under the same id, at sequences past the ones
+/// already there. What this stands is Verkstead's half — that the id goes onto
+/// the line, and that the cursor lands where that leaves it.
+///
+/// The store is written from outside the sandbox for the reason the test above
+/// writes one: there is no `sqlite3` in it for the stub to use.
+#[tokio::test]
+async fn an_ended_opencode_session_is_carried_on_in_the_row_it_was_already_writing() {
+    let spill = tempfile::tempdir().unwrap();
+    let ran_in = spill.path().join("ran-in");
+
+    let fixture = grilling_spilling_on_opencode(
+        spill,
+        &OPENCODE_CARRIES_ON.replace("RAN_IN", &ran_in.display().to_string()),
+    )
+    .await;
+
+    let worktree = until_written(&ran_in).await;
+    let first = fixture
+        .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
+        .await;
+
+    // The conversation the first session had, written into the store it would
+    // have been writing while it ran.
+    let store = opencode_store(&fixture.opencode_account()).await;
+
+    opencode_session(&store, OPENCODE_ITS_OWN, &worktree, 0).await;
+    opencode_record(
+        &store,
+        OPENCODE_ITS_OWN,
+        4,
+        "user",
+        r#"{"text":"Rate limiting"}"#,
+    )
+    .await;
+    opencode_record(
+        &store,
+        OPENCODE_ITS_OWN,
+        5,
+        "assistant",
+        OPENCODE_BEFORE_THE_STOP,
+    )
+    .await;
+
+    assert_eq!(
+        fixture.transcript_of(first, 2).await,
+        vec![
+            r#"{"kind":"user","seq":4,"record":{"text":"Rate limiting"}}"#.to_owned(),
+            format!(r#"{{"kind":"assistant","seq":5,"record":{OPENCODE_BEFORE_THE_STOP}}}"#),
+        ],
+        "the interview is on the first session's Transcript, read out of the rows \
+         opencode wrote",
+    );
+
+    assert_eq!(
+        fixture.force_stop().await,
+        ConversationStopped::Stopped,
+        "the grilling was stopped where it stood",
+    );
+
+    fixture.quiet().await;
+
+    assert_eq!(fixture.resume().await, Resumed::Resumed);
+
+    let resumed = fixture
+        .until(|view| {
+            outputs(view)
+                .get(1)
+                .filter(|output| output.lines > 0)
+                .map(|output| output.id)
+        })
+        .await;
+
+    assert_ne!(
+        resumed, first,
+        "a second session, after the one that stopped"
+    );
+
+    let said = fixture.capture(resumed).await.replace("\r\n", "\n");
+
+    assert!(
+        said.contains("carried on") && said.contains("arg=--session"),
+        "the harness was told to carry a conversation on rather than open one, \
+         and told by the flag opencode takes: {said:?}",
+    );
+    assert!(
+        said.contains(&format!("arg={OPENCODE_ITS_OWN}")),
+        "and to carry on the one the store named, which is the only name that \
+         session has: {said:?}",
+    );
+    assert!(
+        said.contains("arg=--standalone") && said.contains("arg=--auto"),
+        "with the rest of the ordinary line still on it, the private server and \
+         the approvals both: {said:?}",
+    );
+
+    // And what the session that picked it up added, written into the same row of
+    // the same conversation, at the sequence after the ones already there.
+    opencode_record(
+        &store,
+        OPENCODE_ITS_OWN,
+        9,
+        "assistant",
+        OPENCODE_AFTER_THE_RESUME,
+    )
+    .await;
+
+    assert_eq!(
+        fixture.transcript_of(resumed, 1).await,
+        vec![format!(
+            r#"{{"kind":"assistant","seq":9,"record":{OPENCODE_AFTER_THE_RESUME}}}"#
+        )],
+        "and the resumed session's Transcript is what it added and only that: the \
+         cursor crossed with the row, so the interview it is carrying on is not \
+         read again under the session carrying it on",
+    );
+
+    assert_eq!(
+        fixture.transcript(first).await.len(),
+        2,
+        "while the session that stopped keeps the two records that were its own, \
+         which is what makes the pair of Transcripts one conversation read in \
+         order",
+    );
+
+    assert_eq!(fixture.close().await, ConversationClosed::Closed);
+}
+
+/// The id **opencode's store gives the session** this pair of launches is of —
+/// Verkstead names no OpenCode session, so the only place the string exists
+/// before the store is written is here.
+const OPENCODE_ITS_OWN: &str = "ses_dddc49267ffeJh4kWUvZpZzUJR";
+
+/// A step of the conversation on either side of the stop, written the way
+/// opencode 2.3.0 writes one: finished, which is what says a row is a row to
+/// read.
+const OPENCODE_BEFORE_THE_STOP: &str = r#"{"time":{"created":1,"completed":2},"content":[{"type":"text","text":"Per key or per address?"}]}"#;
+const OPENCODE_AFTER_THE_RESUME: &str =
+    r#"{"time":{"created":3,"completed":4},"content":[{"type":"text","text":"Per key, then."}]}"#;
+
+/// opencode's store, made where opencode would have made it — under the data
+/// half of the account, in the file whose name the sandbox pinned — shaped the
+/// way opencode 2 shapes one.
+///
+/// The columns Verkstead reads, and the one beside them a resume does not:
+/// `path`, the relative spelling of a session's directory that 2.3.0 keeps
+/// beside the absolute one, which is here for the reason the reader's own
+/// fixture has it. Nothing further: what the rest of that database holds is
+/// opencode's business, and a fixture that copied it would be this suite
+/// claiming to know more of somebody else's schema than Verkstead reads.
+///
+/// **`session_part` is one of the three whichever release a test stands in
+/// for**, because it is one in both: 2.3.0 ships it empty and 2.4.2 keeps the
+/// conversation in it. A store without it is a store neither release wrote,
+/// and the reader is right to read one as a shape it does not know — so a
+/// fixture lacking it would be proving that rule against a fiction. Which
+/// release a test is about is said by whether it puts rows in it.
 async fn opencode_store(account: &Path) -> SqlitePool {
     let data = account.join(".local/share/opencode");
     std::fs::create_dir_all(&data).unwrap();
@@ -5741,18 +6112,28 @@ async fn opencode_store(account: &Path) -> SqlitePool {
 
     store
         .execute(
-            "CREATE TABLE session (
+            "CREATE TABLE session_v2 (
                  id           TEXT PRIMARY KEY,
                  parent_id    TEXT,
                  directory    TEXT NOT NULL,
+                 path         TEXT,
                  time_created INTEGER NOT NULL
              );
-             CREATE TABLE event (
-                 id           TEXT PRIMARY KEY,
-                 aggregate_id TEXT NOT NULL,
-                 seq          INTEGER NOT NULL,
-                 type         TEXT NOT NULL,
-                 data         TEXT NOT NULL
+             CREATE TABLE session_message (
+                 id         TEXT PRIMARY KEY,
+                 session_id TEXT NOT NULL,
+                 type       TEXT NOT NULL,
+                 seq        INTEGER NOT NULL,
+                 data       TEXT NOT NULL
+             );
+             CREATE TABLE session_part (
+                 message_id TEXT NOT NULL,
+                 session_id TEXT NOT NULL,
+                 ordinal    INTEGER NOT NULL,
+                 type       TEXT NOT NULL,
+                 call_id    TEXT,
+                 data       TEXT NOT NULL,
+                 PRIMARY KEY (message_id, ordinal)
              );",
         )
         .await
@@ -5770,7 +6151,7 @@ async fn opencode_session(store: &SqlitePool, session: &str, directory: &str, wh
         + when;
 
     sqlx::query(
-        "INSERT INTO session (id, parent_id, directory, time_created) VALUES (?, NULL, ?, ?)",
+        "INSERT INTO session_v2 (id, parent_id, directory, time_created) VALUES (?, NULL, ?, ?)",
     )
     .bind(session)
     .bind(directory)
@@ -5780,17 +6161,43 @@ async fn opencode_session(store: &SqlitePool, session: &str, directory: &str, wh
     .unwrap();
 }
 
-/// And a record it wrote inside one.
+/// And a message it wrote inside one.
 async fn opencode_record(store: &SqlitePool, session: &str, seq: i64, kind: &str, data: &str) {
-    sqlx::query("INSERT INTO event (id, aggregate_id, seq, type, data) VALUES (?, ?, ?, ?, ?)")
-        .bind(format!("{session}-{seq}"))
-        .bind(session)
-        .bind(seq)
-        .bind(kind)
-        .bind(data)
-        .execute(store)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO session_message (id, session_id, type, seq, data) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(format!("msg_{session}_{seq}"))
+    .bind(session)
+    .bind(kind)
+    .bind(seq)
+    .bind(data)
+    .execute(store)
+    .await
+    .unwrap();
+}
+
+/// And a piece of one beside it, the way opencode 2.4.2 writes what the model
+/// said — the row's own `content` being empty there.
+async fn opencode_part(
+    store: &SqlitePool,
+    session: &str,
+    seq: i64,
+    ordinal: i64,
+    kind: &str,
+    data: &str,
+) {
+    sqlx::query(
+        "INSERT INTO session_part (message_id, session_id, ordinal, type, data)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(format!("msg_{session}_{seq}"))
+    .bind(session)
+    .bind(ordinal)
+    .bind(kind)
+    .bind(data)
+    .execute(store)
+    .await
+    .unwrap();
 }
 
 /// A session that keeps no log of itself leaves no Transcript, and nothing about
@@ -15227,7 +15634,7 @@ struct Archived {
 /// One session's worth of what a trim takes: a Capture with something in it, and
 /// the log the session kept of itself.
 async fn printing(pool: &SqlitePool, id: i64, session: &str) -> i64 {
-    let event = verkstead_store::start_capture(pool, id, Some(session), None)
+    let event = verkstead_store::start_capture(pool, id, Some(session), None, None)
         .await
         .unwrap();
 
@@ -38252,6 +38659,36 @@ const AT_ITS_PROMPT: &str = "› Ask Codex to do anything";
 /// at-work line that says the same thing in words Verkstead has never seen.
 const AT_WORK_IN_OTHER_WORDS: &str = "◦ Thinking (12s • press escape to stop)";
 
+/// The line every stub below runs first, which puts the model it was launched
+/// on into `$1` and the Brief into `$2` whichever backend it is standing in
+/// for — so each case after it reads the same two whatever the line said.
+///
+/// A stub is run as `sh -c <script> <the backend's arguments>`, so the first
+/// argument is `$0` and the model flag lands there. Three of the five then have
+/// the model in `$1` and the Brief positional in `$2`, which is the shape the
+/// rest reads, and two do not:
+///
+/// - **the Antigravity CLI** takes its Brief under `--prompt-interactive`, so
+///   the Brief is `$3` and the two are moved back one;
+/// - **opencode** takes no model on its line at all — opencode 2 rejects `-m`
+///   and `--model` outright — so `--prompt` is `$0`, the Brief is `$1`, and
+///   **the model is read out of the `opencode.json` its root was written**,
+///   which is the only place a 2.x session is told one.
+///
+/// That last read is a test of its own as well as a convenience: a session that
+/// could not find its model in that file would run every one of these backlogs
+/// as the implementing step and never break the work down, which is the failure
+/// the backlog tests on this backend would show. The file is pretty-printed
+/// JSON, so one `sed` off the key is the whole of it.
+const THE_MODEL_AND_THE_BRIEF: &str = r#"
+case "$0" in
+--prompt)
+    set -- "$(sed -n 's/^  "model": "\([^"]*\)".*$/\1/p' \
+        "$HOME/.config/opencode/opencode.json")" "$1"
+    ;;
+esac
+case "$2" in --prompt-interactive) set -- "$1" "$3" ;; esac"#;
+
 /// A backlog of one worked by sessions that draw the way codex draws: an at-work
 /// line while they work, the composer when they are waiting, and — this being
 /// what makes codex codex — not one byte once they are.
@@ -38272,16 +38709,16 @@ const AT_WORK_IN_OTHER_WORDS: &str = "◦ Thinking (12s • press escape to stop
 /// `grilling_model` is the model the session that breaks the work down is
 /// launched on, which is how these stubs tell it from the ones that build it —
 /// so it is the caller's, one backend's Profile listing different models from
-/// another's.
+/// another's. It reaches a stub as `$1` wherever its backend put it, which is
+/// [`THE_MODEL_AND_THE_BRIEF`]'s job.
 ///
 /// `commits` is whether the step does what its task asked, as it is there: one
 /// that does is ended on its landing and its judgement together, and one that
 /// does not is a run nobody can move, which is the rescue's.
 ///
-/// **The Brief is read where the backend it is launched under puts it.** Three
-/// of the four take it as the one positional argument and opencode takes it
-/// under `--prompt`, so the two are put back into the order the rest of this
-/// reads them in before anything looks at either.
+/// **The Brief and the model are read where the backend it is launched under
+/// puts them** — see [`THE_MODEL_AND_THE_BRIEF`], which is the line that puts
+/// both back where the rest of this reads them.
 fn a_backlog_at_work(grilling_model: &str, at_work: &str, resting: &str, commits: bool) -> String {
     let working = if commits {
         r#"
@@ -38323,7 +38760,7 @@ resting() {{
     printf 'silent\n' > "/tmp/verkstead/silent-$1"
     sleep 300
 }}
-case "$2" in --prompt|--prompt-interactive) set -- "$1" "$3" ;; esac
+{normalised}
 case "$1" in
 {grilling_model})
     working 10
@@ -38351,7 +38788,8 @@ case "$1" in
     sleep 300
     ;;
 esac
-"#
+"#,
+        normalised = THE_MODEL_AND_THE_BRIEF,
     )
 }
 
@@ -38643,41 +39081,71 @@ async fn a_grok_at_work_hint_that_never_goes_is_caught_by_the_long_stop() {
     );
 }
 
-/// What the real opencode has in the status bar at the foot of every frame
-/// while it is working, which is the whole of what says an OpenCode session has
-/// not stopped — see the server's `sessions` module, where Verkstead's own copy
-/// of this wording is kept.
+/// The row of the store opencode 2.3.0 put a session in, as it reported it in
+/// the sequence below.
 ///
-/// Written out here rather than reached for out of the server, and deliberately,
-/// the way codex's and grok's are: what these prove is that Verkstead already
-/// knows opencode's label, so the stub draws what opencode draws and nothing is
-/// handed in to meet it.
-const OPENCODE_AT_WORK: &str = "  ⬝⬝⬝⬝⬝■■■  esc interrupt          tab agents  ctrl+p commands";
+/// Thirty characters and `ses_` in front of them, which is what a real one
+/// looks like. Spelled out in the two reports beside it rather than built into
+/// them, constants not being formattable — and asserted to be the same string
+/// by the test that reads the id off the record.
+const OPENCODE_SESSION: &str = "ses_dddf2a62cffeBPZywTtkczzkHj";
 
-/// And the bar it leaves when its turn is over: the project's path where the
-/// dial and the label were, and the same two hints on the right of it.
+/// What a real opencode 2 writes on its terminal when it goes to work, which is
+/// the whole of what says an OpenCode session has not stopped — see the
+/// server's `escapes` module, where Verkstead's own reading of the sequence is
+/// kept.
 ///
-/// That is the reason an OpenCode session is read the same way round as the two
-/// before it: opencode's composer, the `Build auto` label on its border and
-/// these hints are drawn exactly the same while it works, and this bar is where
-/// the two states differ.
-const OPENCODE_AT_ITS_PROMPT: &str = "  /work/verkstead                tab agents  ctrl+p commands";
+/// Written out here rather than reached for out of the server, and
+/// deliberately, the way codex's and grok's frames are: what these prove is
+/// that Verkstead already reads what a real opencode says, so the stub says
+/// what opencode says and nothing is handed in to meet it. Byte for byte one of
+/// the reports opencode 2.3.0 wrote under a pseudo-terminal, down to the base64
+/// title it had settled on by then.
+///
+/// **And it carries the id as well as the state**, as the real ones do once
+/// there is a session to carry: these same reports are what name the row the
+/// session is in.
+const OPENCODE_WORKING: &str = "\u{1b}]7501;state=working:id=ses_dddf2a62cffeBPZywTtkczzkHj\
+    :app=opencode:title=R3JlZXRpbmc=\u{1b}\\";
 
-/// A backlog worked by sessions that draw opencode's at-work label is worked to
-/// the end, on that label going.
+/// And what it writes when the turn is over: the state cleared, and then idle.
 ///
-/// The same claim as the two above, on the fourth backend's own wording and with
-/// nothing handed in to read it by. It is worth making once per backend rather
-/// than once: this label is two words where codex's is three — `esc interrupt`
-/// against `esc to interrupt` — so a Verkstead that reached for codex's constant
-/// here would find nothing in any frame and read every session as stopped from
-/// its first one.
+/// Two sequences rather than one, because that is the pair 2.3.0 wrote at the
+/// end of every turn — the clear carrying the id and the idle carrying the app.
+/// Which is also what says the reading is of the state rather than of the
+/// fields around it: neither of these two says the same thing about itself as
+/// the other.
+const OPENCODE_AT_REST: &str = "\u{1b}]7501;state=clear:id=ses_dddf2a62cffeBPZywTtkczzkHj\u{1b}\\\
+    \u{1b}]7501;state=idle:app=opencode\u{1b}\\";
+
+/// And the status bar a 1.x opencode had at the foot of every frame while it
+/// was working, which says nothing at all to a Verkstead reading opencode 2.
+///
+/// Here for the one test that stands a session saying nothing about itself — a
+/// build that stopped reporting, or an interface of one that never did — which
+/// is judged by its silence. The wording is 1.18.25's own, so what it stands in
+/// for is the real worst case rather than an invented one.
+const OPENCODE_SAYING_NOTHING: &str =
+    "  ⬝⬝⬝⬝⬝■■■  esc interrupt          tab agents  ctrl+p commands";
+
+/// A backlog worked by sessions that report opencode's own states is worked to
+/// the end, on the state they report going from working to idle.
+///
+/// The same claim as the three above, on the one backend that says what it is
+/// doing rather than drawing it — and with nothing handed in to read it by: the
+/// stub writes the sequence a real opencode wrote, and what finds it is
+/// Verkstead's own reading of it.
+///
+/// **And the silence each session leaves mid-turn ends nothing.** It is longer
+/// than the grace the rescue waits out, and the session has said it is working
+/// through the whole of it: a TUI that stops to think has not stopped working,
+/// whatever its terminal is doing.
 #[tokio::test]
-async fn opencode_sessions_are_ended_on_their_own_at_work_label_rather_than_on_codexs() {
+async fn opencode_sessions_are_ended_on_the_state_they_report_rather_than_on_their_silence() {
     let fixture = grilling_on_opencode(&a_backlog_at_work(
         OPENCODE_GRILLING_MODEL,
-        OPENCODE_AT_WORK,
-        OPENCODE_AT_ITS_PROMPT,
+        OPENCODE_WORKING,
+        OPENCODE_AT_REST,
         true,
     ))
     .await;
@@ -38688,41 +39156,76 @@ async fn opencode_sessions_are_ended_on_their_own_at_work_label_rather_than_on_c
 
     assert!(
         notices(&view).is_empty(),
-        "nothing stopped: every session was ended where it stood, its at-work \
-         label gone and its terminal quiet: {:?}",
+        "nothing stopped: every session was ended where it stood, having said \
+         its turn was over and gone quiet behind it: {:?}",
         notices(&view),
     );
     assert!(
         !handoff_directory(&fixture).join("rescues").exists(),
         "and nothing was typed into any of them: the silence each left in the \
-         middle of its turn is longer than either grace, and its at-work label was \
-         standing through the whole of it",
+         middle of its turn is longer than either grace, and each had said it \
+         was working through the whole of it",
     );
 }
 
-/// And an opencode label that never goes is caught by the long-stop, as the two
-/// before it are.
+/// And a session that says nothing about itself at all is judged by its
+/// silence.
 ///
-/// The dangerous drift on this reading, and the one worth proving per backend
-/// rather than once: a release draws the label at the prompt as well, or the bar
-/// Verkstead reads is not the bar it thought, and the session then reads as one
-/// that never stops working. Nothing else here would catch it — the rescue's
-/// precondition is idle and every ender waits on the same judgement — so the
-/// byte clock stays behind it, and what the human gets is the ordinary
-/// rescue and escalation.
+/// **Which is the fallback the whole reading rests on.** The sequence is
+/// opencode's and it will move — a release that stops writing it, an interface
+/// of one that never did — and a Verkstead with nothing behind the reading
+/// would have every session on that build at work from its launch to the
+/// long-stop. So a session that has reported nothing is read the way Claude is
+/// read, three seconds of quiet being an answer that works; and the backlog is
+/// worked to the end on it.
+///
+/// What the stub draws here is the status bar opencode 1.18.25 had, which is
+/// exactly what a build that drew and said nothing would leave on the terminal.
 #[tokio::test]
-async fn an_opencode_at_work_label_that_never_goes_is_caught_by_the_long_stop() {
+async fn an_opencode_session_that_reports_nothing_is_judged_by_its_silence() {
     let fixture = grilling_on_opencode(&a_backlog_at_work(
         OPENCODE_GRILLING_MODEL,
-        OPENCODE_AT_WORK,
-        OPENCODE_AT_WORK,
+        OPENCODE_SAYING_NOTHING,
+        OPENCODE_SAYING_NOTHING,
+        true,
+    ))
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    let view = fixture.view().await;
+
+    assert!(
+        notices(&view).is_empty(),
+        "nothing stopped: a session saying nothing about itself is still ended \
+         once it has gone quiet: {:?}",
+        notices(&view),
+    );
+}
+
+/// And an opencode working state that never clears is caught by the long-stop,
+/// as a drifted signature is.
+///
+/// The dangerous drift on this reading, and the one worth proving per backend
+/// rather than once: a release stops writing the sequence that says the turn is
+/// over, or writes it in a shape this build does not read, and the session then
+/// reads as one that never stops working. Nothing else here would catch it —
+/// the rescue's precondition is idle and every ender waits on the same
+/// judgement — so the byte clock stays behind it, and what the human gets is
+/// the ordinary rescue and escalation.
+#[tokio::test]
+async fn an_opencode_working_state_that_never_clears_is_caught_by_the_long_stop() {
+    let fixture = grilling_on_opencode(&a_backlog_at_work(
+        OPENCODE_GRILLING_MODEL,
+        OPENCODE_WORKING,
+        OPENCODE_WORKING,
         false,
     ))
     .await;
 
     picked(&fixture, "task-list").await;
 
-    // The step session has drawn its at-work label for a window longer than the
+    // The step session has said it is at work for a window longer than the
     // rescue's grace, and has now stopped printing altogether — which is where the
     // long-stop starts.
     until_written(&handoff_directory(&fixture).join("silent-step")).await;
@@ -38730,9 +39233,8 @@ async fn an_opencode_at_work_label_that_never_goes_is_caught_by_the_long_stop() 
 
     assert!(
         !handoff_directory(&fixture).join("rescues").exists(),
-        "nothing was typed into it while it was drawing: an OpenCode session \
-         drawing that it is at work is at work, however long it sits there \
-         saying so",
+        "nothing was typed into it while it was reporting: an OpenCode session \
+         saying it is at work is at work, however long it sits there saying so",
     );
 
     let said = told(&fixture, 1).await;
@@ -38740,9 +39242,9 @@ async fn an_opencode_at_work_label_that_never_goes_is_caught_by_the_long_stop() 
     assert!(
         fell_silent.elapsed() >= BRISKLY.long_stop,
         "and what caught it was the long-stop rather than the rescue's grace or the \
-         three seconds behind the screen — which is the whole of what says \
-         Verkstead is reading opencode's own label here: a label it did not \
-         know would have had this session in half the time",
+         three seconds behind the report — which is the whole of what says \
+         Verkstead is reading opencode's own word here: a word it did not \
+         read would have had this session in half the time",
     );
     assert!(
         said[0].contains("summarize your status"),
@@ -38756,6 +39258,103 @@ async fn an_opencode_at_work_label_that_never_goes_is_caught_by_the_long_stop() 
         notice.html.contains("has gone idle without finishing"),
         "and the human told, with the session left running: {:?}",
         notice.html,
+    );
+}
+
+/// A backlog whose step session says it is at work in a sequence that arrives
+/// in two pieces, a moment apart, and then goes quiet.
+///
+/// Everything else is [`a_backlog_at_work`]'s, less the frames: what is being
+/// read here is the sequence rather than the screen, and the one thing that
+/// matters about it is where it is cut.
+fn a_backlog_reporting_in_halves(grilling_model: &str) -> String {
+    // The same span [`a_backlog_at_work`] thinks for, and between the same two
+    // of the Pace's: past the grace, and well short of the long-stop.
+    let thinking = (BRISKLY.proposing * 3 / 2).as_secs_f64();
+
+    format!(
+        r#"
+working() {{
+    LEFT=$1
+    while [ "$LEFT" -ne 0 ]; do
+        printf '\033[2J\033[Hreading the brief\n'
+        sleep 0.05
+        LEFT=$((LEFT - 1))
+    done
+}}
+{normalised}
+case "$1" in
+{grilling_model})
+    working 10
+    mkdir -p .tasks
+    printf '# Rate limiting\n\n## Tasks\n\n' > .tasks/TODO.md
+    printf -- '- [ ] 01: count the requests\n' >> .tasks/TODO.md
+    printf '# 01\n' > .tasks/01-count.md
+    git add .tasks
+    git commit --quiet -m 'chore: plan rate-limiting tasks'
+    : > /tmp/verkstead/done
+    sleep 300
+    ;;
+*)
+    case "$2" in
+    *reviewing/SKILL.md*)
+        printf 'I read the whole branch and found nothing worth raising\n'
+        exit 0
+        ;;
+    esac
+    working 10
+    sleep {thinking:.2}
+    printf '\033]7501;state=wor'
+    sleep 0.3
+    printf 'king:app=opencode\033\\'
+    printf 'silent\n' > /tmp/verkstead/silent-step
+    while read -r TOLD; do printf '%s\n' "$TOLD" >> /tmp/verkstead/rescues; done
+    sleep 300
+    ;;
+esac
+"#,
+        normalised = THE_MODEL_AND_THE_BRIEF,
+    )
+}
+
+/// And a report split across two reads is read whole.
+///
+/// **A read off a pseudo-terminal lands wherever the kernel put it**, so a
+/// sequence falling across the boundary is the ordinary case rather than the
+/// strange one — the Capture already holds the beginning of a character between
+/// reads for the same reason. What a reader that did not hold the beginning of
+/// a *sequence* would do is drop it, and the only thing it is dropping is the
+/// one word that says this session is working.
+///
+/// Which is what this turns on, and why the claim is the long-stop's rather
+/// than the rescue's: the step session's only report says it is at work, it
+/// arrives in two pieces three tenths of a second apart, and it then goes
+/// quiet. Read whole, nothing but the long-stop catches the session. Dropped,
+/// the session reported nothing at all and the three-second quiet has it in
+/// half the time.
+#[tokio::test]
+async fn an_opencode_report_split_across_two_reads_is_read_whole() {
+    let fixture =
+        grilling_on_opencode(&a_backlog_reporting_in_halves(OPENCODE_GRILLING_MODEL)).await;
+
+    picked(&fixture, "task-list").await;
+
+    until_written(&handoff_directory(&fixture).join("silent-step")).await;
+    let fell_silent = Instant::now();
+
+    let said = told(&fixture, 1).await;
+
+    assert!(
+        fell_silent.elapsed() >= BRISKLY.long_stop,
+        "the two halves are one report, and the session had said it was \
+         working: a reader that held nothing between reads would have read no \
+         report at all, and the quiet would have had this session in half the \
+         time",
+    );
+    assert!(
+        said[0].contains("summarize your status"),
+        "the ordinary line, this being the ordinary rules arriving late: \
+         {said:?}",
     );
 }
 
@@ -38916,20 +39515,20 @@ questions:
 "#;
 
 /// A backlog of one whose step session holds a blocking ask: at work until the
-/// Set is up, then not a byte and no at-work label until it is answered, and
-/// then the work it was sent to do.
+/// Set is up, then not a byte and nothing saying it is at work until it is
+/// answered, and then the work it was sent to do.
 ///
 /// **Which is the strictest shape the wait can take from out here, and not the
 /// shape the real opencode wears.** A held ask under the real thing is a
 /// session at work: the shell tool runs the command inside the model's own
-/// turn, and opencode animates the dial beside its `esc interrupt` label the
-/// whole time it does — so it draws its at-work label and is never byte-quiet.
-/// What this stub draws instead is what an OpenCode session would look like the
-/// day that stops being true: a label that has moved on, or a renderer that
-/// settles while a tool call runs. The session is then idle by every reading
-/// Verkstead has, the long-stop included, and the unanswered Set of its own is
-/// the whole of what stands between the human's answer and a session ended
-/// before it could read it.
+/// turn, and opencode said it was working before the turn started and says
+/// nothing else until it is over — so it reads at work, and is never
+/// byte-quiet either. What this stub does instead is what an OpenCode session
+/// would look like the day that stops being true: a report that says the turn
+/// is over while a tool call runs, or a build that stopped reporting at all.
+/// The session is then idle by every reading Verkstead has, the long-stop
+/// included, and the unanswered Set of its own is the whole of what stands
+/// between the human's answer and a session ended before it could read it.
 ///
 /// `hold` is the marker the test writes once the Set is up, which is what puts
 /// the ask and the silence into the order they happen in on a real session —
@@ -38948,7 +39547,7 @@ working() {{
         LEFT=$((LEFT - 1))
     done
 }}
-case "$2" in --prompt|--prompt-interactive) set -- "$1" "$3" ;; esac
+{normalised}
 case "$1" in
 {grilling_model})
     working 10
@@ -38996,7 +39595,8 @@ case "$1" in
     sleep 300
     ;;
 esac
-"#
+"#,
+        normalised = THE_MODEL_AND_THE_BRIEF,
     )
 }
 
@@ -39006,14 +39606,14 @@ esac
 ///
 /// **The half of the blocking ask this backend does not bring with it.** The
 /// asking is the CLI's and is the same everywhere; what is this backend's own
-/// is that its sessions are judged by what they draw, and a session waiting on
-/// the human draws nothing new. Every ender waits on that judgement and the
-/// rescue's precondition is idle, so a wait that read as silence would be
-/// reaped mid-question — and the byte-quiet long-stop behind the screen would
-/// have it whatever its frame said. What holds it is the unanswered Set of its
-/// own, which every one of them reads.
+/// is that its sessions are judged by what they say about themselves, and a
+/// session waiting on the human has said its turn is over. Every ender waits on
+/// that judgement and the rescue's precondition is idle, so a wait that read as
+/// silence would be reaped mid-question — and the byte-quiet long-stop behind
+/// the report would have it whatever it had said. What holds it is the
+/// unanswered Set of its own, which every one of them reads.
 ///
-/// So the stub here is quiet and shows no at-work label for longer than the
+/// So the stub here says it is at rest and then goes quiet for longer than the
 /// long-stop, which is the worst case rather than the real one — see
 /// [`a_step_that_holds_an_ask`]. Nothing ends it, nothing is typed into it, and
 /// the Answers are in front of the session when it goes on.
@@ -39021,8 +39621,8 @@ esac
 async fn an_opencode_session_holding_a_blocking_ask_is_neither_ended_nor_prodded() {
     let fixture = grilling_on_opencode(&a_step_that_holds_an_ask(
         OPENCODE_GRILLING_MODEL,
-        OPENCODE_AT_WORK,
-        OPENCODE_AT_ITS_PROMPT,
+        OPENCODE_WORKING,
+        OPENCODE_AT_REST,
     ))
     .await;
 

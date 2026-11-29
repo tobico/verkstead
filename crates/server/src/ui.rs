@@ -6553,10 +6553,10 @@ fn steered_form(
 ///
 /// Here because the card is drawn twice — on the record where the session
 /// happened, and pinned above it while something is still writing into it — and
-/// both places read the same three rows the same way. The Pairing it was
-/// launched under is unpacked rather than passed along: a session from before
-/// Verkstead wrote any of it down has none, and no Pairing is three nothings
-/// rather than a shape with nothing in it.
+/// both places read the same rows the same way. The Pairing it was launched
+/// under is unpacked rather than passed along: a session from before Verkstead
+/// wrote any of it down has none, and no Pairing is four nothings rather than
+/// a shape with nothing in it.
 fn session(
     id: i64,
     at: String,
@@ -6565,13 +6565,14 @@ fn session(
     running: bool,
     idle: bool,
 ) -> verkstead_render::AgentSession {
-    let (profile, model, agent_type) = match ran_under {
+    let (profile, model, agent_type, release) = match ran_under {
         Some(ran_under) => (
             ran_under.profile,
             ran_under.model,
             ran_under.agent_type.map(crate::profiles::agent_type),
+            ran_under.release,
         ),
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
 
     verkstead_render::AgentSession {
@@ -6585,6 +6586,7 @@ fn session(
         profile,
         model,
         agent_type,
+        release,
     }
 }
 

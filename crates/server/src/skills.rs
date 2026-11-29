@@ -1311,7 +1311,10 @@ pub(crate) fn served(prompt: &str, servers: &[String], agent: store::AgentType) 
 ///   inside the session.
 /// - Grok Build (1.0.34) drops the prefix: `<server>__<tool>`, which is the
 ///   name its `use_tool` takes.
-/// - OpenCode (1.18.31) joins the two with one underscore: `<server>_<tool>`.
+/// - OpenCode (2.3.0) joins the two with one underscore: `<server>_<tool>`,
+///   which is also what 1.18.31 did. On 2.x that holds only because the entry
+///   written for the server turns Code Mode off — see
+///   [`crate::sandbox::root`]'s `CODEMODE`, which is what was measured.
 /// - The Antigravity CLI (1.4.12) names no tool after its server at all: every
 ///   server's tools are reached through one tool of agy's own,
 ///   `call_mcp_tool`, which takes the two names as its `ServerName` and
