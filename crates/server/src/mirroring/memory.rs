@@ -1422,6 +1422,144 @@ mod tests {
         );
     }
 
+    /// **A Conversation whose branch was renamed after its Worktree was cut
+    /// carries its Claude conversation on in both directions.**
+    ///
+    /// The device holding the account cut its checkout before the rename and
+    /// still calls it `verkstead-mellow-quarry`; the device the work moved to cut
+    /// its own after, and so asks under `verkstead-opencode-2`. The stem names an
+    /// entry on the bound device that holds nothing at all, and the one that holds
+    /// the log is the one that device's own checkout is named for — which is what
+    /// it answers with, where the asking end names the entry claude will look
+    /// under there. Both halves of the one label, and this is the pair of them.
+    #[tokio::test]
+    async fn a_renamed_branch_carries_its_claude_log_both_ways() {
+        let bound = tempfile::tempdir().unwrap();
+        let account = bound.path().join("account/.claude");
+        let projects = account.join("projects");
+
+        // The path that device would have cut this work in, which is the stem the
+        // question carries joined onto its own worktrees directory — and the one
+        // it really did cut it in, before the branch was renamed.
+        let asked_for = bound.path().join("worktrees/verkstead-opencode-2");
+        let cut_as = bound.path().join("worktrees/verkstead-mellow-quarry");
+
+        let held = projects
+            .join(root::worktree_entry(
+                crate::platform::Platform::Linux,
+                &cut_as,
+            ))
+            .join("bbbb-2222.jsonl");
+
+        std::fs::create_dir_all(held.parent().unwrap()).unwrap();
+        std::fs::write(&held, "{\"said\":\"so far\"}\n").unwrap();
+
+        let wanted = wanted("verkstead-opencode-2", &["bbbb-2222"]);
+
+        // What the device holding the account answers with: the Worktree's part
+        // named off the entry its own store keeps this Conversation's logs under.
+        let there = Root::claude(
+            crate::platform::Platform::Linux,
+            &account,
+            &bound.path().join("src/verkstead/.git"),
+            &asked_for,
+        );
+
+        let theirs = carried(
+            root::under_the_entry(
+                there.synced(wanted.worktree.as_deref(), &wanted.sessions),
+                crate::transcript::entry_holding(&projects, &wanted.sessions)
+                    .await
+                    .as_deref(),
+            ),
+            wanted.repo.is_some(),
+            wanted.worktree.is_some(),
+        );
+
+        let crossing = gathered(&account, &theirs).unwrap();
+
+        assert_eq!(
+            crossing
+                .iter()
+                .map(|file| format!("{}/{}", file.part, file.inside))
+                .collect::<Vec<_>>(),
+            ["worktree/bbbb-2222.jsonl"],
+            "the log crosses under the Worktree's own label, whatever either end \
+             calls its checkout",
+        );
+
+        // And where it lands: the entry this device's own Worktree names, which is
+        // the one the sandbox joins and the one claude will look under.
+        let landed = tempfile::tempdir().unwrap();
+        let mirror = landed.path().join("account/.claude");
+        let running_in = landed.path().join("worktrees/verkstead-opencode-2");
+        std::fs::create_dir_all(running_in.join(".git")).unwrap();
+
+        let here = Root::claude(
+            crate::platform::Platform::Linux,
+            &mirror,
+            &landed.path().join("src/verkstead/.git"),
+            &running_in,
+        );
+
+        let ours = carried(
+            here.synced(wanted.worktree.as_deref(), &wanted.sessions),
+            wanted.repo.is_some(),
+            wanted.worktree.is_some(),
+        );
+
+        let came_down = written_down(&mirror, &ours, &crossing).unwrap();
+
+        let resumed = mirror
+            .join("projects")
+            .join(root::worktree_entry(
+                crate::platform::Platform::Linux,
+                &running_in,
+            ))
+            .join("bbbb-2222.jsonl");
+
+        assert_eq!(
+            std::fs::read_to_string(&resumed).unwrap(),
+            "{\"said\":\"so far\"}\n",
+            "which is the log the resume reads, with every turn the conversation \
+             has had in it",
+        );
+
+        // And the way back: what the session here appends goes home onto the one
+        // copy that device holds, rather than beside it under a second name.
+        std::fs::write(
+            &resumed,
+            "{\"said\":\"so far\"}\n{\"said\":\"and the rest\"}\n",
+        )
+        .unwrap();
+
+        let left = left_behind(&mirror, &ours, &came_down).unwrap();
+        written_down(&account, &theirs, &left).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(&held).unwrap(),
+            "{\"said\":\"so far\"}\n{\"said\":\"and the rest\"}\n",
+            "so the device the work came from holds the whole of it, and nothing \
+             of it is left standing where it stopped",
+        );
+
+        let mut entries: Vec<String> = std::fs::read_dir(&projects)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        entries.sort();
+
+        assert_eq!(
+            entries,
+            [root::worktree_entry(
+                crate::platform::Platform::Linux,
+                &cut_as
+            )],
+            "one entry and one log: a second under the name the other device cut \
+             would be one conversation written down twice",
+        );
+    }
+
     /// And a part this device could not find a path for is left out rather than
     /// **named off nothing**, which is the wider answer rather than the narrower
     /// one: a Claude entry named off an empty path is the whole of `projects/`,

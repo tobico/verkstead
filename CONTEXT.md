@@ -791,6 +791,38 @@ than against the directory codex was started in. What the resume line carries
 instead is the answer to the one question a carried rollout makes codex stop and
 ask — whether to resume in the directory the rollout records or the one it was
 started in — and the answer is the Worktree the work is now in.
+**And Claude's log has to be under this Worktree's entry.** claude resumes a session
+id from whichever entry of `projects/` it is under, but inside the sandbox
+`projects/` holds two entries and nothing else — the Repo's and this Worktree's — so a
+log under a third is in the account and out of the session's sight, and `--resume`
+says *No conversation found*. Which is where one lands whenever the Worktree here is
+named differently from the one the session ran in: a branch renamed after its
+Worktree was cut arrives as a checkout named for the new name, while its log was
+written back under the entry for the old one. So a log found under another entry is
+moved, with the directory claude keeps beside it, under this Worktree's own — never
+copied, a log in two places being a conversation appended to in one of them.
+**And the way back is the entry the account's own store holds.** A **Memory sync**
+names the Worktree's part off a stem — the name this Conversation's Worktree
+directory carries on the device about to run the session — and each end joins that
+stem onto its own worktrees directory. Which is the same answer twice wherever
+nothing was renamed, and two different ones where a branch was renamed after one of
+the two checkouts was cut: a checkout keeps the name it was cut under for good, so
+the device holding the account has the logs under its own name for it and is asked
+for an entry that holds nothing. So that device answers off its **store** instead of
+off the stem — whichever entry of `projects/` keeps this Conversation's newest
+session's log is the one it hands over, where the device about to run the session
+still names the entry claude will look under there. The one thing about a part the
+two ends name differently on purpose, and what closes the way home: what the
+session wrote goes back on top of the one copy that device holds rather than beside
+it under a second name.
+**So a store holds one log of a session or none.** Two is what an account written
+before that rule holds — the copy a device wrote before the work moved, and the one
+that came home under another name — and which of them is the conversation is read
+off their bytes: where one holds the other, that one is filed under this Worktree's
+entry and the rest are taken off the account, each being its opening and nothing
+more. Two that have gone different ways are two branches of one conversation,
+neither of them where it was left, and that is Verkstead's own **Resume** with the
+reason said — the sixth below.
 **And Grok's store has to be put right before it is anything to resume against.**
 Grok files a session's directory under its own encoding of the working directory the
 session ran in, and the sync carries that directory verbatim — so the log arrives
@@ -837,7 +869,7 @@ about a move.
 one. What the name is *for* is finding the log the harness keeps, and a resumed
 claude goes on writing the log it resumed — so a row naming anything else would be
 a **Transcript** read out of the wrong file.
-**Five things leave it Verkstead's Resume, and each of them is said on the
+**Six things leave it Verkstead's Resume, and each of them is said on the
 Timeline.** The human presses one thing and can see two outcomes from it: a
 resumed agent picks up mid-sentence and a re-primed one starts the state again
 from the record, and from the outside both are a session appearing. So the
@@ -863,11 +895,13 @@ harness other than the one that session ran on** is the third, a Conversation wh
 Profile was changed under it having a log no other backend can read. **A log that is
 not where the harness will look for it** is the fourth, and it is proved rather than
 assumed: Claude's store crosses as a labelled
-part each machine names its own path for, so it should land under this device's own
-encoding of this device's Worktree path with nothing to do — but the part the home
-device named it off is *its* worktrees directory joined onto the stem this Worktree
-carries, and a stem that came out differently here is a part asked for under a name
-the sending device never used. Grok's is the same word with the relocation above in
+part each machine names its own path for, so it lands under this device's own
+encoding of this device's Worktree path — the device holding the account answering
+off the entry its store keeps this Conversation's logs under, which is what makes
+that so however differently the two machines name their checkouts. A log that
+landed anywhere else in the store is moved under this Worktree's own entry, the one
+the sandbox joins, and what is left of the reason is a log that is nowhere in the
+store and a move the filesystem refused. Grok's is the same word with the relocation above in
 front of it: a store with no directory of this Worktree's, a session directory that
 did not cross, and a move the filesystem refused are each a log that is not there.
 Codex's is a rollout nothing in the store answers to — one that never crossed, and
@@ -876,7 +910,17 @@ that was never named on the record at all. OpenCode's is the same said of a row:
 store that did not come across, a store holding no row of that id, one whose
 shape this build cannot write into, and a session that neither reported an id nor
 left a row the reader could find.
-**And the fifth is the harness refusing**, which is the one reason nothing can know
+**The record there more than once is the fifth**, and it is Claude's alone: an
+account written before a store held one log of a session or none keeps a second,
+and where none of the copies holds every other nothing says which of them is the
+conversation — ones that have gone different ways, and ones a copy of which could
+not be read. Picking one would be a conversation carried on from where it was not
+left, so none is, and all of them are left in the account for somebody to look
+at. The Notice says that much and no more — the record is there more than once
+and which copy is the conversation is not known — rather than that the record is
+missing, which it is not: the two are one outcome and two reasons, and the human
+reading the Timeline is owed the one that happened.
+**And the sixth is the harness refusing**, which is the one reason nothing can know
 before the launch: the log was proved to be there and the line was written, and the
 harness said no anyway. What says so is the shape of the ending rather than anything
 the harness printed — the session ended badly having never added a line to the record
@@ -4590,6 +4634,16 @@ living under one rather than under the Repo: the bound device joins **its own**
 worktrees directory onto the same stem this Worktree carries, which is the path
 it would have used for this work and is what leaves the transcript findable when
 the work comes home.
+**Except where its own store says otherwise**, which only Claude's is keyed finely
+enough to say: a checkout keeps the name it was cut under for good, so a branch
+renamed after one of the two was cut leaves the stem naming an entry on the bound
+device that holds nothing of this Conversation. So that device names the Worktree's
+part off whichever entry of its store keeps this Conversation's newest session's
+log, falling back to the stem where none does — the asking device going on naming
+the entry the session it is about to launch will write under. The one thing about a
+part the two ends name differently on purpose, and what makes a carried Claude
+conversation cross in both directions whatever each machine calls its checkout.
+See **Carried Conversation**.
 **A member's own call rather than the viewer's**, beside the account's: the bound
 device answers at `/api/peer/v1/profiles/<uuid>/memory` on the **Peer Listener**
 behind the **Member Gate**, and takes what the session left at

@@ -43,7 +43,7 @@ use std::path::{Path, PathBuf};
 use verkstead_render::{MemoryLeft, MemoryWanted};
 
 use crate::mirroring::memory::{MOST_A_STORE_IS, carried, gathered, written_down};
-use crate::sandbox::root::{Part, Root};
+use crate::sandbox::root::{self, Part, Root};
 use crate::{AppState, store};
 
 /// Where a member asks after the memory store of a Profile bound on this device,
@@ -275,6 +275,25 @@ async fn named(
     let named_repo = repo.is_some();
     let named_worktree = worktree.is_some();
 
+    // And which entry of a Claude store this Conversation's logs are actually
+    // under, where that is not the entry the stem names. A checkout keeps the name
+    // it was cut under, so a branch renamed after one device cut its Worktree
+    // leaves the two machines naming theirs differently — and this device's store
+    // has the logs under the name *it* cut. Which is what the member is handed:
+    // the entry they land in over there is the one that device names, and the
+    // entry they come out of here is the one that holds them. See
+    // [`crate::sandbox::root::under_the_entry`].
+    let holding = match &held.account {
+        store::Account::Claude { claude_dir, .. } => {
+            crate::transcript::entry_holding(&Root::projects_in(claude_dir), &wanted.sessions).await
+        }
+
+        store::Account::Codex { .. }
+        | store::Account::Grok { .. }
+        | store::Account::OpenCode { .. }
+        | store::Account::Agy { .. } => None,
+    };
+
     let platform = crate::platform::Platform::HERE;
     let account = held.account.clone();
     let wanted = wanted.clone();
@@ -300,7 +319,10 @@ async fn named(
         };
 
         let parts = carried(
-            root.synced(wanted.worktree.as_deref(), &wanted.sessions),
+            root::under_the_entry(
+                root.synced(wanted.worktree.as_deref(), &wanted.sessions),
+                holding.as_deref(),
+            ),
             named_repo,
             named_worktree,
         );
