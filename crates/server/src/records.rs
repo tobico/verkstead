@@ -635,6 +635,18 @@ fn as_opencode(worktree: &Path) -> String {
 /// row is finished, which is the same kind of question as [`whose`]'s — which
 /// rows are this poll's to take. The branches are tried in order, so a row that
 /// is not an assistant's is never asked to be JSON at all.
+///
+/// **And a payload that is not JSON is finished**, which is the `json_valid`
+/// branch and is there to keep this module's promise where it is hardest to
+/// keep: `json_extract` does not answer null for one, it raises *malformed
+/// JSON* — `SQLITE_ERROR`, which [`Reader::unknown_shape`] cannot tell from a
+/// schema that has moved. Without the branch a single such row failed the whole
+/// poll, so the records beside it were lost too, and five polls later the
+/// session was Capture-only for the rest of its life over a store this build
+/// reads perfectly well. Nothing has been seen writing one. What it answers is
+/// that a record can arrive in a shape nothing knows how to draw and still
+/// never be lost on the way in (ADR 0006) — a row nobody can parse is a row
+/// nobody is waiting on either, so handing it over is also the right answer.
 async fn past(
     reading: &SqlitePool,
     session: &str,
@@ -643,6 +655,7 @@ async fn past(
     let arrived: Vec<(String, i64, String, String, i64)> = sqlx::query_as(
         "SELECT id, seq, type, data,
                 CASE WHEN type <> 'assistant' THEN 1
+                     WHEN NOT json_valid(data) THEN 1
                      WHEN json_extract(data, '$.time.completed') IS NOT NULL THEN 1
                      ELSE 0 END
            FROM session_message
@@ -1496,6 +1509,55 @@ mod tests {
             payload: payload.to_owned(),
             parts: parts.iter().map(|part| (*part).to_owned()).collect(),
         }
+    }
+
+    /// And the same payload **through the store**, which is where it has to
+    /// hold: the test above hands [`record`] a message the reader already took,
+    /// and what takes one asks SQLite which rows are finished.
+    ///
+    /// `json_extract` does not answer null for a payload that is not JSON — it
+    /// raises *malformed JSON*, which is `SQLITE_ERROR`, which
+    /// [`Reader::unknown_shape`] reads as a schema that has moved. So one such
+    /// row would take the whole session Capture-only for the rest of its life
+    /// and name it in the log as a store this build cannot read, against this
+    /// module's own promise. Nothing has been seen writing one; the promise is
+    /// what is under test.
+    #[tokio::test]
+    async fn an_assistant_row_that_is_not_json_is_handed_over_rather_than_read_as_a_moved_shape() {
+        let account = tempfile::tempdir().unwrap();
+        let database = account.path().join("opencode.db");
+        let writing = store(&database).await;
+
+        let (launched, now) = launched();
+        let worktree = PathBuf::from("/srv/worktrees/rate-limiting");
+
+        opened(&writing, "ses_rate", &worktree, now).await;
+        wrote(&writing, "ses_rate", 4, "user", r#"{"text":"Of rate."}"#).await;
+        wrote(&writing, "ses_rate", 5, "assistant", "not json at all").await;
+
+        let mut reader = Reader::of(database, worktree, launched);
+
+        assert_eq!(
+            reader.take().await,
+            vec![
+                r#"{"kind":"user","seq":4,"record":{"text":"Of rate."}}"#.to_owned(),
+                r#"{"kind":"assistant","seq":5,"record":"not json at all"}"#.to_owned(),
+            ],
+            "a row whose payload is not JSON is handed over as the text it is, \
+             and the records beside it with it",
+        );
+
+        for _ in 0..GIVING_UP {
+            assert!(
+                reader.take().await.is_empty(),
+                "and taken once, so there is nothing left to take",
+            );
+        }
+
+        assert!(
+            !reader.unreadable,
+            "and it is not a store of a shape nobody knows",
+        );
     }
 
     /// A store of a shape this build does not know leaves the session
