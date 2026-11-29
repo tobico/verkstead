@@ -5601,6 +5601,85 @@ async fn an_opencode_session_follows_the_records_of_the_session_it_opened_in_its
     assert_eq!(fixture.close().await, ConversationClosed::Closed);
 }
 
+/// And a session whose words opencode wrote as rows of their own reaches the
+/// Transcript whole, which is what a 2.4 store's conversation is.
+///
+/// Read off a real **opencode 2.4.2 on Windows**: an assistant row's `content`
+/// is `[]` on every step and what the model said is a `session_part` apiece
+/// beside it. So the row alone is an empty step, and what has to arrive is the
+/// row *with its parts* — which is what this asks, through the whole chain
+/// rather than at the reader: the store, the poll, the line, and the count the
+/// row draws off it.
+#[tokio::test]
+async fn an_opencode_sessions_words_reach_the_transcript_out_of_the_rows_beside_the_message() {
+    let spill = tempfile::tempdir().unwrap();
+    let ran_in = spill.path().join("ran-in");
+
+    let fixture = grilling_spilling_on_opencode(
+        spill,
+        &format!(
+            r#"
+            printf '%s' "$(pwd)" > {ran_in}
+            printf 'Reading the brief.\n'
+            sleep 300
+            "#,
+            ran_in = ran_in.display(),
+        ),
+    )
+    .await;
+
+    let worktree = until_written(&ran_in).await;
+    let event = fixture.until(|view| output(view).map(|o| o.id)).await;
+
+    let store = opencode_store(&fixture.opencode_account()).await;
+
+    opencode_session(&store, "ses_mine", &worktree, 0).await;
+    opencode_record(&store, "ses_mine", 4, "user", r#"{"text":"Rate limiting"}"#).await;
+
+    // The step as 2.4.2 writes one: everything about it, and nothing of what
+    // was said.
+    let step = r#"{"time":{"created":1,"completed":2},"agent":"build","content":[]}"#;
+    let reasoning = r#"{"type":"reasoning","text":"The counter is the awkward part."}"#;
+    let words = r#"{"type":"text","text":"Where does the counter live?"}"#;
+    let call = r#"{"type":"tool","id":"call_1","name":"grep","state":{"status":"completed","input":{"pattern":"counter"},"content":[{"type":"text","text":"limits.rs:12"}]},"time":{"created":1,"ran":1,"completed":2}}"#;
+
+    opencode_record(&store, "ses_mine", 7, "assistant", step).await;
+    opencode_part(&store, "ses_mine", 7, 0, "reasoning", reasoning).await;
+    opencode_part(&store, "ses_mine", 7, 1, "text", words).await;
+    opencode_part(&store, "ses_mine", 7, 2, "tool", call).await;
+
+    let said = fixture.transcript_of(event, 2).await;
+
+    assert_eq!(
+        said,
+        [
+            r#"{"kind":"user","seq":4,"record":{"text":"Rate limiting"}}"#.to_owned(),
+            format!(
+                r#"{{"kind":"assistant","seq":7,"record":{step},"parts":[{reasoning},{words},{call}]}}"#
+            ),
+        ],
+        "the step should arrive with the rows opencode wrote beside it, each byte \
+         for byte and in opencode's own order",
+    );
+
+    let printed = fixture
+        .until(|view| {
+            output(view)
+                .filter(|printed| printed.turns == Some(5))
+                .cloned()
+        })
+        .await;
+
+    assert_eq!(
+        printed.turns,
+        Some(5),
+        "and the row counts what the pane draws out of them: the turn put, the \
+         thinking, the words, the call and its answer",
+    );
+
+    assert_eq!(fixture.close().await, ConversationClosed::Closed);
+}
+
 /// And an OpenCode session that *did* say which row is its own is known by
 /// that, rather than by the row the finder would have picked.
 ///
@@ -6001,7 +6080,7 @@ const OPENCODE_AFTER_THE_RESUME: &str =
 
 /// opencode's store, made where opencode would have made it — under the data
 /// half of the account, in the file whose name the sandbox pinned — shaped the
-/// way opencode 2.3.0 shapes one.
+/// way opencode 2 shapes one.
 ///
 /// The columns Verkstead reads, and the one beside them a resume does not:
 /// `path`, the relative spelling of a session's directory that 2.3.0 keeps
@@ -6009,6 +6088,13 @@ const OPENCODE_AFTER_THE_RESUME: &str =
 /// fixture has it. Nothing further: what the rest of that database holds is
 /// opencode's business, and a fixture that copied it would be this suite
 /// claiming to know more of somebody else's schema than Verkstead reads.
+///
+/// **`session_part` is one of the three whichever release a test stands in
+/// for**, because it is one in both: 2.3.0 ships it empty and 2.4.2 keeps the
+/// conversation in it. A store without it is a store neither release wrote,
+/// and the reader is right to read one as a shape it does not know — so a
+/// fixture lacking it would be proving that rule against a fiction. Which
+/// release a test is about is said by whether it puts rows in it.
 async fn opencode_store(account: &Path) -> SqlitePool {
     let data = account.join(".local/share/opencode");
     std::fs::create_dir_all(&data).unwrap();
@@ -6039,6 +6125,15 @@ async fn opencode_store(account: &Path) -> SqlitePool {
                  type       TEXT NOT NULL,
                  seq        INTEGER NOT NULL,
                  data       TEXT NOT NULL
+             );
+             CREATE TABLE session_part (
+                 message_id TEXT NOT NULL,
+                 session_id TEXT NOT NULL,
+                 ordinal    INTEGER NOT NULL,
+                 type       TEXT NOT NULL,
+                 call_id    TEXT,
+                 data       TEXT NOT NULL,
+                 PRIMARY KEY (message_id, ordinal)
              );",
         )
         .await
@@ -6075,6 +6170,30 @@ async fn opencode_record(store: &SqlitePool, session: &str, seq: i64, kind: &str
     .bind(session)
     .bind(kind)
     .bind(seq)
+    .bind(data)
+    .execute(store)
+    .await
+    .unwrap();
+}
+
+/// And a piece of one beside it, the way opencode 2.4.2 writes what the model
+/// said — the row's own `content` being empty there.
+async fn opencode_part(
+    store: &SqlitePool,
+    session: &str,
+    seq: i64,
+    ordinal: i64,
+    kind: &str,
+    data: &str,
+) {
+    sqlx::query(
+        "INSERT INTO session_part (message_id, session_id, ordinal, type, data)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(format!("msg_{session}_{seq}"))
+    .bind(session)
+    .bind(ordinal)
+    .bind(kind)
     .bind(data)
     .execute(store)
     .await

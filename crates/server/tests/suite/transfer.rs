@@ -7380,6 +7380,18 @@ async fn opencode_store(database: &Path) -> SqlitePool {
              type       TEXT NOT NULL,
              seq        INTEGER NOT NULL,
              data       TEXT NOT NULL
+         );
+         -- One of the three in every opencode 2 store: empty on 2.3.0, and
+         -- where 2.4.2 keeps the conversation. See the sessions suite's own
+         -- fixture, which says the same.
+         CREATE TABLE session_part (
+             message_id TEXT NOT NULL,
+             session_id TEXT NOT NULL,
+             ordinal    INTEGER NOT NULL,
+             type       TEXT NOT NULL,
+             call_id    TEXT,
+             data       TEXT NOT NULL,
+             PRIMARY KEY (message_id, ordinal)
          );",
     )
     .await

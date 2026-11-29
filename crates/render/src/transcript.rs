@@ -1562,9 +1562,9 @@ fn messaged(kind: &str, entry: &Value, into: &mut Reading) {
                 into.take(Turn::Put(Put { id: UNPLACED, html }));
             }
         }
-        _ => match message[CONTENT].as_array() {
-            Some(content) => {
-                for piece in content {
+        _ => match made_of(entry) {
+            Some(pieces) => {
+                for piece in pieces {
                     composed(piece, into);
                 }
             }
@@ -1572,6 +1572,32 @@ fn messaged(kind: &str, entry: &Value, into: &mut Reading) {
             // the row had, which is the only name it has.
             None => into.keep(kind.to_owned(), raw(entry, reads)),
         },
+    }
+}
+
+/// What an assistant step is made of, wherever this release of opencode put it:
+/// the parts beside the message, and the message's own content where there are
+/// none.
+///
+/// **Two places, a release of opencode 2 apart.** 2.3.0 wrote the pieces inside
+/// the message row and left its `session_part` table empty; 2.4.2 writes every
+/// one of them as a part and leaves the row's `content` an empty array. The
+/// pieces themselves are the same shape in both — a `text`, a `reasoning`, a
+/// `tool` with its input and its answer — which is why one arm draws the lot
+/// and this is the whole of what the move cost.
+///
+/// So the parts win where a line carries any, and the content answers where it
+/// carries none. Both keys come off the line the server crate's `records`
+/// writes, and a line from either release carries exactly one of them: nothing
+/// here has to decide which is the newer shape, only which is the shape in
+/// hand.
+///
+/// `None` is a step that says nothing about what it is made of under either
+/// key, which is what folds the row away under its own name.
+fn made_of(entry: &Value) -> Option<&Vec<Value>> {
+    match entry[PARTS].as_array() {
+        Some(parts) if !parts.is_empty() => Some(parts),
+        _ => entry[RECORD][CONTENT].as_array(),
     }
 }
 
@@ -1814,6 +1840,12 @@ fn titled(state: &Value) -> String {
 /// of what this end knows about how a record got here.
 const KIND: &str = "kind";
 const RECORD: &str = "record";
+
+/// And, on a line out of a store that keeps a message's pieces in rows of their
+/// own, those pieces beside it — see [`made_of`]. Absent on a line from a
+/// release that keeps them inside the message, which is every line opencode
+/// 2.3.0 and the whole 1.x line wrote.
+const PARTS: &str = "parts";
 
 /// What opencode 1.x called the record carrying one part of a message, which
 /// was the only kind of record the conversation was in.
@@ -3565,6 +3597,90 @@ mod tests {
                 }),
             ],
             "and none of opencode's own record of itself is among them"
+        );
+    }
+
+    /// And the same conversation **as opencode 2.4.2 writes one**: every row's
+    /// `content` empty, and what was said in the `parts` beside it.
+    ///
+    /// Driven for real on Windows, on the line Verkstead builds — a turn put to
+    /// it, three steps, a tool that answered, a tool that failed, the words it
+    /// finished on and the row saying it had gone idle — every payload as
+    /// opencode wrote it but for the worktree's path and the call ids, which
+    /// are shortened to the names the fixture above uses, so that the two can
+    /// be held against each other, which is what the test below does.
+    ///
+    /// The shape to see in it is that **only where the pieces live moved**. Each
+    /// is the same `text`, `reasoning` or `tool` it was inside the row, so the
+    /// turns this draws are the turns [`MESSAGES`] draws — see [`made_of`],
+    /// which is the whole of what the move cost.
+    const PARTED: &[&str] = &[
+        r#"{"kind":"user","seq":4,"record":{"time":{"created":1795908799019},"text":"List the task files and tell me what you see.","files":[]}}"#,
+        r#"{"kind":"assistant","seq":5,"record":{"time":{"created":1795908799030,"firstToken":1795908800952,"streamed":1795908801548,"completed":1795908802669},"agent":"build","model":{"id":"big-pickle","providerID":"opencode","variant":"default"},"content":[],"snapshot":{"start":"4b825dc6","end":"4b825dc6","files":[]},"finish":"tool-calls","rawFinish":"tool_calls","cost":0,"tokens":{"input":10,"output":7,"reasoning":0,"cache":{"read":0,"write":0}}},"parts":[{"type":"reasoning","text":"The tables are the awkward part.","native":{"reasoningField":"reasoning_content"},"time":{"created":1795908800952,"completed":1795908801407}},{"type":"text","text":"I'll start with the *tables*."},{"type":"tool","id":"call_standin_1","name":"glob","executed":false,"state":{"status":"completed","input":{"pattern":"*.md"},"content":[{"type":"text","text":"/srv/worktrees/tables/04-render.md\n/srv/worktrees/tables/05-summaries.md"}],"metadata":{"count":2,"truncated":false}},"time":{"created":1795908801407,"ran":1795908801547,"completed":1795908802633}}]}"#,
+        r#"{"kind":"assistant","seq":17,"record":{"time":{"created":1795908802681,"firstToken":1795908804446,"streamed":1795908804712,"completed":1795908804751},"agent":"build","model":{"id":"big-pickle","providerID":"opencode","variant":"default"},"content":[],"snapshot":{"start":"4b825dc6","end":"4b825dc6","files":[]},"finish":"tool-calls","rawFinish":"tool_calls","cost":0,"tokens":{"input":10,"output":7,"reasoning":0,"cache":{"read":0,"write":0}}},"parts":[{"type":"tool","id":"call_standin_2","name":"read","executed":false,"state":{"status":"error","input":{"filePath":"/no/such/file.md"},"error":{"type":"tool.execution","message":"File not found: /no/such/file.md"}},"time":{"created":1795908804446,"ran":1795908804711,"completed":1795908804715}}]}"#,
+        r#"{"kind":"assistant","seq":27,"record":{"time":{"created":1795908804762,"firstToken":1795908806325,"streamed":1795908806561,"completed":1795908806599},"agent":"build","model":{"id":"big-pickle","providerID":"opencode","variant":"default"},"content":[],"snapshot":{"start":"4b825dc6","end":"4b825dc6","files":[]},"finish":"stop","rawFinish":"stop","cost":0,"tokens":{"input":10,"output":7,"reasoning":0,"cache":{"read":0,"write":0}}},"parts":[{"type":"text","text":"Two files: `04-render.md` and `05-summaries.md`. Done."}]}"#,
+        r#"{"kind":"idle","seq":45,"record":{"time":{"created":1795908809062},"outcome":"succeeded"}}"#,
+    ];
+
+    /// The conversation a 2.4.2 store keeps draws as the conversation it is:
+    /// the same eight turns the 2.3.0 fixture draws, read out of the rows beside
+    /// each message rather than the array inside it.
+    #[test]
+    fn a_real_opencode_2_4_session_draws_the_same_conversation_from_its_parts() {
+        let parted = transcript_view(&lines(PARTED));
+
+        assert_eq!(
+            parted.turns,
+            messages().turns,
+            "where a release of opencode keeps a step's pieces should make no \
+             difference at all to the conversation drawn out of them",
+        );
+
+        assert_eq!(
+            parted
+                .bookkeeping
+                .iter()
+                .map(|kept| kept.kind.as_str())
+                .collect::<Vec<&str>>(),
+            ["idle"],
+            "and nothing of a step folds away for want of a `content`",
+        );
+    }
+
+    /// And a step carrying both is drawn off its parts, which is where this
+    /// release of opencode puts what was said.
+    ///
+    /// Belt and braces rather than a measurement: 2.4.2 writes every assistant
+    /// row's `content` as `[]` and the words beside it, so the two keys are
+    /// never both full in a store anybody has. What this pins is which way the
+    /// reading would go if one ever were — the newer place, rather than a step
+    /// drawn twice.
+    #[test]
+    fn a_step_that_carries_both_is_drawn_off_its_parts() {
+        let view = transcript_view(&lines(&[
+            r#"{"kind":"assistant","seq":7,"record":{"time":{"created":1,"completed":2},"content":[{"type":"text","text":"The content."}]},"parts":[{"type":"text","text":"The parts."}]}"#,
+        ]));
+
+        assert!(
+            matches!(&view.turns[..], [Turn::Prose(prose)] if prose.html.contains("The parts.")),
+            "{:?}",
+            view.turns
+        );
+    }
+
+    /// And an empty `parts` is a line from a release that keeps its pieces
+    /// inside the message, drawn off the message — which is what keeps every
+    /// line already on the record drawing as it did.
+    #[test]
+    fn a_step_with_no_parts_is_drawn_off_its_content() {
+        let view = transcript_view(&lines(&[
+            r#"{"kind":"assistant","seq":7,"record":{"time":{"created":1,"completed":2},"content":[{"type":"text","text":"The content."}]},"parts":[]}"#,
+        ]));
+
+        assert!(
+            matches!(&view.turns[..], [Turn::Prose(prose)] if prose.html.contains("The content.")),
+            "{:?}",
+            view.turns
         );
     }
 

@@ -198,10 +198,20 @@ const OPENCODE_CONFIG: &str = super::OPENCODE_CONFIG_INSIDE_HOME;
 /// `pragma journal_mode` on a store a session wrote answers `wal` — so
 /// `opencode.db-wal` and `opencode.db-shm` stand beside it while that session
 /// runs, and a session given the one file alone would be writing a log the
-/// account never sees. **The siblings are there only while it runs**: opencode
-/// folds them back in and removes them as it exits, so an account at rest is
-/// the one file. Watched on 2.3.0 — the three were there mid-turn and the one
-/// was there a moment after.
+/// account never sees.
+///
+/// **Whether the siblings outlive the session is the platform's answer rather
+/// than opencode's**, and it is why nothing here is conditional on them. On
+/// Linux they go: opencode 2.3.0 folded them back in and removed them as it
+/// exited, so an account at rest was the one file — watched, the three there
+/// mid-turn and the one there a moment after. On **Windows they stay**: a real
+/// 2.4.2, one `opencode run` in a fresh account, exited nought and left
+/// `opencode.db-wal` at 14.4 MB beside a 14.1 MB `opencode.db`. So on that
+/// platform the log is not a mid-turn detail — it is most of the conversation,
+/// at rest, and a carry or a join that took the file alone would land a store
+/// that comes up older and says nothing about it (see
+/// [`crate::mirroring::memory`], which takes the three whichever of them are
+/// there).
 ///
 /// **And the login is *in* that database on this line**, the credentials being
 /// rows of it. What else 2.3.0 writes under here travels with it, all of it

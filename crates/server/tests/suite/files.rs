@@ -145,6 +145,16 @@ fn repository(path: PathBuf) -> PathBuf {
     git(&path, &["config", "user.email", "tests@verkstead.invalid"]);
     git(&path, &["config", "user.name", "Verkstead Tests"]);
     git(&path, &["config", "commit.gpgsign", "false"]);
+    // And the line endings left alone, so that a file read back out of a
+    // Worktree is the bytes that were committed. Git for Windows sets
+    // `core.autocrlf = true` in its *system* configuration, so a checkout
+    // there rewrites every `\n` to `\r\n` — and this suite's whole subject is
+    // what a file holds, with several assertions that nothing was written
+    // comparing the contents byte for byte. Set here rather than asserted
+    // around, because a fixture that silently rewrote a file on one platform
+    // would be the wrong thing to build file tests on.
+    git(&path, &["config", "core.autocrlf", "false"]);
+    git(&path, &["config", "core.eol", "lf"]);
     std::fs::write(path.join("README.md"), "# a repository\n").unwrap();
     std::fs::write(path.join(".gitignore"), "target/\n").unwrap();
     git(&path, &["add", "-A"]);

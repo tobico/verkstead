@@ -391,6 +391,16 @@ const AGY_ACCOUNT_MARK: &str = "antigravity-cli";
 /// opencode 1.18.25 and **re-verified against 2.3.0**, whose own
 /// `opencode debug paths` named these two inside the home it was given.
 ///
+/// **And on Windows too, which is the one thing nobody would guess here.** A
+/// program on that platform keeps its settings under `%APPDATA%` and
+/// `%LOCALAPPDATA%`, and opencode does not: a real **2.4.2** asked with none of
+/// the four variables set and `USERPROFILE` pointed at a fresh directory
+/// answered `<it>\.local\share\opencode` for its data and
+/// `<it>\.config\opencode` for its config — the XDG layout, under the profile,
+/// with backslashes. So these two constants are the paths on every platform
+/// Verkstead runs, and the store reader, the login read and the memory carry
+/// all find what they are looking for there without a variable being set.
+///
 /// **These are the paths inside the Profile's home as well as inside HOME.**
 /// The sandbox's HOME is made fresh and empty, so the XDG defaults resolve
 /// inside it and nothing has to be set in the environment (ADR-0011 allowed
@@ -440,12 +450,12 @@ pub(crate) const OPENCODE_DATA_INSIDE_HOME: &str = ".local/share/opencode";
 ///
 /// Named for the reason the idle signature and the usage-limit phrase are: it
 /// is somebody else's spelling, and moving it costs one edit here.
-/// **Re-verified against opencode 2.3.0**, which still honours it and still
-/// resolves a relative value against the data directory: `opencode debug paths`
-/// under a set `OPENCODE_DB` named the file this chose, inside the data
-/// directory it was given. A stable install of that release names the file
-/// `opencode.db` on its own, so what this is worth is the day the host installs
-/// a beta.
+/// **Re-verified against opencode 2.3.0 and again against 2.4.2 on Windows**,
+/// which still honour it and still resolve a relative value against the data
+/// directory: `opencode debug paths db` under a set `OPENCODE_DB` named the
+/// file this chose, inside the data directory it was given, on both. A stable
+/// install of either names the file `opencode.db` on its own, so what this is
+/// worth is the day the host installs a beta.
 const OPENCODE_DB: &str = "OPENCODE_DB";
 pub(crate) const OPENCODE_DB_FILE: &str = "opencode.db";
 
@@ -2461,6 +2471,16 @@ const TEMPORARY: &str = "Temp";
 /// profile that has to be shared — `TEMP` is already a variable, so pointing it
 /// inside costs nothing and what a session throws away is thrown away with the
 /// profile.
+///
+/// **And one harness takes that variable at its word for a whole directory of
+/// its own.** opencode keeps a scratch directory outside its home — a real
+/// **2.4.2** asked for it answered `%TEMP%\opencode`, where on a Linux the
+/// same release answers `/tmp/opencode` — so this is what decides whether two
+/// sessions of two Profiles share one. On a Linux they do not, a session's
+/// `/tmp` being a mount namespace of its own; on this platform there is no
+/// namespace to hide behind, and they do not share one because this points the
+/// variable inside the profile. Measured on 2.4.2: a session given a home
+/// here was answered that directory under its own profile.
 ///
 /// Said in two places off this one function: it is what [`windows_names`] sets
 /// the variable to, and what the description says a session is given somewhere

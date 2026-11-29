@@ -972,6 +972,36 @@ adds no suspicion beyond the 1.x case.
   tests are never asked; where it never comes — a build that stopped reporting,
   an interface of one that never did — the finder answers exactly as it did
   before, which is why it stays.
+
+  Amended a fourth time (opencode 2.4.2, read off a real one on Windows):
+  **the conversation moved out of the message row, and the directory is not
+  spelled this platform's way.** Two findings of the Windows pass, each of
+  which the reader was wrong about and neither of which showed up on Linux.
+
+  `session_part` does not stay empty. The flag that filled it on 2.3.0 is how
+  2.4.2 writes a conversation down: every assistant row's `content` is `[]`,
+  and what the model said is a row apiece beside it — a `reasoning`, a `text`,
+  a `tool` carrying its input and its answer or its error, each the same shape
+  it had inside the row. So a message is handed over **with its parts**, under
+  a key of its own on the line, and the renderer draws the parts where a line
+  carries any and the message's own content where it carries none. Both
+  releases go on being read, and neither payload is parsed on the way through:
+  it is two readings of a store rather than two renderings of a conversation,
+  and ADR-0006 is untouched again. A Transcript may not hang off a flag, which
+  is why 2.3.0's empty table was left alone; a release that writes a
+  conversation there is not a flag.
+
+  And the directory column is written with forward slashes on every platform.
+  A session started in `C:\…\proj` records `C:/…/proj`, and so do the
+  `project` and `worktree` rows it is listed against — so the finder, holding
+  a Windows path against that column, matched nothing at all on the platform,
+  silently and for every session. It now asks for **either spelling**, this
+  platform's and opencode's, rather than being taught the one shape it was
+  read off; and the one write an arrival makes puts the Worktree there the way
+  opencode would have. That write was never what made a resume work — the same
+  2.4.2 resumed a session whose row had been rewritten with backslashes and
+  came up exactly where it said — so this is the row reading as opencode's own
+  beside the rows it is listed against, rather than a fix to the resume.
 - **Usage limits.** The phrases ship as known — Codex's is confirmed, and so
   is the wording Grok Build gives a free account — and the rest are filled in
   when first observed; until then such a stop lands as an ordinary stall,

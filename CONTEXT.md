@@ -4526,9 +4526,12 @@ named them with, and not its index of the whole store. OpenCode's is the one
 database Verkstead pins every session it runs onto, with the two siblings SQLite
 keeps beside it — the store runs in write-ahead-log mode, and one carried
 mid-session a file at a time lands at whatever state was last folded into it,
-older and silent about it; opencode folds the log back in as it exits, so an
-account at rest is the one file and a missing sibling is nothing to carry rather
-than a failure. Not the data directory around it, which also holds
+older and silent about it. **Whether the siblings are there at rest is the
+platform's answer and not opencode's**: on a Linux opencode folds the log back
+in as it exits, so an account at rest is the one file; on a Windows it does not,
+and the log is most of the conversation sitting there beside the database. Which
+is why all three are asked for and a missing one is nothing to carry rather than
+a failure. Not the data directory around it, which also holds
 whatever other channel of opencode the host installed and three things of the
 sending machine's own, each left off deliberately: its logs, which record every
 run's command line and so the Brief with it; its snapshots, a git repository per
