@@ -247,7 +247,7 @@ async fn everything(pool: &SqlitePool) -> i64 {
 
     // A session's output, which is the biggest thing on a Timeline and the
     // first thing a share leaves behind.
-    let session = store::start_capture(pool, id, Some("session-1"), None)
+    let session = store::start_capture(pool, id, Some("session-1"), None, None)
         .await
         .unwrap();
 

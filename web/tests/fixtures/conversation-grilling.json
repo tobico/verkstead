@@ -144,6 +144,7 @@
         "lines": 3,
         "model": null,
         "profile": null,
+        "release": null,
         "running": false,
         "turns": 6
       }

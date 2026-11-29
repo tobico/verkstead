@@ -136,7 +136,9 @@ pub enum Broken {
     ///
     /// Names no device: what is missing is *a* source, and with more than one
     /// binding any of them would do. A device bound on it whose account holds
-    /// no login file is no source either — there is nothing in it to copy.
+    /// no login file is no source either, where the harness needs one — there
+    /// is nothing in it a session could run on. OpenCode needs none, so any
+    /// device bound on an OpenCode Profile is a source.
     NoBoundDevice,
 
     /// The harness this Profile runs is not on *this* machine, whatever is true
@@ -146,6 +148,23 @@ pub enum Broken {
     /// this type is launched as — so a row reads it in that step's own word
     /// rather than in a second vocabulary for one fact.
     HarnessMissing,
+
+    /// The harness is on this machine and is a release Verkstead no longer
+    /// runs: an opencode 1.x, where every OpenCode session is launched on the
+    /// 2.x line.
+    ///
+    /// **A refusal rather than a fallback**, because there is nothing to fall
+    /// back to: the model came off the launch line, the store's tables moved
+    /// and the login stopped being a file, and the 1.x arm went with them. A
+    /// session started on one would come up and fail somewhere strange several
+    /// minutes later, which is worse than a row saying what to go and update.
+    ///
+    /// Read off the harness's own `--version` when a press was about to start
+    /// a session, and remembered from that press the way the sign-out below is
+    /// — see [`Broken::SignedOut`]. The next press asks again, so an install
+    /// updated in between is a press that goes through. A harness that
+    /// answered with no version in it is no finding at all.
+    HarnessTooOld,
 
     /// The account bound here has no login: `claude auth status` or `agy
     /// models` said so when a press was about to start a session under it.
@@ -208,8 +227,9 @@ pub struct ProfileEntry {
     /// the way of running a session under it here, which is the ordinary case.
     pub broken: Option<Broken>,
 
-    /// Whether the account this row names holds a **login file**, which is what
-    /// says the Profile can be used from a device it is not bound on.
+    /// Whether the Profile can be used from a device it is not bound on: the
+    /// account this row names holds a **login file**, or it runs a harness
+    /// that needs none — OpenCode, whose free models answer without one.
     ///
     /// Answered by the devices the account is on: one bound here is looked at
     /// here, and one bound elsewhere carries what its bindings last said. A
@@ -473,6 +493,30 @@ pub enum ProfileSaved {
     /// Something is there and it is not a directory — a home is a directory
     /// bind-mounted over, so a file cannot stand in for it.
     HomeNotADirectory,
+}
+
+/// The models an account can run, as its harness lists them — what the profile
+/// form offers as ticks, and what the wizard saves a found account with.
+///
+/// **Asked of the harness rather than kept in a list**, where the harness has a
+/// way to say: OpenCode's `opencode models` answers with every model that
+/// account reaches — the free ones, the providers it holds a key for, and the
+/// local servers it found running — none of which a list in the viewer could
+/// know. A harness with no such command is [`Self::Unasked`], and its ticks
+/// are the viewer's own list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub enum ModelsListed {
+    /// The ids the harness listed, in its order, each as a Profile carries it.
+    Listed(Vec<String>),
+
+    /// Nothing was asked: the harness has no listing, or the account is not
+    /// one this device can ask about — a path that would not save, or the
+    /// harness not on this machine.
+    Unasked,
+
+    /// Asked, and no list came back. A sentence ready to be shown.
+    Refused(String),
 }
 
 /// What became of removing a Profile.

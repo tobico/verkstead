@@ -141,6 +141,45 @@ pub struct OnboardingView {
     /// `None` is a machine nothing told, which is a stated one no suite pointed
     /// at a directory.
     pub data_directory: Option<String>,
+
+    /// And whether Smart App Control is on, on a Windows machine that has it —
+    /// which is the one thing this reading says about the machine that no row
+    /// of it is a thing to install.
+    ///
+    /// `null` is every machine it is off on and every machine that has no such
+    /// setting, which is both Unixes: nothing to warn about is nothing drawn.
+    /// See [`AppControl`], which is what each of the two states means for a
+    /// session.
+    pub app_control: Option<AppControl>,
+}
+
+/// Whether Smart App Control is on, and in which of its two states.
+///
+/// **Windows decides what may run on the machine, and a session's own build is
+/// not on its list.** What the setting enforces is that an executable be signed
+/// by somebody Microsoft's cloud service vouches for, so a binary a session
+/// compiled a minute ago in its own worktree will not start at all — *An
+/// Application Control policy has blocked this file* — and nothing Verkstead
+/// can do reaches that: the policy takes no allow rule and trusts no
+/// certificate added on the machine. Turning it off is the human's, in Windows
+/// Security, and it cannot be turned back on without reinstalling Windows.
+/// Verkstead says what the state is and never writes it.
+///
+/// Read unprivileged off the machine's own code-integrity policy — see
+/// `crate::app_control` on the server side, which is the one read, and the
+/// three places that draw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub enum AppControl {
+    /// On, and blocking: a session on this machine cannot run what it builds.
+    Enforcing,
+
+    /// On and in evaluation, which blocks nothing today. Windows is watching
+    /// what runs here and decides for itself whether to harden into enforcing,
+    /// so this is a machine that can cross into the state above with nobody
+    /// told — which is the whole reason this state is drawn rather than folded
+    /// in with off.
+    Evaluation,
 }
 
 /// The three platforms, as the viewer receives one.
@@ -368,12 +407,14 @@ pub enum Barred {
 
 /// Where a program was seen that a session still cannot run.
 ///
-/// The half of *absent* that is worth a sentence. A name is missing in four
+/// The half of *absent* that is worth a sentence. A name is missing in five
 /// ways that are not the same thing to do anything about, and a row saying only
 /// *absent* would send somebody to install what they have already got: a
 /// program on the server's own `PATH` and not on a session's is a shell profile
-/// and a restart rather than an install, and a `claude` that is the desktop app
-/// is Claude Code already on the machine with no CLI on the end of its name.
+/// and a restart rather than an install, a `claude` that is the desktop app is
+/// Claude Code already on the machine with no CLI on the end of its name, and
+/// an `opencode` on the 1.x line is an install to replace rather than one to
+/// start.
 ///
 /// Flat on the wire — `{"seen": "Beyond", "at": "…"}` — the way
 /// [`DependencyState`] is, so the viewer narrows on a field rather than
@@ -421,6 +462,29 @@ pub enum Seen {
     Desktop {
         /// The desktop app, where the name resolved.
         at: String,
+    },
+
+    /// Where a session looks, and the program there is a release Verkstead
+    /// cannot run a session on: an opencode on the 1.x line, which the port to
+    /// opencode 2 left behind.
+    ///
+    /// **The one row whose tick is a question about a version.** Every other
+    /// answer here is a program found or not found; this one is found, runs,
+    /// and is the wrong line — the launch, the store, the login and the idle reading
+    /// are all opencode 2's now — so a row that ticked on it would be a wizard
+    /// saying this machine was set up for work the first press refuses. See
+    /// `releases`, where the release is read, and ADR-0011's *which release the
+    /// binary is*.
+    ///
+    /// What is here is the file and what it answered; the sentence is the
+    /// viewer's, like the rest, and what to do about it is the row's own
+    /// instruction underneath — the install that replaces it.
+    TooOld {
+        /// Where the name resolved, which is the install to be replaced.
+        at: String,
+
+        /// And the release it answered with, as it said it: `1.19.6`.
+        version: String,
     },
 }
 

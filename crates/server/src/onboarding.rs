@@ -101,8 +101,8 @@ use anyhow::Result;
 use sqlx::SqlitePool;
 use tokio::sync::OnceCell;
 use verkstead_render::{
-    AccountView, Barred, Dependency, DependencyState, DependencyView, Distro, InstallState,
-    OnboardingView, Owed, PrefillView, Prefilled, RunView, Seen, Source, StepsView,
+    AccountView, AppControl, Barred, Dependency, DependencyState, DependencyView, Distro,
+    InstallState, OnboardingView, Owed, PrefillView, Prefilled, RunView, Seen, Source, StepsView,
 };
 
 use crate::annex::{self, Backend};
@@ -111,7 +111,7 @@ use crate::platform::{Environment, Platform, hostname};
 use crate::remote::Elevate;
 use crate::settings::Settings;
 use crate::unseen::Unseen;
-use crate::{github, profiles, sandbox, sessions, store};
+use crate::{github, profiles, releases, sandbox, sessions, store};
 
 mod install;
 
@@ -374,6 +374,36 @@ pub struct Machine {
     /// else: no other platform has a backend yet. A stated machine has what
     /// its suite stood it up with.
     annex: Option<Arc<dyn Backend>>,
+
+    /// And whether Smart App Control is on, which is the one thing a reading of
+    /// this machine says that is not a thing to install — see
+    /// [`crate::app_control`].
+    ///
+    /// **Read afresh at every read on the machine this server is running on**,
+    /// the way the `PATH` above is and for the same reason: this is the one
+    /// state Verkstead asks the human to go and change, so a value held here
+    /// since startup would be the settings page going on saying a session
+    /// cannot run what it builds after they had turned the setting off on the
+    /// strength of its saying so. One registry read, which is what makes that
+    /// affordable where the `PATH`'s walk is put on a thread. A stated machine
+    /// is a suite's own word and holds whatever it was told, which is what lets
+    /// all three surfaces be asserted on a runner with no such policy to read.
+    app_control: AppControlSaid,
+}
+
+/// Whether a machine's Smart App Control state is read off the machine or
+/// stated — [`Machine::path`]'s shape said in two words rather than as an
+/// `Option` inside an `Option`.
+#[derive(Debug, Clone, Copy)]
+enum AppControlSaid {
+    /// Read off this machine, at the moment it is asked for — see
+    /// [`crate::app_control::of_this_machine`].
+    Read,
+
+    /// What a suite stood this machine up saying, and nothing read. `None` is a
+    /// machine with nothing to warn about, which is every Unix and every
+    /// Windows box the setting is off on.
+    Stated(Option<AppControl>),
 }
 
 impl Machine {
@@ -409,6 +439,13 @@ impl Machine {
             (Platform::HERE == Platform::Windows)
                 .then(|| Arc::new(annex::wsl::Wsl::here()) as Arc<dyn Backend>),
         )
+        // And whether Smart App Control is on, asked at every read rather than
+        // held from here: the human turns that setting off on the strength of
+        // what Verkstead said about it, and a reading held since startup would
+        // go on saying the old thing until this server was restarted — see
+        // [`crate::app_control`], and [`Machine::path`], whose reason is the
+        // same one.
+        .reading_app_control()
     }
 
     /// A machine stated rather than read, which is what a test stands a server
@@ -485,6 +522,36 @@ impl Machine {
         Machine { annex, ..self }
     }
 
+    /// And the same, with `said` standing in for what the machine's
+    /// code-integrity policy says about Smart App Control — see
+    /// [`crate::app_control`].
+    ///
+    /// A suite's own word, which stands instead of a read rather than beside
+    /// one: the real answer is one registry value on a machine nobody's runner
+    /// is standing on, and this is what lets all three surfaces be asserted
+    /// anyway.
+    ///
+    /// Said here rather than passed to [`Machine::stated`] for the reason
+    /// [`Machine::arm64`] is: it is one fact about one platform, and every
+    /// suite that states a Linux or a Mac would be carrying a `None` through it
+    /// for nothing.
+    pub fn guarded(self, said: Option<AppControl>) -> Machine {
+        Machine {
+            app_control: AppControlSaid::Stated(said),
+            ..self
+        }
+    }
+
+    /// And the same, reading Smart App Control off this machine at every read
+    /// rather than holding what it says now — which is what [`Machine::here`]
+    /// wants and no stated machine does.
+    fn reading_app_control(self) -> Machine {
+        Machine {
+            app_control: AppControlSaid::Read,
+            ..self
+        }
+    }
+
     /// The two ways of making one, said once: a `PATH` a caller stated, or none
     /// at all for the machine that composes its own.
     #[allow(clippy::too_many_arguments)]
@@ -516,6 +583,7 @@ impl Machine {
             verkstead: None,
             arm64: None,
             annex: None,
+            app_control: AppControlSaid::Stated(None),
         }
     }
 
@@ -562,6 +630,21 @@ impl Machine {
         self.verkstead.as_deref()
     }
 
+    /// And whether Smart App Control is on, which the wizard's machine step and
+    /// the settings page's Sandbox section both say — see
+    /// [`crate::app_control`], and [`crate::ui`], which is the second of them.
+    ///
+    /// Asked of the machine here rather than answered off something held, on
+    /// the machine this server is running on: both surfaces are read long after
+    /// startup, and the setting is the one thing on this reading that the human
+    /// is being told to go and change.
+    pub(crate) fn app_control(&self) -> Option<AppControl> {
+        match self.app_control {
+            AppControlSaid::Read => crate::app_control::of_this_machine(),
+            AppControlSaid::Stated(said) => said,
+        }
+    }
+
     /// And the box an Annex would run in, on a Windows machine that has a way
     /// of having one — which is the whole of where the WSL row is drawn.
     fn annex(&self) -> Option<&dyn Backend> {
@@ -596,8 +679,9 @@ impl Machine {
     /// Every row of the dependencies step, in the order it is drawn: the
     /// sandbox, `git`, the five harnesses, `gh`, and WSL on Windows.
     ///
-    /// Blocks: a `PATH` walk apiece, one `bwrap` run on Linux, and one
-    /// `xcode-select` on a Mac whose `git` is Apple's.
+    /// Blocks: a `PATH` walk apiece, one `bwrap` run on Linux, one
+    /// `xcode-select` on a Mac whose `git` is Apple's, and one
+    /// `opencode --version` where there is an `opencode` to ask.
     ///
     /// Reachable from outside the crate because one row is a question about the
     /// machine that no router can be stood up to ask: the Windows sandbox row
@@ -610,9 +694,11 @@ impl Machine {
 
         rows.push(row(Dependency::Git, self.git()));
 
-        rows.extend(HARNESSES.iter().map(|(dependency, agent_type)| {
-            row(*dependency, self.installed(sessions::binary(*agent_type)))
-        }));
+        rows.extend(
+            HARNESSES
+                .iter()
+                .map(|(dependency, agent_type)| row(*dependency, self.harness_row(*agent_type))),
+        );
 
         rows.push(row(Dependency::Gh, self.installed(sandbox::GH)));
 
@@ -634,6 +720,15 @@ impl Machine {
     /// there, read off the row that was already probed rather than probed
     /// again: one answer, so the tick and the row cannot disagree.
     ///
+    /// **What a card asks of that row is whether the harness is installed at
+    /// all** — see [`installed_at_all`] — which is the one place that differs
+    /// from the row's own tick. An opencode on the 1.x line is a row with work
+    /// to do and an account that can perfectly well be taken on as a Profile:
+    /// what that Profile says until the install is lifted is
+    /// [`verkstead_render::Broken::HarnessTooOld`] on its own row, pointing at
+    /// setup, and a card saying *OpenCode isn't on this machine* would be the
+    /// one sentence here that is not true.
+    ///
     /// Nothing at all where the platform names no home, which is a machine
     /// there is nowhere to look in.
     fn accounts(&self, dependencies: &[DependencyView]) -> Vec<AccountView> {
@@ -643,7 +738,9 @@ impl Machine {
 
         HARNESSES
             .iter()
-            .map(|(dependency, agent_type)| (*agent_type, there(dependencies, *dependency)))
+            .map(|(dependency, agent_type)| {
+                (*agent_type, installed_at_all(dependencies, *dependency))
+            })
             .filter_map(|(agent_type, harness)| {
                 Some(AccountView {
                     account: profiles::account(&sandbox::account_in_home(agent_type, home)?),
@@ -674,6 +771,59 @@ impl Machine {
     /// than walk for it twice.
     fn installed(&self, program: &str) -> DependencyState {
         stood(self.reaches(program))
+    }
+
+    /// And one harness's row, which is that walk and — for the one harness
+    /// that has two lines to tell apart — what the program it found answered
+    /// when it was asked which release it is.
+    ///
+    /// **opencode's alone**, and the whole of why: the port to opencode 2 took
+    /// the 1.x launch arm with it, so a 1.x install is a program that is there,
+    /// runs, and is not one a session can be started on — refused by name at
+    /// the press (ADR-0011's *which release the binary is*). A row that ticked
+    /// on it would be a wizard calling this machine ready for work the first
+    /// press refuses, so the row says what was found and the tick installs the
+    /// 2.x that replaces it — see [`Seen::TooOld`], and [`releases::read`],
+    /// which is the reading.
+    ///
+    /// **A reading that could not be made changes nothing.** A harness that
+    /// would not run, did not answer in time, or answered with no version in
+    /// it is the walk's own answer and nothing more: this adds the one
+    /// suspicion it can name and no others, which is the rule the press's
+    /// reading is held to as well.
+    ///
+    /// Blocks: one `PATH` walk, and one `--version` where that walk found an
+    /// opencode and this server knows its Data Directory.
+    fn harness_row(&self, agent_type: store::AgentType) -> DependencyState {
+        let standing = self.reaches(sessions::binary(agent_type));
+
+        if !releases::reads_a_release(agent_type) {
+            return stood(standing);
+        }
+
+        // A machine nothing told a Data Directory has nowhere to run the probe
+        // in: the probe writes opencode's whole directory skeleton before it
+        // answers, and a server given *nowhere* to keep anything would have it
+        // land in whatever directory the process happens to be standing in. So
+        // the row is the walk's own answer there, which is what every router
+        // built with no Data Directory reads — `lib`'s `nowhere`, an empty path
+        // rather than a directory.
+        let probing = self
+            .data_dir()
+            .filter(|data_dir| !data_dir.as_os_str().is_empty());
+
+        let (sandbox::Standing::Found { at, landed, .. }, Some(data_dir)) = (&standing, probing)
+        else {
+            return stood(standing);
+        };
+
+        match releases::read(landed, data_dir) {
+            Some(release) if !release.runnable() => absent(Seen::TooOld {
+                at: shown_path(at),
+                version: release.version,
+            }),
+            _ => stood(standing),
+        }
     }
 
     /// And whether one harness is on this machine, which is the same probe
@@ -770,20 +920,21 @@ impl Machine {
     /// And `program` resolved on that same list and nothing more asked of it:
     /// no link followed, no reach checked, no second list read.
     ///
-    /// The shorter question, for the three things that go and *run* something
+    /// The shorter question, for the four things that go and *run* something
     /// out here rather than say whether a session could. The Linux sandbox row
     /// starts a `bwrap` in this process, the Mac's `git` row asks an
-    /// `xcode-select` whether the command line tools are installed, and the git
-    /// step reads a `git config` out of the machine's own — see
-    /// [`Machine::sandbox`], [`Machine::command_line_tools`] and
-    /// [`Machine::configured`], which are the three. What each needs is a file
+    /// `xcode-select` whether the command line tools are installed, the git
+    /// step reads a `git config` out of the machine's own, and the profile
+    /// form asks `opencode models` what an account can run — see
+    /// [`Machine::sandbox`], [`Machine::command_line_tools`],
+    /// [`Machine::configured`] and [`crate::models`], which are the four. What each needs is a file
     /// this process can start, and following a link into an install a *session*
     /// could not reach would be answering somebody else's question with it.
     ///
     /// A session's `PATH` rather than the server's all the same, so that what a
     /// row reports having run is a program on the list the row is about — see
     /// [`Machine::reaches`], which is that list asked the whole question.
-    fn found(&self, program: &str) -> Option<PathBuf> {
+    pub(crate) fn found(&self, program: &str) -> Option<PathBuf> {
         sandbox::on_the_path(
             self.platform,
             program,
@@ -1185,6 +1336,11 @@ impl Onboarding {
             // about — see [`OnboardingView::data_directory`], which is the one
             // line on that screen this machine is the word on.
             data_directory: self.machine.data_dir().map(shown_path),
+
+            // And whether Smart App Control is on, which is the one thing here
+            // that is a warning rather than a row to tick: Verkstead says what
+            // the state is and never writes it — see [`crate::app_control`].
+            app_control: self.machine.app_control(),
         })
     }
 
@@ -1504,6 +1660,30 @@ fn there(dependencies: &[DependencyView], dependency: Dependency) -> bool {
     dependencies
         .iter()
         .any(|row| row.dependency == dependency && present(&row.state))
+}
+
+/// And whether the machine has the program at all, which is the same row read
+/// one step less strictly: a release this build does not run is a program that
+/// is installed.
+///
+/// **The accounts step's question rather than the objective's.** A card asks
+/// whether there is a harness here for an account to become a Profile under,
+/// and an opencode 1.x is one — the Profile reads
+/// [`verkstead_render::Broken::HarnessTooOld`] until the install is lifted,
+/// which is the surface that finding belongs on. Nothing else reads a row this
+/// way: the tick, the step and the verdict are all [`present`]'s.
+fn installed_at_all(dependencies: &[DependencyView], dependency: Dependency) -> bool {
+    dependencies.iter().any(|row| {
+        row.dependency == dependency
+            && (present(&row.state)
+                || matches!(
+                    &row.state,
+                    DependencyState::Absent {
+                        seen: Some(Seen::TooOld { .. }),
+                        ..
+                    }
+                ))
+    })
 }
 
 /// Whether a row is one the objective can be met with, which is that the
@@ -3106,6 +3286,149 @@ echo {token}
             accounts[1..].iter().all(|found| !found.harness),
             "and the four whose binaries are missing are not accounts to make a \
              Profile of yet",
+        );
+    }
+
+    /// An `opencode` on the 1.x line is a row with work to do rather than a row
+    /// that ticks, and the row says which release it found.
+    ///
+    /// **The one row that asks a version.** The port to opencode 2 took the 1.x
+    /// backend with it, so a session started on a 1.x binary is refused at the
+    /// press (see [`releases`]) — and a row that ticked on it would call this
+    /// machine ready for work that press refuses. The reading is the press's
+    /// own, run against a probe home under this machine's Data Directory.
+    #[cfg(unix)]
+    #[test]
+    fn an_opencode_on_the_1x_line_is_a_row_with_work_to_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("opencode");
+
+        // What the last of the 1.x line really prints for `--version`.
+        program(&at, "#!/bin/sh\necho 1.19.6\n");
+
+        let machine = machine(Platform::Linux, dir.path()).against(dir.path());
+
+        assert_eq!(
+            machine.harness_row(store::AgentType::OpenCode),
+            DependencyState::Absent {
+                trouble: None,
+                seen: Some(Seen::TooOld {
+                    at: at.to_string_lossy().into_owned(),
+                    version: "1.19.6".to_owned(),
+                }),
+            },
+        );
+
+        // And the 2.x line, which prints its own name and a `v` in front of the
+        // version, is the row ticking with the file named the way every other
+        // present row names one.
+        program(&at, "#!/bin/sh\necho 'opencode v2.4.2'\n");
+
+        assert_eq!(
+            machine.harness_row(store::AgentType::OpenCode),
+            DependencyState::Present {
+                at: Some(at.to_string_lossy().into_owned()),
+                target: None,
+            },
+        );
+    }
+
+    /// And a harness that answers with no version in it is the walk's own
+    /// answer and nothing more: this adds the one suspicion it can name and no
+    /// others.
+    ///
+    /// Which is also every other harness's row. A `claude` is asked nothing at
+    /// all — there being no two lines of it to tell apart — so a `claude` that
+    /// printed `1.0.0` would tick like any other.
+    #[cfg(unix)]
+    #[test]
+    fn a_harness_that_says_no_version_is_left_as_the_walk_found_it() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // An `opencode` that answers `--version` the way a program that is not
+        // opencode answers it, and a `claude` on the 1.x line of its own.
+        program(
+            &dir.path().join("opencode"),
+            "#!/bin/sh\necho 'GNU bash, version 5.2.37(1)-release'\n",
+        );
+        program(&dir.path().join("claude"), "#!/bin/sh\necho 1.19.6\n");
+
+        let machine = machine(Platform::Linux, dir.path()).against(dir.path());
+
+        for (agent_type, program) in [
+            (store::AgentType::OpenCode, "opencode"),
+            (store::AgentType::Claude, "claude"),
+        ] {
+            assert_eq!(
+                machine.harness_row(agent_type),
+                DependencyState::Present {
+                    at: Some(dir.path().join(program).to_string_lossy().into_owned()),
+                    target: None,
+                },
+            );
+        }
+    }
+
+    /// And a machine with no Data Directory asks the harness nothing, however
+    /// old the install is.
+    ///
+    /// **Because the probe writes before it answers.** `opencode --version`
+    /// puts its whole directory skeleton down first, so a reading made with
+    /// *nowhere* to keep anything — `lib`'s own `nowhere`, which is an empty
+    /// path and what every router built with no Data Directory carries — would
+    /// land that skeleton in whatever directory the process was standing in.
+    /// The row is the `PATH` walk's own answer there.
+    #[cfg(unix)]
+    #[test]
+    fn a_machine_with_nowhere_to_keep_anything_asks_no_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("opencode");
+
+        program(&at, "#!/bin/sh\necho 1.19.6\n");
+
+        let machine = machine(Platform::Linux, dir.path()).against(Path::new(""));
+
+        assert_eq!(
+            machine.harness_row(store::AgentType::OpenCode),
+            DependencyState::Present {
+                at: Some(at.to_string_lossy().into_owned()),
+                target: None,
+            },
+        );
+    }
+
+    /// And an account whose `opencode` is the 1.x line is still an account to
+    /// take on: a card is about whether the harness is installed, and the
+    /// release is the Profile's own row to say.
+    ///
+    /// **Which is the one place a card reads its row less strictly than the
+    /// tick does** — see [`installed_at_all`]. The Profile made here reads
+    /// `HarnessTooOld` until the install is lifted, pointing at setup, and a
+    /// card saying *OpenCode isn't on this machine* over an opencode that is
+    /// on it would be the one sentence in this step that is not true.
+    #[cfg(unix)]
+    #[test]
+    fn an_account_whose_opencode_is_the_1x_line_is_still_offered() {
+        let dir = tempfile::tempdir().unwrap();
+
+        an_account(dir.path(), store::AgentType::OpenCode);
+        program(&dir.path().join("opencode"), "#!/bin/sh\necho 1.19.6\n");
+
+        let machine = machine(Platform::Linux, dir.path()).against(dir.path());
+        let probed = machine.probed();
+
+        let [found] = probed.accounts.as_slice() else {
+            panic!("the one account in this home: {:?}", probed.accounts);
+        };
+
+        assert!(
+            found.harness,
+            "the harness is installed, which is what the card asks",
+        );
+
+        assert!(
+            !there(&probed.dependencies, Dependency::OpenCode),
+            "and the row it was read off still says there is work to do",
         );
     }
 

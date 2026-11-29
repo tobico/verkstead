@@ -1236,11 +1236,12 @@ describe("the device the compose page is drafting onto", () => {
   /// row saying what is in the way is something to go and put right, and a row
   /// quietly missing is a human looking for a profile they know they saved.
   ///
-  /// Two findings and a few words apiece — the short form of the sentence the
-  /// card in the Profiles section says in full, see `src/broken.ts`.
+  /// Three findings and a few words apiece — the short form of the sentence
+  /// the card in the Profiles section says in full, see `src/broken.ts`.
   it.each([
     ["NoBoundDevice", "no bound device reachable"],
     ["HarnessMissing", "not on this machine"],
+    ["HarnessTooOld", "too old on this machine"],
   ] as const)("keeps a member's account reading %s on the picker", async (broken, said) => {
     theCluster(
       whenever(

@@ -34,10 +34,10 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio_util::io::ReaderStream;
 use verkstead_render::{
-    AdditionMade, AdditionRemoved, Adopted, AnswerAttached, AnswerAttachmentRemoved, AskingDevice,
-    AtOnceView, Attached, AttachmentRemoved, Author, AuthorEdit, AuthorEdited, AuthorSaved,
-    BaseBranchChoice, BranchRename, BriefEdit, CheckRollup, CleanupStepView, CleanupView,
-    ClonableRepo, Cloning, CommentedOn, CompanionAdded, CompanionBaseRecorded,
+    AdditionMade, AdditionRemoved, Adopted, AnswerAttached, AnswerAttachmentRemoved, AppControl,
+    AskingDevice, AtOnceView, Attached, AttachmentRemoved, Author, AuthorEdit, AuthorEdited,
+    AuthorSaved, BaseBranchChoice, BranchRename, BriefEdit, CheckRollup, CleanupStepView,
+    CleanupView, ClonableRepo, Cloning, CommentedOn, CompanionAdded, CompanionBaseRecorded,
     CompanionBranchRenamed, CompanionModeChoice, CompanionModeChosen, CompanionRemoved,
     CompanionView, CompileCaching, ComponentsView, Confirming, ConflictResolution,
     ConversationArchived, ConversationClosed, ConversationEntry, ConversationMove,
@@ -657,6 +657,9 @@ pub(crate) fn routes() -> axum::Router<AppState> {
             post(choose_review_pairing),
         )
         .route("/api/ui/profiles", get(profiles).post(create_profile))
+        // What an account the form names can run, asked of its harness — see
+        // [`crate::models`].
+        .route("/api/ui/models", post(models_listed))
         .route("/api/ui/profiles/{id}", post(edit_profile))
         // Setting a Profile up on this device, a press of its own rather than
         // a side effect of a save — see [`crate::profiles::bind`].
@@ -6198,6 +6201,20 @@ async fn profiles(State(state): State<AppState>) -> HttpResponse {
     }
 }
 
+/// `POST /api/ui/models` — the models the account in the body can run, as its
+/// harness lists them on this device.
+///
+/// A POST because what is asked about is an account the form may not have saved
+/// yet, typed paths and all. Never a failure: a harness that could not answer is
+/// a sentence in [`verkstead_render::ModelsListed::Refused`], and the form goes
+/// on with the ids it already has.
+async fn models_listed(
+    State(state): State<AppState>,
+    Json(account): Json<verkstead_render::ProfileAccount>,
+) -> HttpResponse {
+    Json(crate::models::listed(&state, &account).await).into_response()
+}
+
 /// `POST /api/ui/profiles` — take on an account, named by the pair that is
 /// mounted for it.
 ///
@@ -6536,10 +6553,10 @@ fn steered_form(
 ///
 /// Here because the card is drawn twice — on the record where the session
 /// happened, and pinned above it while something is still writing into it — and
-/// both places read the same three rows the same way. The Pairing it was
-/// launched under is unpacked rather than passed along: a session from before
-/// Verkstead wrote any of it down has none, and no Pairing is three nothings
-/// rather than a shape with nothing in it.
+/// both places read the same rows the same way. The Pairing it was launched
+/// under is unpacked rather than passed along: a session from before Verkstead
+/// wrote any of it down has none, and no Pairing is four nothings rather than
+/// a shape with nothing in it.
 fn session(
     id: i64,
     at: String,
@@ -6548,13 +6565,14 @@ fn session(
     running: bool,
     idle: bool,
 ) -> verkstead_render::AgentSession {
-    let (profile, model, agent_type) = match ran_under {
+    let (profile, model, agent_type, release) = match ran_under {
         Some(ran_under) => (
             ran_under.profile,
             ran_under.model,
             ran_under.agent_type.map(crate::profiles::agent_type),
+            ran_under.release,
         ),
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
 
     verkstead_render::AgentSession {
@@ -6568,6 +6586,7 @@ fn session(
         profile,
         model,
         agent_type,
+        release,
     }
 }
 
@@ -6750,6 +6769,7 @@ async fn settings(State(state): State<AppState>) -> HttpResponse {
         &state.binds,
         taken(&state),
         running(&state),
+        state.onboarding.machine().app_control(),
     ))
     .into_response()
 }
@@ -6828,6 +6848,7 @@ async fn clear_language(State(state): State<AppState>, Path(name): Path<String>)
                     &state.binds,
                     taken(&state),
                     running(&state),
+                    state.onboarding.machine().app_control(),
                 )),
             })
             .into_response()
@@ -6960,6 +6981,11 @@ async fn save_settings(
     // And what is running, which a Clear is refused over — the same.
     let running = running(&state);
 
+    // And whether Smart App Control is on, for the same read: the machine
+    // rather than a setting, and nothing a save touches — see
+    // [`crate::app_control`].
+    let app_control = state.onboarding.machine().app_control();
+
     // And the table the Git section's Author is written into, which is the
     // store's: written from the blocking hop below through the runtime, after
     // the files and before the view that rides back reads them.
@@ -7051,6 +7077,7 @@ async fn save_settings(
                         &installed,
                         taking,
                         running,
+                        app_control,
                     ),
                     verified: None,
                     refused,
@@ -7336,6 +7363,7 @@ async fn save_settings(
                     &installed,
                     taking,
                     running,
+                    app_control,
                 ),
                 verified,
                 // Nothing turned down: a save that got this far was one there was
@@ -7577,6 +7605,7 @@ fn stored(resolution: ConflictResolution) -> store::ConflictResolution {
 /// token nobody can read back out is a token that cannot leak through a page,
 /// and the four characters are the whole of what the human needs to tell one
 /// from another.
+#[allow(clippy::too_many_arguments)]
 fn as_told(
     settings: &crate::settings::Settings,
     caches_compiles: bool,
@@ -7585,6 +7614,7 @@ fn as_told(
     binds: &crate::sandbox::SandboxConfig,
     taking: usize,
     running: Running,
+    app_control: Option<AppControl>,
 ) -> SettingsView {
     let secrets = settings.secrets();
     let config = settings.config();
@@ -7666,6 +7696,12 @@ fn as_told(
         // the file again rather than off the `config` above, because that is
         // where the whole of this one question is answered.
         paths: crate::paths::told(binds, settings),
+
+        // And whether Smart App Control is on, which is the Sandbox section's
+        // standing line: the machine rather than a setting, read off the
+        // machine the wizard probes and never written — see
+        // [`crate::app_control`].
+        app_control,
 
         // And the ignore rules exactly as the file holds them, a pattern that
         // will not compile included: this is what the editor draws back into

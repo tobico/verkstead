@@ -42,6 +42,17 @@
 //! is left exactly as it was. Nothing is deleted on the bound device either: a
 //! file the session took away is not a file it asked the account to lose.
 //!
+//! **And one part of one store is a login.** OpenCode's part is its database
+//! whole, and on the 2.x line a login is `credential` rows inside that file — so
+//! the credentials ride this channel as a side effect of the memory riding it.
+//! Which is within one **Account**: its own store moving between its own
+//! sessions and its own devices, under a Profile the human bound and a switch
+//! the human turned on. Nothing blocks it and nothing relies on it: memory is
+//! optional, capped and newest-whole, so what a session with no login from here
+//! gets one by is the harness's own `auth export` / `auth import` — see
+//! [`crate::sandbox::root::login_inside`], which is the whole of the reasoning,
+//! and [`crate::opencode::lent`], which is the door.
+//!
 //! **Best effort rather than a gate.** A bound device that will not answer the
 //! memory is a session that starts without it and says so on the Timeline —
 //! unlike the account, which is refused, because a session with no login comes up
@@ -608,9 +619,15 @@ pub(crate) fn gathered(account: &Path, parts: &[Part]) -> io::Result<Vec<MemoryF
             )?,
 
             // The database and the two siblings SQLite keeps beside it, which
-            // have to travel together or it will not open on the machine they
-            // land on — and nothing else in that directory, the login there
-            // being the account mirror's to carry.
+            // have to travel together or what is in the log and not yet folded
+            // into the file is lost on the machine they land on — silently, the
+            // store coming up at an older state rather than refusing to open.
+            // Measured on opencode 2.3.0: eight captures taken through one real
+            // session, the three files reading thirteen then fourteen messages
+            // where the same capture's database alone read twelve throughout.
+            // And nothing else in that directory: the logs, the snapshots and
+            // the shell history are the sending machine's own, and another
+            // channel's store is another channel's.
             Whose::Database(name) => {
                 for beside in [
                     name.to_string(),
@@ -803,7 +820,9 @@ fn walked(
 /// **Nothing at all where it is not there**, which is what lets a part name a
 /// file rather than only a directory: a database whose log has been folded back
 /// into it has no `-wal` beside it, and that is a store in order rather than a
-/// store to fail over.
+/// store to fail over. Which on opencode 2.3.0 is the ordinary case rather than
+/// the odd one — it folds the log back in as it exits, so every account whose
+/// last session has ended is the one file.
 ///
 /// Where the bound is applied, because this is where the bytes are held: a store
 /// is refused whole rather than carried in part — half of one is a database that
@@ -1179,16 +1198,35 @@ mod tests {
 
     /// OpenCode keeps one database for every directory it has ever run in, in
     /// write-ahead-log mode: the file is the smallest unit there is, and one
-    /// carried without its siblings will not open. So the three travel together —
-    /// and nothing else in that directory does, the login being the account
-    /// mirror's to carry and another channel's store being another channel's.
+    /// carried mid-session without its siblings lands at whatever state was
+    /// last folded into it. So the three travel together — and nothing else in
+    /// that directory does.
+    ///
+    /// **Beside them is what opencode 2.3.0 really leaves there**, read off a
+    /// fresh account that had run one session: the log, which records every run's
+    /// command line; a `snapshot/` git repository per directory, keyed by this
+    /// machine's absolute path and borrowing that directory's own object store;
+    /// a `shell/` keyed the same way; a `repos/` a local session leaves empty;
+    /// and whatever other channel of opencode the host installed. None of it
+    /// crosses, each for its own reason — see
+    /// [`crate::sandbox::root::Root::synced`]. And **no `auth.json`**, which is
+    /// what the 1.x shape of this fixture had in it: on this line a login is
+    /// rows of the database, so it goes with the file rather than beside it.
     #[test]
     fn an_opencode_store_carries_the_database_verkstead_pinned_and_nothing_beside_it() {
         let account = store(&[
             (".local/share/opencode/opencode.db", b"the database"),
             (".local/share/opencode/opencode.db-wal", b"the log"),
             (".local/share/opencode/opencode.db-shm", b"the index"),
-            (".local/share/opencode/auth.json", b"the login"),
+            (".local/share/opencode/log/opencode.log", b"what it printed"),
+            (
+                ".local/share/opencode/snapshot/f481d414/9a4d17f5/HEAD",
+                b"this machine's paths",
+            ),
+            (
+                ".local/share/opencode/shell/9a4d17f5/kept",
+                b"and its shell",
+            ),
             (
                 ".local/share/opencode/opencode-beta.db",
                 b"another channel's",
@@ -1218,10 +1256,23 @@ mod tests {
         );
     }
 
-    /// And a database carried that way **opens** on the machine it lands on, which
-    /// is the whole reason the three travel together: opencode keeps its store in
-    /// write-ahead-log mode, and a file carried without its `-wal` and `-shm`
-    /// siblings is a database that will not open.
+    /// And a database carried that way **opens** on the machine it lands on, and
+    /// the conversation a session wrote into it is there to read — which is the
+    /// whole reason the three travel together: opencode keeps its store in
+    /// write-ahead-log mode, and what is in the log and not yet folded into the
+    /// file is only in the log.
+    ///
+    /// **What that costs is measured rather than assumed.** On a real opencode
+    /// 2.3.0, eight captures taken through one session: the three files read
+    /// thirteen and then fourteen `session_message` rows where the same
+    /// capture's database alone read twelve throughout, with a log that grew to
+    /// 342 KB. So the sibling left behind is not a database that refuses to open
+    /// — it is a store that comes up older, and says nothing about it.
+    ///
+    /// Written on the 2.x schema the store really has — `session_v2` with the
+    /// one column an arrival rewrites, and the `session_message` row the
+    /// Transcript is read out of — so that what lands is asked the questions
+    /// [`crate::records`] asks and not a shape no release ever had.
     #[tokio::test]
     async fn an_opencode_database_opens_on_the_device_it_lands_on() {
         use sqlx::Executor;
@@ -1242,8 +1293,24 @@ mod tests {
 
         writing
             .execute(
-                "CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT NOT NULL);
-                 INSERT INTO session VALUES ('one', '/srv/worktrees/verkstead-rate-limiting');",
+                "CREATE TABLE session_v2 (
+                     id           TEXT PRIMARY KEY,
+                     parent_id    TEXT,
+                     directory    TEXT NOT NULL,
+                     path         TEXT,
+                     time_created INTEGER NOT NULL
+                 );
+                 CREATE TABLE session_message (
+                     id         TEXT PRIMARY KEY,
+                     session_id TEXT NOT NULL,
+                     type       TEXT NOT NULL,
+                     seq        INTEGER NOT NULL,
+                     data       TEXT NOT NULL
+                 );
+                 INSERT INTO session_v2 (id, parent_id, directory, path, time_created)
+                 VALUES ('ses_one', NULL, '/srv/worktrees/verkstead-rate-limiting', '', 1795865422575);
+                 INSERT INTO session_message (id, session_id, type, seq, data)
+                 VALUES ('msg_one', 'ses_one', 'assistant', 0, '{\"content\":[]}');",
             )
             .await
             .unwrap();
@@ -1284,13 +1351,23 @@ mod tests {
         .await
         .expect("the database that landed opens");
 
-        let (directory,): (String,) = sqlx::query_as("SELECT directory FROM session WHERE id = ?")
-            .bind("one")
-            .fetch_one(&reading)
-            .await
-            .expect("and what was written before it travelled is in it");
+        let (directory,): (String,) =
+            sqlx::query_as("SELECT directory FROM session_v2 WHERE id = ?")
+                .bind("ses_one")
+                .fetch_one(&reading)
+                .await
+                .expect("and what was written before it travelled is in it");
 
         assert_eq!(directory, "/srv/worktrees/verkstead-rate-limiting");
+
+        let (kind, seq): (String, i64) =
+            sqlx::query_as("SELECT type, seq FROM session_message WHERE session_id = ?")
+                .bind("ses_one")
+                .fetch_one(&reading)
+                .await
+                .expect("and so is the conversation the session wrote into it");
+
+        assert_eq!((kind.as_str(), seq), ("assistant", 0));
     }
 
     /// Switched off, nothing syncs: the session starts on an empty store from a copy

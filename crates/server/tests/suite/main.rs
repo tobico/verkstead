@@ -15,12 +15,17 @@
 //! file here runs on threads of the one process under `cargo test`, beside
 //! every other.
 //!
-//! Three modules are not suites: `fixture_repositories` is the git repository a
+//! Four modules are not suites: `fixture_repositories` is the git repository a
 //! test copies rather than makes, for the suites that can reach it, `pace` is
-//! the one ruler the suites judged on wall clock stretch their waits by, and
+//! the one ruler the suites judged on wall clock stretch their waits by,
 //! `session_home` is what a session's HOME holds that is a fact about this
 //! machine, asked by every suite that lists one and on every platform they run
-//! on.
+//! on, and `opencode_login` is the login a sandbox test lends and the stand-in
+//! that lends it, asked by `sandbox` and `sandbox_macos` alike.
+//!
+//! The last two are each here because of the same build failure: a suite of one
+//! platform cannot see what a suite of another keeps, and on the platform that
+//! cannot the cost is not a red test but a suite that will not compile.
 
 mod account_windows;
 mod accounts;
@@ -50,10 +55,12 @@ mod logins_windows;
 mod matching;
 mod member_updates;
 mod merging;
+mod models;
 mod news;
 mod notices;
 mod nudges;
 mod onboarding;
+mod opencode_login;
 mod pace;
 mod package_stores;
 mod peer;
@@ -66,6 +73,7 @@ mod profiles;
 mod push_delivery;
 mod relayed;
 mod relaying;
+mod releases;
 mod remote;
 mod renewing;
 mod replicated_profiles;

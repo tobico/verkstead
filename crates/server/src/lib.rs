@@ -25,6 +25,14 @@ mod answer_additions;
 /// one, and the WSL distro that is the first of them (ADR-0024).
 pub mod annex;
 
+/// Whether Smart App Control is on, on a Windows machine that has it — which is
+/// whether a session can run the binaries it builds there.
+///
+/// Public for the reason the sandbox is: what a session can and cannot do
+/// inside its own worktree is the product's own promise rather than an
+/// implementation detail of an endpoint.
+pub mod app_control;
+
 /// The files the human put on a Conversation for its sessions to read: where
 /// the bytes are kept, and what a file is called once they are there.
 ///
@@ -109,6 +117,9 @@ mod drivers;
 /// three arms are spawned commands with no toolkit behind them, so the asking
 /// lives with the server rather than with the app that has the screen.
 pub mod elevate;
+/// What a session says about itself in an escape on its own terminal — the
+/// state it is in, and the name its harness gave it.
+mod escapes;
 /// The sweep that keeps each language's store under its size.
 ///
 /// Public for [`units`]'s reason: the proofs that fill a store with each tool
@@ -197,6 +208,9 @@ mod merging;
 /// where the device about to launch stands — see
 /// [`mirroring::account::fetched`].
 pub mod mirroring;
+/// The models an account can run, asked of its harness — see
+/// [`verkstead_render::ModelsListed`].
+mod models;
 /// Telling the open viewer pages that the pending world moved (ADR-0009).
 ///
 /// Public for the one thing a Nudge is announced about from outside the
@@ -215,6 +229,9 @@ mod nudging;
 /// it is a server stood up over a stated machine, which is a test standing
 /// where a start does.
 pub mod onboarding;
+/// An OpenCode login, which on the 2.x line is `credential` rows in the store
+/// rather than a file — see [`opencode::holds_a_login`] and [`opencode::lent`].
+mod opencode;
 mod own_sets;
 /// What a Repo nothing has grilled arrives with in its pickers when there is no
 /// last start to copy: one account per harness order and a model per role.
@@ -282,6 +299,9 @@ mod records;
 /// A call for one of this device's members, put to that member over the Peer
 /// Listener and answered back to the browser untouched.
 mod relaying;
+/// Which release of a harness is on this machine: asked of the harness at a
+/// press, put on every session's record, and the 1.x opencode refused.
+mod releases;
 /// Whether this machine can be reached from a phone: what its Tailscale is
 /// doing, and whether the tailnet name is in front of the workbench.
 pub mod remote;

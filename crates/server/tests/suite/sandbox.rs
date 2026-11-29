@@ -41,6 +41,9 @@ use verkstead_server::settings::Settings;
 use verkstead_server::skills::Skills;
 use verkstead_server::store;
 
+use crate::opencode_login::{
+    OPENCODE_CREDENTIALS, OPENCODE_LOGGED_IN, OPENCODE_STAND_IN_CREDENTIALS, opencode_stand_in,
+};
 use crate::session_home::and_the_stack_extension;
 
 /// The device every Conversation started here is ranked by, named the way a
@@ -137,9 +140,6 @@ const OPENCODE_ACCOUNT_CONFIG: &str = r#"{
   "instructions": ["RULES.md"],
 }
 "#;
-
-/// And the login it keeps.
-const OPENCODE_LOGIN: &str = "{\"opencode\": {\"type\": \"api\", \"key\": \"the login\"}}\n";
 
 /// What stands in for the server's own image: an executable that says which
 /// build it is.
@@ -417,6 +417,9 @@ fi
         Sandbox::for_conversation(
             &self.conversation,
             profile,
+            // The model a Pairing on this Profile would fall back to, which is
+            // what a sandbox built under it runs — see `Sandbox::model`.
+            profile.model(),
             homes,
             &Reachable::at(listening),
             &self.skills,
@@ -458,6 +461,9 @@ fi
         Sandbox::for_conversation(
             &self.conversation,
             profile,
+            // The model a Pairing on this Profile would fall back to, which is
+            // what a sandbox built under it runs — see `Sandbox::model`.
+            profile.model(),
             &Homes::on(platform, self.home.path().to_owned(), self.state.path()),
             &Reachable::at(LISTENING),
             &Skills::installed(platform, self.state.path()).expect("this binary carries skills"),
@@ -748,7 +754,15 @@ fi
     /// exactly these — with something inside each so the test can say which
     /// landed where. The config directory holds the human's own skills,
     /// plugins and an `opencode.jsonc` with comments; the data directory holds
-    /// the login and a database with its write-ahead-log siblings.
+    /// a database with its write-ahead-log siblings, the log and the snapshot
+    /// and shell directories opencode 2.3.0 keys by this machine's paths, and
+    /// **no login file**: on the 2.x line the credentials are rows in that
+    /// database and opencode writes no `auth.json` at all. Nor an
+    /// `mcp-auth.json`, which the 1.x shape of this fixture had: the string is
+    /// not in the 2.3.0 binary.
+    ///
+    /// The credentials themselves stand beside it, in the shape a stand-in
+    /// `opencode` exports them in — see [`OPENCODE_STAND_IN_CREDENTIALS`].
     async fn opencode_profile(&self) -> store::Profile {
         let home = self.opencode_home();
         let config = home.join(".config/opencode");
@@ -765,13 +779,18 @@ fi
         std::fs::write(config.join("opencode.jsonc"), OPENCODE_ACCOUNT_CONFIG).unwrap();
 
         std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(data.join("snapshot/f481d414/9a4d17f5")).unwrap();
+        std::fs::create_dir_all(data.join("shell/9a4d17f5")).unwrap();
+        std::fs::create_dir_all(data.join("repos")).unwrap();
         for (file, contents) in [
-            ("auth.json", OPENCODE_LOGIN),
             ("opencode.db", "the human's sessions\n"),
             ("opencode.db-wal", "\n"),
             ("opencode.db-shm", "\n"),
-            ("mcp-auth.json", "{}\n"),
+            ("log/opencode.log", "what the human's runs printed\n"),
+            ("snapshot/f481d414/9a4d17f5/HEAD", "ref: refs/heads/main\n"),
+            (OPENCODE_STAND_IN_CREDENTIALS, OPENCODE_CREDENTIALS),
         ] {
+            std::fs::create_dir_all(data.join(file).parent().unwrap()).unwrap();
             std::fs::write(data.join(file), contents).unwrap();
         }
 
@@ -2057,15 +2076,45 @@ async fn the_open_rendering_hands_a_session_the_environment_it_was_described_wit
     }))
     .collect();
 
-    // And whichever of the machine's own names the machine has. None of them on
-    // the Linux this suite runs on, which is what makes the set above the whole
-    // of it here — they are read off the server's environment, and a Windows
-    // machine is the only one that has them.
+    // And whichever of the machine's own names the machine has — the nineteen a
+    // Windows session is told about the box it is on. Next to none of them on
+    // the Linux this suite runs on, which is what makes the set above very
+    // nearly the whole of it here: they are read off the server's environment,
+    // and a Windows machine is the one that has them all.
+    //
+    // **Which is also why this is not what keeps the list honest.** A name this
+    // Linux has not got is filtered out of the expectation and absent from what
+    // the process reported, so a twentieth name added to `MACHINE_NAMES` and
+    // not to the literal below would pass here. What fails for that is
+    // `the_machine_names_a_windows_session_is_told_name_no_shared_directory` in
+    // the sandbox module, which pins the list by hand and runs on every
+    // platform. What this asks is the other thing: that the rendering hand a
+    // session no name the description did not say.
     expected.extend(
-        ["SystemRoot", "SystemDrive", "ComSpec", "PATHEXT"]
-            .into_iter()
-            .filter(|name| std::env::var_os(name).is_some())
-            .map(str::to_owned),
+        [
+            "SystemRoot",
+            "SystemDrive",
+            "ComSpec",
+            "PATHEXT",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramW6432",
+            "ProgramData",
+            "ALLUSERSPROFILE",
+            "CommonProgramFiles",
+            "CommonProgramFiles(x86)",
+            "CommonProgramW6432",
+            "windir",
+            "OS",
+            "NUMBER_OF_PROCESSORS",
+            "PROCESSOR_ARCHITECTURE",
+            "PROCESSOR_IDENTIFIER",
+            "PROCESSOR_LEVEL",
+            "PROCESSOR_REVISION",
+        ]
+        .into_iter()
+        .filter(|name| std::env::var_os(name).is_some())
+        .map(str::to_owned),
     );
 
     assert_eq!(
@@ -2311,8 +2360,9 @@ async fn a_windows_session_finds_the_profiles_account_inside_a_profile_of_its_ow
 
 /// An OpenCode session on Windows is given a root of Verkstead's own too: a
 /// config directory holding only the `opencode.json` Verkstead wrote, carrying
-/// the account's provider, and with memory on the account's data directory
-/// junctioned in whole. None of the human's skills, plugins or MCP servers.
+/// the account's provider and the model the session runs, and with memory on
+/// the account's data directory junctioned in whole. None of the human's
+/// skills, plugins or MCP servers.
 #[tokio::test]
 async fn a_windows_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else() {
     let fixture = grilling().await;
@@ -2332,7 +2382,7 @@ async fn a_windows_opencode_session_is_given_a_root_of_the_allowlist_and_nothing
         "the config directory is Verkstead's own, not a junction to the account"
     );
     assert_eq!(listed(&config), ["opencode.json"]);
-    assert_opencode_config_carries_the_provider_alone(
+    assert_opencode_config_carries_the_provider_and_the_model(
         &std::fs::read_to_string(config.join("opencode.json")).unwrap(),
     );
 
@@ -2356,23 +2406,29 @@ async fn a_windows_opencode_session_is_given_a_root_of_the_allowlist_and_nothing
 }
 
 /// With memory off, a Windows OpenCode root's data directory is its own and
-/// holds the account's login alone, hard-linked. A login the session replaces
-/// by rename is the account's once the session ends.
+/// starts **empty**: there is no login file to hard-link, opencode 2 keeping
+/// its credentials in the store. The login is lent into that store instead,
+/// and given back as the session ends — the same pair on every platform, this
+/// being a harness's own command rather than anything the filesystem does.
 #[tokio::test]
-async fn a_windows_opencode_root_without_memory_links_the_login_alone_and_hands_it_back() {
+async fn a_windows_opencode_root_without_memory_builds_a_store_of_its_own_and_is_lent_the_login() {
     let fixture = grilling().await;
     let forgetting = store::Profile {
         memory: false,
         ..fixture.opencode_profile().await
     };
-    let credentials = fixture
+
+    let held = fixture
         .opencode_home()
-        .join(".local/share/opencode/auth.json");
+        .join(".local/share/opencode")
+        .join(OPENCODE_STAND_IN_CREDENTIALS);
+    let stand_in = opencode_stand_in(fixture.elsewhere.path());
 
     let afterwards = made(
         &fixture
             .sandbox_on_under(&forgetting, Platform::Windows)
-            .expect("a grilling Conversation has a worktree to build a sandbox around"),
+            .expect("a grilling Conversation has a worktree to build a sandbox around")
+            .lending_through(stand_in),
     );
 
     let data = fixture.windows_profile().join(".local/share/opencode");
@@ -2381,26 +2437,34 @@ async fn a_windows_opencode_root_without_memory_links_the_login_alone_and_hands_
         !std::fs::symlink_metadata(&data).unwrap().is_symlink(),
         "the data directory is the root's own"
     );
-    assert_eq!(listed(&data), ["auth.json"]);
     assert_eq!(
-        std::fs::metadata(data.join("auth.json")).unwrap().ino(),
-        std::fs::metadata(&credentials).unwrap().ino(),
-        "the login is the account's own file, which is what a hard link is"
+        listed(&data),
+        [OPENCODE_STAND_IN_CREDENTIALS],
+        "and what is in it is the login lent into the session's own store, and \
+         nothing joined from the account"
+    );
+    assert_eq!(
+        std::fs::read_to_string(data.join(OPENCODE_STAND_IN_CREDENTIALS)).unwrap(),
+        OPENCODE_CREDENTIALS,
     );
 
-    replaced(&data.join("auth.json"), "{\"refreshed\": \"inside\"}\n");
+    std::fs::write(
+        data.join(OPENCODE_STAND_IN_CREDENTIALS),
+        format!("{OPENCODE_LOGGED_IN}\n"),
+    )
+    .unwrap();
 
     assert_eq!(
-        std::fs::read_to_string(&credentials).unwrap(),
-        OPENCODE_LOGIN,
-        "the replaced login is not the account's while the session runs"
+        std::fs::read_to_string(&held).unwrap(),
+        OPENCODE_CREDENTIALS,
+        "a login made inside is not the account's while the session runs"
     );
 
     afterwards.close();
 
     assert_eq!(
-        std::fs::read_to_string(&credentials).unwrap(),
-        "{\"refreshed\": \"inside\"}\n",
+        std::fs::read_to_string(&held).unwrap().trim_end(),
+        OPENCODE_LOGGED_IN,
         "and is once it ends"
     );
 }
@@ -3782,12 +3846,14 @@ async fn a_grok_login_made_inside_an_account_with_none_is_the_accounts_once_the_
 ///
 /// **The config directory is Verkstead's own**, holding only an `opencode.json`
 /// that carries the account's provider, read out of its `opencode.jsonc`,
-/// comments and all. None of the human's skills, plugins, MCP servers or
-/// instructions.
+/// comments and all, and the model this session runs — which is the one place
+/// a 2.x session is told one, opencode 2 taking no model on its line. None of
+/// the human's skills, plugins, MCP servers or instructions.
 ///
 /// **The data directory is the account's, joined whole** with memory on: the
-/// login and the database beside its write-ahead-log siblings, so what a
-/// session writes there is on the account.
+/// database beside its write-ahead-log siblings, so what a session writes there
+/// is on the account — and the login with it, the credentials being rows in
+/// that database rather than a file of their own.
 ///
 /// The cache and the state directories are the sandbox's own, made fresh and
 /// thrown away with it. And the store's name is pinned in the environment, so
@@ -3803,7 +3869,7 @@ async fn an_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else()
         r#"
             say config "$(ls -A "$HOME/.config/opencode" | sort | tr '\n' ' ')"
             say data "$(ls -A "$HOME/.local/share/opencode" | sort | tr '\n' ' ')"
-            say login "$(cat "$HOME/.local/share/opencode/auth.json")"
+            file "$HOME/.local/share/opencode/auth.json" login
             file "$HOME/.local/share/opencode/opencode.db" db-file
             dir "$HOME/.claude" claude-dir
             say home "$(ls -A "$HOME" | sort | tr '\n' ' ')"
@@ -3818,7 +3884,7 @@ async fn an_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else()
         reported["config"], "opencode.json ",
         "the written configuration is the whole of the config directory"
     );
-    assert_opencode_config_carries_the_provider_alone(
+    assert_opencode_config_carries_the_provider_and_the_model(
         &std::fs::read_to_string(
             fixture
                 .windows_profile()
@@ -3827,10 +3893,17 @@ async fn an_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else()
         .unwrap(),
     );
     assert_eq!(
-        reported["data"], "auth.json mcp-auth.json opencode.db opencode.db-shm opencode.db-wal ",
-        "the account's data directory, whole"
+        reported["data"],
+        "credentials-export.json log opencode.db opencode.db-shm opencode.db-wal repos shell \
+         snapshot ",
+        "the account's data directory, whole — the store with its siblings, and \
+         the log, snapshots, shell history and clones opencode 2.3.0 keeps \
+         beside it"
     );
-    assert_eq!(reported["login"], OPENCODE_LOGIN.trim_end());
+    assert_eq!(
+        reported["login"], "absent",
+        "and no login file in it: opencode 2 keeps its credentials in the store"
+    );
     assert_eq!(reported["db-file"], "write");
     assert_eq!(reported["claude-dir"], "absent");
     assert_eq!(
@@ -3867,11 +3940,10 @@ async fn an_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else()
 }
 
 /// With the Profile's memory switched off, an OpenCode session's data directory
-/// is the root's own: only the account's login is linked into it, and the
-/// database starts empty. What the session writes stays out of the account, and
-/// is in the root on the host, under the Conversation's own directory — which
-/// is where it is looked for. A login written inside is the account's as it is
-/// written, opencode writing `auth.json` in place.
+/// is the root's own and nothing of the account is joined into it: the store
+/// starts empty, there being no login file to link. What the session writes
+/// stays out of the account, and is in the root on the host, under the
+/// Conversation's own directory — which is where it is looked for.
 #[tokio::test]
 async fn an_opencode_root_without_memory_has_a_data_directory_of_its_own() {
     let fixture = grilling().await;
@@ -3887,7 +3959,6 @@ async fn an_opencode_root_without_memory_has_a_data_directory_of_its_own() {
             say data "$(ls -A "$HOME/.local/share/opencode" | sort | tr '\n' ' ')"
             file "$HOME/.local/share/opencode/auth.json" login
             printf 'the session'"'"'s own\n' > "$HOME/.local/share/opencode/opencode.db"
-            printf '{"refreshed": "in place"}\n' > "$HOME/.local/share/opencode/auth.json"
         "#,
     );
 
@@ -3896,10 +3967,11 @@ async fn an_opencode_root_without_memory_has_a_data_directory_of_its_own() {
         "the same config directory as with memory on"
     );
     assert_eq!(
-        reported["data"], "auth.json ",
-        "and of the account's data directory, the login alone"
+        reported["data"], "",
+        "and a data directory of the root's own, empty: nothing of the \
+         account's is a file a session is given"
     );
-    assert_eq!(reported["login"], "write");
+    assert_eq!(reported["login"], "absent");
 
     assert_eq!(
         std::fs::read_to_string(
@@ -3918,90 +3990,176 @@ async fn an_opencode_root_without_memory_has_a_data_directory_of_its_own() {
         "the human's sessions\n",
         "and the account's is untouched"
     );
-    assert_eq!(
-        std::fs::read_to_string(data.join("auth.json")).unwrap(),
-        "{\"refreshed\": \"in place\"}\n",
-        "while the login written inside is the account's"
-    );
 }
 
-/// An OpenCode account with no login and memory off has no file to bind, so a
-/// session that logs in writes one into its own root — and that file is the
-/// account's once the session has ended.
+/// And the login goes in and comes back out through `auth export` and
+/// `auth import`, which is the only door an opencode 2 login has: the
+/// credentials are rows in a store, and a store is not a file to link or to
+/// write back over another.
+///
+/// Lent as the root is built, so the session starts signed in; and given back
+/// as the session ends, so the next session under that Profile is signed in
+/// too — which is what carries a login the human made *inside* a session. Both
+/// halves run the harness Verkstead was told to run, with the account's two XDG
+/// directories said to it, so what crosses never touches a file of Verkstead's
+/// own.
 #[tokio::test]
-async fn an_opencode_login_made_inside_an_account_with_none_is_the_accounts_once_the_session_ends()
-{
+async fn an_opencode_login_is_lent_into_a_root_of_its_own_and_comes_back_as_the_session_ends() {
     let fixture = grilling().await;
     let forgetting = store::Profile {
         memory: false,
         ..fixture.opencode_profile().await
     };
-    let credentials = fixture
-        .opencode_home()
-        .join(".local/share/opencode/auth.json");
-    std::fs::remove_file(&credentials).unwrap();
+
+    let data = fixture.opencode_home().join(".local/share/opencode");
+    let held = data.join(OPENCODE_STAND_IN_CREDENTIALS);
+    let stand_in = opencode_stand_in(fixture.elsewhere.path());
 
     let (reported, afterwards) = probe_closing(
-        &fixture.sandbox_under(&forgetting, LISTENING, &BuildCache::none(), vec![]),
-        r#"
-            file "$HOME/.local/share/opencode/auth.json" before
-            printf '{"logged": "in"}\n' > "$HOME/.local/share/opencode/auth.json"
-        "#,
+        &fixture
+            .sandbox_under(&forgetting, LISTENING, &BuildCache::none(), vec![])
+            .lending_through(stand_in.clone()),
+        &format!(
+            r#"
+            say lent "$(cat "$HOME/.local/share/opencode/{kept}")"
+            printf '%s\n' '{made}' > "$HOME/.local/share/opencode/{kept}"
+            "#,
+            kept = OPENCODE_STAND_IN_CREDENTIALS,
+            made = OPENCODE_LOGGED_IN,
+        ),
     );
 
-    assert_eq!(reported["before"], "absent", "there is no login to give it");
-    assert!(!credentials.exists());
+    assert_eq!(
+        reported["lent"], OPENCODE_CREDENTIALS,
+        "the account's credentials are in the session's own store before it runs"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&held).unwrap(),
+        OPENCODE_CREDENTIALS,
+        "and the account still holds what it held while the session runs"
+    );
 
     afterwards.close();
 
     assert_eq!(
-        std::fs::read_to_string(&credentials).unwrap(),
-        "{\"logged\": \"in\"}\n",
-        "and the account's from then on"
+        std::fs::read_to_string(&held).unwrap().trim_end(),
+        OPENCODE_LOGGED_IN,
+        "and the login the session made is the account's once it has ended"
     );
 }
 
-/// And an OpenCode session's shell tool holds a command for a day rather than
-/// for two minutes, which is what a blocking ask under this backend stands on.
-///
-/// The Guide tells an OpenCode session to pass a timeout of its own, and this is
-/// what a session that did not gets: opencode's own default is two minutes, and
-/// `verkstead ask` blocks until a human on a phone answers. Without it a
-/// drifted instruction is an ask killed minutes into a wait measured in hours,
-/// with the human's answer landing where nothing is waiting for it.
-///
-/// This backend's alone, as the store's name is: it is opencode's spelling for
-/// opencode's tool, and a sandbox running any other backend has no such tool to
-/// tell anything.
+/// An account holding no login lends none, and the session starts anyway:
+/// OpenCode needs no login to start, and a session with none says so on its own
+/// screen.
 #[tokio::test]
-async fn an_opencode_session_holds_a_shell_command_far_longer_than_opencodes_own_default() {
+async fn an_opencode_account_with_no_login_lends_none_and_the_session_starts() {
+    let fixture = grilling().await;
+    let forgetting = store::Profile {
+        memory: false,
+        ..fixture.opencode_profile().await
+    };
+
+    let data = fixture.opencode_home().join(".local/share/opencode");
+    std::fs::remove_file(data.join(OPENCODE_STAND_IN_CREDENTIALS)).unwrap();
+
+    let stand_in = opencode_stand_in(fixture.elsewhere.path());
+
+    let reported = probe(
+        &fixture
+            .sandbox_under(&forgetting, LISTENING, &BuildCache::none(), vec![])
+            .lending_through(stand_in),
+        &format!(
+            r#"
+            file "$HOME/.local/share/opencode/{kept}" lent
+            "#,
+            kept = OPENCODE_STAND_IN_CREDENTIALS,
+        ),
+    );
+
+    assert_eq!(
+        reported["lent"], "absent",
+        "an empty export is nothing to import rather than something that failed"
+    );
+}
+
+/// And a root sharing the account's memory lends nothing at all: the store it
+/// writes *is* the account's, credentials and all, so there is nothing to put
+/// in it and nothing to give back.
+#[tokio::test]
+async fn an_opencode_root_sharing_its_memory_is_lent_no_login() {
+    let fixture = grilling().await;
+    let remembering = fixture.opencode_profile().await;
+
+    let data = fixture.opencode_home().join(".local/share/opencode");
+    let held = data.join(OPENCODE_STAND_IN_CREDENTIALS);
+    let stand_in = opencode_stand_in(fixture.elsewhere.path());
+
+    let (reported, afterwards) = probe_closing(
+        &fixture
+            .sandbox_under(&remembering, LISTENING, &BuildCache::none(), vec![])
+            .lending_through(stand_in),
+        &format!(
+            r#"
+            say lent "$(cat "$HOME/.local/share/opencode/{kept}")"
+            printf '%s\n' '{made}' > "$HOME/.local/share/opencode/{kept}"
+            "#,
+            kept = OPENCODE_STAND_IN_CREDENTIALS,
+            made = OPENCODE_LOGGED_IN,
+        ),
+    );
+
+    assert_eq!(
+        reported["lent"], OPENCODE_CREDENTIALS,
+        "the credentials a shared root finds are the account's own, unlent"
+    );
+
+    afterwards.close();
+
+    assert_eq!(
+        std::fs::read_to_string(&held).unwrap().trim_end(),
+        OPENCODE_LOGGED_IN,
+        "and what the session wrote went straight into the account, nothing \
+         having been handed back"
+    );
+}
+
+/// And an OpenCode session is told **nothing** about how long its shell tool
+/// holds a command, because opencode 2 honours no such variable.
+///
+/// 1.x took `OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS`, and the sandbox
+/// raised the shell tool's two-minute default with it so that a session which
+/// ignored its Guide still held a blocking ask open. opencode 2 dropped it:
+/// with it set to a day 2.4.2 still killed a shell call at exactly 120 s, and
+/// 2.3.0's binary does not carry the name at all. No config key replaces it —
+/// that release's schema has timeouts for MCP and for a provider and none for
+/// the shell tool.
+///
+/// So what a blocking ask stands on here is the Guide's instruction alone: pass
+/// a timeout, which 2.x does honour. Asserted rather than simply deleted, so
+/// that a variable put back by habit is a failing test rather than a line
+/// nobody reads — see ADR-0011's amendment, where the loss is taken.
+#[tokio::test]
+async fn an_opencode_session_is_told_nothing_about_a_shell_tool_default_opencode_2_dropped() {
     let fixture = grilling().await;
     let opencode = fixture.opencode_profile().await;
 
-    let reported = probe(
-        &fixture.sandbox_under(&opencode, LISTENING, &BuildCache::none(), vec![]),
-        r#"
-            say timeout "${OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS-unset}"
-        "#,
-    );
+    for sandbox in [
+        fixture.sandbox_under(&opencode, LISTENING, &BuildCache::none(), vec![]),
+        fixture.sandbox(vec![]),
+    ] {
+        let reported = probe(
+            &sandbox,
+            r#"
+                say timeout "${OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS-unset}"
+            "#,
+        );
 
-    assert_eq!(
-        reported["timeout"], "86400000",
-        "a day in milliseconds, which is the order the wait itself is: a Set \
-         asked in the evening is answered the next morning"
-    );
-
-    let reported = probe(
-        &fixture.sandbox(vec![]),
-        r#"
-            say timeout "${OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS-unset}"
-        "#,
-    );
-
-    assert_eq!(
-        reported["timeout"], "unset",
-        "and nothing is said to a backend with no such tool to say it to"
-    );
+        assert_eq!(
+            reported["timeout"], "unset",
+            "opencode 2 honours no such variable, so no session is told it — \
+             neither one running this backend nor one running any other"
+        );
+    }
 }
 
 /// A Claude session is told not to update itself, and no other backend is told
@@ -4992,14 +5150,18 @@ async fn an_agy_session_is_launched_with_the_servers_its_conversation_attached()
     );
 }
 
-/// And an OpenCode session, whose form is a JSON entry apiece under `mcp`:
-/// the transport opencode calls a remote server, the URL, its OAuth
-/// auto-detection turned off, and the headers beside them.
+/// And an OpenCode session, whose form is a JSON entry apiece under
+/// `mcp.servers`: the transport opencode calls a remote server, the URL, its
+/// OAuth auto-detection turned off, Code Mode turned off, and the headers
+/// beside them.
 ///
-/// Read off opencode 1.18.31 and proved the same way. `oauth: false` is that
-/// schema's own way of saying a server authenticates by header: left to itself
-/// opencode would answer a `401` by starting a login no sandbox has a browser
-/// to finish.
+/// Read off opencode 2.3.0 and proved the same way, against a session that
+/// recorded what it was asked. `oauth: false` is that schema's own way of
+/// saying a server authenticates by header: left to itself opencode would
+/// answer a `401` by starting a login no sandbox has a browser to finish.
+/// `codemode: false` is what keeps the tools named `<server>_<tool>`, which is
+/// the name a skill writes down — with it left out the session reaches the same
+/// tool as `tools.<server>.<tool>()` inside an `execute` of opencode's own.
 #[tokio::test]
 async fn an_opencode_session_is_launched_with_the_servers_its_conversation_attached() {
     let mut fixture = grilling().await;
@@ -5014,19 +5176,23 @@ async fn an_opencode_session_is_launched_with_the_servers_its_conversation_attac
     assert_eq!(
         read["mcp"],
         serde_json::json!({
-            "docs": {
-                "type": "remote",
-                "url": "https://mcp.example.com/docs",
-                "oauth": false,
-                "headers": {
-                    "Authorization": "Bearer sk-averysecretkey",
-                    "X-Tenant": "verkstead",
+            "servers": {
+                "docs": {
+                    "type": "remote",
+                    "url": "https://mcp.example.com/docs",
+                    "oauth": false,
+                    "codemode": false,
+                    "headers": {
+                        "Authorization": "Bearer sk-averysecretkey",
+                        "X-Tenant": "verkstead",
+                    },
                 },
-            },
-            "tickets": {
-                "type": "remote",
-                "url": "https://mcp.example.com/tickets",
-                "oauth": false,
+                "tickets": {
+                    "type": "remote",
+                    "url": "https://mcp.example.com/tickets",
+                    "oauth": false,
+                    "codemode": false,
+                },
             },
         }),
         "the Conversation's servers: {written}"
@@ -5074,7 +5240,7 @@ async fn a_conversation_with_nothing_attached_builds_each_root_as_it_did() {
     assert_grok_config_carries_the_model_alone(
         &fixture.windows_profile().join(".grok/config.toml"),
     );
-    assert_opencode_config_carries_the_provider_alone(
+    assert_opencode_config_carries_the_provider_and_the_model(
         &std::fs::read_to_string(
             fixture
                 .windows_profile()
@@ -5396,9 +5562,15 @@ fn listed(dir: &Path) -> Vec<String> {
 }
 
 /// That the `opencode.json` an OpenCode root was written, as `written`, carries
-/// the fixture account's provider, and none of its MCP servers, plugins or
-/// instructions.
-fn assert_opencode_config_carries_the_provider_alone(written: &str) {
+/// the fixture account's provider and the model the session runs, and none of
+/// the account's MCP servers, plugins or instructions.
+///
+/// **The model is in the file because opencode 2 takes none on its line**: it
+/// rejects `-m` and `--model` outright, so the model the Pairing named is a key
+/// of the configuration Verkstead writes or it is nowhere at all. The fixture's
+/// Profile lists one model, which is what a Pairing on it falls back to — see
+/// `Bench::opencode_profile`.
+fn assert_opencode_config_carries_the_provider_and_the_model(written: &str) {
     let written: serde_json::Value = serde_json::from_str(written).unwrap();
 
     assert_eq!(
@@ -5410,8 +5582,10 @@ fn assert_opencode_config_carries_the_provider_alone(written: &str) {
                     "options": { "baseURL": "https://proxy.example/v1" },
                 },
             },
+            "model": "opencode/big-pickle",
         }),
-        "the account's provider is carried over, and nothing else of its configuration"
+        "the account's provider is carried over and the session's model is said, \
+         and nothing else of the account's configuration"
     );
 }
 

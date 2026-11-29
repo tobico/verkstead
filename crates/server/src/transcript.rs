@@ -146,6 +146,15 @@ pub(crate) struct Tail {
     /// no Transcript to count: a session whose backend keeps no log stays at
     /// `None` for its whole life, and its row shows no metric at all.
     turns: Option<i64>,
+
+    /// The name the session said for itself before there was anything to tell
+    /// it to — see [`Tail::said_its_name`].
+    ///
+    /// A session reports its state as it starts and its record is looked for
+    /// half a second later, so the first report may well land before there is a
+    /// reader to hand it to. Held here until the next poll rather than dropped,
+    /// because the whole point of the word is that it is early.
+    said: Option<String>,
 }
 
 /// How a session's own record of itself is found.
@@ -161,7 +170,10 @@ pub(crate) struct Tail {
 /// what that directory sits in is grok's own encoding of the working directory.
 /// opencode takes none either, and keeps no log at all: it writes its sessions
 /// into a database, and the one to follow is found in it the way a rollout is —
-/// see [`crate::records`]. The Antigravity CLI takes none and finds its
+/// see [`crate::records`]. **Or it is not found but said**, opencode being the
+/// one backend that reports which row is its own on its terminal, which is
+/// sooner and surer than any finder: see [`Tail::said_its_name`], and
+/// [`crate::escapes`]. The Antigravity CLI takes none and finds its
 /// conversation as opencode's is found, in an index, and then keeps a log
 /// named for it as Claude does — see [`Brain`].
 enum Search {
@@ -194,7 +206,9 @@ enum Search {
     /// OpenCode's: the database its account or its root keeps its sessions in,
     /// the Worktree this session is working in, and the moment it was launched.
     /// Codex's rule against a store that is not a file of lines — see
-    /// [`crate::records`].
+    /// [`crate::records`]. The last two are what the reader falls back on: a
+    /// session that said which row is its own is read out of that row and these
+    /// are never asked.
     Records {
         database: PathBuf,
         worktree: PathBuf,
@@ -292,6 +306,7 @@ impl Tail {
                 pending: Vec::new(),
                 latest: None,
                 turns: None,
+                said: None,
             };
         }
 
@@ -402,6 +417,7 @@ impl Tail {
             pending: Vec::new(),
             latest: None,
             turns: None,
+            said: None,
         }
     }
 
@@ -414,6 +430,23 @@ impl Tail {
     /// where there is no Transcript at all.
     pub(crate) fn turns(&self) -> Option<i64> {
         self.turns
+    }
+
+    /// The session said what its harness is keeping it under, which on the one
+    /// backend that says so is how its record is identified — see
+    /// [`crate::escapes`].
+    ///
+    /// Said to the reader of the store, which is what both finds the row and
+    /// hands the id over to be written down; held until there is one where the
+    /// first report arrived before the first poll. Nothing to any other
+    /// backend: four of the five either name their own session or find it in a
+    /// file, and none of them says a word about it on its terminal.
+    pub(crate) fn said_its_name(&mut self, session: &str) {
+        match &mut self.following {
+            Following::Records(records) => records.said_to_be(session),
+            Following::Looking => self.said = Some(session.to_owned()),
+            Following::Log(_) => {}
+        }
     }
 
     /// Take whatever the session has written since the last poll, and put the
@@ -431,6 +464,16 @@ impl Tail {
             // [`declares`]. Once, because a Tail looks only until it finds one.
             if let (Search::Rollout { .. }, Following::Log(log)) = (&self.search, &self.following) {
                 names_itself(pool, event_id, &log.log).await;
+            }
+
+            // And a name the session said before there was a reader to say it
+            // to goes to the one that has just been made — see
+            // [`Tail::said_its_name`]. Dropped where what was made reads
+            // something other than a store, there being no row for it to name.
+            let said = self.said.take();
+
+            if let (Some(said), Following::Records(records)) = (said, &mut self.following) {
+                records.said_to_be(&said);
             }
         }
 
@@ -1779,16 +1822,17 @@ async fn names_itself(pool: &SqlitePool, event_id: i64, log: &Path) {
 ///
 /// **The other backend Verkstead cannot name**, and the same answer as Codex's
 /// for the same reason: the session id is opencode's own, so the Capture was
-/// opened under a name nothing ever uses and the row found in the store is where
+/// opened under a name nothing ever uses and the row the reader is on is where
 /// the real one is read. From here on it is a name like any other — the id
 /// `opencode --session` takes, and the one a device that never ran this session
 /// is told to resume by.
 ///
-/// No reading of somebody else's format, which is the difference: the finder
-/// asked the store which session this is and the store answered with its id, so
-/// there is nothing here to fail at. What can fail is the write, and it fails the
-/// way Codex's does — the session keeps a name no harness answers to, and a
-/// resume of it finds no row and falls through to Verkstead's own Resume.
+/// No reading of somebody else's format, which is the difference: the row is
+/// either the one the session said was its own — see [`Tail::said_its_name`] —
+/// or the one the store answered the finder with, and both are an id rather
+/// than a payload to parse. What can fail is the write, and it fails the way
+/// Codex's does — the session keeps a name no harness answers to, and a resume
+/// of it finds no row and falls through to Verkstead's own Resume.
 async fn found_in_the_store(pool: &SqlitePool, event_id: i64, session: &str) {
     if let Err(error) = store::found_as(pool, event_id, session).await {
         tracing::error!(error = ?error, event_id, session, "writing down which session of its store an OpenCode session is failed, so nothing on another device could carry its conversation on");

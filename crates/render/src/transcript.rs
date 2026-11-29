@@ -11,8 +11,8 @@
 //! thing said; codex writes a rollout, whose lines are a timestamp, an ordinal
 //! and a `type` around a payload; grok writes the session updates its own
 //! protocol is made of, keyed on `sessionUpdate` and carrying no `type` at all;
-//! an OpenCode line is one record out of the store opencode keeps of its
-//! session, keyed on the `kind` opencode filed that record under; and the
+//! an OpenCode line is one row out of the store opencode keeps of its
+//! session, keyed on the `kind` opencode filed that row under; and the
 //! Antigravity CLI writes a line per step of its conversation, typed in capitals
 //! of its own — see [`stepped`]. Nothing has to be told which is which: the keys
 //! and their spellings are disjoint, so a line falls to the reader that knows
@@ -20,26 +20,35 @@
 //! the agent type, which is what makes reading it off the line the only answer
 //! that works everywhere.
 //!
-//! **Two of the four use the same two words, and the key is what tells them
+//! **Two of the five use the same two words, and the key is what tells them
 //! apart.** opencode tags a message `user` or `assistant` — the words Claude's
 //! lines carry — and nothing hangs off them the same way: Claude puts what was
-//! said under the message, where opencode writes the message's envelope as one
-//! record and each thing said in a record of its own. What keeps the two apart
-//! is that neither word is ever read as a line's own kind here. Claude's is the
-//! line's `type`; opencode's is a `role` two levels down, inside a record whose
-//! line carries no `type` at all. A reader that keyed on the word wherever it
-//! found it would send every opencode record down Claude's arm and draw the lot
-//! as unreadable, so what is read is **the key rather than the value** — and
-//! that is the thing a fifth backend's arrival will test again.
+//! said under the message, where opencode puts a turn put to it and one step of
+//! what it did in two rows of its own shape. What keeps the two apart is that
+//! neither word is ever read as a *line's* kind here. Claude's is the line's
+//! `type`; opencode's is the kind a record was filed under, on a line that
+//! carries no `type` at all. A reader that keyed on the word wherever it found
+//! it would send every opencode row down Claude's arm and draw the lot as
+//! unreadable, so what is read is **the key rather than the value** — and that
+//! is the thing a sixth backend's arrival will test again.
 //!
-//! **opencode writes a part over and over as it grows, and the last of them is
-//! the turn.** One id and one record per growth — an empty text as the model
-//! starts speaking, the sentence so far, the sentence finished — where grok's
-//! store writes one line once the message is over. So what is drawn is the
-//! emission that finished, and every one before it folds away: the same
-//! judgement grok's reader makes of a tool call that has not settled. A turn is
-//! drawn once it is over rather than held open, exactly as everywhere else
-//! here.
+//! **Read off opencode 2.3.0, with 1.x's two shapes kept beside it.** opencode
+//! 2 keeps a row per message with the conversation inside it, where 1.x kept a
+//! row per event: a message's envelope as one record and each thing said in a
+//! record of its own, under a dotted kind. Both are drawn, because the record
+//! outlives the backend — a Transcript written by the 1.x reader is on the
+//! record already — and which is which is the kind itself, one bare word
+//! against one with dots in it.
+//!
+//! **What a turn is, in either, is what finished.** 1.x wrote a part over and
+//! over as it grew — an empty text as the model starts speaking, the sentence
+//! so far, the sentence finished — so the emission that finished is the turn
+//! and every one before it folds away. 2 rewrites the step's one row instead,
+//! which no reading of a line can tell from a row written twice, so there the
+//! judgement is made where the row is *taken*: the server crate's `records`
+//! hands over the row opencode has finished writing and no other. Either way a
+//! turn is drawn once it is over rather than held open, exactly as everywhere
+//! else here.
 //!
 //! **Grok writes what the agent said whole, and the name of the kind says
 //! otherwise.** Its `agent_message_chunk` is a chunk of the stream by name and
@@ -427,6 +436,31 @@ const OPENCODE: &[&str] = &[
     "session.created.1",
     "session.deleted.1",
     "session.updated.1",
+];
+
+/// And the same for the **message rows opencode 2 keeps**: the kinds of row
+/// that are not the conversation.
+///
+/// Where 1.x wrote a record per event, 2 writes a row per message and types it
+/// — so the kinds here are that column's own words, and nine of its eleven are
+/// bookkeeping. The session going idle and what it compacted; the agent, the
+/// model and the place it switched to; a command the human ran at the prompt;
+/// the skill it loaded; and the two kinds of text opencode wrote in the
+/// session's voice rather than anybody's — which is 1.x's `synthetic` flag
+/// grown into a row of its own.
+///
+/// A closed list and a fall-back past it, read off opencode 2.3.0's own schema.
+/// The two left out are the two [`messaged`] draws.
+const OPENCODE_MESSAGE: &[&str] = &[
+    "agent-switched",
+    "compaction",
+    "idle",
+    "location-switched",
+    "model-switched",
+    "shell",
+    "skill",
+    "synthetic",
+    "system",
 ];
 
 /// And the kinds of *part* that are opencode's own bookkeeping rather than
@@ -923,19 +957,32 @@ fn answered(block: &Value, reads: Reads) -> ToolResult {
         id: UNPLACED,
         call: text(block["tool_use_id"].as_str().unwrap_or_default(), reads),
         failed: block["is_error"].as_bool().unwrap_or(false),
-        text: match &block["content"] {
-            Value::String(text) => text.clone(),
-            Value::Array(blocks) => blocks
-                .iter()
-                .map(|block| match block["type"].as_str() {
-                    Some("text") => block["text"].as_str().unwrap_or_default().to_owned(),
-                    Some(kind) => format!("[{kind}]"),
-                    None => String::new(),
-                })
-                .collect::<Vec<String>>()
-                .join("\n"),
-            _ => String::new(),
-        },
+        text: blocked(&block[CONTENT]),
+    }
+}
+
+/// What a tool answered, out of however the backend wrote the answer: the text
+/// of it where the answer is text, and the text of every block of it where the
+/// answer came back as blocks.
+///
+/// Two backends arrive here. Claude writes a tool's answer as a string or as
+/// blocks; opencode 2 writes it as blocks always, which is how 1.x's one string
+/// became an array. What a block that is not text says is its own kind in
+/// brackets, because a picture nobody can draw here is still something that
+/// happened.
+fn blocked(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .map(|block| match block["type"].as_str() {
+                Some("text") => block[TEXT].as_str().unwrap_or_default().to_owned(),
+                Some(kind) => format!("[{kind}]"),
+                None => String::new(),
+            })
+            .collect::<Vec<String>>()
+            .join("\n"),
+        _ => String::new(),
     }
 }
 
@@ -1454,6 +1501,14 @@ const GROK_FAILED: &str = "failed";
 /// opencode filed it under beside it — the server crate's `records` module is
 /// what puts the two together, and this is the other end of that.
 ///
+/// **Two shapes of record, a release of opencode apart, and the kind says
+/// which.** opencode 2 keeps a row per *message* and the conversation inside
+/// it, where 1.x kept a row per event and filed each under a dotted kind of
+/// its own — so a kind that is one bare word is a 2.x message row and a dotted
+/// one is a 1.x event. The 1.x arms stay because the record outlives the
+/// backend: lines written by that reader are on the record already, and a
+/// Transcript drawn from them has to go on drawing (ADR 0006).
+///
 /// The conversation is in the parts of a message and nowhere else. Everything
 /// opencode records about the session itself, and the envelope it records
 /// around each message, is bookkeeping: none of it is anything anybody said.
@@ -1461,6 +1516,9 @@ fn recorded(kind: &str, entry: &Value, into: &mut Reading) {
     let reads = into.reads;
 
     match kind {
+        // opencode 2: the two message rows the conversation is in.
+        MESSAGE_USER | MESSAGE_ASSISTANT => messaged(kind, entry, into),
+        // opencode 1.x: a part of a message, each written as its own record.
         PART_UPDATED => match entry[RECORD][PART]["type"].as_str() {
             Some(part) => parted(part, &entry[RECORD][PART], entry, into),
             // A record that says a part was written and names no kind of part
@@ -1468,11 +1526,176 @@ fn recorded(kind: &str, entry: &Value, into: &mut Reading) {
             // the same answer a rollout's event with no payload type gets.
             None => into.keep(kind.to_owned(), raw(entry, reads)),
         },
-        // opencode's own record of the session and of the messages in it, and —
-        // the arm below it — a kind nobody here has heard of, folded the same
-        // way and for the same reason: see [`OPENCODE`].
-        kind if OPENCODE.contains(&kind) => into.keep(kind.to_owned(), raw(entry, reads)),
+        // opencode's own record of the session and of the messages in it — 2's
+        // kinds and 1.x's — and, the arm below them, a kind nobody here has
+        // heard of, folded the same way and for the same reason: see
+        // [`OPENCODE`] and [`OPENCODE_MESSAGE`].
+        kind if OPENCODE_MESSAGE.contains(&kind) || OPENCODE.contains(&kind) => {
+            into.keep(kind.to_owned(), raw(entry, reads))
+        }
         kind => into.keep(kind.to_owned(), raw(entry, reads)),
+    }
+}
+
+/// One message row out of the store an OpenCode 2 session keeps of itself,
+/// drawn as the turns it is.
+///
+/// **A turn put to the session is a row of its own, written once**, so its
+/// words are the row's and nothing has to be worked out from a timing the way
+/// 1.x's two shapes of text part did — see [`handed`], which that costs.
+///
+/// **And what the agent said is the content of an assistant row**, which is
+/// one step of the turn: the model stops at every tool call, so a step is the
+/// prose and the thinking and the calls that led to one stop, and a Verkstead
+/// Brief is a dozen such rows rather than one. Each is drawn whole because the
+/// reader hands one over only once opencode has finished writing it — the
+/// decision that keeps a sentence one turn here, made where the row is taken
+/// rather than where it is drawn, because a row this reader saw twice could
+/// not be told from a row written twice (see the server crate's `records`).
+fn messaged(kind: &str, entry: &Value, into: &mut Reading) {
+    let reads = into.reads;
+    let message = &entry[RECORD];
+
+    match kind {
+        MESSAGE_USER => {
+            if let Some(Prose { html, .. }) = prose(message, TEXT, reads) {
+                into.take(Turn::Put(Put { id: UNPLACED, html }));
+            }
+        }
+        _ => match made_of(entry) {
+            Some(pieces) => {
+                for piece in pieces {
+                    composed(piece, into);
+                }
+            }
+            // A step that says nothing about what it is made of keeps the name
+            // the row had, which is the only name it has.
+            None => into.keep(kind.to_owned(), raw(entry, reads)),
+        },
+    }
+}
+
+/// What an assistant step is made of, wherever this release of opencode put it:
+/// the parts beside the message, and the message's own content where there are
+/// none.
+///
+/// **Two places, a release of opencode 2 apart.** 2.3.0 wrote the pieces inside
+/// the message row and left its `session_part` table empty; 2.4.2 writes every
+/// one of them as a part and leaves the row's `content` an empty array. The
+/// pieces themselves are the same shape in both — a `text`, a `reasoning`, a
+/// `tool` with its input and its answer — which is why one arm draws the lot
+/// and this is the whole of what the move cost.
+///
+/// So the parts win where a line carries any, and the content answers where it
+/// carries none. Both keys come off the line the server crate's `records`
+/// writes, and a line from either release carries exactly one of them: nothing
+/// here has to decide which is the newer shape, only which is the shape in
+/// hand.
+///
+/// `None` is a step that says nothing about what it is made of under either
+/// key, which is what folds the row away under its own name.
+fn made_of(entry: &Value) -> Option<&Vec<Value>> {
+    match entry[PARTS].as_array() {
+        Some(parts) if !parts.is_empty() => Some(parts),
+        _ => entry[RECORD][CONTENT].as_array(),
+    }
+}
+
+/// One piece of what an assistant step is made of, drawn as the turn it is.
+///
+/// **A piece of a kind nobody here knows stays where it was said**, as the JSON
+/// it is, rather than folding away under its own name. That is the opposite of
+/// what 1.x's parts get, and the difference is the one ADR-0006 draws: there a
+/// part arrived as a record of its own — a *line*, which folds — and here it is
+/// one thing said inside the line that says it was, which is a *block*, and a
+/// block folded away silently would leave a hole in the step.
+fn composed(piece: &Value, into: &mut Reading) {
+    let reads = into.reads;
+
+    match piece["type"].as_str() {
+        Some("text") => {
+            if let Some(prose) = prose(piece, TEXT, reads) {
+                into.take(Turn::Prose(prose));
+            }
+        }
+        Some("reasoning") => {
+            if let Some(Prose { html, .. }) = prose(piece, TEXT, reads) {
+                into.take(Turn::Reasoning(Reasoning { id: UNPLACED, html }));
+            }
+        }
+        Some("tool") => invoked(piece, into),
+        Some(_) | None => into.take(unread(piece, reads)),
+    }
+}
+
+/// A tool call as opencode 2 writes one: a piece of the step, carrying its
+/// input and what it said back inside its own state.
+///
+/// The pane draws a call and an answer as one card, so this becomes that pair
+/// — both carrying the call's own id as the name that joins them, the way 1.x's
+/// tool part and a rollout's tool item do.
+///
+/// **A call that never settled folds away**, as it does on 1.x: a step can
+/// finish with a call still streaming its arguments or still running, where the
+/// provider failed under it, and one drawn as an answer would put an answer
+/// under a call that never made one.
+///
+/// **And the one line it collapses to comes off the input**, because 2.x keeps
+/// no title: 1.x wrote the line it had drawn on its own screen into the part,
+/// and 2.x draws that in its client from the name and the input instead. So
+/// what is left is what every other backend's call is summarised by — see
+/// [`about`].
+fn invoked(piece: &Value, into: &mut Reading) {
+    let reads = into.reads;
+    let state = &piece[STATE];
+
+    let failed = match state["status"].as_str() {
+        Some(OPENCODE_COMPLETED) => false,
+        Some(OPENCODE_ERROR) => true,
+        // `streaming` and `running` are the two the schema has beside those,
+        // and a status this has never met is treated as the same thing: a call
+        // that has not answered. The step is on the Transcript either way.
+        _ => return into.keep(TOOL.to_owned(), raw(piece, reads)),
+    };
+
+    let call = text(piece["id"].as_str().unwrap_or_default(), reads);
+
+    into.take(Turn::ToolUse(ToolUse {
+        id: UNPLACED,
+        name: text(piece["name"].as_str().unwrap_or_default(), reads),
+        call: call.clone(),
+        about: summarised(|| about(&state["input"]), reads),
+        input: raw(&state["input"], reads),
+    }));
+    into.take(Turn::ToolResult(ToolResult {
+        id: UNPLACED,
+        call,
+        failed,
+        text: summarised(
+            || match failed {
+                true => failure(&state["error"]),
+                false => blocked(&state[CONTENT]),
+            },
+            reads,
+        ),
+    }));
+}
+
+/// What went wrong, out of the error a failed call carries.
+///
+/// An object with a message in it, which is what opencode 2 writes where 1.x
+/// wrote the sentence alone — and the sentence alone where that is what is
+/// there, because an error is the one thing in a Transcript that must not come
+/// out empty. Anything else is shown as the JSON it is: a shape nothing here
+/// can read is still something that happened (ADR 0006).
+fn failure(error: &Value) -> String {
+    match error {
+        Value::String(said) => said.clone(),
+        Value::Null => String::new(),
+        _ => match error["message"].as_str() {
+            Some(message) => message.to_owned(),
+            None => error.to_string(),
+        },
     }
 }
 
@@ -1618,16 +1841,41 @@ fn titled(state: &Value) -> String {
 const KIND: &str = "kind";
 const RECORD: &str = "record";
 
-/// What opencode calls the record carrying one part of a message, which is the
-/// only kind of record the conversation is in.
+/// And, on a line out of a store that keeps a message's pieces in rows of their
+/// own, those pieces beside it — see [`made_of`]. Absent on a line from a
+/// release that keeps them inside the message, which is every line opencode
+/// 2.3.0 and the whole 1.x line wrote.
+const PARTS: &str = "parts";
+
+/// What opencode 1.x called the record carrying one part of a message, which
+/// was the only kind of record the conversation was in.
 const PART_UPDATED: &str = "message.part.updated.1";
 
-/// And opencode's own spellings inside a part: where a part keeps the moments
-/// it was streamed between, where a tool call keeps its input and its answer,
-/// and the two flags that say a piece of text was opencode talking to itself.
+/// And what opencode 2 types the two message rows the conversation is in: the
+/// turn put to the session, and one step of what the agent did about it.
+///
+/// **The same two words Claude's lines carry**, and read here as the kind of a
+/// record rather than as the type of a line — which is the whole of what keeps
+/// the two backends apart, and now the only thing that does. See this module's
+/// own notes above: before opencode 2 the collision was a role two levels down
+/// inside the record, and it is now the record's own name, so a reader that
+/// looked for the word wherever it found it would draw every opencode step as
+/// a Claude turn and fail.
+const MESSAGE_USER: &str = "user";
+const MESSAGE_ASSISTANT: &str = "assistant";
+
+/// And opencode's own spellings inside a message and inside a part: where a 2.x
+/// message keeps the pieces it is made of, where what anybody said is kept in
+/// either, where a 1.x part keeps the moments it was streamed between, where a
+/// tool call keeps its input and its answer, the name a call that has not
+/// answered folds under, and the two flags that say a piece of text was
+/// opencode talking to itself.
+const CONTENT: &str = "content";
+const TEXT: &str = "text";
 const PART: &str = "part";
 const TIME: &str = "time";
 const STATE: &str = "state";
+const TOOL: &str = "tool";
 const SYNTHETIC: &str = "synthetic";
 const IGNORED: &str = "ignored";
 
@@ -3254,6 +3502,314 @@ mod tests {
         assert!(
             matches!(&view.turns[3], Turn::Prose(prose) if prose.html.contains("<em>record</em>")),
             "{:?}",
+            view.turns
+        );
+    }
+
+    /// The messages an OpenCode session left in its store, **as opencode 2.3.0
+    /// wrote them** and as the server crate's `records` module puts them on the
+    /// Transcript: the turn put to it, then the three steps it answered in — one
+    /// that thought, spoke and called a tool, one whose call ended badly, and
+    /// one that said what it had found — and the row saying it had gone idle.
+    ///
+    /// Driven for real against a stand-in provider, every row as opencode wrote
+    /// it but for the worktree's path and the call ids, which are shortened so
+    /// that the fixture reads.
+    ///
+    /// The shape to see in it is that **a turn is several rows**. opencode stops
+    /// the model at every tool call, so one Brief is a row per step rather than
+    /// one row, and the conversation is the pieces of each step's `content` in
+    /// the order they were said. Every row here is one opencode had finished
+    /// writing, which is the only kind the reader hands over.
+    const MESSAGES: &[&str] = &[
+        r#"{"kind":"user","seq":4,"record":{"time":{"created":1795865422554},"text":"List the task files and tell me what you see.","files":[]}}"#,
+        r#"{"kind":"assistant","seq":7,"record":{"time":{"created":1795865422575,"firstToken":1795865422629,"streamed":1795865424312,"completed":1795865424337},"agent":"build","model":{"id":"big-pickle","providerID":"standin","variant":"default"},"content":[{"type":"reasoning","text":"The tables are the awkward part.","native":{"reasoningField":"reasoning_content"},"time":{"created":1795865422631,"completed":1795865424303}},{"type":"text","text":"I'll start with the *tables*."},{"type":"tool","id":"call_standin_1","name":"glob","executed":false,"state":{"status":"completed","input":{"pattern":"*.md"},"content":[{"type":"text","text":"/srv/worktrees/tables/04-render.md\n/srv/worktrees/tables/05-summaries.md"}],"metadata":{"count":2,"truncated":false}},"time":{"created":1795865423894,"ran":1795865424308,"completed":1795865424326}}],"snapshot":{"start":"449e86ce","end":"449e86ce","files":[]},"finish":"tool-calls","rawFinish":"tool_calls","cost":0,"tokens":{"input":10,"output":7,"reasoning":0,"cache":{"read":0,"write":0}}}}"#,
+        r#"{"kind":"assistant","seq":19,"record":{"time":{"created":1795865424352,"firstToken":1795865424370,"streamed":1795865424772,"completed":1795865424784},"agent":"build","model":{"id":"big-pickle","providerID":"standin","variant":"default"},"content":[{"type":"tool","id":"call_standin_2","name":"read","executed":false,"state":{"status":"error","input":{"filePath":"/no/such/file.md"},"error":{"type":"tool.execution","message":"File not found: /no/such/file.md"}},"time":{"created":1795865424372,"ran":1795865424770,"completed":1795865424775}}],"snapshot":{"start":"449e86ce","end":"449e86ce","files":[]},"finish":"tool-calls","rawFinish":"tool_calls","cost":0,"tokens":{"input":10,"output":7,"reasoning":0,"cache":{"read":0,"write":0}}}}"#,
+        r#"{"kind":"assistant","seq":27,"record":{"time":{"created":1795865424794,"firstToken":1795865424810,"streamed":1795865425225,"completed":1795865425235},"agent":"build","model":{"id":"big-pickle","providerID":"standin","variant":"default"},"content":[{"type":"text","text":"Two files: `04-render.md` and `05-summaries.md`. Done."}],"snapshot":{"start":"449e86ce","end":"449e86ce","files":[]},"finish":"stop","rawFinish":"stop","cost":0,"tokens":{"input":10,"output":7,"reasoning":0,"cache":{"read":0,"write":0}}}}"#,
+        r#"{"kind":"idle","seq":33,"record":{"time":{"created":1795865425240},"outcome":"succeeded"}}"#,
+    ];
+
+    fn messages() -> TranscriptView {
+        transcript_view(&lines(MESSAGES))
+    }
+
+    /// The conversation opencode 2 kept: what was put to it, what it thought,
+    /// what it said, the two tools it called and what each of them answered.
+    ///
+    /// The same eight turns the 1.x fixture above draws, out of five rows rather
+    /// than twenty-three records — which is the whole of what moved.
+    #[test]
+    fn a_real_opencode_2_session_draws_as_the_conversation_it_records() {
+        let view = messages();
+
+        assert_eq!(
+            view.turns,
+            vec![
+                Turn::Put(Put {
+                    id: 1,
+                    html: "<p>List the task files and tell me what you see.</p>\n".to_owned()
+                }),
+                Turn::Reasoning(Reasoning {
+                    id: 2,
+                    html: "<p>The tables are the awkward part.</p>\n".to_owned()
+                }),
+                Turn::Prose(Prose {
+                    id: 3,
+                    html: "<p>I'll start with the <em>tables</em>.</p>\n".to_owned()
+                }),
+                Turn::ToolUse(ToolUse {
+                    id: 4,
+                    name: "glob".to_owned(),
+                    call: "call_standin_1".to_owned(),
+                    about: "*.md".to_owned(),
+                    input: serde_json::to_string_pretty(&serde_json::json!({
+                        "pattern": "*.md",
+                    }))
+                    .unwrap(),
+                }),
+                Turn::ToolResult(ToolResult {
+                    id: 5,
+                    call: "call_standin_1".to_owned(),
+                    failed: false,
+                    text: "/srv/worktrees/tables/04-render.md\n/srv/worktrees/tables/05-summaries.md"
+                        .to_owned()
+                }),
+                Turn::ToolUse(ToolUse {
+                    id: 6,
+                    name: "read".to_owned(),
+                    call: "call_standin_2".to_owned(),
+                    about: "/no/such/file.md".to_owned(),
+                    input: serde_json::to_string_pretty(&serde_json::json!({
+                        "filePath": "/no/such/file.md",
+                    }))
+                    .unwrap(),
+                }),
+                Turn::ToolResult(ToolResult {
+                    id: 7,
+                    call: "call_standin_2".to_owned(),
+                    failed: true,
+                    text: "File not found: /no/such/file.md".to_owned()
+                }),
+                Turn::Prose(Prose {
+                    id: 8,
+                    html: "<p>Two files: <code>04-render.md</code> and <code>05-summaries.md</code>. Done.</p>\n"
+                        .to_owned()
+                }),
+            ],
+            "and none of opencode's own record of itself is among them"
+        );
+    }
+
+    /// And the same conversation **as opencode 2.4.2 writes one**: every row's
+    /// `content` empty, and what was said in the `parts` beside it.
+    ///
+    /// Driven for real on Windows, on the line Verkstead builds — a turn put to
+    /// it, three steps, a tool that answered, a tool that failed, the words it
+    /// finished on and the row saying it had gone idle — every payload as
+    /// opencode wrote it but for the worktree's path and the call ids, which
+    /// are shortened to the names the fixture above uses, so that the two can
+    /// be held against each other, which is what the test below does.
+    ///
+    /// The shape to see in it is that **only where the pieces live moved**. Each
+    /// is the same `text`, `reasoning` or `tool` it was inside the row, so the
+    /// turns this draws are the turns [`MESSAGES`] draws — see [`made_of`],
+    /// which is the whole of what the move cost.
+    const PARTED: &[&str] = &[
+        r#"{"kind":"user","seq":4,"record":{"time":{"created":1795908799019},"text":"List the task files and tell me what you see.","files":[]}}"#,
+        r#"{"kind":"assistant","seq":5,"record":{"time":{"created":1795908799030,"firstToken":1795908800952,"streamed":1795908801548,"completed":1795908802669},"agent":"build","model":{"id":"big-pickle","providerID":"opencode","variant":"default"},"content":[],"snapshot":{"start":"4b825dc6","end":"4b825dc6","files":[]},"finish":"tool-calls","rawFinish":"tool_calls","cost":0,"tokens":{"input":10,"output":7,"reasoning":0,"cache":{"read":0,"write":0}}},"parts":[{"type":"reasoning","text":"The tables are the awkward part.","native":{"reasoningField":"reasoning_content"},"time":{"created":1795908800952,"completed":1795908801407}},{"type":"text","text":"I'll start with the *tables*."},{"type":"tool","id":"call_standin_1","name":"glob","executed":false,"state":{"status":"completed","input":{"pattern":"*.md"},"content":[{"type":"text","text":"/srv/worktrees/tables/04-render.md\n/srv/worktrees/tables/05-summaries.md"}],"metadata":{"count":2,"truncated":false}},"time":{"created":1795908801407,"ran":1795908801547,"completed":1795908802633}}]}"#,
+        r#"{"kind":"assistant","seq":17,"record":{"time":{"created":1795908802681,"firstToken":1795908804446,"streamed":1795908804712,"completed":1795908804751},"agent":"build","model":{"id":"big-pickle","providerID":"opencode","variant":"default"},"content":[],"snapshot":{"start":"4b825dc6","end":"4b825dc6","files":[]},"finish":"tool-calls","rawFinish":"tool_calls","cost":0,"tokens":{"input":10,"output":7,"reasoning":0,"cache":{"read":0,"write":0}}},"parts":[{"type":"tool","id":"call_standin_2","name":"read","executed":false,"state":{"status":"error","input":{"filePath":"/no/such/file.md"},"error":{"type":"tool.execution","message":"File not found: /no/such/file.md"}},"time":{"created":1795908804446,"ran":1795908804711,"completed":1795908804715}}]}"#,
+        r#"{"kind":"assistant","seq":27,"record":{"time":{"created":1795908804762,"firstToken":1795908806325,"streamed":1795908806561,"completed":1795908806599},"agent":"build","model":{"id":"big-pickle","providerID":"opencode","variant":"default"},"content":[],"snapshot":{"start":"4b825dc6","end":"4b825dc6","files":[]},"finish":"stop","rawFinish":"stop","cost":0,"tokens":{"input":10,"output":7,"reasoning":0,"cache":{"read":0,"write":0}}},"parts":[{"type":"text","text":"Two files: `04-render.md` and `05-summaries.md`. Done."}]}"#,
+        r#"{"kind":"idle","seq":45,"record":{"time":{"created":1795908809062},"outcome":"succeeded"}}"#,
+    ];
+
+    /// The conversation a 2.4.2 store keeps draws as the conversation it is:
+    /// the same eight turns the 2.3.0 fixture draws, read out of the rows beside
+    /// each message rather than the array inside it.
+    #[test]
+    fn a_real_opencode_2_4_session_draws_the_same_conversation_from_its_parts() {
+        let parted = transcript_view(&lines(PARTED));
+
+        assert_eq!(
+            parted.turns,
+            messages().turns,
+            "where a release of opencode keeps a step's pieces should make no \
+             difference at all to the conversation drawn out of them",
+        );
+
+        assert_eq!(
+            parted
+                .bookkeeping
+                .iter()
+                .map(|kept| kept.kind.as_str())
+                .collect::<Vec<&str>>(),
+            ["idle"],
+            "and nothing of a step folds away for want of a `content`",
+        );
+    }
+
+    /// And a step carrying both is drawn off its parts, which is where this
+    /// release of opencode puts what was said.
+    ///
+    /// Belt and braces rather than a measurement: 2.4.2 writes every assistant
+    /// row's `content` as `[]` and the words beside it, so the two keys are
+    /// never both full in a store anybody has. What this pins is which way the
+    /// reading would go if one ever were — the newer place, rather than a step
+    /// drawn twice.
+    #[test]
+    fn a_step_that_carries_both_is_drawn_off_its_parts() {
+        let view = transcript_view(&lines(&[
+            r#"{"kind":"assistant","seq":7,"record":{"time":{"created":1,"completed":2},"content":[{"type":"text","text":"The content."}]},"parts":[{"type":"text","text":"The parts."}]}"#,
+        ]));
+
+        assert!(
+            matches!(&view.turns[..], [Turn::Prose(prose)] if prose.html.contains("The parts.")),
+            "{:?}",
+            view.turns
+        );
+    }
+
+    /// And an empty `parts` is a line from a release that keeps its pieces
+    /// inside the message, drawn off the message — which is what keeps every
+    /// line already on the record drawing as it did.
+    #[test]
+    fn a_step_with_no_parts_is_drawn_off_its_content() {
+        let view = transcript_view(&lines(&[
+            r#"{"kind":"assistant","seq":7,"record":{"time":{"created":1,"completed":2},"content":[{"type":"text","text":"The content."}]},"parts":[]}"#,
+        ]));
+
+        assert!(
+            matches!(&view.turns[..], [Turn::Prose(prose)] if prose.html.contains("The content.")),
+            "{:?}",
+            view.turns
+        );
+    }
+
+    /// What opencode 2 kept for itself: the row saying the session had gone
+    /// idle, and nothing else — where 1.x's twenty-three records left eighteen
+    /// folded rows behind them.
+    ///
+    /// Which is what reading a row per message rather than a record per event
+    /// buys: the steps a turn is made of, the snapshot each took and the
+    /// envelope around each message are all inside the row that is the step, so
+    /// none of them is a line to fold.
+    #[test]
+    fn what_opencode_2_kept_for_itself_is_kept_out_of_the_conversation() {
+        let view = messages();
+
+        assert_eq!(
+            view.bookkeeping
+                .iter()
+                .map(|kept| kept.kind.as_str())
+                .collect::<Vec<&str>>(),
+            ["idle"]
+        );
+        assert_eq!(
+            view.bookkeeping[0].id, 1,
+            "and it is numbered by its own count rather than the conversation's"
+        );
+    }
+
+    /// The turn count the Timeline row shows and the sentence a Notice quotes
+    /// are the reading the pane draws, for the second shape of OpenCode store
+    /// as for the first.
+    #[test]
+    fn an_opencode_2_rows_count_and_quote_are_the_reading_the_pane_draws() {
+        let said = lines(MESSAGES);
+
+        assert_eq!(turns(&said), messages().turns.len());
+        assert_eq!(turns(&said), 8);
+        assert_eq!(
+            statements(&said).last().map(String::as_str),
+            Some("Two files: `04-render.md` and `05-summaries.md`. Done."),
+            "the agent's own words, out of the step that said them"
+        );
+    }
+
+    /// A reading of an OpenCode 2 session ends wherever the poll before it had
+    /// got to — between two steps of a turn, here — and what comes out has to be
+    /// the record read whole, turn for turn and numbering included.
+    #[test]
+    fn an_opencode_2_record_read_in_two_goes_is_the_record_read_whole() {
+        let said = lines(MESSAGES);
+
+        let whole = transcript_view(&said);
+        let first = transcript_view(&said[..2]);
+        let rest = transcript_after(first.cursor.parse().unwrap(), &said[2..]);
+
+        assert_eq!([first.turns.clone(), rest.turns].concat(), whole.turns);
+        assert_eq!(
+            [first.bookkeeping.clone(), rest.bookkeeping].concat(),
+            whole.bookkeeping
+        );
+        assert_eq!(rest.cursor, whole.cursor);
+    }
+
+    /// A call that never settled is not an answer to itself. A step can finish
+    /// with one still streaming its arguments or still running — where the
+    /// provider failed under it — and one drawn as an answer would put an
+    /// answer under a call that never made one.
+    #[test]
+    fn an_opencode_2_call_that_has_not_settled_is_not_an_answer_to_it() {
+        let view = transcript_view(&lines(&[
+            r#"{"kind":"assistant","seq":7,"record":{"time":{"created":1795865422575,"completed":1795865424337},"content":[{"type":"tool","id":"call_1","name":"shell","executed":false,"state":{"status":"streaming","input":"{\"command\":\"ls .ta"},"time":{"created":1795865423894}},{"type":"tool","id":"call_2","name":"glob","executed":false,"state":{"status":"running","input":{"pattern":"*.md"},"metadata":{}},"time":{"created":1795865423895,"ran":1795865423899}}]}}"#,
+        ]));
+
+        assert!(view.turns.is_empty(), "{:?}", view.turns);
+        assert_eq!(view.bookkeeping.len(), 2);
+        assert_eq!(view.bookkeeping[1].kind, "tool");
+    }
+
+    /// A piece of a step of a kind nobody here has heard of stays where it was
+    /// said, as the JSON it is — the opposite of what a 1.x part of an unknown
+    /// kind gets, and for ADR-0006's own reason: there a part was a line, which
+    /// folds, and here it is one thing said inside the row that says it was,
+    /// which is a block, and a block folded away would leave a hole in the step.
+    #[test]
+    fn a_piece_of_an_opencode_2_step_of_a_kind_nobody_knows_stays_where_it_was_said() {
+        let view = transcript_view(&lines(&[
+            r#"{"kind":"assistant","seq":7,"record":{"time":{"created":1,"completed":2},"content":[{"type":"telepathy","thought":"a kind from a later version"}]}}"#,
+        ]));
+
+        assert!(view.bookkeeping.is_empty(), "{:?}", view.bookkeeping);
+        assert!(
+            matches!(&view.turns[..], [Turn::Unread(unread)] if unread.line.contains("telepathy")),
+            "{:?}",
+            view.turns
+        );
+    }
+
+    /// And a step that says nothing about what it is made of keeps the name the
+    /// row had, which is the only name it has.
+    #[test]
+    fn an_opencode_2_step_with_no_content_keeps_the_rows_own_name() {
+        let view = transcript_view(&lines(&[
+            r#"{"kind":"assistant","seq":7,"record":{"time":{"created":1,"completed":2},"error":{"type":"provider.invalid-output","message":"The stream ended without a finish event."}}}"#,
+        ]));
+
+        assert!(view.turns.is_empty(), "{:?}", view.turns);
+        assert_eq!(view.bookkeeping[0].kind, "assistant");
+    }
+
+    /// The collision, said twice over: opencode 2's own kind for a step **is**
+    /// the word Claude types a line with, and the key each writes it under is
+    /// the only thing that keeps them apart.
+    #[test]
+    fn an_opencode_2_step_is_not_read_as_a_claude_line() {
+        let view = transcript_view(&lines(&[
+            FIXTURE[2],
+            r#"{"kind":"assistant","seq":7,"record":{"time":{"created":1,"completed":2},"content":[{"type":"text","text":"And the *step* was read too."}]}}"#,
+            r#"{"kind":"user","seq":9,"record":{"text":"And the *turn put* with it."}}"#,
+        ]));
+
+        assert!(
+            matches!(&view.turns[1], Turn::Prose(prose) if prose.html.contains("<em>step</em>")),
+            "a step opencode filed under `assistant` is opencode's rather than \
+             Claude's: {:?}",
+            view.turns
+        );
+        assert!(
+            matches!(&view.turns[2], Turn::Put(put) if put.html.contains("<em>turn put</em>")),
+            "and so is the row it filed under `user`: {:?}",
             view.turns
         );
     }

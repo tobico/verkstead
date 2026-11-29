@@ -813,6 +813,26 @@ describe("a member's account that cannot be run from here", () => {
     expect(card.textContent).not.toContain(said);
   });
 
+  /// An OpenCode account needs no login to be copied, so what is missing is a
+  /// device answering at all, and the sentence says that and no more.
+  it("says no device it is bound on is answering, for OpenCode", async () => {
+    const free: ProfileEntry = {
+      ...MIRROR,
+      account: { agent_type: "OpenCode", home: "/home/them" },
+      broken: "NoBoundDevice",
+    };
+
+    serving(whenever("/api/ui/profiles", json([CLUSTER[0]!, free])));
+    mountCards();
+
+    await waitFor(() => screen.getByText(reads(free)));
+
+    const said =
+      "No device it's bound on is reachable, so no session here can run under it.";
+
+    expect(marks(theCard(reads(free)))).toEqual([{ label: said, red: true }]);
+  });
+
   /// And a harness that is not on this machine reads in the onboarding probe's
   /// own word, carrying the sentence that step shows — one vocabulary for one
   /// fact, rather than a second invented here. See `src/broken.ts`.
@@ -829,8 +849,23 @@ describe("a member's account that cannot be run from here", () => {
     expect(card.textContent).not.toContain(said);
   });
 
+  /// And a harness that is there and is an older release than Verkstead runs
+  /// says so beside it, pointing at the one place an install is updated — the
+  /// opencode 1.x whose launch line, store and login all moved under the 2.x
+  /// port. See `src/broken.ts`.
+  it("says a harness too old to run a session on, and where to update it", async () => {
+    serving(whenever("/api/ui/profiles", json(troubled("HarnessTooOld"))));
+    mountCards();
+
+    await waitFor(() => screen.getByText(reads(MIRROR)));
+
+    const said = `The ${AGENT_NAME[MIRROR.account.agent_type]} on this machine is an older release than Verkstead runs. Update it in setup.`;
+
+    expect(marks(theCard(reads(MIRROR)))).toEqual([{ label: said, red: true }]);
+  });
+
   /// And none of them takes the row off the list: two rows in, two rows drawn.
-  it.each(["NoBoundDevice", "HarnessMissing"] as const)(
+  it.each(["NoBoundDevice", "HarnessMissing", "HarnessTooOld"] as const)(
     "leaves a row reading %s on the list",
     async (broken) => {
       serving(whenever("/api/ui/profiles", json(troubled(broken))));
@@ -1733,6 +1768,63 @@ describe("the pane the plus opens", () => {
       );
     },
   );
+
+  /// An OpenCode account's ticks are what opencode lists for it, asked of the
+  /// server with the account typed, rather than the ones this build knows.
+  it("offers the models OpenCode lists for the account typed", async () => {
+    const fetching = serving(
+      whenever("/api/ui/profiles", json(SAVED)),
+      whenever(
+        "/api/ui/models",
+        json({ Listed: ["ollama/qwen3-coder:30b", "opencode/beam-free"] }),
+        "POST",
+      ),
+    );
+    mountPane("new");
+
+    pickAgent("OpenCode");
+    fireEvent.input(
+      await waitFor(() => screen.getByLabelText(/Home directory/)),
+      { target: { value: "/home/you/accounts/zen/opencode" } },
+    );
+
+    await waitFor(() => screen.getByLabelText("ollama/qwen3-coder:30b"));
+
+    expect(sent(fetching, "/api/ui/models")).toEqual(NEW_OPENCODE.account);
+    expect(picks().map((tick) => tick.closest("label")!.textContent)).toEqual([
+      "ollama/qwen3-coder:30b",
+      "opencode/beam-free",
+    ]);
+  });
+
+  /// And one OpenCode could not list for says why, and offers the ticks this
+  /// build knows in the meantime.
+  it("says why OpenCode couldn't list its models", async () => {
+    serving(
+      whenever("/api/ui/profiles", json(SAVED)),
+      whenever(
+        "/api/ui/models",
+        json({
+          Refused: "OpenCode couldn't list its models: config is not valid JSON.",
+        }),
+        "POST",
+      ),
+    );
+    mountPane("new");
+
+    pickAgent("OpenCode");
+    fireEvent.input(
+      await waitFor(() => screen.getByLabelText(/Home directory/)),
+      { target: { value: "/home/you/accounts/zen/opencode" } },
+    );
+
+    await waitFor(() =>
+      screen.getByText(
+        "OpenCode couldn't list its models: config is not valid JSON.",
+      ),
+    );
+    expect(screen.getByLabelText(prettify("opencode/big-pickle"))).toBeTruthy();
+  });
 
   /// Each refusal is a different sentence, and each names which of the two paths
   /// it is about: pointing the config field at a directory is an easy mistake,

@@ -352,6 +352,10 @@ const VERKSTEAD: &str = "verkstead";
 /// directory per Profile under it — see [`Homes::account_mirror`].
 const ACCOUNTS: &str = "accounts";
 
+/// And the home a harness asked about itself is run against — see
+/// [`Homes::probing`].
+const PROBES: &str = "probes";
+
 /// And the verb the server runs its own image with before it equips anybody
 /// with it — see [`Executable::probe`], which is where the choice of this one
 /// is argued.
@@ -383,8 +387,19 @@ const AGY_ACCOUNT_MARK: &str = "antigravity-cli";
 
 /// And OpenCode's, which is two of them rather than one: it keeps no
 /// dot-directory of its own and reads the XDG base directories instead,
-/// appending `opencode` to each — read off opencode 1.18.25, which is the
-/// release this backend is pinned at, and which makes all four at startup.
+/// appending `opencode` to each, and makes all four at startup. First read off
+/// opencode 1.18.25 and **re-verified against 2.3.0**, whose own
+/// `opencode debug paths` named these two inside the home it was given.
+///
+/// **And on Windows too, which is the one thing nobody would guess here.** A
+/// program on that platform keeps its settings under `%APPDATA%` and
+/// `%LOCALAPPDATA%`, and opencode does not: a real **2.4.2** asked with none of
+/// the four variables set and `USERPROFILE` pointed at a fresh directory
+/// answered `<it>\.local\share\opencode` for its data and
+/// `<it>\.config\opencode` for its config — the XDG layout, under the profile,
+/// with backslashes. So these two constants are the paths on every platform
+/// Verkstead runs, and the store reader, the login read and the memory carry
+/// all find what they are looking for there without a variable being set.
 ///
 /// **These are the paths inside the Profile's home as well as inside HOME.**
 /// The sandbox's HOME is made fresh and empty, so the XDG defaults resolve
@@ -396,14 +411,25 @@ const AGY_ACCOUNT_MARK: &str = "antigravity-cli";
 /// same shape.
 ///
 /// **The config and the data, and not the other two.** The data directory is
-/// the account — `auth.json` and the session store are in it — and the config
+/// the account — the store is in it, and the login with it, the credentials
+/// being rows of that store rather than a file of their own — and the config
 /// directory is what the human configures that account with. A session is
 /// given both as a root built out of them, which carries the login, the store
-/// and the provider and none of the rest — see [`root`]. The cache and the state directories are neither: the
-/// cache holds what opencode downloaded for this machine and the state holds
-/// the TUI's own furniture, and both are derived things that a session is
-/// welcome to make fresh in the HOME it is thrown away with. What that costs
-/// is a re-download of whatever tooling opencode fetches, once per session.
+/// and the provider and none of the rest — see [`root`].
+///
+/// **The cache and the state directories are neither**, and on 2.3.0 that is
+/// worth more than it was. The cache holds what opencode downloaded for this
+/// machine, under a `bin/` it names itself; the state holds the registration of
+/// the **background service** opencode 2 talks to unless it is told not to — a
+/// `service.json` the binary resolves out of `$XDG_STATE_HOME/opencode`, and an
+/// `opencode-drive/instances/<id>.json` beside it. Both are derived things that
+/// a session is welcome to make fresh in the HOME it is thrown away with, and
+/// the service one is a second reason: the XDG defaults resolve inside that
+/// fresh HOME, so a session cannot find the human's registration even before
+/// `--standalone` stops it looking. A fresh HOME that ran one session had both
+/// directories made and both empty, measured on opencode 2.3.0. What the pair
+/// costs is a re-download of whatever tooling opencode fetches, once per
+/// session.
 pub(crate) const OPENCODE_CONFIG_INSIDE_HOME: &str = ".config/opencode";
 pub(crate) const OPENCODE_DATA_INSIDE_HOME: &str = ".local/share/opencode";
 
@@ -423,45 +449,15 @@ pub(crate) const OPENCODE_DATA_INSIDE_HOME: &str = ".local/share/opencode";
 /// does not.
 ///
 /// Named for the reason the idle signature and the usage-limit phrase are: it
-/// is somebody else's spelling, and moving it costs one edit here. Read off
-/// opencode 1.18.25, which is the release this backend is pinned at: a stable
-/// install of that names the file `opencode.db` on its own, so what this is
+/// is somebody else's spelling, and moving it costs one edit here.
+/// **Re-verified against opencode 2.3.0 and again against 2.4.2 on Windows**,
+/// which still honour it and still resolve a relative value against the data
+/// directory: `opencode debug paths db` under a set `OPENCODE_DB` named the
+/// file this chose, inside the data directory it was given, on both. A stable
+/// install of either names the file `opencode.db` on its own, so what this is
 /// worth is the day the host installs a beta.
 const OPENCODE_DB: &str = "OPENCODE_DB";
 pub(crate) const OPENCODE_DB_FILE: &str = "opencode.db";
-
-/// And how long a command opencode's shell tool will run before it kills it,
-/// where the model passed no timeout of its own.
-///
-/// **This is what keeps a blocking ask from being killed under a session that
-/// ignored its Guide.** `verkstead ask` blocks until the human answers and the
-/// human is on a phone, so the wait is measured in hours; the shell tool's own
-/// default is two minutes, and its description tells the model that a command
-/// with no timeout is killed after it. So the Guide tells an OpenCode session
-/// to pass a large one — see the CLI's `running-opencode.md` — and this raises
-/// what a session that passed nothing gets. Both, because the instruction is
-/// the mechanism and this is what stands under a drifted instruction: an ask
-/// killed two minutes in is an answer the human gave to nobody.
-///
-/// A day, which is the same order as the wait itself: a Set asked at the end of
-/// an evening is answered the next morning, and nothing about an ask expires
-/// before that — see ADR-0001. What it costs is the tool's own guard against a
-/// command that hangs for reasons of its own: with the default in place such a
-/// command is killed after two minutes and the model carries on, and with this
-/// it is not. Nothing else here would catch one either — opencode repaints its
-/// at-work label for as long as the tool holds a command, so the session reads
-/// at work and the byte-quiet long-stop behind the screen never comes — so
-/// what is left of that case is the Stop the human presses. Taken deliberately:
-/// a hung command is rare and is drawn on the Screen while it hangs, and an ask
-/// killed under a session waiting on the human loses an answer that was given.
-///
-/// Read off opencode 1.18.25, the release this backend is pinned at, and named
-/// for the reason the store's name above is: the spelling is opencode's, it
-/// says `EXPERIMENTAL` on it, and moving it costs one edit here. A value it
-/// cannot read as a positive integer is ignored rather than refused, so the
-/// number is written out in milliseconds rather than computed into one.
-const OPENCODE_BASH_DEFAULT_TIMEOUT: &str = "OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS";
-const OPENCODE_BASH_DEFAULT_TIMEOUT_MS: &str = "86400000";
 
 /// What tells a Claude session not to update itself.
 ///
@@ -2444,19 +2440,65 @@ pub(crate) const SHELL: &str = "/bin/sh";
 /// The names a Windows session is told about the machine it is on, which are
 /// the machine's own to say.
 ///
-/// Nothing on that platform runs without them. `cmd.exe` with no `SystemRoot`
-/// does not start; a program that looks for a system library resolves it
-/// against `SystemDrive`; `ComSpec` is what anything shelling out runs, and
-/// [`open`] is one of them — see that module, which runs a batch file through
-/// it; and `PATHEXT` is half of what finding a program on this platform means,
-/// which is the other thing that module reads.
+/// Nothing on that platform runs without the first four. `cmd.exe` with no
+/// `SystemRoot` does not start; a program that looks for a system library
+/// resolves it against `SystemDrive`; `ComSpec` is what anything shelling out
+/// runs, and [`open`] is one of them — see that module, which runs a batch file
+/// through it; and `PATHEXT` is half of what finding a program on this platform
+/// means, which is the other thing that module reads.
 ///
-/// Read off the server's own environment because that is what they are: facts
-/// about the machine, not choices a sandbox makes. One that is somehow unset is
-/// left unsaid rather than invented — a Windows machine has all four, and a
-/// value guessed here would be a wrong answer standing where a missing one
-/// would have said which.
-const MACHINE_NAMES: [&str; 4] = ["SystemRoot", "SystemDrive", "ComSpec", "PATHEXT"];
+/// **And then where the machine keeps its programs, which is the same fact
+/// again.** A session told none of `ProgramFiles` and its family is one where
+/// everything that resolves `%ProgramFiles%` resolves it to nothing: NuGet
+/// looks for its fallback package folders under that directory, so a `.NET`
+/// build there fails at the restore rather than at anything it was asked to do.
+/// `ProgramW6432` and the three `CommonProgramFiles` spellings are the same
+/// directories asked for by a program of the other word size, and
+/// `ALLUSERSPROFILE` is `ProgramData` under the name it has been read by since
+/// before it was called that — so a list holding some of them would be a tool
+/// sending somebody back here for the rest.
+///
+/// **And the processor and the Windows directory**, which are the remaining
+/// facts of the same kind: `windir` is `SystemRoot` under the name half the
+/// world spells it by, and `OS` and the five `PROCESSOR_` and `NUMBER_OF_`
+/// names are what a build script reads when it wants to know which machine it
+/// is on. The module's own rule applied once rather than a name at a time —
+/// facts about the machine, not choices a sandbox makes — so nothing that reads
+/// one of them sends anybody back to this list.
+///
+/// **`PUBLIC` and `DriverData` are left out on purpose.** Both name a directory
+/// the whole machine shares, and the stance a session's profile is built on is
+/// that its directories are its own: what it caches, what it writes down and
+/// what it throws away are under the profile this Conversation was given — see
+/// [`windows_names`]. They are facts about the machine in the same sense every
+/// name above is, and they are the one kind of fact this list does not carry.
+///
+/// Read off the server's own environment because that is what they are, and the
+/// server runs inside the human's own logon, so it has every one of them. One
+/// that is somehow unset is left unsaid rather than invented — a value guessed
+/// here would be a wrong answer standing where a missing one would have said
+/// which.
+const MACHINE_NAMES: [&str; 19] = [
+    "SystemRoot",
+    "SystemDrive",
+    "ComSpec",
+    "PATHEXT",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramW6432",
+    "ProgramData",
+    "ALLUSERSPROFILE",
+    "CommonProgramFiles",
+    "CommonProgramFiles(x86)",
+    "CommonProgramW6432",
+    "windir",
+    "OS",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_IDENTIFIER",
+    "PROCESSOR_LEVEL",
+    "PROCESSOR_REVISION",
+];
 
 /// Where the halves of a Windows profile are under it, which is where Windows
 /// itself puts them: the roaming application data, the local application data,
@@ -2475,6 +2517,32 @@ const TEMPORARY: &str = "Temp";
 /// profile that has to be shared — `TEMP` is already a variable, so pointing it
 /// inside costs nothing and what a session throws away is thrown away with the
 /// profile.
+///
+/// **And one harness takes that variable at its word for a whole directory of
+/// its own.** opencode keeps a scratch directory outside its home, and asking
+/// it where gives a different answer on each of the three platforms — which is
+/// what decides whether two sessions of two Profiles share one:
+///
+/// - **Linux**: `/tmp/opencode`, and they do not share it — a session's `/tmp`
+///   is a mount namespace of its own, so that path is the session's.
+/// - **Windows**: `%TEMP%\opencode`, and they do not share it either — there is
+///   no namespace to hide behind, but this function points the variable inside
+///   the profile, so a session given a home here was answered that directory
+///   under its own. Measured on 2.4.2.
+/// - **macOS**: `/private/tmp/opencode`, and **they do share it**. A Mac
+///   session is given no `TMPDIR` at all and its `/tmp` is the one everybody on
+///   the box has, so every session of every Profile is answered the same
+///   directory. Measured on 2.4.1 and 2.4.2 both, with and without `TMPDIR`
+///   set: opencode honours it where it is there — `TMPDIR=<home>/tmp` moved the
+///   answer to `<home>/tmp/opencode` — so pointing it inside a Mac session's
+///   home would close this the way the Windows arm closes it.
+///
+/// **What it holds today is nothing**, which is why that is written down rather
+/// than acted on here: a full `opencode run` turn on 2.4.1 left
+/// `/private/tmp/opencode` created and empty. So this is a hole in the promise
+/// above rather than a leak through it, and the day opencode puts something
+/// there it is one line — a Mac session told `TMPDIR` inside its home — rather
+/// than a question to work out again.
 ///
 /// Said in two places off this one function: it is what [`windows_names`] sets
 /// the variable to, and what the description says a session is given somewhere
@@ -2565,7 +2633,7 @@ pub(crate) fn windows_names(home: &Path) -> Vec<(&'static str, OsString)> {
 /// descriptor is refused for naming — see [`crate::languages`].
 ///
 /// **The union of all three platforms', on every platform.** Windows tells a
-/// session five names for its profile and four for the machine that the two
+/// session five names for its profile and nineteen for the machine that the two
 /// Unixes have no equivalent of, and a `config.yaml` that loaded on a Mac and
 /// broke the same install on a Windows box would be worse than a refusal the
 /// installer sees wherever they wrote it.
@@ -2593,7 +2661,6 @@ const SANDBOX_NAMES: &[&str] = &[
     NIXOS_ENVIRONMENT_DONE,
     DISABLE_AUTOUPDATER,
     OPENCODE_DB,
-    OPENCODE_BASH_DEFAULT_TIMEOUT,
     AGY_FILE_STORE.0,
     RUSTUP_HOME,
     "GH_TOKEN",
@@ -2616,8 +2683,9 @@ const SANDBOX_PREFIXES: &[&str] = &["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"];
 /// Whether `name` is one a Sandbox sets itself, whatever case it is written in.
 ///
 /// [`MACHINE_NAMES`] are read here beside the list above rather than written
-/// into it, they being the same four names — a Windows machine's own, read off
-/// the server's environment rather than made.
+/// into it, they being one list already — a Windows machine's own names, read
+/// off the server's environment rather than made. Which is what makes a name
+/// added there refused here by construction, with nothing to keep in step.
 ///
 /// Case-insensitively, because Windows reads its environment that way: a `Path`
 /// in a descriptor is the `PATH` a Windows session would lose, and a rule that
@@ -2772,21 +2840,17 @@ pub(crate) fn kept_in(agent_type: store::AgentType, home: &Path) -> store::Accou
 /// **And the login beside them**, where a session is given it as a file of its
 /// own. A session is given a root rather than the account's directory (see
 /// [`root`]), and the login is the one file joined into it — by hard link, like
-/// the rest. `memory` is the Profile's memory switch: an OpenCode account
-/// sharing its memory has its login inside the data directory, joined whole.
-fn across_volumes(
-    platform: Platform,
-    home: &Path,
-    account: &store::Account,
-    memory: bool,
-) -> Option<PathBuf> {
+/// the rest. An OpenCode account has no such file on either memory switch, its
+/// credentials being rows in the store, so nothing of its login is asked here
+/// at all — see [`root::Root::login_of`].
+fn across_volumes(platform: Platform, home: &Path, account: &store::Account) -> Option<PathBuf> {
     if platform != Platform::Windows {
         return None;
     }
 
     let ours = volume(home);
 
-    let login = root::Root::login_of(account, memory);
+    let login = root::Root::login_of(account);
 
     account_inside(account, home)
         .into_iter()
@@ -3295,12 +3359,39 @@ impl Homes {
     pub(crate) fn account_mirror(&self, profile_id: &str) -> PathBuf {
         accounts(&self.data).join(profile_id)
     }
+
+    /// And the home a harness run to say which release it is gets — see
+    /// [`crate::releases`], the one thing Verkstead runs a harness for that is
+    /// about the install rather than about an account.
+    ///
+    /// **One for every harness rather than one apiece**, because what is asked
+    /// in it is a question with one answer per machine; and under the Data
+    /// Directory, because the skeleton opencode writes before it answers has
+    /// to land somewhere that is neither the human's home nor an account's.
+    /// Not a sandbox either: nothing of an agent's runs in here, and a
+    /// `--version` that had to wait on a boundary being written would be a
+    /// press waiting on it.
+    pub(crate) fn probing(&self) -> PathBuf {
+        probing(&self.data)
+    }
 }
 
 /// The directory the account mirrors are kept under in `data_dir`, one per
 /// Profile — see [`Homes::account_mirror`].
 pub(crate) fn accounts(data_dir: &Path) -> PathBuf {
     data_dir.join(ACCOUNTS)
+}
+
+/// And the home a harness run to say which release it is gets, in `data_dir` —
+/// see [`Homes::probing`], which is the same directory reached the way a
+/// session's homes are.
+///
+/// Free of the homes as well, because the dependencies step asks the same
+/// question off a [`crate::onboarding::Machine`], which knows its Data
+/// Directory and has no [`Homes`] of its own — and two directories would be
+/// two skeletons of opencode's for one reading.
+pub(crate) fn probing(data_dir: &Path) -> PathBuf {
+    data_dir.join(PROBES)
 }
 
 /// The directory `~` means inside one sandbox, and the handoff directory that
@@ -4017,6 +4108,21 @@ pub struct Sandbox {
     /// [`root`].
     root: root::Root,
 
+    /// And the model this session's Pairing named, where it is said in the
+    /// configuration written into that root rather than on the launch line.
+    ///
+    /// **One backend's, and on the sandbox because that is where the file is
+    /// written.** Four of the five are told their model as an argument, and for
+    /// those this changes nothing; opencode 2 rejects every spelling of the
+    /// flag, so the model is written into the `opencode.json` a root is given,
+    /// under its own `model` key — see [`root::opencode_config`], and
+    /// [`crate::sessions::Agents::sandboxed`], which is what hands it here.
+    ///
+    /// `None` is a Pairing naming no model — a Profile row somebody edited by
+    /// hand — and a Profile's login, which runs no model at all. The key is
+    /// then left out rather than written empty, and opencode picks for itself.
+    model: Option<String>,
+
     /// The bundled skills, read-only where a session is told to read them —
     /// see [`crate::skills`] for why they are Verkstead's rather than the
     /// account's, why they are read-only, and why the path is nobody's.
@@ -4144,6 +4250,12 @@ pub struct Sandbox {
     /// file is read at every spawn, so flipping it in the workbench applies to
     /// the next session and a running one keeps what it started with.
     build_cache: Option<build_cache::Shared>,
+
+    /// The harness on this machine that lends an OpenCode account's login into
+    /// a root of its own and takes it back as the session ends — see
+    /// [`Sandbox::lending_through`] and [`crate::opencode`]. `None` is every
+    /// other harness, and a launch nothing told which binary to run.
+    lending: Option<PathBuf>,
 
     /// And which of the three renderings this description is turned into, and
     /// which platform's names its environment holds.
@@ -4297,6 +4409,13 @@ impl Sandbox {
     ///
     /// Git is asked here and the filesystem is written to, so this blocks.
     ///
+    /// `model` is the Pairing's, beside the Profile rather than read off it,
+    /// because a Pairing is the pair and the model is the half the Profile does
+    /// not decide. It is here at all because one backend is told its model by
+    /// the configuration this writes rather than on its launch line — see
+    /// [`Sandbox::model`], which is where that is said, and where `None` means
+    /// what it means.
+    ///
     /// `extra` is what the installation's Sandbox Configuration asked for,
     /// resolved once at startup. What the settings file asks for is not a
     /// parameter beside it: `config` is already here, it is already the thing
@@ -4314,6 +4433,7 @@ impl Sandbox {
     pub fn for_conversation(
         conversation: &store::Conversation,
         profile: &store::Profile,
+        model: Option<&str>,
         homes: &Homes,
         reachable: &Reachable,
         skills: &Skills,
@@ -4335,12 +4455,7 @@ impl Sandbox {
         // here rather than found out as the session is rendered: a hard link
         // that will not be made is a session started into a profile with no
         // account in it, logged out with nothing saying why.
-        if let Some(elsewhere) = across_volumes(
-            homes.platform(),
-            home.path(),
-            &profile.account,
-            profile.memory,
-        ) {
+        if let Some(elsewhere) = across_volumes(homes.platform(), home.path(), &profile.account) {
             tracing::error!(
                 conversation_id = conversation.id,
                 account = %elsewhere.display(),
@@ -4403,6 +4518,7 @@ impl Sandbox {
             git_dir,
             account: profile.account.clone(),
             root,
+            model: model.map(str::to_owned),
             skills: skills.clone(),
             verkstead: verkstead.clone(),
             handoff_dir: Some(handoff_dir),
@@ -4462,6 +4578,7 @@ impl Sandbox {
             // Taken by whoever spawns, which is the one that knows it is about
             // to run something — see [`Sandbox::compiling_through`].
             compiles: None,
+            lending: None,
         })
     }
 
@@ -4510,14 +4627,7 @@ impl Sandbox {
             return None;
         }
 
-        if across_volumes(
-            homes.platform(),
-            home.path(),
-            &profile.account,
-            profile.memory,
-        )
-        .is_some()
-        {
+        if across_volumes(homes.platform(), home.path(), &profile.account).is_some() {
             return None;
         }
 
@@ -4544,6 +4654,9 @@ impl Sandbox {
             git_dir: place,
             account: profile.account.clone(),
             root,
+            // A login runs no model: the human is signing an account in, and the
+            // configuration written for it names none — see [`Sandbox::model`].
+            model: None,
             skills: skills.clone(),
             verkstead: verkstead.clone(),
             handoff_dir: None,
@@ -4572,6 +4685,7 @@ impl Sandbox {
             }),
             servers_home: homes.servers.clone(),
             compiles: None,
+            lending: None,
         })
     }
 
@@ -4579,6 +4693,21 @@ impl Sandbox {
     /// — see [`crate::build_cache::BuildCache::compiling`], which handed it out.
     pub fn compiling_through(mut self, compiles: Compiles) -> Sandbox {
         self.compiles = Some(Arc::new(compiles));
+        self
+    }
+
+    /// The same sandbox, with the harness on this machine that lends the
+    /// account's login into the root and takes it back again — see
+    /// [`Sandbox::lending`].
+    ///
+    /// **Only OpenCode has anything to do with it**, its login being rows in a
+    /// store rather than a file: every other harness's is joined in, and a
+    /// sandbox given no harness here lends nothing. Said by the caller rather
+    /// than looked for here, because what a launch runs is the caller's answer —
+    /// a Profile's own binary, or whatever stands where every type's goes for a
+    /// suite to prove this without an install.
+    pub fn lending_through(mut self, program: PathBuf) -> Sandbox {
+        self.lending = Some(program);
         self
     }
 
@@ -4749,6 +4878,13 @@ impl Sandbox {
                 "profile emptied and junctions made for its entries to go on",
                 began,
             );
+        }
+
+        // And an OpenCode session's login, which is no file and so is lent
+        // rather than joined: into the root the rendering has just built, and
+        // back out of it as the session ends — see [`Sandbox::lent_a_login`].
+        if let Some((program, root, account)) = self.lent_a_login(launch.builds) {
+            closing = closing.lending(program, root, account);
         }
 
         // And a Claude session's login, where the root it is in cannot be
@@ -5202,17 +5338,24 @@ impl Sandbox {
             surface.set(DISABLE_AUTOUPDATER, "1");
         }
 
-        // The two an OpenCode session is told about itself: where its store
+        // The one an OpenCode session is told about itself: where its store
         // goes, because opencode names the file after the release channel the
         // install came from and the reader that follows a Transcript opens the
-        // path this chose; and how long its shell tool holds a command the
-        // model gave no timeout of its own, which is what a blocking ask under
-        // this backend stands on — see [`OPENCODE_BASH_DEFAULT_TIMEOUT`].
+        // path this chose — see [`OPENCODE_DB`].
+        //
+        // **And not how long its shell tool holds a command.** 1.x took
+        // `OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS`, and this raised the
+        // default under a session that ignored its Guide. opencode 2 honours no
+        // such variable: with it set to a day 2.4.2 still killed a shell call
+        // at exactly 120 s, and 2.3.0's binary does not carry the name at all —
+        // what is left of the spelling in there is the passthrough list for
+        // Claude Code's own `BASH_DEFAULT_TIMEOUT_MS`. No config key replaces
+        // it either; the 2.3.0 schema's only timeouts are MCP's and a
+        // provider's. So what stands under a blocking ask here is the Guide's
+        // instruction alone — pass a timeout, which 2.x does honour — and the
+        // loss is taken in ADR-0011's amendment.
         if matches!(self.account, store::Account::OpenCode { .. }) {
-            surface.set(OPENCODE_DB, OPENCODE_DB_FILE).set(
-                OPENCODE_BASH_DEFAULT_TIMEOUT,
-                OPENCODE_BASH_DEFAULT_TIMEOUT_MS,
-            );
+            surface.set(OPENCODE_DB, OPENCODE_DB_FILE);
         }
 
         // And an Antigravity CLI process on Windows, that its login is the
@@ -5345,6 +5488,10 @@ impl Sandbox {
     /// read as the sandbox was built. A Claude session's go in its
     /// `.claude.json` copy instead — see [`Sandbox::config_described`].
     ///
+    /// **And where an OpenCode session is told which model to run**, which no
+    /// other backend's file says anything about: opencode 2 takes no model on
+    /// its line, so the Pairing's goes in here — see [`Sandbox::model`].
+    ///
     /// **And the settings page's instructions text beside it**, as the file
     /// that harness reads for global instructions — see
     /// [`root::Root::instructed`]. Written on the same terms and for the same
@@ -5369,7 +5516,7 @@ impl Sandbox {
                 surface.made(Access::Built(furnished));
             }
 
-            for (path, contents) in root.written(built, &self.mcp_servers) {
+            for (path, contents) in root.written(built, &self.mcp_servers, self.model.as_deref()) {
                 surface.made(Access::Written { path, contents });
             }
 
@@ -5550,6 +5697,46 @@ impl Sandbox {
     fn login_copy(&self, root: &root::Root) -> Option<PathBuf> {
         (root.login_copied(self.platform) && root.credentials().is_file())
             .then(|| root.credentials_in(self.home.built()))
+    }
+
+    /// Lend the account's login into the root this launch has just built, and
+    /// say what the ending has to give back: the harness, the root's own home
+    /// and the account's.
+    ///
+    /// **An OpenCode root sharing no memory, and nothing else** — see
+    /// [`root::Root::lends_a_login`]. opencode 2 keeps its credentials in its
+    /// store, so a root with a store of its own starts signed out and the login
+    /// goes in through `auth export` / `auth import` rather than through a link.
+    ///
+    /// **Here, right after the rendering**, because that is the first moment
+    /// the root's data directory is really there: the renderer empties and makes
+    /// it, so an import run any earlier would be thrown away with what it wrote.
+    /// And only where this launch *built* the root: one sharing a root something
+    /// of the Conversation is still running in is sharing its store too, login
+    /// and all.
+    ///
+    /// **A lend that fails starts the session anyway.** OpenCode needs no login
+    /// to start, and what a session with none does is say so on its own screen —
+    /// which is a better answer than a session refused for a login the human may
+    /// not have made yet. What went wrong is in the log, with nothing of the
+    /// credentials in it — see [`crate::opencode::lent`].
+    ///
+    /// `None` is every other root, and a launch nothing told which harness to
+    /// run — see [`Sandbox::lending_through`].
+    ///
+    /// Blocking: two runs of opencode, each bounded.
+    fn lent_a_login(&self, builds: bool) -> Option<(PathBuf, PathBuf, PathBuf)> {
+        if !builds || !self.root.lends_a_login() {
+            return None;
+        }
+
+        let program = self.lending.clone()?;
+        let root = self.home.built().to_owned();
+        let account = self.root.account().to_owned();
+
+        crate::opencode::lent(&program, &account, &root);
+
+        Some((program, root, account))
     }
 
     /// What a session's ending has to see to about a login it was given a copy
@@ -7753,6 +7940,108 @@ mod tests {
         }
     }
 
+    /// And the names a Windows session is told about the machine are the
+    /// machine's own facts, with the two that name somewhere shared left out.
+    ///
+    /// Written out again rather than read off the list: what is being asserted
+    /// is the decision — the whole width of *facts about the machine* in one
+    /// list, and `PUBLIC` and `DriverData` out of it because a session's
+    /// directories are its own — and a decision asserted against its own
+    /// implementation is nothing asserted at all. See [`MACHINE_NAMES`].
+    #[test]
+    fn the_machine_names_a_windows_session_is_told_name_no_shared_directory() {
+        assert_eq!(
+            MACHINE_NAMES,
+            [
+                "SystemRoot",
+                "SystemDrive",
+                "ComSpec",
+                "PATHEXT",
+                "ProgramFiles",
+                "ProgramFiles(x86)",
+                "ProgramW6432",
+                "ProgramData",
+                "ALLUSERSPROFILE",
+                "CommonProgramFiles",
+                "CommonProgramFiles(x86)",
+                "CommonProgramW6432",
+                "windir",
+                "OS",
+                "NUMBER_OF_PROCESSORS",
+                "PROCESSOR_ARCHITECTURE",
+                "PROCESSOR_IDENTIFIER",
+                "PROCESSOR_LEVEL",
+                "PROCESSOR_REVISION",
+            ],
+            "the machine facts a Windows session is told, whole: where the \
+             programs are, which Windows directory, and which processor"
+        );
+
+        for shared in ["PUBLIC", "DriverData"] {
+            assert!(
+                !MACHINE_NAMES.contains(&shared),
+                "{shared} names a directory the whole machine shares, and a \
+                 session's directories are its own"
+            );
+        }
+    }
+
+    /// And every one of them is a name a language descriptor is refused for
+    /// setting, however it is spelled.
+    ///
+    /// Which follows from `sets_itself` reading the one list rather than a copy
+    /// of it, and is asserted because the case-folding is the part that could
+    /// be wrong: `ProgramFiles(x86)`'s parentheses are not letters, so a fold
+    /// that went through anything but `eq_ignore_ascii_case` could lose them.
+    #[test]
+    fn a_descriptor_is_refused_every_machine_name_however_it_is_written() {
+        for name in MACHINE_NAMES {
+            assert!(sets_itself(name), "{name} is the sandbox's own to say");
+            assert!(
+                sets_itself(&name.to_ascii_lowercase()),
+                "{name} written in lower case is the same variable on this platform"
+            );
+            assert!(
+                sets_itself(&name.to_ascii_uppercase()),
+                "{name} written in upper case is the same variable on this platform"
+            );
+        }
+
+        assert!(
+            sets_itself("programfiles(x86)"),
+            "the one name whose spelling is not all letters is refused too"
+        );
+    }
+
+    /// And what a session is really told of them is what the server's own
+    /// environment has, with a name the server has not got left unsaid.
+    ///
+    /// Asked of whatever machine this runs on, which is the whole of the claim:
+    /// on Windows that is all nineteen, and on a Linux runner it is next to
+    /// none of them — and either way nothing is invented, which is the stance
+    /// [`MACHINE_NAMES`] is written under.
+    #[test]
+    fn a_machine_name_the_server_has_not_got_is_left_unsaid_rather_than_invented() {
+        let named = windows_names(Path::new("C:/data/homes/7"));
+
+        for name in MACHINE_NAMES {
+            let said = named.iter().find(|(said, _)| *said == name);
+
+            match std::env::var_os(name) {
+                Some(value) => assert_eq!(
+                    said.map(|(_, said)| said),
+                    Some(&value),
+                    "{name} is a fact about this machine, said as this machine says it"
+                ),
+                None => assert!(
+                    said.is_none(),
+                    "{name} is not set here, and a value guessed would stand where \
+                     a missing one would have said which"
+                ),
+            }
+        }
+    }
+
     /// A Windows session is told the pipe and every other session the URL, and
     /// the Conversation goes on the end of whichever it was — so the base a
     /// session composes `{base}/api/v1/sets` onto is a base either way.
@@ -7976,7 +8265,7 @@ mod tests {
         let elsewhere = r"D:\accounts\someone\.claude.json";
 
         assert_eq!(
-            across_volumes(Platform::Windows, profile, &claude(elsewhere), true),
+            across_volumes(Platform::Windows, profile, &claude(elsewhere)),
             Some(PathBuf::from(elsewhere)),
             "the file half is what a hard link is asked for, and it is on \
              another drive"
@@ -7987,7 +8276,6 @@ mod tests {
                 Platform::Windows,
                 profile,
                 &claude(r"C:\Users\someone\.claude.json"),
-                true
             ),
             None,
             "and one volume is the whole of what it needed"
@@ -8003,7 +8291,6 @@ mod tests {
                 r"D:\accounts\someone\.claude",
                 r"C:\Users\someone\.claude.json",
             ),
-            true,
         )
         .expect("a login on another drive is one a hard link cannot join in");
 
@@ -8014,6 +8301,13 @@ mod tests {
             std::fs::create_dir_all(account.path().join(inside)).unwrap();
         }
 
+        // On either memory switch, and that is the whole of what changed on the
+        // 2.x line: there is no login file to ask a hard link for, so what is
+        // left of an OpenCode account here is its two directories, and
+        // directories are junctioned in — which crosses volumes and asks
+        // nothing of either. Where memory is off, the login is lent into the
+        // root's own store by a command rather than linked, and a command has
+        // no volume to be on.
         assert_eq!(
             across_volumes(
                 Platform::Windows,
@@ -8021,26 +8315,10 @@ mod tests {
                 &store::Account::OpenCode {
                     home: account.path().to_owned(),
                 },
-                true
             ),
             None,
-            "an OpenCode account sharing its memory is joined in by junctions, which \
-             cross volumes and ask nothing of either"
+            "an OpenCode account is joined in by junctions alone"
         );
-
-        // With memory off, its login alone is hard-linked into a data directory of
-        // the root's own.
-        let opencode = across_volumes(
-            Platform::Windows,
-            profile,
-            &store::Account::OpenCode {
-                home: PathBuf::from(r"D:\accounts\someone"),
-            },
-            false,
-        )
-        .expect("an OpenCode login on another drive is one a hard link cannot join in");
-
-        assert_eq!(written(&opencode), Some(b"D:".to_vec()));
 
         // And a Codex account, whose root is given its login by hard link.
         let codex = across_volumes(
@@ -8049,7 +8327,6 @@ mod tests {
             &store::Account::Codex {
                 home: PathBuf::from(r"D:\accounts\someone\.codex"),
             },
-            true,
         )
         .expect("a Codex login on another drive is one a hard link cannot join in");
 
@@ -8061,7 +8338,6 @@ mod tests {
                 &store::Account::Codex {
                     home: PathBuf::from(r"C:\Users\someone\.codex"),
                 },
-                true
             ),
             None,
             "and one on the profile's drive joins in"
@@ -8074,7 +8350,6 @@ mod tests {
             &store::Account::Grok {
                 home: PathBuf::from(r"D:\accounts\someone\.grok"),
             },
-            true,
         )
         .expect("a Grok login on another drive is one a hard link cannot join in");
 
@@ -8085,7 +8360,6 @@ mod tests {
                 Platform::Linux,
                 Path::new("/home/verkstead"),
                 &claude(elsewhere),
-                true
             ),
             None,
             "and the two platforms that mount or symlink a path in ask this of \
@@ -8114,7 +8388,6 @@ mod tests {
                     Platform::Windows,
                     homes.for_conversation(7).path(),
                     &at_home,
-                    true
                 )
                 .is_some(),
                 "the account as the device it is bound on keeps it is on another drive",
@@ -8130,7 +8403,6 @@ mod tests {
                     Platform::Windows,
                     homes.for_conversation(7).path(),
                     &mirrored,
-                    true
                 ),
                 None,
                 "and the mirror of it is under the Data Directory, with the \

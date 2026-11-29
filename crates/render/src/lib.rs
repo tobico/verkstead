@@ -89,15 +89,15 @@ pub use forwarding::{ForwardSkip, ForwardStanding, ForwardView, ForwardsView};
 pub use joining::{AskingDevice, JoinHeld, JoinKept, JoinSettled, NewAnnex, NewJoin, PendingJoin};
 pub use logins::{LoginClosed, LoginCode, LoginOpened, LoginState};
 pub use onboarding::{
-    AccountView, Barred, Dependency, DependencyState, DependencyView, Distro, InstallPress,
-    InstallState, OnboardingView, Owed, Platform, PrefillView, Prefilled, RunPhase, RunView, Seen,
-    Source, StepsView,
+    AccountView, AppControl, Barred, Dependency, DependencyState, DependencyView, Distro,
+    InstallPress, InstallState, OnboardingView, Owed, Platform, PrefillView, Prefilled, RunPhase,
+    RunView, Seen, Source, StepsView,
 };
 pub use profiles::{
     AccountFile, AccountLogin, AccountLoginTaken, AccountSignedOut, AgentType, Broken, LoginOver,
-    MemoryFile, MemoryLeft, MemoryWanted, PairingView, PickedView, ProfileAccount, ProfileChoice,
-    ProfileChosen, ProfileDeleted, ProfileDevice, ProfileEdit, ProfileEntry, ProfileSaved,
-    ProfileTrouble, RepoPairingsView, RoleChoice,
+    MemoryFile, MemoryLeft, MemoryWanted, ModelsListed, PairingView, PickedView, ProfileAccount,
+    ProfileChoice, ProfileChosen, ProfileDeleted, ProfileDevice, ProfileEdit, ProfileEntry,
+    ProfileSaved, ProfileTrouble, RepoPairingsView, RoleChoice,
 };
 pub use push::{PushKey, RelayedNews, Subscribed, Subscription, Unsubscribe};
 pub use remote::{RemoteBanner, RemoteView, ServeEdit, ServePress, ServeView};

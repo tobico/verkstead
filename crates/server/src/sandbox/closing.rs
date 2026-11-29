@@ -41,6 +41,13 @@
 //! Directories are no part of it. A junction is a path rather than a file,
 //! nothing replaces one, and what is behind it is the account itself.
 //!
+//! **And one login is no file either**, which is the one thing here that is not
+//! about names: opencode 2 keeps its credentials as rows in its store, so a
+//! session given a store of its own is given them by `opencode auth import`
+//! and gives them back by `opencode auth export` — the pair the launch lent
+//! them with, run the other way round. Nothing of it is written over anything;
+//! see [`Closing::lending`] and [`crate::opencode`].
+//!
 //! **Whether a file is still the account's own is asked of the file** rather
 //! than remembered from when the link was made. Two names for one file is a
 //! fact the filesystem holds, and a rename is precisely the thing that changes
@@ -118,6 +125,11 @@ pub struct Closing {
     /// entries above: letting go of it once the process has gone is the whole
     /// of what it is for.
     compiles: Option<std::sync::Arc<crate::build_cache::Compiles>>,
+
+    /// And the login an OpenCode session was lent, to be given back the way it
+    /// was lent: the harness to run, the root's own home it was lent into, and
+    /// the account's home it goes back to — see [`Closing::lending`].
+    lending: Option<(PathBuf, PathBuf, PathBuf)>,
 }
 
 impl Closing {
@@ -136,6 +148,7 @@ impl Closing {
             #[cfg(windows)]
             behind: None,
             compiles: None,
+            lending: None,
         }
     }
 
@@ -152,6 +165,7 @@ impl Closing {
             #[cfg(windows)]
             behind: None,
             compiles: None,
+            lending: None,
         }
     }
 
@@ -167,6 +181,26 @@ impl Closing {
     /// see the field for what is done with it.
     pub(crate) fn merging(mut self, host: PathBuf, copy: PathBuf, baseline: Baseline) -> Closing {
         self.copied.push((host, copy, baseline));
+
+        self
+    }
+
+    /// The same, with the login an OpenCode session was lent to be given back:
+    /// `program` is the harness, `root` the home the session's store is under,
+    /// and `account` the home the account's store is under.
+    ///
+    /// **Given back the way it was lent** — `auth export` from the root's store
+    /// and `auth import` into the account's — because an OpenCode login is rows
+    /// in a store rather than a file, and a store is not a thing to write back
+    /// over another. The import is idempotent by credential id, so what the
+    /// session was lent lands nowhere and what it logged in to lands once; see
+    /// [`crate::opencode::lent`], which is the same pair the other way round.
+    ///
+    /// Only where the root kept a store of its own, which is a Profile sharing
+    /// no memory: one sharing it wrote the account's store as it went, and there
+    /// is nothing to give back.
+    pub(crate) fn lending(mut self, program: PathBuf, root: PathBuf, account: PathBuf) -> Closing {
+        self.lending = Some((program, root, account));
 
         self
     }
@@ -213,8 +247,10 @@ impl Closing {
     /// The session has gone: whatever it wrote to its account that the account
     /// has not got is written back over it, and the link is made fresh.
     ///
-    /// Blocks — it is a file copy at worst and two questions of the filesystem
-    /// at best — so it is called off the runtime by whoever holds it.
+    /// Blocks — two questions of the filesystem at best, a file copy where one
+    /// was replaced, and two runs of the harness where an OpenCode login was
+    /// lent (see [`Closing::lending`]) — so it is called off the runtime by
+    /// whoever holds it.
     pub fn close(self) {
         for (host, inside, rejoin) in self.linked {
             match written_back(&host, &inside, rejoin) {
@@ -258,6 +294,24 @@ impl Closing {
                      account's own, so it is only in the session's own profile"
                 ),
             }
+        }
+
+        // And the login an OpenCode session was lent, given back the way it was
+        // lent. Last, so that a session that logged in has finished writing its
+        // own store before it is read: the process has gone by the time this
+        // runs, and the store it left is what the export reads.
+        //
+        // Nothing comes back where there was nothing to give back, or where the
+        // run could not be made — which [`crate::opencode::lent`] has already
+        // said in the log. A session that has ended is long past being refused.
+        if let Some((program, root, account)) = self.lending
+            && crate::opencode::lent(&program, &root, &account)
+        {
+            tracing::debug!(
+                account = %account.display(),
+                "the login an OpenCode session was running under was given back to its \
+                 account, so the session after it is signed in too"
+            );
         }
     }
 }

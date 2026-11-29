@@ -9,7 +9,8 @@
 //!
 //! **Two of the findings are about a Profile not bound here**, whose account
 //! is on other machines: no device it is bound on with a login to copy
-//! answering, and the harness it runs not being on *this* box. Each is
+//! answering — or, for a harness that needs no login, no device it is bound on
+//! answering at all — and the harness it runs not being on *this* box. Each is
 //! something to go and put right somewhere, and each device answers them for
 //! itself.
 //!
@@ -21,8 +22,13 @@
 //! harness is on this machine, and a second vocabulary for one fact would be
 //! two answers to it. See [`harnessAbsent`], which the wizard's accounts step
 //! draws from as well.
+//!
+//! **And one is about a harness that is there and is too old**: an opencode
+//! 1.x, where every OpenCode session is launched on the 2.x line. It reads as
+//! the harness one's neighbour because it is the same thing to go and put
+//! right in the same place — see [`tooOld`].
 
-import { AGENT_NAME, type AgentType } from "./agents";
+import { AGENT_NAME, NEEDS_A_LOGIN, type AgentType } from "./agents";
 import type { Broken, ProfileEntry, ProfileTrouble } from "./api/types";
 
 /// What the onboarding probe says of a harness that is not on this machine.
@@ -42,6 +48,18 @@ export function harnessAbsent(agent: AgentType): string {
 /// machine is being talked about, which is the argument.
 export function harnessAbsentOn(agent: AgentType, where: string): string {
   return `${AGENT_NAME[agent]} isn't on ${where}.`;
+}
+
+/// And what the same probe says of a harness that is on this machine and is a
+/// release Verkstead no longer runs, which today is an opencode 1.x.
+///
+/// **It names no version**, because none travels: what the server sends is the
+/// finding and the harness, the way it does for every other reading on a
+/// profile row — and what the human does about it is the same whichever 1.x
+/// they have. Setup is where an install is updated, so setup is the second
+/// sentence.
+export function tooOld(agent: AgentType): string {
+  return `The ${AGENT_NAME[agent]} on this machine is an older release than Verkstead runs. Update it in setup.`;
 }
 
 /// And what a machine that has stopped answering is called, which is the word
@@ -84,9 +102,13 @@ export function troubleReading(said: ProfileTrouble): string {
     case "HomeMissing":
       return "The home it kept its account under is gone.";
     case "NoBoundDevice":
-      return "No device it's bound on with a login is reachable, so no session here can run under it.";
+      return NEEDS_A_LOGIN[said.agent_type]
+        ? "No device it's bound on with a login is reachable, so no session here can run under it."
+        : "No device it's bound on is reachable, so no session here can run under it.";
     case "HarnessMissing":
       return harnessAbsent(said.agent_type);
+    case "HarnessTooOld":
+      return tooOld(said.agent_type);
     case "SignedOut":
       return `Its ${AGENT_NAME[said.agent_type]} account is signed out. Log in to run a session under it.`;
   }
@@ -109,6 +131,8 @@ export function brokenBriefly(broken: Broken): string {
       return "no bound device reachable";
     case "HarnessMissing":
       return "not on this machine";
+    case "HarnessTooOld":
+      return "too old on this machine";
     case "SignedOut":
       return "signed out";
   }
