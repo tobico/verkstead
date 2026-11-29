@@ -2341,10 +2341,11 @@ async fn a_grok_login_saved_inside_by_rename_is_the_accounts_once_the_session_en
 
 /// An OpenCode session's config directory is Verkstead's own, holding only an
 /// `opencode.json` carrying the account's provider, read out of its
-/// `opencode.jsonc`. With memory on its data directory is the account's,
-/// linked whole, so the store a session writes is on the account. The
-/// account's own config directory, reached by its real path, is refused like
-/// anything else.
+/// `opencode.jsonc`, and the model this session runs — the one place a 2.x
+/// session is told one, opencode 2 taking no model on its line. With memory on
+/// its data directory is the account's, linked whole, so the store a session
+/// writes is on the account. The account's own config directory, reached by its
+/// real path, is refused like anything else.
 #[tokio::test]
 #[cfg_attr(
     not(target_os = "macos"),
@@ -2372,9 +2373,13 @@ async fn an_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else()
 
     assert_eq!(reported["config"], "opencode.json ");
     assert_eq!(
-        reported["written"],
-        r#"{"provider":{"proxy":{"options":{"baseURL":"https://proxy.example/v1"}}}}"#,
-        "the written configuration carries the provider and nothing else"
+        serde_json::from_str::<serde_json::Value>(&reported["written"]).unwrap(),
+        serde_json::json!({
+            "provider": { "proxy": { "options": { "baseURL": "https://proxy.example/v1" } } },
+            "model": "opencode/big-pickle",
+        }),
+        "the written configuration carries the account's provider and the model \
+         this session runs, and nothing else"
     );
     assert_eq!(
         reported["login"], "absent",

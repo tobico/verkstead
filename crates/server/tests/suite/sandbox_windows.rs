@@ -650,11 +650,12 @@ impl Grilling {
     }
 
     /// Run this fixture's sessions under an OpenCode account instead, holding
-    /// what an opencode 1.18.30 account that has been used holds: a login and a
-    /// store in its data directory, and in its config directory an
-    /// `opencode.jsonc` naming a provider beside the human's MCP servers, and
-    /// the human's own skills — really there, so that a probe finding them
-    /// refused or absent has found the boundary.
+    /// what an opencode 2.4 account that has been used holds: a store in its
+    /// data directory, with its login as rows inside that store rather than a
+    /// file beside it, and in its config directory an `opencode.jsonc` naming a
+    /// provider beside the human's MCP servers, and the human's own skills —
+    /// really there, so that a probe finding them refused or absent has found
+    /// the boundary.
     async fn under_opencode(&mut self, memory: bool) {
         let home = self.opencode_home();
         let config = home.join(".config").join("opencode");
@@ -671,7 +672,6 @@ impl Grilling {
         .unwrap();
 
         std::fs::create_dir_all(&data).unwrap();
-        std::fs::write(data.join(AUTH), THE_LOGIN).unwrap();
         std::fs::write(data.join("opencode.db"), SAID).unwrap();
 
         self.profile = store::create_profile(
@@ -2299,6 +2299,8 @@ async fn an_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else()
 
     let asked = [
         directory("config", &config),
+        // No login file crosses on the 2.x line, the account keeping its
+        // credentials in the store that does.
         file("login", data.join(AUTH)),
         file("store", &store),
         directory("skills", config.join("skills")),
@@ -2318,7 +2320,7 @@ async fn an_opencode_session_is_given_a_root_of_the_allowlist_and_nothing_else()
 
     for (name, word) in [
         ("config", "write"),
-        ("login", "write"),
+        ("login", "absent"),
         ("store", "write"),
         ("skills", "absent"),
         ("agents-md", "absent"),
@@ -2449,22 +2451,26 @@ async fn the_settings_text_is_the_global_instructions_file_in_every_root() {
 }
 
 /// With the Profile's memory switched off, an OpenCode session's data directory
-/// is the root's own, holding the account's login alone, hard-linked. The store
-/// a session writes is in the root on the host, and the account's is refused
-/// and untouched. A login the session saves by rename is the account's once the
-/// session has ended.
+/// is the root's own and starts **empty**: there is no login file to hard-link,
+/// opencode 2 keeping its credentials in the store. The store a session writes
+/// is in the root on the host, and the account's is refused and untouched.
+///
+/// The login crossing into that store, and coming back as the session ends, is
+/// the `auth export` / `auth import` pair — a harness's own command rather than
+/// anything this boundary does, which is why it is asserted where the
+/// description is, in `tests/suite/sandbox.rs`, and reads the same on every
+/// platform.
 #[tokio::test]
 async fn an_opencode_root_without_memory_has_a_data_directory_of_its_own() {
     let mut fixture = grilling().await;
     fixture.under_opencode(false).await;
 
     let [_, data] = fixture.opencode_inside();
-    let login = data.join(AUTH);
     let store = data.join("opencode.db");
     let quoted = |path: &Path| path.display().to_string().replace('\'', "''");
 
     let asked = [
-        file("login", &login),
+        file("login", data.join(AUTH)),
         file(
             "the-accounts-store",
             fixture.opencode_data().join("opencode.db"),
@@ -2474,22 +2480,16 @@ async fn an_opencode_root_without_memory_has_a_data_directory_of_its_own() {
     let classified = fixture.probe_running(&format!(
         "{}\
          Report 'listed' ([System.IO.Directory]::GetFileSystemEntries('{data}').Length)\r\n\
-         [System.IO.File]::WriteAllText('{store}', 'the session''s own')\r\n\
-         [System.IO.File]::WriteAllText('{login}.tmp', '{{\"refreshed\": true}}')\r\n\
-         [System.IO.File]::Delete('{login}')\r\n\
-         [System.IO.File]::Move('{login}.tmp', '{login}')\r\n\
-         Report 'renamed' 'yes'\r\n",
+         [System.IO.File]::WriteAllText('{store}', 'the session''s own')\r\n",
         classifying(&asked),
         data = quoted(&data),
         store = quoted(&store),
-        login = quoted(&login),
     ));
 
     for (name, word) in [
-        ("login", "write"),
+        ("login", "absent"),
         ("the-accounts-store", "refused"),
-        ("listed", "1"),
-        ("renamed", "yes"),
+        ("listed", "0"),
     ] {
         assert_eq!(
             said(&classified, name),
@@ -2508,10 +2508,9 @@ async fn an_opencode_root_without_memory_has_a_data_directory_of_its_own() {
         SAID,
         "and the account's is untouched"
     );
-    assert_eq!(
-        std::fs::read_to_string(fixture.opencode_data().join(AUTH)).unwrap(),
-        "{\"refreshed\": true}",
-        "while the login saved inside is the account's, written back as the session ended"
+    assert!(
+        !fixture.opencode_data().join(AUTH).exists(),
+        "and no login file was made beside either store"
     );
 }
 
