@@ -1002,6 +1002,15 @@ adds no suspicion beyond the 1.x case.
   2.4.2 resumed a session whose row had been rewritten with backslashes and
   came up exactly where it said — so this is the row reading as opencode's own
   beside the rows it is listed against, rather than a fix to the resume.
+
+  Confirmed a fifth time on a Mac (opencode 2.4.1 off the Homebrew bottle and
+  2.4.2 off npm): the parts are where the conversation is there too, and the
+  XDG layout under the home is where the store is on all three platforms, so
+  neither reading above is a Windows peculiarity. What *is* the Mac's own is
+  opencode's scratch directory, which lands outside the home there and is
+  shared by every session on the box — recorded where the platforms' answers
+  are compared, at `sandbox::temporary_inside`, because what decides it is the
+  environment a session is given rather than anything this backend does.
 - **Usage limits.** The phrases ship as known — Codex's is confirmed, and so
   is the wording Grok Build gives a free account — and the rest are filled in
   when first observed; until then such a stop lands as an ordinary stall,

@@ -27,4 +27,4 @@ opencode and 2.x store fixtures, as the suite does today.
 - [x] 08: The version on the record, and the 1.x refusal — [details](08-version-on-the-record.md)
 - [x] 09: Installs move to @opencode/cli — [details](09-installs-move-to-opencode-cli.md)
 - [x] 10: The Windows pass — [details](10-the-windows-pass.md) — on windows
-- [ ] 11: The macOS pass — [details](11-the-macos-pass.md) — on macos
+- [x] 11: The macOS pass — [details](11-the-macos-pass.md) — on macos

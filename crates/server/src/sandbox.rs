@@ -2473,14 +2473,30 @@ const TEMPORARY: &str = "Temp";
 /// profile.
 ///
 /// **And one harness takes that variable at its word for a whole directory of
-/// its own.** opencode keeps a scratch directory outside its home — a real
-/// **2.4.2** asked for it answered `%TEMP%\opencode`, where on a Linux the
-/// same release answers `/tmp/opencode` — so this is what decides whether two
-/// sessions of two Profiles share one. On a Linux they do not, a session's
-/// `/tmp` being a mount namespace of its own; on this platform there is no
-/// namespace to hide behind, and they do not share one because this points the
-/// variable inside the profile. Measured on 2.4.2: a session given a home
-/// here was answered that directory under its own profile.
+/// its own.** opencode keeps a scratch directory outside its home, and asking
+/// it where gives a different answer on each of the three platforms — which is
+/// what decides whether two sessions of two Profiles share one:
+///
+/// - **Linux**: `/tmp/opencode`, and they do not share it — a session's `/tmp`
+///   is a mount namespace of its own, so that path is the session's.
+/// - **Windows**: `%TEMP%\opencode`, and they do not share it either — there is
+///   no namespace to hide behind, but this function points the variable inside
+///   the profile, so a session given a home here was answered that directory
+///   under its own. Measured on 2.4.2.
+/// - **macOS**: `/private/tmp/opencode`, and **they do share it**. A Mac
+///   session is given no `TMPDIR` at all and its `/tmp` is the one everybody on
+///   the box has, so every session of every Profile is answered the same
+///   directory. Measured on 2.4.1 and 2.4.2 both, with and without `TMPDIR`
+///   set: opencode honours it where it is there — `TMPDIR=<home>/tmp` moved the
+///   answer to `<home>/tmp/opencode` — so pointing it inside a Mac session's
+///   home would close this the way the Windows arm closes it.
+///
+/// **What it holds today is nothing**, which is why that is written down rather
+/// than acted on here: a full `opencode run` turn on 2.4.1 left
+/// `/private/tmp/opencode` created and empty. So this is a hole in the promise
+/// above rather than a leak through it, and the day opencode puts something
+/// there it is one line — a Mac session told `TMPDIR` inside its home — rather
+/// than a question to work out again.
 ///
 /// Said in two places off this one function: it is what [`windows_names`] sets
 /// the variable to, and what the description says a session is given somewhere

@@ -63,7 +63,7 @@ use verkstead_server::settings::Settings;
 use verkstead_server::skills::Skills;
 use verkstead_server::store;
 
-use super::sandbox::{
+use crate::opencode_login::{
     OPENCODE_CREDENTIALS, OPENCODE_LOGGED_IN, OPENCODE_STAND_IN_CREDENTIALS, opencode_stand_in,
 };
 

@@ -200,18 +200,28 @@ const OPENCODE_CONFIG: &str = super::OPENCODE_CONFIG_INSIDE_HOME;
 /// runs, and a session given the one file alone would be writing a log the
 /// account never sees.
 ///
-/// **Whether the siblings outlive the session is the platform's answer rather
-/// than opencode's**, and it is why nothing here is conditional on them. On
-/// Linux they go: opencode 2.3.0 folded them back in and removed them as it
-/// exited, so an account at rest was the one file — watched, the three there
-/// mid-turn and the one there a moment after. On **Windows they stay**: a real
-/// 2.4.2, one `opencode run` in a fresh account, exited nought and left
-/// `opencode.db-wal` at 14.4 MB beside a 14.1 MB `opencode.db`. So on that
-/// platform the log is not a mid-turn detail — it is most of the conversation,
-/// at rest, and a carry or a join that took the file alone would land a store
-/// that comes up older and says nothing about it (see
+/// **What an account at rest looks like is the platform's answer rather than
+/// opencode's**, and it is why nothing here is conditional on the siblings.
+/// Three platforms, three answers, each off one `opencode run` in a fresh
+/// account that exited nought:
+///
+/// - **Linux**, 2.3.0: both gone. The log was folded back in and removed as it
+///   exited, so an account at rest was the one file — watched, the three there
+///   mid-turn and the one there a moment after.
+/// - **macOS**, 2.4.1 off the Homebrew bottle and 2.4.2 off npm alike: both
+///   there, and `opencode.db-wal` **nought bytes** — folded in, and the empty
+///   file left behind.
+/// - **Windows**, 2.4.2: both there, and `opencode.db-wal` **14.4 MB** beside
+///   a 14.1 MB `opencode.db` — not folded in at all.
+///
+/// The same release, 2.4.2, gives the second and third answers, so it is the
+/// platform that decides rather than the release. And the Windows one is why
+/// this matters: there the log is not a mid-turn detail but most of the
+/// conversation, sitting at rest, so a carry or a join that took the file alone
+/// would land a store that comes up older and says nothing about it (see
 /// [`crate::mirroring::memory`], which takes the three whichever of them are
-/// there).
+/// there — a nought-byte log costs nothing to carry and a missing one is
+/// nothing to carry).
 ///
 /// **And the login is *in* that database on this line**, the credentials being
 /// rows of it. What else 2.3.0 writes under here travels with it, all of it
