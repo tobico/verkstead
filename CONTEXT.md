@@ -5130,10 +5130,11 @@ Timeline, because a roadmap passed over in silence reads as a roadmap forgotten
 starting, a Stage that went up to start and was refused having spent a place on
 paper and taken none. **A look reads each roadmap from the highest Stage of it
 that settled**, or from the roadmap's own Conversation where none has, and a
-closed one gives it nothing to read from. So closing that Conversation, where no
-Stage of the roadmap is in flight to carry it on instead, says on its Timeline
-which Stages won't start by themselves now and that *Continue a roadmap* starts
-them: the waiting it said a moment ago is no longer true. See ADR-0021, *What
+closed one gives it nothing to read from. So the close that takes away the last
+thing carrying a roadmap on — its foot, or the last Stage of it in flight, there
+being no settle left to read it off — says on its Timeline which Stages won't
+start by themselves now and that *Continue a roadmap* starts them: the waiting it
+said a moment ago is no longer true. See ADR-0021, *What
 starts, and how many*.
 _Avoid_: slot, seat, quota, capacity, concurrency limit, the roadmap's place
 (that is the other limit, counted off the record rather than off what runs)

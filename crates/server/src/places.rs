@@ -36,11 +36,13 @@
 //! left — one the human archived and the cleanup has since let go of — is one
 //! [`crate::continuing::reading`] stops at, exactly as it stops at a settle on
 //! the same Conversation. Such a roadmap is the press's from then on, and it was
-//! before this too. **And the human is told so as it happens**: closing the foot
-//! of a roadmap with a stage ready and none in flight says on that Timeline which
-//! stages won't start by themselves now — see [`crate::continuing::closed`]. A
-//! settle's *it starts when one of them comes free* would otherwise be the last
-//! word on a stage nothing is ever going to start.
+//! before this too. **And the human is told so as it happens**: the close that
+//! takes a roadmap's last carrier away — its foot, or the last stage of it in
+//! flight, there being no settle left to read it off — says on that Timeline
+//! which stages won't start by themselves now, wherever it leaves any. See
+//! [`crate::continuing::closed`]. A settle's *it starts when one of them comes
+//! free* would otherwise be the last word on a stage nothing is ever going to
+//! start.
 //!
 //! **And the look is silent unless it starts something.** It runs for as long as
 //! the server is up and over every roadmap there is, so a sentence said about a

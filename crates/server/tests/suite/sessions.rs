@@ -23622,6 +23622,18 @@ async fn notices_on(fixture: &Grilling, id: i64) -> Vec<String> {
     notices(&view)
 }
 
+/// Close a Conversation of this bench other than its own — a stage it started,
+/// which is what the tests about a close that strands a roadmap have to close.
+/// [`Grilling::close`] is the same press on the bench's own Conversation.
+async fn closing(fixture: &Grilling, id: i64) -> ConversationClosed {
+    post(
+        &fixture.app,
+        &format!("/api/ui/conversations/{id}/close"),
+        &serde_json::json!({}),
+    )
+    .await
+}
+
 /// Read a Conversation of this bench back until its wrap-up has settled — which
 /// is the reading that runs the carry-on.
 async fn until_settled(fixture: &Grilling, id: i64) {
@@ -24081,6 +24093,79 @@ async fn closing_the_foot_while_a_stage_is_in_flight_says_nothing() {
             .iter()
             .any(|notice| notice.contains("now that this conversation is closed")),
         "nothing was said about a stage that three settles will still carry on: {said:?}",
+    );
+}
+
+/// And closing **the last of those stages** says it then, the foot having gone
+/// already: a stage closed part-way through never settled, so it was never the
+/// foot, and that close is what takes the roadmap's last carrier away.
+///
+/// The same three stages and the same closed foot as above. Each of the first
+/// two closes leaves settles behind it that would still read the roadmap off
+/// their own Conversations, so each of them is silent too. The third leaves
+/// nothing at all — no stage in flight, and a foot with no worktree to be read
+/// at — and that is the close that says what won't start, on the Timeline of the
+/// Conversation the human has just closed.
+///
+/// And no look that came of those closes started it either: each of the three
+/// freed a place on the server and woke one, which is the start the sentence
+/// says is not coming.
+#[tokio::test]
+async fn closing_the_last_stage_in_flight_under_a_closed_foot_says_what_wont_start() {
+    let (fixture, _investigating, _stub) = a_stage_waiting_behind_an_investigation(*BRISKLY).await;
+
+    let stages = stages_of(&fixture, 3).await;
+
+    assert_eq!(fixture.close().await, ConversationClosed::Closed);
+
+    for stage in &stages[..2] {
+        assert_eq!(
+            closing(&fixture, stage.id).await,
+            ConversationClosed::Closed
+        );
+    }
+
+    // Long enough for those closes' own readings to have run, which wait on
+    // nothing here: no start is under way.
+    pause(paced(Duration::from_millis(500))).await;
+
+    for stage in &stages[..2] {
+        let said = notices_on(&fixture, stage.id).await;
+
+        assert!(
+            !said
+                .iter()
+                .any(|notice| notice.contains("now that this conversation is closed")),
+            "nothing was said while stages of the roadmap were still in flight: {said:?}",
+        );
+    }
+
+    let last = stages[2].id;
+
+    assert_eq!(closing(&fixture, last).await, ConversationClosed::Closed);
+
+    let said = said_on(&fixture, last, "now that this conversation is closed").await;
+
+    let stranded = said
+        .lines()
+        .find(|notice| notice.contains("now that this conversation is closed"))
+        .expect("the line is there, said_on having found it");
+
+    assert!(
+        stranded.contains("04")
+            && stranded.contains("rate-limiting")
+            && stranded.contains("Continue a roadmap"),
+        "the close names the stage that waited, the roadmap, and the press that \
+         starts it: {stranded:?}",
+    );
+
+    // And the looks those three closes woke started none of it.
+    pause(paced(Duration::from_millis(500))).await;
+
+    assert_eq!(
+        conversations(&fixture.app).await.len(),
+        5,
+        "the roadmap, the investigation and the three stages, and no stage 04",
     );
 }
 
