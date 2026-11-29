@@ -2201,6 +2201,52 @@ pub(crate) fn worktree_entry(platform: Platform, worktree: &Path) -> String {
     entry_named(&super::plainly(&as_started_in(platform, worktree)))
 }
 
+/// `parts` with the Worktree's part named off `entry` rather than off the stem —
+/// **what the device holding the account answers the memory sync with**, where
+/// the entry its own store keeps this Conversation's logs under is not the one
+/// the stem names.
+///
+/// **The one place the two ends of the sync name a part differently on purpose.**
+/// Which directory of `projects/` is this Worktree's is a different name on every
+/// machine, so each end names its own and the label is all that crosses — and on
+/// the device about to run the session that name is where claude will look, while
+/// on the device holding the account it is wherever the logs of this Conversation
+/// were last written. Ordinarily they are the same answer twice: the stem is the
+/// Worktree directory's own name and both machines cut theirs under it. They come
+/// apart when the branch was renamed after one of the two checkouts was cut, and
+/// what the account holds is then under the entry for the other name — see
+/// [`crate::transcript::entry_holding`], which is what asks the store, and
+/// [`crate::peer::memory`], which is the end that answers.
+///
+/// Nothing at all for `None`, which is a store with nothing of this Conversation
+/// in it; and nothing where the entry found is the Repo's own, which that part
+/// carries already — a Worktree part naming the same directory would land one
+/// entry's files under two of them, and a store holding one log twice is what the
+/// filing has to undo.
+pub(crate) fn under_the_entry(parts: Vec<Part>, entry: Option<&str>) -> Vec<Part> {
+    let Some(inside) = entry.map(|entry| Path::new(PROJECTS).join(entry)) else {
+        return parts;
+    };
+
+    if parts
+        .iter()
+        .any(|part| part.label == REPO && part.inside == inside)
+    {
+        return parts;
+    }
+
+    parts
+        .into_iter()
+        .map(|part| match part.label {
+            WORKTREE => Part {
+                inside: inside.clone(),
+                ..part
+            },
+            _ => part,
+        })
+        .collect()
+}
+
 /// `worktree` as the directory Claude was started in reports it: resolved on a
 /// Mac and on Windows, where a session starts in the host's own path, and as
 /// stored on Linux, where a bind makes the Worktree at the path it was stored
@@ -2930,6 +2976,58 @@ mod tests {
 
         let same = Root::claude(Platform::Linux, &account, &worktree.join(".git"), &worktree);
         assert_eq!(entries(&same), [worktree_entry]);
+    }
+
+    /// **The device holding the account answers for the entry its own store keeps
+    /// the logs under**, which is the one thing about a part the two ends of the
+    /// sync are allowed to name differently — see [`under_the_entry`].
+    ///
+    /// The Repo's part is left exactly where it was: what a device answers off its
+    /// own registry is one question and what it answers off its own store is
+    /// another.
+    #[test]
+    fn the_worktrees_part_can_be_named_off_the_entry_the_store_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let worktree = dir.path().join("worktrees/verkstead-opencode-2");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+
+        let account = dir.path().join("account/.claude");
+        let root = Root::claude(Platform::Linux, &account, &repo.join(".git"), &worktree);
+        let cut_as = entry_named(&dir.path().join("worktrees/verkstead-mellow-quarry"));
+
+        let named = under_the_entry(root.synced(None, &[]), Some(&cut_as));
+
+        assert_eq!(
+            named,
+            vec![
+                Part {
+                    label: REPO,
+                    inside: Path::new(PROJECTS).join(entry_named(&repo)),
+                    whose: Whose::Everything,
+                },
+                Part {
+                    label: WORKTREE,
+                    inside: Path::new(PROJECTS).join(&cut_as),
+                    whose: Whose::Everything,
+                },
+            ],
+        );
+
+        assert_eq!(
+            under_the_entry(root.synced(None, &[]), None),
+            root.synced(None, &[]),
+            "and a store with nothing of the Conversation in it names it off the stem, \
+             as it always did",
+        );
+
+        assert_eq!(
+            under_the_entry(root.synced(None, &[]), Some(&entry_named(&repo))),
+            root.synced(None, &[]),
+            "and the Repo's own entry is left to the part that carries it, one entry \
+             under two labels being one log in two places",
+        );
     }
 
     /// With memory off, only the credentials are joined, and nothing is made

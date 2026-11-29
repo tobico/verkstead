@@ -14,4 +14,4 @@ The task below is the whole of it.
 
 ## Tasks
 
-- [ ] 01: Carry a Claude log by something both ends agree on — [details](01-a-log-that-crosses-by-name.md)
+- [x] 01: Carry a Claude log by something both ends agree on — [details](01-a-log-that-crosses-by-name.md)

@@ -4064,14 +4064,29 @@ async fn carried_on(
         );
     };
 
-    let Some(carried) =
-        crate::transcript::carried(&pairing.profile, &continued.session_id, worktree, home).await
-    else {
-        return Carrying::Instead(
-            crate::carrying::Instead::NoRecord(continued.agent_type),
-            occasion,
-        );
-    };
+    // And the record itself, which is where the two ways of not having one part:
+    // a record that is not there, and one that is there twice over with the
+    // copies gone different ways — see [`crate::transcript::Missing`].
+    let carried =
+        match crate::transcript::carried(&pairing.profile, &continued.session_id, worktree, home)
+            .await
+        {
+            Ok(carried) => carried,
+
+            Err(crate::transcript::Missing::Nowhere) => {
+                return Carrying::Instead(
+                    crate::carrying::Instead::NoRecord(continued.agent_type),
+                    occasion,
+                );
+            }
+
+            Err(crate::transcript::Missing::Diverged) => {
+                return Carrying::Instead(
+                    crate::carrying::Instead::Diverged(continued.agent_type),
+                    occasion,
+                );
+            }
+        };
 
     // What it is primed with is the occasion's: a move says where the work sits
     // now, an answer says the sandbox changed and where its Answers are, and a

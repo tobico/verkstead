@@ -142,6 +142,13 @@ pub(crate) enum Instead {
     /// relocation could not name a destination on it.
     NoRecord(AgentType),
 
+    /// The record is there more than once and the copies have gone different
+    /// ways: two branches of one conversation, which is what an account written
+    /// by an older Verkstead holds. Resuming one of them would pick a
+    /// conversation up where it was not left, so none of them is — see
+    /// [`crate::transcript::Missing::Diverged`].
+    Diverged(AgentType),
+
     /// The harness was asked and would not: the one reason known after the
     /// launch rather than before it.
     Refused {
@@ -240,6 +247,12 @@ impl Instead {
                 harness = harness.word(),
             ),
 
+            Self::Diverged(harness) => format!(
+                "this account holds {harness}'s record of that conversation twice over, and the \
+                 two copies have gone different ways, so neither of them is where it was left",
+                harness = harness.word(),
+            ),
+
             Self::Refused { harness, session } => format!(
                 "{harness} wouldn't resume session `{session}`",
                 harness = harness.word(),
@@ -258,6 +271,7 @@ impl Instead {
             Self::NoResumeLine(harness)
             | Self::MemoryOff(harness)
             | Self::NoRecord(harness)
+            | Self::Diverged(harness)
             | Self::Refused { harness, .. } => Some(*harness),
         }
     }

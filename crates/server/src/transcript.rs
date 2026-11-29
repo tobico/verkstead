@@ -665,6 +665,27 @@ pub(crate) enum Carried {
     },
 }
 
+/// Why a carried conversation has no record to be resumed against — see
+/// [`carried`].
+///
+/// **Both are Verkstead's own Resume, and they are not the same sentence.** What
+/// the human sees either way is a session appearing, so the arrival says on the
+/// Timeline which of the two it was: a record that is not there and a record
+/// that is there twice over are one outcome and two reasons. See
+/// [`crate::carrying::Instead`], which writes each of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Missing {
+    /// Nowhere the harness's own resume would read it: a store that did not come
+    /// across, a session nothing in the store answers to, and a log the
+    /// filesystem would not move under the entry it has to be under.
+    Nowhere,
+
+    /// There more than once, and the copies have gone different ways — two
+    /// branches of one conversation, and nothing here picks one of them to be
+    /// carried on. See [`the_whole_of_it`].
+    Diverged,
+}
+
 /// The log of the session named `session`, as something a session launched under
 /// `profile` could carry on from — see [`Carried`].
 ///
@@ -684,16 +705,25 @@ pub(crate) enum Carried {
 /// its row names rather than in the one it was started in. See
 /// [`records::carried`].
 ///
-/// **`None` is a log that is not there**, and that is the answer a Conversation
-/// whose store did not come across gets. Claude's store crosses as a labelled part
-/// that each machine names its own path for, so it usually lands under this
-/// device's own encoding of this device's Worktree path with nothing further to do
-/// — but the part the bound device named it off is that device's worktrees
-/// directory joined onto the stem the *sending* device's Worktree carries, and a
-/// stem that came out differently here is a log filed under another entry. Proved
-/// rather than assumed, which is what this call is, and filed under this
-/// Worktree's entry where it is anywhere else — see [`filed`]. Grok's answer is
-/// the same word with its own relocation in front of it.
+/// **[`Missing::Nowhere`] is a log that is not there**, and that is the answer a
+/// Conversation whose store did not come across gets. Claude's store crosses as a
+/// labelled part that each machine names its own path for, so it usually lands
+/// under this device's own encoding of this device's Worktree path with nothing
+/// further to do — and where this device's Worktree is named differently from the
+/// one the session ran in, the part the device holding the account answered with
+/// is the entry *its* store keeps this Conversation's logs under, so the log
+/// lands here under this Worktree's entry all the same — see
+/// [`crate::peer::memory`]. Proved rather than assumed, which is what this call
+/// is, and filed under this Worktree's entry where it is anywhere else — see
+/// [`filed`]. Grok's answer is the same word with its own relocation in front of
+/// it.
+///
+/// **And [`Missing::Diverged`] is a log that is there twice over**, which is a
+/// store an older Verkstead wrote: a copy carried home under the entry for one
+/// name while the device that ran it kept its own under another. One that holds
+/// the other is the conversation and is carried on from; two that have gone
+/// different ways are Verkstead's own Resume, with the Timeline saying so — see
+/// [`the_whole_of_it`].
 ///
 /// **The entry rather than the whole of `projects/`**, though claude itself would
 /// look further: a session id is resolved across every entry claude can see
@@ -718,7 +748,7 @@ pub(crate) async fn carried(
     session: &str,
     worktree: &Path,
     home: &crate::sandbox::Home,
-) -> Option<Carried> {
+) -> Result<Carried, Missing> {
     match &profile.account {
         store::Account::Claude { claude_dir, .. } => {
             as_far_as_it_got(
@@ -742,23 +772,28 @@ pub(crate) async fn carried(
                     session,
                     worktree,
                 )
-                .await?,
+                .await
+                .ok_or(Missing::Nowhere)?,
             )
             .await
         }
 
         store::Account::Codex { home: account } => {
             as_far_as_it_got(
-                in_the_store(&codex_rollouts(account, profile.memory, home), session).await?,
+                in_the_store(&codex_rollouts(account, profile.memory, home), session)
+                    .await
+                    .ok_or(Missing::Nowhere)?,
             )
             .await
         }
 
         store::Account::OpenCode { home: account } => {
             let database = opencode_database(account, profile.memory, home);
-            let taken = records::carried(&database, session, worktree).await?;
+            let taken = records::carried(&database, session, worktree)
+                .await
+                .ok_or(Missing::Nowhere)?;
 
-            Some(Carried::Records {
+            Ok(Carried::Records {
                 database,
                 session: session.to_owned(),
                 taken,
@@ -774,7 +809,7 @@ pub(crate) async fn carried(
             let store = agy_store(account, profile.memory, home);
 
             if !is_file(&store.join(AGY_CONVERSATIONS).join(format!("{session}.db"))).await {
-                return None;
+                return Err(Missing::Nowhere);
             }
 
             as_far_as_it_got(agy_log(&store, session)).await
@@ -786,12 +821,15 @@ pub(crate) async fn carried(
 /// through: the file and how much of it crossed.
 ///
 /// The length is taken here rather than at the first poll for [`Carried`]'s
-/// reason. `None` is a log that went between being found and being measured,
-/// which is the fallback like every other way of not finding one.
-async fn as_far_as_it_got(log: PathBuf) -> Option<Carried> {
-    let read = tokio::fs::metadata(&log).await.ok()?.len();
+/// reason. [`Missing::Nowhere`] is a log that went between being found and being
+/// measured, which is the fallback like every other way of not finding one.
+async fn as_far_as_it_got(log: PathBuf) -> Result<Carried, Missing> {
+    let read = tokio::fs::metadata(&log)
+        .await
+        .map_err(|_| Missing::Nowhere)?
+        .len();
 
-    Some(Carried::Log { log, read })
+    Ok(Carried::Log { log, read })
 }
 
 /// The log of a carried Claude session, **under the entry of `projects` this
@@ -817,56 +855,264 @@ async fn as_far_as_it_got(log: PathBuf) -> Option<Carried> {
 /// where there is one; one that will not move is said in the log and left, the
 /// resume standing on the log alone.
 ///
+/// **And one log is what the store is left holding**, which is the other half of
+/// the same rule. A store written by an older Verkstead holds two: the copy a
+/// session wrote here before the work moved, and the one that came home under the
+/// entry for the name the Worktree had on the machine it ran on. So every copy of
+/// it is looked for rather than the first one taken — [`the_whole_of_it`] says
+/// which of them is the conversation, the rest being its opening and nothing
+/// more — and once the one kept is under this Worktree's entry, the others are
+/// taken away. Not for tidiness: a reader that finds a log by its name finds
+/// whichever copy the directory happens to list first, so a Transcript following
+/// one left lying about would stop where that copy stopped.
+///
 /// `entry` is this Worktree's name in `projects`, as the root names it — see
-/// [`crate::sandbox::root::worktree_entry`]. `None` is a log that is not in the
-/// store at all, and one the filesystem would not move: both are Verkstead's own
-/// Resume, which is what [`crate::sessions`] does with a `None` from here.
-async fn filed(projects: &Path, session: &str, entry: &str) -> Option<PathBuf> {
-    let named_as = format!("{session}.jsonl");
+/// [`crate::sandbox::root::worktree_entry`]. [`Missing::Nowhere`] is a log that
+/// is not in the store at all, and one the filesystem would not move;
+/// [`Missing::Diverged`] is copies that have gone different ways. Each is
+/// Verkstead's own Resume, which is what [`crate::sessions`] does with either.
+async fn filed(projects: &Path, session: &str, entry: &str) -> Result<PathBuf, Missing> {
     let entry = projects.join(entry);
-    let belongs = entry.join(&named_as);
+    let belongs = entry.join(format!("{session}.jsonl"));
+    let copies = copies_of(projects, session).await;
 
-    // Already where it belongs, which is every session that ran in this
-    // Worktree — and asked first, so that a copy somewhere else in the store is
-    // never moved on top of the log the resume would have read.
-    if is_file(&belongs).await {
-        return Some(belongs);
+    if copies.is_empty() {
+        return Err(Missing::Nowhere);
     }
 
-    let held = named(projects, session).await?;
+    // Which of them is the conversation — the one already under this Worktree's
+    // entry where they are the same file twice, so that the ordinary case is the
+    // log the resume would have read anyway.
+    let Some(held) = the_whole_of_it(&copies, &belongs).await else {
+        tracing::info!(
+            session = %session,
+            copies = copies.len(),
+            "this account holds the carried log of a Claude session more than once and the \
+             copies have gone different ways, so the session is re-primed rather than resumed \
+             against one branch of it",
+        );
 
-    let moved = async {
-        tokio::fs::create_dir_all(&entry).await?;
-        tokio::fs::rename(&held, &belongs).await
+        return Err(Missing::Diverged);
     };
 
-    if let Err(error) = moved.await {
-        tracing::info!(
-            error = ?error,
-            from = %held.display(),
-            to = %belongs.display(),
-            "the carried log of a Claude session could not be filed under this Worktree's own \
-             entry, which is the one claude can see from inside its sandbox, so the session is \
-             re-primed rather than resumed",
-        );
+    if held != belongs {
+        let moved = async {
+            tokio::fs::create_dir_all(&entry).await?;
+            tokio::fs::rename(&held, &belongs).await
+        };
 
-        return None;
+        if let Err(error) = moved.await {
+            tracing::info!(
+                error = ?error,
+                from = %held.display(),
+                to = %belongs.display(),
+                "the carried log of a Claude session could not be filed under this Worktree's \
+                 own entry, which is the one claude can see from inside its sandbox, so the \
+                 session is re-primed rather than resumed",
+            );
+
+            return Err(Missing::Nowhere);
+        }
+
+        // And the directory claude keeps beside a log, named for the session.
+        if let Some(alongside) = held.parent().map(|under| under.join(session))
+            && is_directory(&alongside).await
+            && let Err(error) = tokio::fs::rename(&alongside, entry.join(session)).await
+        {
+            tracing::info!(
+                error = ?error,
+                from = %alongside.display(),
+                "the directory beside the carried log of a Claude session could not be moved \
+                 with it, so the resumed session goes on without its subagents' logs and kept \
+                 tool output",
+            );
+        }
     }
 
-    // And the directory claude keeps beside a log, named for the session.
-    if let Some(alongside) = held.parent().map(|under| under.join(session))
-        && is_directory(&alongside).await
-        && let Err(error) = tokio::fs::rename(&alongside, entry.join(session)).await
+    // And every other copy of it goes, each being the opening of the one kept and
+    // holding nothing it does not. The one the move landed on top of is gone
+    // already, and the one that moved is not where it was.
+    for stale in copies
+        .iter()
+        .filter(|copy| **copy != held && **copy != belongs)
     {
-        tracing::info!(
-            error = ?error,
-            from = %alongside.display(),
-            "the directory beside the carried log of a Claude session could not be moved with \
-             it, so the resumed session goes on without its subagents' logs and kept tool output",
-        );
+        if let Err(error) = tokio::fs::remove_file(stale).await {
+            tracing::info!(
+                error = ?error,
+                at = %stale.display(),
+                "a copy of the carried log of a Claude session could not be taken off this \
+                 account, so a reader looking the log up by name may find that one instead",
+            );
+        }
     }
 
-    Some(belongs)
+    Ok(belongs)
+}
+
+/// Every copy of the log of `session` in the store at `projects`.
+///
+/// **Where [`named`] looks**, which is where claude keeps one: beside the project
+/// directories as well as inside one of them, which of the two being the
+/// backend's business.
+///
+/// More than one is a store written before a carried log was filed under one
+/// entry — see [`filed`] — and the ordinary answer is the one copy or none at
+/// all.
+async fn copies_of(projects: &Path, session: &str) -> Vec<PathBuf> {
+    let named_as = format!("{session}.jsonl");
+    let mut copies = Vec::new();
+
+    let beside = projects.join(&named_as);
+
+    if is_file(&beside).await {
+        copies.push(beside);
+    }
+
+    let Ok(mut entries) = tokio::fs::read_dir(projects).await else {
+        return copies;
+    };
+
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let inside = entry.path().join(&named_as);
+
+        if is_file(&inside).await {
+            copies.push(inside);
+        }
+    }
+
+    copies
+}
+
+/// Which of `copies` is the conversation itself: the one every other of them is
+/// the opening of.
+///
+/// **Read off the bytes rather than off a length or a time.** Claude Code appends
+/// to a log in place rather than rewriting it — the file growing on the same
+/// inode, and what was in it a moment ago still the opening of it byte for byte,
+/// checked on 2.1.329 on Linux — so one copy of a log holding another is the
+/// ordinary shape of two. But *which was written later* is a fact about a release
+/// and a filesystem, where *whether one holds everything the other does* is a
+/// fact about two files' bytes, and the second is the one that says nothing is
+/// lost by carrying on from it. So the bytes are what is asked: nothing here
+/// turns on how a release writes, and nothing has to be measured again when one
+/// changes.
+///
+/// Only the longest can be the answer, being the only one long enough to hold the
+/// rest — so it is the only one tried, and `preferred` is what settles it between
+/// copies of the same length, which are the same file twice wherever they are an
+/// answer at all.
+///
+/// `None` is copies that have gone different ways: two sessions that resumed one
+/// id against two logs, which is what an older Verkstead left behind. Neither is
+/// the conversation and nothing here chooses — see [`Missing::Diverged`].
+async fn the_whole_of_it(copies: &[PathBuf], preferred: &Path) -> Option<PathBuf> {
+    let mut held = Vec::new();
+
+    for copy in copies {
+        // A copy that went between the listing and here is one there is nothing
+        // to compare, which is the ordinary race over a store two things read.
+        if let Ok(found) = tokio::fs::metadata(copy).await {
+            held.push((found.len(), copy.clone()));
+        }
+    }
+
+    held.sort_by_key(|(length, copy)| (std::cmp::Reverse(*length), copy.as_path() != preferred));
+
+    let (_, whole) = held.first()?.clone();
+
+    for (_, opening) in held.iter().skip(1) {
+        if !opens(opening, &whole).await {
+            return None;
+        }
+    }
+
+    Some(whole)
+}
+
+/// Whether the file at `opening` is the first bytes of the file at `whole`, byte
+/// for byte.
+///
+/// A read that will not finish is `false`: a copy nothing can be read of is one
+/// nothing can be said about, and the resume not made is the honest answer to
+/// that.
+async fn opens(opening: &Path, whole: &Path) -> bool {
+    let (Ok(mut opening), Ok(mut whole)) = (
+        tokio::fs::File::open(opening).await,
+        tokio::fs::File::open(whole).await,
+    ) else {
+        return false;
+    };
+
+    let mut theirs = vec![0u8; AT_A_TIME];
+    let mut ours = vec![0u8; AT_A_TIME];
+
+    loop {
+        let Ok(read) = opening.read(&mut theirs).await else {
+            return false;
+        };
+
+        if read == 0 {
+            return true;
+        }
+
+        if whole.read_exact(&mut ours[..read]).await.is_err() || theirs[..read] != ours[..read] {
+            return false;
+        }
+    }
+}
+
+/// How much of two logs is read at a time to say whether one is the opening of
+/// the other: **sixty-four kilobytes**.
+///
+/// Read in hand-sized pieces rather than whole, a transcript running to
+/// megabytes being the ordinary one and this being asked on the way into a
+/// launch.
+const AT_A_TIME: usize = 64 * 1024;
+
+/// Which entry of the Claude store at `projects` holds the conversation of
+/// `sessions` — **what the device the account is on names the Worktree's part of
+/// the memory sync off**, where it is not the entry the stem names.
+///
+/// **Because a checkout keeps the name it was cut under.** The sync names the
+/// Worktree's part off a stem — the name this Conversation's Worktree directory
+/// carries on the device about to run it — and each end joins that stem onto its
+/// own worktrees directory. Which is one name on a device that cut its checkout
+/// before the branch was renamed and another on a device that cut it after, so an
+/// account whose logs are under the first is asked for an entry that does not
+/// hold them: nothing crosses, the session starts new, and what that account is
+/// then handed back is a second conversation under one id. So this is asked of
+/// the store instead of the stem: whichever entry the logs are actually under is
+/// the one the part is named off, and the entry the asking device names is the
+/// one they land in — that being where claude will look for them there.
+///
+/// **The newest session's**, which is the conversation a carried one is picked up
+/// from: `sessions` is this Conversation's in the order it had them, so this
+/// walks them backwards and the first answer is the last session's. The older
+/// sessions' logs are under the same entry wherever nothing was renamed, and
+/// where something was, theirs is not the log a resume is made against.
+///
+/// `None` is a store with no log of this Conversation in it — an account no
+/// session of it has ever run under — and one that holds a session's log more
+/// than once with the copies gone different ways. Both leave the stem to name the
+/// entry, as it always did.
+pub(crate) async fn entry_holding(projects: &Path, sessions: &[String]) -> Option<String> {
+    for session in sessions.iter().rev() {
+        let copies = copies_of(projects, session).await;
+
+        if copies.is_empty() {
+            continue;
+        }
+
+        let held = the_whole_of_it(&copies, Path::new("")).await?;
+
+        return held
+            .parent()
+            .filter(|under| *under != projects)
+            .and_then(|under| under.file_name())
+            .map(|entry| entry.to_string_lossy().into_owned());
+    }
+
+    None
 }
 
 /// The log of a carried Grok session, **under this device's own name for this
@@ -2225,7 +2471,7 @@ mod tests {
 
         assert_eq!(
             filed(&projects, "bbbb-2222", here).await,
-            Some(belongs.clone()),
+            Ok(belongs.clone()),
             "the log is where claude can see it from inside the sandbox",
         );
         assert_eq!(
@@ -2249,28 +2495,104 @@ mod tests {
     }
 
     /// A log already under this Worktree's entry is answered where it is, which is
-    /// every session that ran in this Worktree — and a copy of it under another
-    /// entry is never moved on top of it.
+    /// every session that ran in this Worktree — and a copy of it elsewhere in the
+    /// store that is its opening and nothing more goes, so that nothing looking
+    /// the log up by name can find that one instead.
     #[tokio::test]
-    async fn a_claude_log_already_under_this_worktree_s_entry_is_left_where_it_is() {
+    async fn a_claude_log_already_under_this_worktree_s_entry_is_answered_where_it_is() {
         let store = tempfile::tempdir().unwrap();
         let projects = store.path().join("projects");
         let here = "-srv-worktrees-verkstead-rate-limiting";
 
-        let log = logged(&projects, here, "bbbb-2222", "{\"said\":\"all of it\"}\n");
+        let log = logged(
+            &projects,
+            here,
+            "bbbb-2222",
+            "{\"said\":\"so far\"}\n{\"said\":\"and the rest\"}\n",
+        );
         let stale = logged(
             &projects,
             "-srv-elsewhere",
             "bbbb-2222",
-            "{\"said\":\"less\"}\n",
+            "{\"said\":\"so far\"}\n",
         );
 
-        assert_eq!(filed(&projects, "bbbb-2222", here).await, Some(log.clone()));
+        assert_eq!(filed(&projects, "bbbb-2222", here).await, Ok(log.clone()));
         assert_eq!(
             std::fs::read_to_string(&log).unwrap(),
-            "{\"said\":\"all of it\"}\n"
+            "{\"said\":\"so far\"}\n{\"said\":\"and the rest\"}\n",
+            "the log is left exactly as it was",
         );
-        assert!(stale.is_file(), "and the other copy is not touched");
+        assert!(
+            !stale.exists(),
+            "and the copy that was its opening is not in the store any more",
+        );
+    }
+
+    /// And where the copy under another entry is the longer of the two, that is
+    /// the conversation: a session that ran on this device before the work moved
+    /// left the shorter one, and what came home is where it got to.
+    ///
+    /// Which copy is the conversation is read off the bytes rather than off a time
+    /// or a name — the shorter one being the opening of the longer, byte for byte.
+    #[tokio::test]
+    async fn the_claude_log_the_other_copy_is_the_opening_of_is_the_one_filed_here() {
+        let store = tempfile::tempdir().unwrap();
+        let projects = store.path().join("projects");
+        let here = "-srv-worktrees-verkstead-rate-limiting";
+        let there = "-srv-worktrees-verkstead-limits";
+
+        let ours = logged(&projects, here, "bbbb-2222", "{\"said\":\"so far\"}\n");
+        let came_home = logged(
+            &projects,
+            there,
+            "bbbb-2222",
+            "{\"said\":\"so far\"}\n{\"said\":\"and the rest\"}\n",
+        );
+
+        assert_eq!(
+            filed(&projects, "bbbb-2222", here).await,
+            Ok(ours.clone()),
+            "the one that holds the other is filed under this Worktree's entry",
+        );
+        assert_eq!(
+            std::fs::read_to_string(&ours).unwrap(),
+            "{\"said\":\"so far\"}\n{\"said\":\"and the rest\"}\n",
+            "which is every turn the conversation has had",
+        );
+        assert!(!came_home.exists(), "and it moved rather than being copied",);
+    }
+
+    /// Two copies that have gone different ways are two branches of one
+    /// conversation, and neither is picked up: the session is re-primed, and the
+    /// store is left exactly as it was for somebody to look at.
+    #[tokio::test]
+    async fn claude_logs_that_have_gone_different_ways_carry_nothing_on() {
+        let store = tempfile::tempdir().unwrap();
+        let projects = store.path().join("projects");
+        let here = "-srv-worktrees-verkstead-rate-limiting";
+
+        let ours = logged(
+            &projects,
+            here,
+            "bbbb-2222",
+            "{\"said\":\"so far\"}\n{\"said\":\"one way\"}\n",
+        );
+        let theirs = logged(
+            &projects,
+            "-srv-worktrees-verkstead-limits",
+            "bbbb-2222",
+            "{\"said\":\"so far\"}\n{\"said\":\"the other\"}\n",
+        );
+
+        assert_eq!(
+            filed(&projects, "bbbb-2222", here).await,
+            Err(Missing::Diverged),
+        );
+        assert!(
+            ours.is_file() && theirs.is_file(),
+            "and both are where they were",
+        );
     }
 
     /// A log that is nowhere in the store carries nothing on, and nothing is made
@@ -2283,8 +2605,100 @@ mod tests {
 
         logged(&projects, "-srv-elsewhere", "aaaa-1111", "{}\n");
 
-        assert_eq!(filed(&projects, "bbbb-2222", here).await, None);
+        assert_eq!(
+            filed(&projects, "bbbb-2222", here).await,
+            Err(Missing::Nowhere),
+        );
         assert!(!projects.join(here).exists());
+    }
+
+    /// **The entry the device holding the account answers the sync with is the one
+    /// its own store keeps this Conversation's logs under**, whatever this
+    /// Conversation's Worktree is called on the device about to run it.
+    ///
+    /// Which is the whole of the way back: the stem that device sends names an
+    /// entry here that a renamed branch left empty, and the logs are under the
+    /// name this checkout was cut with.
+    #[tokio::test]
+    async fn the_entry_answered_for_is_the_one_holding_this_conversations_logs() {
+        let store = tempfile::tempdir().unwrap();
+        let projects = store.path().join("projects");
+        let cut_as = "-srv-worktrees-verkstead-mellow-quarry";
+
+        logged(&projects, cut_as, "aaaa-1111", "{}\n");
+        logged(&projects, cut_as, "bbbb-2222", "{}\n");
+
+        assert_eq!(
+            entry_holding(&projects, &["aaaa-1111".to_owned(), "bbbb-2222".to_owned()]).await,
+            Some(cut_as.to_owned()),
+        );
+    }
+
+    /// And it is the newest session's, that being the conversation a carried one
+    /// is picked up from: an older session's log under another entry is not what a
+    /// resume is made against.
+    #[tokio::test]
+    async fn the_entry_answered_for_is_the_newest_sessions() {
+        let store = tempfile::tempdir().unwrap();
+        let projects = store.path().join("projects");
+
+        logged(
+            &projects,
+            "-srv-worktrees-verkstead-mellow-quarry",
+            "aaaa-1111",
+            "{}\n",
+        );
+        logged(
+            &projects,
+            "-srv-worktrees-verkstead-opencode-2",
+            "bbbb-2222",
+            "{}\n",
+        );
+
+        assert_eq!(
+            entry_holding(&projects, &["aaaa-1111".to_owned(), "bbbb-2222".to_owned()]).await,
+            Some("-srv-worktrees-verkstead-opencode-2".to_owned()),
+        );
+    }
+
+    /// A store with nothing of this Conversation in it names no entry, and neither
+    /// does one whose copies of a session's log have gone different ways: both
+    /// leave the stem to name it, as it always did.
+    #[tokio::test]
+    async fn a_store_with_nothing_of_this_conversation_in_it_names_no_entry() {
+        let store = tempfile::tempdir().unwrap();
+        let projects = store.path().join("projects");
+
+        logged(
+            &projects,
+            "-srv-worktrees-something-else",
+            "cccc-3333",
+            "{}\n",
+        );
+
+        assert_eq!(
+            entry_holding(&projects, &["bbbb-2222".to_owned()]).await,
+            None,
+        );
+
+        logged(
+            &projects,
+            "-srv-one",
+            "bbbb-2222",
+            "{\"said\":\"one way\"}\n",
+        );
+        logged(
+            &projects,
+            "-srv-other",
+            "bbbb-2222",
+            "{\"said\":\"the other\"}\n",
+        );
+
+        assert_eq!(
+            entry_holding(&projects, &["bbbb-2222".to_owned()]).await,
+            None,
+            "and copies that have gone different ways name none of them",
+        );
     }
 
     /// The directory grok grouped a Worktree's sessions under is read off the
