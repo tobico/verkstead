@@ -29,9 +29,18 @@
 //! **Written rather than emptied and made again.** Two Conversations may be
 //! running under the one member's account, and on Linux the login is a bind into
 //! each of their sessions: a directory swept away underneath them would be a
-//! session logged out mid-run. So each file is written beside and renamed over,
-//! which is how the harnesses themselves save one, and a running session keeps
-//! the file it started with.
+//! session logged out mid-run. So the configuration is written beside and
+//! renamed over, and **the login in place**: it is the one file every session on
+//! the mirror holds, and a rename would leave each on a file of its own, where
+//! one session's refresh spends the token the others hold and lands where no
+//! ending reads it.
+//!
+//! **And never over a refresh that has not gone home.** A refresh goes home as the
+//! session that made it ends, which may be hours after the next launch here fetched
+//! the account — and what came down then is the login that refresh spent. So a
+//! launch that finds the mirror's login changed since this device last knew the
+//! account sends it home first, and keeps it, where the account has not moved on
+//! meanwhile. See [`unsent`].
 //!
 //! **And downstream of the launch nothing is special.** The mirror directory *is*
 //! the account as far as the root is concerned — its four parts, the trust seeded
@@ -130,7 +139,9 @@ pub struct Lent {
 
     /// And what came down in it, or nothing where the account it was fetched from
     /// had no login file at all — which is the case a session that logs in for the
-    /// first time starts in.
+    /// first time starts in. Where the launch sent a refresh still in the mirror
+    /// home first, it is that refresh, which is what the account then holds — see
+    /// [`unsent`].
     ///
     /// **A fingerprint rather than the login.** What the ending asks is one
     /// question — *is this still what came down* — and the bytes it answers about
@@ -258,22 +269,81 @@ pub async fn fetched(
 
     let under = homes.account_mirror(&profile.id);
     let agent_type = profile.agent_type();
+    let inside = root::login_inside(agent_type);
+    let login = under.join(&inside);
 
     // What came down in the login, taken before the answer is written down and off
     // the answer rather than off the file: this is the one thing the ending has to
     // hold, and a session running beside this one may write the mirror's own file
     // between here and there.
-    let inside = root::login_inside(agent_type);
-    let came_down = said
-        .iter()
-        .find(|file| named(&file.inside).as_deref() == Some(inside.as_path()))
-        .and_then(|file| file.text.as_deref())
-        .map(|text| fingerprint(text.as_bytes()));
+    let mut came_down = login_of(&said, &inside);
+    let mut said = said;
+
+    // And a refresh a session here made that no ending has sent home yet, which
+    // what came down would otherwise be written over — see [`unsent`].
+    let unsent = tokio::task::spawn_blocking({
+        let login = login.clone();
+
+        move || unsent(&login, came_down)
+    })
+    .await
+    .unwrap_or(None);
+
+    // Whether the mirror's login stays as it is rather than taking what came down.
+    let mut kept = false;
+
+    if let Some(text) = unsent {
+        let refreshed = fingerprint(text.as_bytes());
+
+        match sent_home(devices, &at, &profile.id, text, came_down).await {
+            // Home now holds the refresh, so the mirror already is what the
+            // account holds and the session is launched on it.
+            Ok(true) => {
+                tracing::info!(
+                    device = %at,
+                    profile = %profile.id,
+                    "a login refreshed here that no session's ending had sent home yet was \
+                     written into the account before this launch",
+                );
+
+                kept = true;
+                came_down = Some(refreshed);
+            }
+
+            // The account moved on between the fetch and the send, so what it holds
+            // now is newer than both: asked for again, and that is what is written.
+            Ok(false) => {
+                said = relaying::word_from::<Vec<AccountFile>>(
+                    devices,
+                    &at,
+                    relaying::asking(ACCOUNT.replace("{profile}", &profile.id)),
+                    MOST_AN_ACCOUNT_IS,
+                )
+                .await?;
+
+                came_down = login_of(&said, &inside);
+            }
+
+            // Home did not take it, and what came down is the login the refresh
+            // spent: the mirror keeps the live one, and the ending sends it again.
+            Err(why) => {
+                tracing::warn!(
+                    device = %at,
+                    profile = %profile.id,
+                    "a login refreshed here could not be sent home before this launch, so the \
+                     launch is given it as it is: {}",
+                    why.saying,
+                );
+
+                kept = true;
+            }
+        }
+    }
 
     let written = tokio::task::spawn_blocking({
         let under = under.clone();
 
-        move || written(&under, agent_type, &said)
+        move || written(&under, agent_type, &said, kept)
     })
     .await;
 
@@ -293,8 +363,6 @@ pub async fn fetched(
             )));
         }
     }
-
-    let login = under.join(inside);
 
     knows(&login, came_down);
 
@@ -603,56 +671,24 @@ impl Lending {
 
         let sent = fingerprint(text.as_bytes());
 
-        let body = match serde_json::to_vec(&AccountLogin {
-            text,
-            over: Some(match over {
-                Some(over) => LoginOver::Login(hex(&over)),
-                None => LoginOver::Nothing,
-            }),
-        }) {
-            Ok(body) => body,
+        match sent_home(devices, &at, &profile, text, over).await {
+            Ok(false) => tracing::info!(
+                conversation_id,
+                device = %at,
+                "the login this session left was not written back, the account on the \
+                 device it was fetched from holding a login made or refreshed there since",
+            ),
 
-            Err(why) => {
-                tracing::error!(
-                    error = ?why,
-                    conversation_id,
-                    "the login a session run from a copy left could not be composed for the \
-                     device its account was fetched from",
-                );
+            Ok(true) => {
+                knows(&login, Some(sent));
 
-                return;
-            }
-        };
-
-        let call = Call {
-            method: reqwest::Method::POST,
-            onwards: LOGIN.replace("{profile}", &profile),
-            headers: as_json(),
-            body: Streamed::saying(body),
-        };
-
-        match relaying::put_to(devices, &at, call).await {
-            // An empty answer is a Verkstead from before the answer said, which wrote
-            // every login it was sent — see [`AccountLoginTaken`].
-            Ok(answer) => match answer.json::<AccountLoginTaken>().await {
-                Ok(AccountLoginTaken { written: false }) => tracing::info!(
+                tracing::debug!(
                     conversation_id,
                     device = %at,
-                    "the login this session left was not written back, the account on the \
-                     device it was fetched from holding a login made or refreshed there since",
-                ),
-
-                _ => {
-                    knows(&login, Some(sent));
-
-                    tracing::debug!(
-                        conversation_id,
-                        device = %at,
-                        "the login this session left was written into the account on the \
-                         device it was fetched from",
-                    );
-                }
-            },
+                    "the login this session left was written into the account on the \
+                     device it was fetched from",
+                );
+            }
 
             Err(why) => {
                 tracing::warn!(
@@ -679,6 +715,50 @@ impl Lending {
             }
         }
     }
+}
+
+/// `text`, sent as the login of the account of `profile` on the device `at` it
+/// is bound on, over the login this device last knew that account to hold — and
+/// whether it was written there.
+///
+/// **`false` is the account keeping its own**: a login made or refreshed there
+/// since `over`, which is newer than anything sent — see [`goes_over`]. `Err` is
+/// the login not getting there at all.
+///
+/// The one send both halves of a mirror's life make: a session's ending, and a
+/// launch that finds a refresh still in the mirror that no ending has sent yet
+/// — see [`fetched`].
+async fn sent_home(
+    devices: Option<&Devices>,
+    at: &str,
+    profile: &str,
+    text: String,
+    over: Option<Fingerprint>,
+) -> Result<bool, Refusal> {
+    let body = serde_json::to_vec(&AccountLogin {
+        text,
+        over: Some(match over {
+            Some(over) => LoginOver::Login(hex(&over)),
+            None => LoginOver::Nothing,
+        }),
+    })
+    .map_err(|why| Refusal::ours(format!("The login couldn't be composed: {why}.")))?;
+
+    let call = Call {
+        method: reqwest::Method::POST,
+        onwards: LOGIN.replace("{profile}", profile),
+        headers: as_json(),
+        body: Streamed::saying(body),
+    };
+
+    let answer = relaying::put_to(devices, at, call).await?;
+
+    // An empty answer is a Verkstead from before the answer said, which wrote
+    // every login it was sent — see [`AccountLoginTaken`].
+    Ok(!matches!(
+        answer.json::<AccountLoginTaken>().await,
+        Ok(AccountLoginTaken { written: false })
+    ))
 }
 
 impl Lending {
@@ -774,9 +854,9 @@ pub(crate) fn login_named(login: &Path) -> Option<String> {
 ///
 /// **The mirror is what is read, rather than what this session was handed.** Two
 /// Conversations may be running under the one member's Profile and there is one
-/// mirror between them, written beside and renamed over at each fetch — so a
-/// session may read a login the other one's launch brought down, or send back
-/// what the other one left. Which is why `held` is the mirror's rather than the
+/// mirror between them, whose login each fetch may write — so a session may read
+/// a login the other one's launch brought down, or send back what the other one
+/// left. Which is why `held` is the mirror's rather than the
 /// session's: neither is held up for the other.
 ///
 /// Blocking: one read.
@@ -784,6 +864,41 @@ fn left_behind(login: &Path, held: Option<Fingerprint>) -> Option<String> {
     let now = std::fs::read_to_string(login).ok()?;
 
     (held != Some(fingerprint(now.as_bytes()))).then_some(now)
+}
+
+/// What came down in the login of an account's answer `said`, where the login is
+/// at `inside` — or `None` where the account it was fetched from has no login file.
+fn login_of(said: &[AccountFile], inside: &Path) -> Option<Fingerprint> {
+    said.iter()
+        .find(|file| named(&file.inside).as_deref() == Some(inside))
+        .and_then(|file| file.text.as_deref())
+        .map(|text| fingerprint(text.as_bytes()))
+}
+
+/// A login in the mirror at `login` that a session here refreshed and no ending
+/// has sent home yet, where it is the newer of it and `came_down` — which is what
+/// a launch has to send home rather than write over.
+///
+/// **A session's refresh goes home only as it ends**, and sessions run for hours.
+/// A second launch under the same Profile meanwhile fetches the account, and what
+/// comes down is the login the refresh spent: written over the mirror, it is a
+/// dead refresh token for every session reading it, and the ending that would
+/// have sent the live one finds nothing changed and sends nothing.
+///
+/// **The newer only where the account still holds what this device last knew it
+/// to hold** — see [`known`]. One that has moved on since — a login made there, or
+/// a refresh another device wrote home — is the account's own to keep, for
+/// [`goes_over`]'s reason. And nothing at all where this process knows nothing of
+/// the mirror, which is the first fetch after a restart: a login there that is not
+/// what came down cannot be told from one left over from before.
+///
+/// Blocking: one read.
+fn unsent(login: &Path, came_down: Option<Fingerprint>) -> Option<String> {
+    let knew = known(login)?;
+
+    (knew == came_down)
+        .then(|| left_behind(login, knew))
+        .flatten()
 }
 
 /// Whether `sent` goes into the account whose login is at `login` — the half on
@@ -871,19 +986,37 @@ fn fingerprint(bytes: &[u8]) -> Fingerprint {
 /// name a far end chose onto a directory of this device's without saying which
 /// names it will take.
 ///
-/// **Written beside and renamed over**, which is how a harness saves a login and
-/// what lets a session already running keep the file it was given: a rename
-/// replaces the name and leaves the inode a bind is holding alone. Owner-only,
-/// because one of these is a login.
+/// **The configuration is written beside and renamed over**, so what is at each
+/// path is the whole of the new file or the whole of the old one. A root is given
+/// a copy of each, so nothing running is holding one.
+///
+/// **And the login in place, and only where it changed**, because it is the one
+/// file every session on the mirror is holding: bound into its root on Linux,
+/// hard-linked on Windows. A rename leaves each of them on the file it started
+/// with, and the next refresh by any one of them spends the token the others
+/// hold, then lands where no ending reads it. Written in place, they share one
+/// file — the risk being the one [`into_the_account`] takes, of a write that
+/// fails part way. Left exactly as it is where `kept`, which is a mirror holding
+/// a refresh newer than what came down — see [`unsent`].
+///
+/// Owner-only, because one of these is a login.
 ///
 /// Blocking.
 fn written(
     under: &Path,
     agent_type: store::AgentType,
     said: &[AccountFile],
+    kept: bool,
 ) -> std::io::Result<()> {
+    let login = root::login_inside(agent_type);
+
     for inside in root::mirrored_of(agent_type) {
         let path = under.join(&inside);
+        let is_login = inside == login;
+
+        if is_login && kept {
+            continue;
+        }
 
         // The one the far end sent for this path, where it sent one at all: a
         // path spelled otherwise is not this file, and a Verkstead that answers
@@ -894,6 +1027,12 @@ fn written(
             .find(|file| named(&file.inside).as_deref() == Some(inside.as_path()));
 
         match sent.and_then(|file| file.text.as_deref()) {
+            Some(text) if is_login => {
+                if std::fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
+                    into_the_account(&path, text)?;
+                }
+            }
+
             Some(text) => {
                 if let Some(over) = path.parent() {
                     std::fs::create_dir_all(over)?;
@@ -1222,6 +1361,148 @@ mod tests {
     fn the_same_login_and_an_unnamed_one_go_in() {
         assert!(goes(Some("same\n"), "same\n", over("lent\n")));
         assert!(goes(Some("refreshed here\n"), "from before\n", None));
+    }
+
+    /// The mirror's login at `now`, what this device last knew the account to hold
+    /// (`knew`, or nothing known at all), and what a launch's fetch brought down —
+    /// and what [`unsent`] makes of them.
+    fn unsent_of(
+        now: Option<&str>,
+        knew: Option<Option<&str>>,
+        came_down: Option<&str>,
+    ) -> Option<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let login = dir.path().join(".credentials.json");
+        let print = |text: &str| fingerprint(text.as_bytes());
+
+        if let Some(now) = now {
+            std::fs::write(&login, now).unwrap();
+        }
+
+        if let Some(knew) = knew {
+            knows(&login, knew.map(print));
+        }
+
+        unsent(&login, came_down.map(print))
+    }
+
+    /// A refresh a session here made, with the account still holding what it was
+    /// lent, is what a launch sends home rather than writes over — which is the
+    /// login every session on the mirror is now running on.
+    #[test]
+    fn a_refresh_here_the_account_has_not_got_is_unsent() {
+        assert_eq!(
+            unsent_of(Some("refreshed\n"), Some(Some("lent\n")), Some("lent\n")).as_deref(),
+            Some("refreshed\n"),
+        );
+        assert_eq!(
+            unsent_of(Some("logged in here\n"), Some(None), None).as_deref(),
+            Some("logged in here\n"),
+            "and so is one made here where the account had none",
+        );
+    }
+
+    /// And nothing is unsent where the mirror is what the account holds, where the
+    /// account has moved on since, or where this process knows nothing of the
+    /// mirror at all.
+    #[test]
+    fn nothing_else_is_unsent() {
+        assert_eq!(
+            unsent_of(Some("lent\n"), Some(Some("lent\n")), Some("lent\n")),
+            None,
+            "a mirror nobody here refreshed",
+        );
+        assert_eq!(
+            unsent_of(
+                Some("refreshed\n"),
+                Some(Some("lent\n")),
+                Some("logged in at home\n")
+            ),
+            None,
+            "an account that has moved on keeps its own",
+        );
+        assert_eq!(
+            unsent_of(Some("refreshed\n"), Some(Some("lent\n")), None),
+            None,
+            "an account signed out since is signed out here too",
+        );
+        assert_eq!(
+            unsent_of(Some("from before\n"), None, Some("lent\n")),
+            None,
+            "a restart cannot tell a refresh from a leftover",
+        );
+        assert_eq!(
+            unsent_of(None, Some(Some("lent\n")), Some("lent\n")),
+            None,
+            "a mirror with no login has nothing to send",
+        );
+    }
+
+    /// An account's answer holding `login` as its login and nothing else.
+    fn answer(login: &str) -> Vec<AccountFile> {
+        vec![AccountFile {
+            inside: ".claude/.credentials.json".to_owned(),
+            text: Some(login.to_owned()),
+        }]
+    }
+
+    /// The mirror's login is written in place, so every other name for it — a
+    /// session running here has it bound or hard-linked into its root — reads what
+    /// came down; and left alone where it is kept.
+    #[cfg(unix)]
+    #[test]
+    fn the_mirrors_login_is_written_in_place() {
+        use std::os::unix::fs::MetadataExt;
+
+        let mirror = tempfile::tempdir().unwrap();
+        let login = mirror.path().join(".claude/.credentials.json");
+
+        written(
+            mirror.path(),
+            store::AgentType::Claude,
+            &answer("first\n"),
+            false,
+        )
+        .unwrap();
+
+        let made = std::fs::metadata(&login).unwrap().ino();
+
+        // A second name for that file, which is what a running session holds.
+        let held = mirror.path().join("held by a session");
+        std::fs::hard_link(&login, &held).unwrap();
+
+        written(
+            mirror.path(),
+            store::AgentType::Claude,
+            &answer("later\n"),
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(
+            std::fs::metadata(&login).unwrap().ino(),
+            made,
+            "the same file"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&held).unwrap(),
+            "later\n",
+            "so what came down is what a running session reads",
+        );
+
+        written(
+            mirror.path(),
+            store::AgentType::Claude,
+            &answer("stale\n"),
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(&login).unwrap(),
+            "later\n",
+            "and a kept login is left exactly as it is",
+        );
     }
 
     /// What the mirror last knew is per mirror, and the latest word wins.
