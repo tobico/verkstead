@@ -352,6 +352,15 @@ first, and that turned one sign-out into every sign-out after it: a refresh
 token is spent as it is used, so of two machines refreshing one login only the
 first holds a live one, and B's session, signed out on a token A had rotated
 away, wrote that dead token over A's live one for every launch to fetch.
+**Nor does a fetch go over a refresh that has not gone home.** A session's
+refresh travels only as it ends, so a second launch on B meanwhile fetched the
+login that refresh had spent and wrote it over the mirror, and the first
+session's ending then found nothing changed and sent nothing — a refresh lost
+with no sign-out to say so. So a launch that finds the mirror's login changed
+since B last knew A's account sends it home first and keeps it, where A has not
+moved on meanwhile. And the mirror's login is written in place rather than
+renamed over: on Linux each session holds it as a bind, and a rename left every
+session launched since on a file of its own.
 Lending a Profile out exclusively was rejected as a lock nobody asked for. A Profile whose home holds
 no login file — a Claude login in the macOS Keychain — cannot be used away and
 the picker's row says so; a harness absent on the device reads as broken there

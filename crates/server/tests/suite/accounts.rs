@@ -1777,6 +1777,96 @@ async fn two_sessions_on_one_mirror_both_go_home() {
     );
 }
 
+/// A launch beside a session that has **refreshed and not yet ended** sends that
+/// refresh home rather than writing what came down over it: what came down is
+/// the login the refresh spent, and written over the mirror it was a dead token
+/// for every session on it, with the refresh itself lost — the first session's
+/// ending found nothing changed and sent nothing.
+#[tokio::test]
+async fn a_launch_beside_a_session_sends_its_refresh_home_rather_than_over_it() {
+    let (a, b, _holding) = linked_up().await;
+
+    a.account("work").await;
+
+    let mirror = b.mirror_of("work").await;
+    let conversation = b.conversation().await;
+    let under = b.mirror_directory(&mirror.id);
+
+    let first = b.fetches(&mirror).await.expect("A answered the first").lent;
+
+    // The first session refreshes, in place, as a bind on Linux takes it.
+    let refreshed = r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-refreshed-in-the-first"}}"#;
+
+    std::fs::write(under.join(".claude/.credentials.json"), refreshed).unwrap();
+
+    let second = b
+        .fetches(&mirror)
+        .await
+        .expect("A answered the second")
+        .lent;
+
+    assert_eq!(
+        login_in(&under).as_deref(),
+        Some(refreshed),
+        "the second launch is given the refresh rather than the login it spent",
+    );
+    assert_eq!(
+        a.login_at_home("work").as_deref(),
+        Some(refreshed),
+        "and the account holds it already, before either session has ended",
+    );
+
+    b.ends(first, conversation).await;
+    b.ends(second, conversation).await;
+
+    assert_eq!(
+        a.login_at_home("work").as_deref(),
+        Some(refreshed),
+        "and the endings leave it there",
+    );
+}
+
+/// And where the account **has moved on** since — a login made at home, or a
+/// refresh another device wrote there — the launch takes the account's: that is
+/// the login the human made, and a refresh here is kept out of it at the ending
+/// for the same reason.
+#[tokio::test]
+async fn a_launch_takes_the_accounts_login_where_it_has_moved_on() {
+    let (a, b, _holding) = linked_up().await;
+
+    a.account("work").await;
+
+    let mirror = b.mirror_of("work").await;
+    let under = b.mirror_directory(&mirror.id);
+
+    let _first = b.fetches(&mirror).await.expect("A answered the first").lent;
+
+    std::fs::write(
+        under.join(".claude/.credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-rotated-away"}}"#,
+    )
+    .unwrap();
+    a.logged_in("work", REFRESHED);
+
+    let _second = b
+        .fetches(&mirror)
+        .await
+        .expect("A answered the second")
+        .lent;
+
+    let given = login_in(&under).expect("the mirror holds a login");
+
+    assert!(
+        given.contains(REFRESHED),
+        "the launch is given the account's login: {given:?}",
+    );
+    assert!(
+        a.login_at_home("work")
+            .is_some_and(|held| held.contains(REFRESHED)),
+        "and the account keeps its own",
+    );
+}
+
 /// Two devices refreshing the one login end on the **first write**: the second
 /// device's fetch is a login the account no longer holds, and nothing it refreshed
 /// from that is newer than what the first put there. Nothing is locked and nothing
