@@ -23,6 +23,7 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
+  AppControl,
   Dependency,
   DependencyState,
   Distro,
@@ -1350,6 +1351,36 @@ describe("where each program was found", () => {
     );
   });
 
+  /// And an `opencode` on the 1.x line: a program the human really has and no
+  /// session can be started on, the port to opencode 2 having taken the 1.x
+  /// backend with it. So the row says which release it found and goes on
+  /// drawing the install that replaces it.
+  it("says when the opencode found is the line before this one", () => {
+    const { container } = hinted(
+      stating(
+        PART_WAY,
+        "OpenCode",
+        elsewhere({
+          seen: "TooOld",
+          at: "/usr/bin/opencode",
+          version: "1.19.6",
+        }),
+      ),
+    );
+    const opencode = row(container, "OpenCode");
+    const note = opencode.querySelector('[data-seen="TooOld"]')!;
+
+    expect(opencode.dataset.state).toBe("Absent");
+    expect(note.textContent).toContain("/usr/bin/opencode");
+    expect(note.textContent).toContain("is opencode 1.19.6");
+    expect(note.textContent).toContain("needs opencode 2");
+
+    // And it names no command of its own: the row's own instruction is
+    // directly under it, and that is a different line on each of the nine
+    // tabs.
+    expect(note.textContent).not.toContain("npm");
+  });
+
   /// And a name on no `PATH` at all was seen nowhere: nothing is said under it
   /// but what to install.
   it("says nothing under a name that was seen nowhere", () => {
@@ -1451,11 +1482,39 @@ describe("what each machine is told to run", () => {
     expect(GUIDES.MacOs.rows.Codex.command).toBe("brew install --cask codex");
     expect(GUIDES.MacOs.rows.OpenCode.command).toBe("brew install opencode");
 
-    // And OpenCode's own installer on the Mac that has no Homebrew to install
-    // the formula with.
+    // And opencode 2's package on the Mac that has no Homebrew to install the
+    // formula with: its vendor script installs the 1.x line and refuses 2.x,
+    // so this row is npm's here as it is on every other tab — without the
+    // sudo, this Mac's node being the human's own.
     expect(GUIDES.MacOsIntel.rows.OpenCode.command).toBe(
-      "curl -fsSL https://opencode.ai/install | bash",
+      "npm uninstall -g opencode-ai && npm install -g @opencode/cli",
     );
+  });
+
+  /// Both packages ship a program called `opencode` and npm refuses to
+  /// overwrite one it did not install, so an install with `opencode-ai` still
+  /// there lands nothing at all — which is why every tab that installs the
+  /// package takes the old one off in front of it, and the wizard's own run
+  /// does the same.
+  it("takes opencode 1 off the machine before installing opencode 2", () => {
+    for (const distro of DISTROS) {
+      const opencode = GUIDES[distro].rows.OpenCode;
+
+      // Homebrew's formula is already 2.x and `brew install` upgrades an
+      // outdated install, and NixOS installs from its configuration rather
+      // than from a command: neither names a package to remove.
+      if (distro === "MacOs" || distro === "NixOs") {
+        expect(opencode.command).not.toContain("opencode-ai");
+        continue;
+      }
+
+      expect(opencode.command).toContain("@opencode/cli");
+      expect(opencode.command).toMatch(/npm uninstall -g opencode-ai(;| &&)/);
+      expect(opencode.command?.indexOf("uninstall")).toBeLessThan(
+        opencode.command?.indexOf("install -g @opencode/cli") ?? 0,
+      );
+      expect(opencode.note).toContain("opencode 1");
+    }
   });
 
   /// The `grok-cli` in nixpkgs is somebody else's agent and the one on npm is a
@@ -1908,5 +1967,69 @@ describe("what the WSL row is told to run", () => {
         note: "Restart Windows to finish turning WSL on, then come back to this step.",
       });
     }
+  });
+});
+
+describe("the Smart App Control warning", () => {
+  /// `reading` with the machine's code-integrity state on it, which none of the
+  /// served fixtures carries: they are a Linux's, and the setting is Windows'
+  /// own.
+  function guarded(
+    reading: OnboardingView,
+    app_control: AppControl | null,
+  ): OnboardingView {
+    return { ...reading, app_control };
+  }
+
+  /// The warning as it is drawn, or nothing where none is.
+  function warning(container: ParentNode): HTMLElement | null {
+    return container.querySelector<HTMLElement>("[data-app-control]");
+  }
+
+  /// Enforcing is the state this whole thing exists for: a session that cannot
+  /// run what it builds, said in those words rather than in the policy's.
+  it("says what enforcing means for a session, with no box to press", () => {
+    const { container } = mount(guarded(WINDOWS, "Enforcing"));
+
+    expect(warning(container)!.dataset.appControl).toBe("Enforcing");
+    expect(warning(container)!.textContent).toContain(
+      "Smart App Control is enforcing on this machine.",
+    );
+    expect(warning(container)!.textContent).toContain(
+      "A session can't run an executable it builds here.",
+    );
+    expect(warning(container)!.querySelector("input")).toBeNull();
+  });
+
+  /// Evaluation blocks nothing today, and the line says so rather than reading
+  /// as the state above: what makes it worth drawing at all is that Windows
+  /// decides on its own whether to start enforcing it.
+  it("words evaluation apart, as a machine that can cross into enforcing", () => {
+    const { container } = mount(guarded(WINDOWS, "Evaluation"));
+
+    expect(warning(container)!.dataset.appControl).toBe("Evaluation");
+    expect(warning(container)!.textContent).toContain(
+      "Smart App Control is evaluating on this machine.",
+    );
+    expect(warning(container)!.textContent).toContain("It blocks nothing today");
+    expect(warning(container)!.textContent).toContain(
+      "whether to start enforcing it",
+    );
+  });
+
+  /// Neither state is a row, and neither is anything Next waits on: nothing
+  /// here installs the setting and nothing here turns it off.
+  it("leaves the rows and the press as they were", () => {
+    const { container } = mount(guarded(stating(WINDOWS, "Claude", THERE), "Enforcing"));
+
+    expect(drawn(container)).not.toContain("AppControl");
+    expect(onwards(container).disabled).toBe(false);
+  });
+
+  /// And a machine with nothing to warn about says nothing, which is every Unix
+  /// and every Windows box the human has turned the setting off on.
+  it("says nothing where there is nothing to warn about", () => {
+    expect(warning(mount(guarded(WINDOWS, null)).container)).toBeNull();
+    expect(warning(mount(FRESH).container)).toBeNull();
   });
 });

@@ -110,6 +110,60 @@ const ROWS: &[Dependency] = &[
 /// puts node into the elevated batch.
 const NPM: &str = "npm";
 
+/// One harness npm carries: the package installed, and the package it
+/// replaces where it replaces one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Npm {
+    /// What `npm install -g` is named.
+    package: &'static str,
+
+    /// And what `npm uninstall -g` is named in front of it, where this package
+    /// is the successor to another — see [`OPENCODE_1`].
+    replacing: Option<&'static str>,
+}
+
+/// opencode, which is the one harness here that has a package to replace.
+///
+/// **`@opencode/cli` is opencode 2 and `opencode-ai` is opencode 1**, and the
+/// port to 2.x dropped the 1.x backend: setup is the upgrade path it left, so
+/// a machine on the old package comes out of a press on the new one. See
+/// [`OPENCODE_1`] for why the old one has to go rather than be installed over.
+///
+/// Read off the registry at **2.4.2**: `@opencode/cli` names twelve native
+/// packages as optional dependencies — `-linux-x64`, `-linux-arm64`,
+/// `-darwin-x64`, `-darwin-arm64`, `-windows-x64`, `-windows-arm64` and the
+/// `baseline` and `musl` variants of those — so every machine the wizard
+/// installs on has one, Intel Macs included. `opencode-ai`'s own `latest` is
+/// still `1.19.6`.
+const OPENCODE: Npm = Npm {
+    package: "@opencode/cli",
+    replacing: Some(OPENCODE_1),
+};
+
+/// The package opencode 1 came in, which a press takes off the machine before
+/// it installs opencode 2.
+///
+/// **Both packages ship a program called `opencode`, and npm refuses the
+/// second.** Measured against npm 11.19 and `@opencode/cli` 2.4.2: an
+/// `npm install -g @opencode/cli` onto a prefix whose `bin/opencode` is
+/// `opencode-ai`'s exits non-zero with `EEXIST … Remove the existing file and
+/// try again`, and installs nothing at all. So an upgrade that left the old
+/// package where it was would be a press that changed nothing, and the row
+/// would stay exactly as it was underneath it.
+///
+/// **And taking it off a machine that never had it costs nothing**: the same
+/// npm answers `npm uninstall -g opencode-ai` with `up to date` and an exit of
+/// 0 where there is no such package, which is what lets the removal stand in
+/// front of every install of this row rather than behind a question about what
+/// is installed.
+const OPENCODE_1: &str = "opencode-ai";
+
+/// And Codex's, which replaces nothing.
+const CODEX: Npm = Npm {
+    package: "@openai/codex",
+    replacing: None,
+};
+
 /// What that absence adds, which is the same two packages on all three package
 /// managers.
 const NODE: &[&str] = &["nodejs", "npm"];
@@ -147,25 +201,6 @@ const GROK: Vendor = Vendor {
     who: "xAI",
     line: "curl -fsSL https://x.ai/cli/install.sh | bash",
     lands: ".grok/bin",
-};
-
-/// And OpenCode's own, which is what a ticked OpenCode row runs on the Mac that
-/// has no Homebrew to install it with.
-///
-/// The line and the directory are the ones its install page serves: the script
-/// puts `opencode` in `$HOME/.opencode/bin` where `OPENCODE_INSTALL_DIR` says
-/// nothing, and that directory is what the unit writes to `session_path` — it
-/// is under the home rather than on any floor, which is the whole of why the
-/// write matters.
-///
-/// **The Intel Mac's alone, for now.** Every other machine here has a package
-/// for OpenCode — Homebrew's formula, the three archives' npm — and this is the
-/// one that has none; the same script runs on a Linux and is not what a ticked
-/// row there runs.
-const OPENCODE: Vendor = Vendor {
-    who: "OpenCode",
-    line: "curl -fsSL https://opencode.ai/install | bash",
-    lands: ".opencode/bin",
 };
 
 /// And Google's, which is what a ticked Antigravity CLI row runs on a Linux and
@@ -318,6 +353,17 @@ const CODEX_ON_INTEL: &str = "Codex has no installer script, and the package the
                               wants an npm this Mac has no package manager to install. Its \
                               binary is on its releases page, and it goes in ~/.local/bin, \
                               which every Mac session looks in.";
+
+/// And what the OpenCode row there says on a Mac that has no `npm`.
+///
+/// **The one row this arm installs off npm**, opencode 2 coming in a package
+/// and no longer in a script this Mac can run — see [`intel`]. node is the one
+/// thing this arm cannot install for itself: Homebrew has dropped the machine,
+/// so whatever node is here is the human's own, and a row that said only
+/// *absent* would send somebody to install what they cannot install yet.
+const NPM_ON_INTEL: &str = "OpenCode comes in an npm package, and this Mac has no npm — Homebrew, \
+                            which carries node on the other Mac, has dropped this one. Install \
+                            node from nodejs.org and tick this row again.";
 
 /// And GitHub's own release, which is what a ticked `gh` row runs on the Mac
 /// with no Homebrew to `brew install gh` with.
@@ -1526,7 +1572,7 @@ fn annexing(machine: &Machine, plan: &mut Plan) {
 /// the one raised command, and the vendors' own installers after it.
 fn packages(machine: &Machine, ticked: &[Dependency], packager: Packager) -> Plan {
     let mut packages: Vec<&str> = Vec::new();
-    let mut from_npm: Vec<&str> = Vec::new();
+    let mut from_npm: Vec<Npm> = Vec::new();
     let mut covers: Vec<Dependency> = Vec::new();
     let mut vendors: Vec<(Dependency, Vendor, PathBuf)> = Vec::new();
     let mut beyond: Vec<(Dependency, String)> = Vec::new();
@@ -1538,8 +1584,8 @@ fn packages(machine: &Machine, ticked: &[Dependency], packager: Packager) -> Pla
                 covers.push(*row);
             }
 
-            Installs::FromNpm(package) => {
-                from_npm.push(package);
+            Installs::FromNpm(npm) => {
+                from_npm.push(npm);
                 covers.push(*row);
             }
 
@@ -1578,9 +1624,7 @@ fn packages(machine: &Machine, ticked: &[Dependency], packager: Packager) -> Pla
         });
     }
 
-    if !from_npm.is_empty() {
-        lines.push(format!("{NPM} install -g {}", from_npm.join(" ")));
-    }
+    lines.extend(npm_lines(&from_npm));
 
     // Joined rather than raised apart, so that one press is one dialog — and
     // with `&&`, so that a package manager that failed is not followed by an
@@ -1592,8 +1636,8 @@ fn packages(machine: &Machine, ticked: &[Dependency], packager: Packager) -> Pla
             "Installing {}…",
             packages
                 .iter()
-                .chain(from_npm.iter())
                 .copied()
+                .chain(from_npm.iter().map(|npm| npm.package))
                 .collect::<Vec<&str>>()
                 .join(", ")
         ),
@@ -1622,6 +1666,47 @@ fn packages(machine: &Machine, ticked: &[Dependency], packager: Packager) -> Pla
         beyond,
         platform: machine.platform,
     }
+}
+
+/// What installing `harnesses` off npm comes to: the removals, and then the one
+/// `npm install -g` naming every package.
+///
+/// **Two lines rather than one**, and in that order: a package being replaced
+/// has to be off the machine before its successor can be installed at all —
+/// both of them ship a program called `opencode` and npm refuses the second
+/// (see [`OPENCODE_1`]) — so the removal cannot be left to follow the install
+/// or be joined onto it the other way round.
+///
+/// **And one removal line for all of them**, the way the install is one line
+/// for all of them: `npm uninstall -g` takes a list, and what is being kept to
+/// here is one dialog per press.
+///
+/// Nothing at all where nothing came off npm, which is what keeps an empty
+/// `npm install -g` out of the batch.
+fn npm_lines(harnesses: &[Npm]) -> Vec<String> {
+    if harnesses.is_empty() {
+        return Vec::new();
+    }
+
+    let replaced: Vec<&str> = harnesses.iter().filter_map(|npm| npm.replacing).collect();
+
+    let installing = format!(
+        "{NPM} install -g {}",
+        harnesses
+            .iter()
+            .map(|npm| npm.package)
+            .collect::<Vec<&str>>()
+            .join(" "),
+    );
+
+    if replaced.is_empty() {
+        return vec![installing];
+    }
+
+    vec![
+        format!("{NPM} uninstall -g {}", replaced.join(" ")),
+        installing,
+    ]
 }
 
 /// One unit running `vendor`'s own installer for `row`, as the user, landing in
@@ -1830,6 +1915,12 @@ fn on_a_mac(dependency: Dependency) -> OnAMac {
             name: "git",
             cask: false,
         }),
+        // Whose stable formula is opencode 2, so this is the one arm the port
+        // to 2.x left alone: what a tick does on a Mac still on the 1.x
+        // formula is upgrade it, `brew install` upgrading a formula that is
+        // installed and outdated unless `HOMEBREW_NO_INSTALL_UPGRADE` says
+        // otherwise (Homebrew's own manual page, `brew install`). Every other
+        // platform's OpenCode row changed package — see [`OPENCODE`].
         Dependency::OpenCode => OnAMac::Brew(Brew {
             name: "opencode",
             cask: false,
@@ -1859,8 +1950,8 @@ fn on_a_mac(dependency: Dependency) -> OnAMac {
     }
 }
 
-/// And every ticked row on an Intel Mac, which is the vendors' own installers
-/// and nothing else.
+/// And every ticked row on an Intel Mac, which is the vendors' own installers,
+/// one npm package, and GitHub's release zip.
 ///
 /// **Nothing is raised here at all, and there is no `brew` line to raise it
 /// for.** Homebrew has dropped this machine: its installer refuses an Intel Mac
@@ -1870,9 +1961,24 @@ fn on_a_mac(dependency: Dependency) -> OnAMac {
 /// *Macs*.
 ///
 /// **What is left is what installs under this user's home**: Anthropic's for
-/// Claude Code, xAI's for Grok Build and OpenCode's own, each of them the same
-/// unit the other arms run as the user, each landing under the home and each
-/// written to `session_path` — `.opencode/bin` being on no floor at all.
+/// Claude Code and xAI's for Grok Build, each of them the same unit the other
+/// arms run as the user, each landing under the home and each written to
+/// `session_path`.
+///
+/// **And OpenCode is npm's here as it is everywhere else.** It was this arm's
+/// third vendor script until the port to opencode 2: that script installs the
+/// 1.x line and refuses 2.x outright, while `@opencode/cli` names a
+/// `-darwin-x64` native package of its own — so the row is the same
+/// `npm install -g` the Linux and Windows arms run, as the user, nothing
+/// raised. **Run only where this machine has an `npm`**, which is the one
+/// thing this arm cannot install: node is a package manager's or a version
+/// manager's, and Homebrew has dropped this machine. Without one the row goes
+/// to the hint screen with the sentence that says so — see [`NPM_ON_INTEL`].
+///
+/// **And what an `npm install -g` lands in is nowhere worth writing down**,
+/// the way it is on a Linux: a global install under the node a Mac without
+/// Homebrew has is `/usr/local/bin`, which is on the floor a Mac session's
+/// `PATH` is composed from already — see `sandbox::APPLE_INSTALLS`.
 ///
 /// **And `gh` is GitHub's own release**, which is the one row here that is
 /// neither a package nor a vendor's script: a zip per release, unpacked into
@@ -1900,6 +2006,23 @@ fn intel(machine: &Machine, ticked: &[Dependency]) -> Plan {
                 None => beyond.push((*row, no_home(*row))),
             },
 
+            // As the user and raising nothing, this arm raising nothing at
+            // all: a global install is the human's node's business and the
+            // dialog this Mac never puts up could not help it.
+            OnAnIntelMac::FromNpm(npm) => match machine.found(NPM) {
+                Some(_) => units.push(Unit {
+                    line: npm_lines(&[npm]).join(" && "),
+                    covers: vec![*row],
+                    doing: format!("Installing {}…", npm.package),
+                    how: How::AsTheUser,
+                    lands: None,
+                    chain: None,
+                    regrants: None,
+                    making: None,
+                }),
+                None => beyond.push((*row, NPM_ON_INTEL.to_owned())),
+            },
+
             // Which lands under the home the same way a vendor's installer
             // does, and is the hint screen's for the same reason where there
             // is none to land under.
@@ -1919,8 +2042,9 @@ fn intel(machine: &Machine, ticked: &[Dependency]) -> Plan {
     }
 }
 
-/// How one row is installed on an Intel Mac: the vendor's own installer,
-/// GitHub's own release, nothing at all, or nothing that can be done from here.
+/// How one row is installed on an Intel Mac: the vendor's own installer, a
+/// package npm carries, GitHub's own release, nothing at all, or nothing that
+/// can be done from here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OnAnIntelMac {
     /// The sandbox row, and only it: `sandbox-exec` is Apple's own.
@@ -1928,6 +2052,11 @@ enum OnAnIntelMac {
 
     /// A vendor's own installer, run as the user under this user's home.
     Vendor(Vendor),
+
+    /// Or a package npm carries, installed globally under whatever node this
+    /// machine has — the OpenCode row, and only it, there being no Homebrew
+    /// here to carry node for the other one.
+    FromNpm(Npm),
 
     /// Or GitHub's release zip, unpacked under that home — the `gh` row, and
     /// only it. See [`GH_RELEASE`].
@@ -1938,7 +2067,7 @@ enum OnAnIntelMac {
     Beyond(&'static str),
 }
 
-/// Which of the four one row is.
+/// Which of the five one row is.
 fn on_an_intel_mac(dependency: Dependency) -> OnAnIntelMac {
     match dependency {
         Dependency::Sandbox => OnAnIntelMac::Nothing,
@@ -1946,13 +2075,29 @@ fn on_an_intel_mac(dependency: Dependency) -> OnAnIntelMac {
         Dependency::Claude => OnAnIntelMac::Vendor(CLAUDE),
         Dependency::Grok => OnAnIntelMac::Vendor(GROK),
         Dependency::Agy => OnAnIntelMac::Vendor(AGY),
-        Dependency::OpenCode => OnAnIntelMac::Vendor(OPENCODE),
+        Dependency::OpenCode => OnAnIntelMac::FromNpm(OPENCODE),
         Dependency::Gh => OnAnIntelMac::Release,
 
         Dependency::Git => OnAnIntelMac::Beyond(XCODE_TOOLS),
         Dependency::Codex => OnAnIntelMac::Beyond(CODEX_ON_INTEL),
 
         Dependency::Wsl => unreachable!("the WSL row is worked by `annexing`"),
+    }
+}
+
+/// And installing one npm harness as PowerShell takes it: the removal and the
+/// install, in that order, on one line.
+///
+/// One row is one raised unit on this platform, so a package being replaced is
+/// removed inside that unit rather than in a line of its own — see
+/// [`npm_lines`], which is the same two commands where the dialog is a Unix
+/// shell's.
+fn windows_npm(npm: Npm) -> String {
+    let installing = format!("{NPM} install -g {}", npm.package);
+
+    match npm.replacing {
+        Some(replaced) => format!("{NPM} uninstall -g {replaced}; {installing}"),
+        None => installing,
     }
 }
 
@@ -2017,13 +2162,19 @@ fn windows(machine: &Machine, ticked: &[Dependency]) -> Plan {
 
             OnWindows::Winget(id) => units.push(winget(vec![*row], id, None)),
 
-            OnWindows::FromNpm(package) => {
+            OnWindows::FromNpm(npm) => {
                 from_npm = true;
 
                 units.push(Unit {
-                    line: format!("{NPM} install -g {package}"),
+                    // The two lines joined with `;` rather than `&&`, this
+                    // dialog's shell being Windows PowerShell, where `&&` is
+                    // not a word at all — see [`powershell`]. Nothing is lost
+                    // by it: a removal that really failed leaves the old
+                    // program where it was, so the install behind it fails in
+                    // npm's own words and the row says so.
+                    line: windows_npm(npm),
                     covers: vec![*row],
-                    doing: format!("Installing {package}…"),
+                    doing: format!("Installing {}…", npm.package),
                     how: How::Raised,
                     lands: None,
                     chain: Some(Chain::Node),
@@ -2140,7 +2291,7 @@ enum OnWindows {
 
     /// A package npm carries, installed globally under the node the unit in
     /// front of it made sure of.
-    FromNpm(&'static str),
+    FromNpm(Npm),
 
     /// Or the vendor's own installer, which is the PowerShell one here — see
     /// [`CLAUDE_ON_WINDOWS`] and [`GROK_ON_WINDOWS`].
@@ -2160,8 +2311,8 @@ fn on_windows(dependency: Dependency) -> OnWindows {
         Dependency::Git => OnWindows::Winget("Git.Git"),
         Dependency::Gh => OnWindows::Winget("GitHub.cli"),
 
-        Dependency::Codex => OnWindows::FromNpm("@openai/codex"),
-        Dependency::OpenCode => OnWindows::FromNpm("opencode-ai"),
+        Dependency::Codex => OnWindows::FromNpm(CODEX),
+        Dependency::OpenCode => OnWindows::FromNpm(OPENCODE),
 
         Dependency::Claude => OnWindows::Vendor(CLAUDE_ON_WINDOWS),
         Dependency::Grok => OnWindows::Vendor(GROK_ON_WINDOWS),
@@ -2232,7 +2383,7 @@ enum Installs {
 
     /// A package npm carries, installed globally under the node the elevated
     /// batch has just made sure of.
-    FromNpm(&'static str),
+    FromNpm(Npm),
 
     /// Or the vendor's own installer, run as the user — see [`Vendor`].
     Vendor(Vendor),
@@ -2253,8 +2404,8 @@ fn installs(packager: Packager, dependency: Dependency) -> Installs {
         Dependency::Git => Installs::Package("git"),
         Dependency::Gh => Installs::Package(packager.gh),
 
-        Dependency::Codex => Installs::FromNpm("@openai/codex"),
-        Dependency::OpenCode => Installs::FromNpm("opencode-ai"),
+        Dependency::Codex => Installs::FromNpm(CODEX),
+        Dependency::OpenCode => Installs::FromNpm(OPENCODE),
 
         Dependency::Claude => Installs::Vendor(CLAUDE),
         Dependency::Grok => Installs::Vendor(GROK),
@@ -2633,6 +2784,40 @@ mod tests {
         assert_eq!(
             line(&plan(&machine(Distro::Arch), TICKED)),
             "pacman -S --noconfirm bubblewrap git nodejs npm && npm install -g @openai/codex",
+        );
+    }
+
+    /// And a ticked OpenCode row takes the 1.x package off the machine before
+    /// it installs the 2.x one, in the same batch and in that order.
+    ///
+    /// **An install that left `opencode-ai` where it was would change
+    /// nothing.** Both packages ship a program called `opencode`, and npm
+    /// refuses to overwrite one it did not install: measured against npm 11.19
+    /// and `@opencode/cli` 2.4.2, the install exits non-zero with `EEXIST` and
+    /// lands nothing at all. So the removal is in front of it, joined with
+    /// `&&` — a removal that really failed leaves the old program where it is,
+    /// and the install behind it would fail for exactly that.
+    ///
+    /// **One removal line for every ticked npm row**, the way the install is
+    /// one line for all of them: a press is one dialog, and `npm uninstall -g`
+    /// takes a list.
+    #[test]
+    fn a_ticked_opencode_row_removes_the_1x_package_before_installing_the_2x_one() {
+        assert_eq!(
+            line(&plan(&machine(Distro::Ubuntu), &[Dependency::OpenCode])),
+            "apt-get update; apt-get install -y nodejs npm && \
+             npm uninstall -g opencode-ai && npm install -g @opencode/cli",
+        );
+
+        // And beside Codex, which replaces nothing: one removal naming the one
+        // package that has a predecessor, and one install naming both.
+        assert_eq!(
+            line(&plan(
+                &machine(Distro::Arch),
+                &[Dependency::Codex, Dependency::OpenCode],
+            )),
+            "pacman -S --noconfirm nodejs npm && npm uninstall -g opencode-ai && \
+             npm install -g @openai/codex @opencode/cli",
         );
     }
 
@@ -3051,6 +3236,10 @@ mod tests {
     /// which no Mac since Catalina allows — and then installed a Homebrew whose
     /// installer refuses the machine anyway. Now every one of them lands under
     /// this user's own home.
+    ///
+    /// OpenCode is not among them any more: it comes off npm here as it does
+    /// everywhere else, which is
+    /// [`an_intel_mac_installs_opencode_off_npm_as_the_user`].
     #[test]
     fn an_intel_mac_installs_with_the_vendors_own_and_raises_nothing() {
         let plan = plan(
@@ -3059,12 +3248,11 @@ mod tests {
                 Dependency::Sandbox,
                 Dependency::Claude,
                 Dependency::Grok,
-                Dependency::OpenCode,
                 Dependency::Gh,
             ],
         );
 
-        let [claude, grok, opencode, gh] = plan.units.as_slice() else {
+        let [claude, grok, gh] = plan.units.as_slice() else {
             panic!("one unit per row that installs, and no other: {plan:?}");
         };
 
@@ -3080,21 +3268,6 @@ mod tests {
         assert_eq!(grok.line, "curl -fsSL https://x.ai/cli/install.sh | bash");
         assert_eq!(grok.how, How::AsTheUser);
         assert_eq!(grok.lands, Some(PathBuf::from(HOME).join(".grok/bin")));
-
-        // OpenCode's own, which is this machine's alone: every other tab has a
-        // package for it, and this one has no Homebrew to install one with.
-        assert_eq!(
-            opencode.line,
-            "curl -fsSL https://opencode.ai/install | bash"
-        );
-        assert_eq!(opencode.how, How::AsTheUser);
-        assert_eq!(opencode.doing, "Running OpenCode's installer…");
-        assert_eq!(opencode.covers, [Dependency::OpenCode]);
-        assert_eq!(
-            opencode.lands,
-            Some(PathBuf::from(HOME).join(".opencode/bin")),
-            "which is on no floor at all, so the write to `session_path` is the whole of it",
-        );
 
         for unit in plan.units.as_slice() {
             assert_eq!(
@@ -3182,35 +3355,108 @@ mod tests {
         }
     }
 
-    /// And an Intel Mac whose environment names no home has nowhere for any of
-    /// the four installs to land, so every one of them is the hint screen's —
-    /// GitHub's release with the rest, it being a copy into that same home.
+    /// OpenCode on an Intel Mac is npm's, run as the user, with the 1.x
+    /// package taken off in front of it.
+    ///
+    /// **The one row of this arm that is a package rather than a script.** The
+    /// vendor script this replaces installs the 1.x line and refuses 2.x
+    /// outright, and `@opencode/cli` names a `-darwin-x64` native package of
+    /// its own — so the row became the same `npm install -g` every other
+    /// platform runs. Nothing is raised, this arm raising nothing at all, and
+    /// nothing is written to `session_path`: a global install under the node a
+    /// Mac without Homebrew has is `/usr/local/bin`, which is on the Mac floor
+    /// already.
+    ///
+    /// Unix only, for [`stated`]'s reason: what says this machine has an `npm`
+    /// is a stub on a `PATH` written the Unix way.
+    #[cfg(unix)]
+    #[test]
+    fn an_intel_mac_installs_opencode_off_npm_as_the_user() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::stand_ins::program(&dir.path().join(NPM), "#!/bin/sh\nexit 0\n");
+
+        let plan = plan(
+            &stated(Distro::MacOsIntel, dir.path()),
+            &[Dependency::OpenCode],
+        );
+
+        let [opencode] = plan.units.as_slice() else {
+            panic!("the one row, and one unit for it: {plan:?}");
+        };
+
+        assert_eq!(
+            opencode.line,
+            "npm uninstall -g opencode-ai && npm install -g @opencode/cli",
+        );
+        assert_eq!(opencode.covers, [Dependency::OpenCode]);
+        assert_eq!(opencode.doing, "Installing @opencode/cli…");
+        assert_eq!(
+            opencode.how,
+            How::AsTheUser,
+            "nothing on this machine is raised",
+        );
+        assert_eq!(opencode.chain, None, "and nothing stands on a Homebrew");
+        assert_eq!(
+            opencode.lands, None,
+            "a -g install is on the Mac floor already",
+        );
+        assert_eq!(beyond(&plan), []);
+    }
+
+    /// And an Intel Mac with no `npm` sends the row to the hint screen, naming
+    /// the one thing this arm cannot install for itself.
+    ///
+    /// node is a package manager's or a version manager's, and Homebrew — which
+    /// carries it on the other Mac — has dropped this one. So the sentence says
+    /// where to get node rather than leaving the row saying *absent* over a
+    /// program the human cannot yet install.
+    #[test]
+    fn an_intel_mac_with_no_npm_sends_the_opencode_row_to_the_hint_screen() {
+        let plan = plan(&machine(Distro::MacOsIntel), &[Dependency::OpenCode]);
+
+        assert!(plan.units.is_empty(), "nothing to run: {plan:?}");
+        assert_eq!(beyond(&plan), [Dependency::OpenCode]);
+
+        let why = &plan.beyond[0].1;
+
+        assert!(why.contains("npm") && why.contains("nodejs.org"), "{why}");
+    }
+
+    /// And an Intel Mac whose environment names no home has nowhere for the
+    /// installs that land under one, so each of them is the hint screen's —
+    /// GitHub's release with them, it being a copy into that same home.
+    ///
+    /// OpenCode is not among them any more: an `npm install -g` lands on the
+    /// floor rather than under the home, so what that row wants is an `npm`
+    /// and not a home.
     #[test]
     fn an_intel_mac_with_no_home_installs_nothing() {
         let plan = plan(
             &under(Distro::MacOsIntel, &PathBuf::new(), None),
-            &[Dependency::Claude, Dependency::OpenCode, Dependency::Gh],
+            &[Dependency::Claude, Dependency::Gh],
         );
 
         assert!(plan.units.is_empty(), "{plan:?}");
-        assert_eq!(
-            beyond(&plan),
-            [Dependency::Claude, Dependency::OpenCode, Dependency::Gh],
-        );
+        assert_eq!(beyond(&plan), [Dependency::Claude, Dependency::Gh]);
         assert!(
-            plan.beyond[1].1.contains("OpenCode") && plan.beyond[1].1.contains("home"),
+            plan.beyond[0].1.contains("Claude Code") && plan.beyond[0].1.contains("home"),
             "the row is named in its own words: {:?}",
-            plan.beyond[1].1,
+            plan.beyond[0].1,
         );
         assert!(
-            plan.beyond[2].1.contains("GitHub CLI") && plan.beyond[2].1.contains("home"),
+            plan.beyond[1].1.contains("GitHub CLI") && plan.beyond[1].1.contains("home"),
             "and so is this one: {:?}",
-            plan.beyond[2].1,
+            plan.beyond[1].1,
         );
     }
 
     /// And the Apple-silicon Mac is untouched by any of it: a `brew` there
     /// still installs what Homebrew carries, OpenCode included.
+    ///
+    /// **Which is the one arm the port to opencode 2 left alone.** Homebrew's
+    /// stable formula is already 2.x, and `brew install` upgrades a formula
+    /// that is installed and outdated, so this line is the upgrade path on this
+    /// Mac without naming a second command — see [`on_a_mac`].
     #[test]
     fn the_apple_silicon_mac_still_installs_opencode_with_homebrew() {
         let plan = plan(&machine(Distro::MacOs), &[Dependency::OpenCode]);
@@ -3799,7 +4045,24 @@ mod tests {
 
         let plan = plan(&windows_machine(dir.path()), &[Dependency::OpenCode]);
 
-        assert_eq!(line(&plan), "npm install -g opencode-ai");
+        assert_eq!(
+            line(&plan),
+            "npm uninstall -g opencode-ai; npm install -g @opencode/cli",
+            "and the 1.x package comes off in front of the 2.x one, joined with \
+             a `;` rather than an `&&`: this dialog's shell is PowerShell",
+        );
+    }
+
+    /// And the removal is opencode's alone: a row whose package replaces
+    /// nothing is one `npm install -g` and no more.
+    #[test]
+    fn a_windows_npm_row_that_replaces_nothing_removes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::stand_ins::program(&dir.path().join("npm.CMD"), "@exit 0\n");
+
+        let plan = plan(&windows_machine(dir.path()), &[Dependency::Codex]);
+
+        assert_eq!(line(&plan), "npm install -g @openai/codex");
     }
 
     /// The sandbox row there is the account this Data Directory's sessions run

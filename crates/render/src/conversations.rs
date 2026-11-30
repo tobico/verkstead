@@ -2805,6 +2805,22 @@ pub struct AgentOutputEvent {
     /// session started before this was written down, which the reading draws
     /// without a mark rather than guessing one.
     pub agent_type: Option<crate::AgentType>,
+
+    /// And which release of that harness ran it: `2.3.0` for an OpenCode
+    /// session launched on opencode 2.3.0.
+    ///
+    /// **What makes a behaviour read off a transcript attributable.** An
+    /// escape sequence, a store schema, the shape of a tool call: each was
+    /// measured against some release, and a record that said only *OpenCode*
+    /// would leave a run from before an upgrade and one from after it reading
+    /// alike. Off the record beside the three above and for their reason.
+    ///
+    /// `null` wherever there is nothing true to say: a harness whose release
+    /// Verkstead does not read — which is every one but OpenCode — one that
+    /// was not on this machine when the session started, and a session from
+    /// before any of this was written down. The reading says nothing rather
+    /// than guessing.
+    pub release: Option<String>,
 }
 
 /// A Question Set as the Timeline shows it: what it was called, the table of
@@ -3296,6 +3312,7 @@ fn agent_output(session: AgentSession) -> AgentOutputEvent {
         profile: session.profile,
         model: session.model,
         agent_type: session.agent_type,
+        release: session.release,
         // Idle is a thing a running session is, and the caller reads the two
         // off different places — so the pair is made consistent here rather
         // than at each of them.
@@ -3331,6 +3348,10 @@ pub struct AgentSession {
     pub profile: Option<String>,
     pub model: Option<String>,
     pub agent_type: Option<crate::AgentType>,
+
+    /// And which release of it, which is the record's too — see
+    /// [`AgentOutputEvent::release`].
+    pub release: Option<String>,
 }
 
 /// A Question Set as an Event, summarised on the way.

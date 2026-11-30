@@ -390,7 +390,24 @@ model: string | null,
  * session started before this was written down, which the reading draws
  * without a mark rather than guessing one.
  */
-agent_type: AgentType | null, };
+agent_type: AgentType | null, 
+/**
+ * And which release of that harness ran it: `2.3.0` for an OpenCode
+ * session launched on opencode 2.3.0.
+ *
+ * **What makes a behaviour read off a transcript attributable.** An
+ * escape sequence, a store schema, the shape of a tool call: each was
+ * measured against some release, and a record that said only *OpenCode*
+ * would leave a run from before an upgrade and one from after it reading
+ * alike. Off the record beside the three above and for their reason.
+ *
+ * `null` wherever there is nothing true to say: a harness whose release
+ * Verkstead does not read — which is every one but OpenCode — one that
+ * was not on this machine when the session started, and a session from
+ * before any of this was written down. The reading says nothing rather
+ * than guessing.
+ */
+release: string | null, };
 
 /**
  * Which agent a session runs, on its own rather than as an account's shape.
@@ -530,6 +547,25 @@ error: string,
  * Empty when the request failed for some other reason.
  */
 violations?: Array<Violation>, };
+
+/**
+ * Whether Smart App Control is on, and in which of its two states.
+ *
+ * **Windows decides what may run on the machine, and a session's own build is
+ * not on its list.** What the setting enforces is that an executable be signed
+ * by somebody Microsoft's cloud service vouches for, so a binary a session
+ * compiled a minute ago in its own worktree will not start at all — *An
+ * Application Control policy has blocked this file* — and nothing Verkstead
+ * can do reaches that: the policy takes no allow rule and trusts no
+ * certificate added on the machine. Turning it off is the human's, in Windows
+ * Security, and it cannot be turned back on without reinstalling Windows.
+ * Verkstead says what the state is and never writes it.
+ *
+ * Read unprivileged off the machine's own code-integrity policy — see
+ * `crate::app_control` on the server side, which is the one read, and the
+ * three places that draw it.
+ */
+export type AppControl = "Enforcing" | "Evaluation";
 
 /**
  * A Question or a Sub-question as the page draws it: the name it answers to,
@@ -1030,7 +1066,7 @@ export type BriefSaved = "Saved" | "NoSuchConversation" | "NotDrafting";
  * a picker, and a Pairing made against one goes on reading as a Pairing — with
  * a broken Profile in it.
  */
-export type Broken = "DirMissing" | "ConfigMissing" | "HomeMissing" | "NoBoundDevice" | "HarnessMissing" | "SignedOut";
+export type Broken = "DirMissing" | "ConfigMissing" | "HomeMissing" | "NoBoundDevice" | "HarnessMissing" | "HarnessTooOld" | "SignedOut";
 
 /**
  * One session's Capture, whole, as the details pane receives it.
@@ -4502,7 +4538,18 @@ run: RunView | null,
  * `None` is a machine nothing told, which is a stated one no suite pointed
  * at a directory.
  */
-data_directory: string | null, };
+data_directory: string | null, 
+/**
+ * And whether Smart App Control is on, on a Windows machine that has it —
+ * which is the one thing this reading says about the machine that no row
+ * of it is a thing to install.
+ *
+ * `null` is every machine it is off on and every machine that has no such
+ * setting, which is both Unixes: nothing to warn about is nothing drawn.
+ * See [`AppControl`], which is what each of the two states means for a
+ * session.
+ */
+app_control: AppControl | null, };
 
 /**
  * What a press asking for another terminal says: nothing, for one of
@@ -6143,12 +6190,14 @@ export type Screen = { repaint: string, columns: number, rows: number, };
 /**
  * Where a program was seen that a session still cannot run.
  *
- * The half of *absent* that is worth a sentence. A name is missing in four
+ * The half of *absent* that is worth a sentence. A name is missing in five
  * ways that are not the same thing to do anything about, and a row saying only
  * *absent* would send somebody to install what they have already got: a
  * program on the server's own `PATH` and not on a session's is a shell profile
- * and a restart rather than an install, and a `claude` that is the desktop app
- * is Claude Code already on the machine with no CLI on the end of its name.
+ * and a restart rather than an install, a `claude` that is the desktop app is
+ * Claude Code already on the machine with no CLI on the end of its name, and
+ * an `opencode` on the 1.x line is an install to replace rather than one to
+ * start.
  *
  * Flat on the wire — `{"seen": "Beyond", "at": "…"}` — the way
  * [`DependencyState`] is, so the viewer narrows on a field rather than
@@ -6176,7 +6225,15 @@ at: string, } | { "seen": "Desktop",
 /**
  * The desktop app, where the name resolved.
  */
-at: string, };
+at: string, } | { "seen": "TooOld", 
+/**
+ * Where the name resolved, which is the install to be replaced.
+ */
+at: string, 
+/**
+ * And the release it answered with, as it said it: `1.19.6`.
+ */
+version: string, };
 
 /**
  * Where the serve switch is being put.
@@ -6698,6 +6755,23 @@ share_on_done: boolean,
  * And the Sandbox Configuration binds, from both of the places they are said.
  */
 paths: PathsView, 
+/**
+ * And whether Smart App Control is on, on a Windows machine that has it —
+ * which is the standing line in the Sandbox section, and the second of the
+ * three places that state is drawn.
+ *
+ * **Read-only, the way a language's `compiling` is**: it is the machine
+ * rather than a setting, and turning it off is the human's one-way
+ * decision in Windows Security. It is here because the wizard is a first
+ * run rather than somewhere to go back to, and this is where a condition
+ * is read long after one — a machine that has hardened since onboarding
+ * says so here and nowhere else on the page.
+ *
+ * `null` is every machine with nothing to warn about, which is both
+ * Unixes and every Windows box the setting is off on. See
+ * [`crate::AppControl`].
+ */
+app_control: AppControl | null, 
 /**
  * And the comments nobody wants addressed, in the order they were written
  * down — empty on a Verkstead that has been told to ignore nothing, which
@@ -8191,8 +8265,8 @@ id: number, line: string, };
 export type UnreadEntry = { 
 /**
  * Why, as a clause the page puts the words *its entry in `config.yaml`* in
- * front of — `sets PATH, which is a variable the Sandbox sets itself`, or
- * `could not be read: …` in the reader's own words.
+ * front of — `sets PATH, which the Sandbox sets itself. Take that name out
+ * of the entry`, or `could not be read: …` in the reader's own words.
  *
  * The server's sentence rather than a code the page turns into one: what
  * goes wrong in a file somebody hand-wrote is open-ended, and a viewer

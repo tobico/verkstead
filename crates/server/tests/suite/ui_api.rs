@@ -1014,7 +1014,7 @@ async fn dismissing_it_twice_says_the_same_thing() {
 async fn retire_on_a_memos_card_takes_it_out_of_the_prompt_and_restore_puts_it_back() {
     let (_dir, pool, app) = fresh_app().await;
 
-    let session = store::start_capture(&pool, ASKING_FROM, Some("task-02"), None)
+    let session = store::start_capture(&pool, ASKING_FROM, Some("task-02"), None, None)
         .await
         .unwrap();
     let memo = store::leave_memo(
@@ -1095,7 +1095,7 @@ async fn retire_on_a_memos_card_takes_it_out_of_the_prompt_and_restore_puts_it_b
 async fn a_press_on_a_retired_memo_keeps_its_stamp_and_one_that_is_no_memo_says_so() {
     let (_dir, pool, app) = fresh_app().await;
 
-    let session = store::start_capture(&pool, ASKING_FROM, Some("task-02"), None)
+    let session = store::start_capture(&pool, ASKING_FROM, Some("task-02"), None, None)
         .await
         .unwrap();
     let memo = store::leave_memo(

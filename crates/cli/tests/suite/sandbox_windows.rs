@@ -170,6 +170,7 @@ impl Grilling {
         Sandbox::for_conversation(
             &self.conversation,
             &self.profile,
+            self.profile.model(),
             // The account said outright, which is the one thing a temporary Data
             // Directory cannot name for itself — see [`the_machines_account`].
             &Homes::on(

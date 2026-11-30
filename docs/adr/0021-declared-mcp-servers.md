@@ -143,3 +143,42 @@ stamp, and **declaring a removed name again is a new record** under a new uuid
 declarations, refused at the press against every one this device holds,
 whoever wrote it.
 
+
+## Amended: OpenCode's entry on opencode 2, and Code Mode
+
+*Amended 2026-11-28, with the port of the OpenCode backend to opencode 2.* The
+entry Verkstead writes for a declared server is `mcp.servers.<name>` rather than
+the 1.x `mcp.<name>`, and it carries one key it did not carry before:
+`codemode: false`.
+
+Read off a real **opencode 2.3.0**. `opencode mcp add --url <url> --header
+<name>=<value> <name>` writes exactly that shape itself, its schema's
+`Config.MCP` is `{timeout, servers}`, and a session reads `config.mcp.servers`.
+The 1.x shape is still read — a key under `mcp` that is neither `servers` nor
+`timeout` is taken as a legacy entry and moved in beside these — so what is on
+the record still launches; this is the shape a new one is written in.
+
+**Code Mode is the part that is a decision rather than a rename.** On by
+default, it stops exposing a server's tools under their own names and gives the
+session one `execute` tool taking JavaScript, where the same tool is reached as
+`tools.<server>.<tool>()`. A Conversation's skills are told their tools are
+named `<server>_<tool>` — ADR-0011's instructions text, per harness — and that
+name is the one a skill writes down, so Code Mode is turned off for Verkstead's
+entries. Measured twice over one server, against a server that recorded what it
+was asked: with the key absent the session called `execute {"code": "return
+await tools.verkstead.ping()"}`, and with it `false` it called `verkstead_ping`.
+Both reached the server; only the second answers to the name.
+
+The account's own servers are untouched by this, because the account's `mcp` is
+not among what a root carries — so nothing turns Code Mode off anywhere but on
+the Conversation's own entries, and how the human works outside a session is
+their business.
+
+**And still nothing is written about approvals.** opencode 2 takes an ordered
+array of action, resource and effect rules under `permissions`, over an
+allow-everything base; the file written for a 1.x session carried no
+`permission` of any shape to port into it, and the one approvals bypass stays
+`--auto` on the launch line, which is ADR-0011's. Measured on 2.3.0: a session
+launched `--auto` against a file with no such key called an attached server's
+tool with no prompt in front of it. A key that changes nothing is a key not
+written, which is what was decided about codex's per-server approval mode.

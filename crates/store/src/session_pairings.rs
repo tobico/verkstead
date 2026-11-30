@@ -18,7 +18,8 @@
 //! Which agent ran it is a second table beside that one, for the same reason
 //! once more: it is a fact that arrived after the pairing did. Written in the
 //! same transaction, so an Event carries the whole of what its session ran
-//! under or none of it.
+//! under or none of it. And which **release** of that agent is a third beside
+//! those two, for the same reason a third time.
 //!
 //! An Event with no row is a session started before any of this was written
 //! down, and it is not an error anywhere: what it means is a session whose
@@ -27,7 +28,10 @@
 //! session from before the name was written down or one launched under a
 //! Profile nobody named — see [`RanUnder::profile`]. An Event with a pairing
 //! and no agent type is that one table later — a session from after the pairing
-//! was written down and before the agent was — and it reads the same way.
+//! was written down and before the agent was — and it reads the same way. An
+//! Event with no release is the ordinary case rather than an old one: four of
+//! the five harnesses have no release Verkstead reads, so a row there is the
+//! exception and its absence says nothing at all.
 
 use std::collections::HashMap;
 
@@ -66,6 +70,20 @@ pub struct RanUnder {
     ///
     /// `None` for a session started before this was written down.
     pub agent_type: Option<super::AgentType>,
+
+    /// And which release of that harness ran it: `2.3.0` for an OpenCode
+    /// session launched on opencode 2.3.0.
+    ///
+    /// A copy for the two copies above's reason, and the fact that goes
+    /// staler than either: the install it names is upgraded under Verkstead's
+    /// feet, so what ran a session is knowable at the launch and nowhere
+    /// afterwards. It is what makes a behaviour measured off a transcript —
+    /// an escape sequence, a store schema — attributable to a release later.
+    ///
+    /// `None` wherever there was nothing true to write: a harness whose
+    /// release Verkstead does not read, one that would not say which it was,
+    /// and a session from before this was written down.
+    pub release: Option<String>,
 }
 
 /// The table the pairings live in, and the one the agents do.
@@ -95,6 +113,21 @@ pub(crate) async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .await
     .context("creating the session_agents table")?;
 
+    // And a third beside the two, for the reason the second is beside the
+    // first: the release a session's harness was on is a fact that arrived
+    // after the agent did, and there is no migration machinery here to widen a
+    // row with. The version as the harness printed it, with whatever it put in
+    // front of that taken off — see [`RanUnder::release`].
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS session_releases (
+             event_id INTEGER PRIMARY KEY REFERENCES timeline_events(id),
+             release  TEXT NOT NULL
+         ) STRICT",
+    )
+    .execute(pool)
+    .await
+    .context("creating the session_releases table")?;
+
     Ok(())
 }
 
@@ -109,6 +142,7 @@ pub(crate) async fn pair_session(
     conn: &mut sqlx::SqliteConnection,
     event_id: i64,
     ran_under: &super::Pairing,
+    release: Option<&str>,
 ) -> Result<()> {
     sqlx::query("INSERT INTO session_pairings (event_id, profile, model) VALUES (?, ?, ?)")
         .bind(event_id)
@@ -121,9 +155,24 @@ pub(crate) async fn pair_session(
     sqlx::query("INSERT INTO session_agents (event_id, agent_type) VALUES (?, ?)")
         .bind(event_id)
         .bind(ran_under.profile.agent_type().word())
-        .execute(conn)
+        .execute(&mut *conn)
         .await
         .with_context(|| format!("recording which agent ran the session of Event {event_id}"))?;
+
+    // A row only where there is a release to name: a harness whose release
+    // Verkstead does not read, and one that would not say which it was, write
+    // nothing rather than a null — the absent row and the null would read
+    // alike, and the table with no nulls in it is the one that cannot lie.
+    if let Some(release) = release {
+        sqlx::query("INSERT INTO session_releases (event_id, release) VALUES (?, ?)")
+            .bind(event_id)
+            .bind(release)
+            .execute(conn)
+            .await
+            .with_context(|| {
+                format!("recording which release ran the session of Event {event_id}")
+            })?;
+    }
 
     Ok(())
 }
@@ -160,10 +209,17 @@ pub async fn newest_agent(
         })
 }
 
-/// One row of the join below: the Event, the Profile's name, the model, and the
-/// word the agent was written down as — every one of them nullable but the
-/// Event, each for a reason [`RanUnder`]'s own fields give.
-type Row = (i64, Option<String>, Option<String>, Option<String>);
+/// One row of the join below: the Event, the Profile's name, the model, the
+/// word the agent was written down as, and the release it was on — every one
+/// of them nullable but the Event, each for a reason [`RanUnder`]'s own fields
+/// give.
+type Row = (
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 /// What every session on a Conversation's Timeline ran under, by the Event each
 /// one printed into.
@@ -177,10 +233,11 @@ pub(crate) async fn on_timeline(
     conversation_id: i64,
 ) -> Result<HashMap<i64, RanUnder>> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT p.event_id, p.profile, p.model, a.agent_type
+        "SELECT p.event_id, p.profile, p.model, a.agent_type, r.release
          FROM session_pairings p
          JOIN timeline_events e ON e.id = p.event_id
          LEFT JOIN session_agents a ON a.event_id = p.event_id
+         LEFT JOIN session_releases r ON r.event_id = p.event_id
          WHERE e.conversation_id = ?",
     )
     .bind(conversation_id)
@@ -191,7 +248,7 @@ pub(crate) async fn on_timeline(
     })?;
 
     rows.into_iter()
-        .map(|(event_id, profile, model, agent_type)| {
+        .map(|(event_id, profile, model, agent_type, release)| {
             // Read back into the type rather than passed along as the word, so a
             // word nothing here wrote is heard about where it is read instead of
             // reaching the wire as something no reader has a case for.
@@ -209,6 +266,7 @@ pub(crate) async fn on_timeline(
                     profile,
                     model,
                     agent_type,
+                    release,
                 },
             ))
         })

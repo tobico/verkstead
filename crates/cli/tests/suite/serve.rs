@@ -673,6 +673,15 @@ fn the_directories_default_to_the_platform_directories() {
     // Which variables those are, and the name Verkstead's own directory takes
     // under them: the binary's name in lowercase where the XDG conventions are
     // read, and the product's name where the application-data ones are.
+    //
+    // **Three platforms rather than two**, which is where this stood wrong on a
+    // Mac. That platform is XDG for its cache and Apple's own for its data —
+    // `$XDG_CACHE_HOME/verkstead` beside
+    // `~/Library/Application Support/Verkstead` — so a pair of arms split on
+    // `cfg!(windows)` alone asserted Linux's data directory there, and the
+    // `XDG_DATA_HOME` set below is a variable that arm never reads. Every Mac
+    // failed this one test for it. See `platform::default_data_dir` and
+    // `platform::default_cache_dir`, whose arms these mirror.
     let (says_data, says_cache) = match cfg!(windows) {
         true => ("APPDATA", "LOCALAPPDATA"),
         false => ("XDG_DATA_HOME", "XDG_CACHE_HOME"),
@@ -694,9 +703,12 @@ fn the_directories_default_to_the_platform_directories() {
     );
 
     let logged = uncoloured(&serving.stop());
-    let chosen = match cfg!(windows) {
-        true => data.join("Verkstead"),
-        false => data.join("verkstead"),
+    let chosen = if cfg!(windows) {
+        data.join("Verkstead")
+    } else if cfg!(target_os = "macos") {
+        home.join("Library/Application Support").join("Verkstead")
+    } else {
+        data.join("verkstead")
     };
     let cached = match cfg!(windows) {
         true => cache.join("Verkstead").join("Cache"),

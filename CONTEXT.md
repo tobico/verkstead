@@ -791,6 +791,38 @@ than against the directory codex was started in. What the resume line carries
 instead is the answer to the one question a carried rollout makes codex stop and
 ask — whether to resume in the directory the rollout records or the one it was
 started in — and the answer is the Worktree the work is now in.
+**And Claude's log has to be under this Worktree's entry.** claude resumes a session
+id from whichever entry of `projects/` it is under, but inside the sandbox
+`projects/` holds two entries and nothing else — the Repo's and this Worktree's — so a
+log under a third is in the account and out of the session's sight, and `--resume`
+says *No conversation found*. Which is where one lands whenever the Worktree here is
+named differently from the one the session ran in: a branch renamed after its
+Worktree was cut arrives as a checkout named for the new name, while its log was
+written back under the entry for the old one. So a log found under another entry is
+moved, with the directory claude keeps beside it, under this Worktree's own — never
+copied, a log in two places being a conversation appended to in one of them.
+**And the way back is the entry the account's own store holds.** A **Memory sync**
+names the Worktree's part off a stem — the name this Conversation's Worktree
+directory carries on the device about to run the session — and each end joins that
+stem onto its own worktrees directory. Which is the same answer twice wherever
+nothing was renamed, and two different ones where a branch was renamed after one of
+the two checkouts was cut: a checkout keeps the name it was cut under for good, so
+the device holding the account has the logs under its own name for it and is asked
+for an entry that holds nothing. So that device answers off its **store** instead of
+off the stem — whichever entry of `projects/` keeps this Conversation's newest
+session's log is the one it hands over, where the device about to run the session
+still names the entry claude will look under there. The one thing about a part the
+two ends name differently on purpose, and what closes the way home: what the
+session wrote goes back on top of the one copy that device holds rather than beside
+it under a second name.
+**So a store holds one log of a session or none.** Two is what an account written
+before that rule holds — the copy a device wrote before the work moved, and the one
+that came home under another name — and which of them is the conversation is read
+off their bytes: where one holds the other, that one is filed under this Worktree's
+entry and the rest are taken off the account, each being its opening and nothing
+more. Two that have gone different ways are two branches of one conversation,
+neither of them where it was left, and that is Verkstead's own **Resume** with the
+reason said — the sixth below.
 **And Grok's store has to be put right before it is anything to resume against.**
 Grok files a session's directory under its own encoding of the working directory the
 session ran in, and the sync carries that directory verbatim — so the log arrives
@@ -802,13 +834,17 @@ rather than by working out what grok would have called one. Which leaves a devic
 that has never run grok in this Worktree with nowhere to put it: that is
 Verkstead's own Resume, and the session it starts leaves the directory there for
 the visit after it.
-**And OpenCode is both of those at once: named by nothing, and keyed by the
-directory.** Its id is the store's own, as Codex's is — opencode keeps a row per
-session in one database rather than a log apiece, and the reader that follows those
-records already finds the row recording this Worktree that appeared after this
-session was launched. That row carries the id, and it goes on the record beside the
-session the moment the row is found. Its resume is the session flag with that id,
-the prompt under its own flag as it already is, and the model and the approvals
+**And OpenCode is both of those at once: named by nothing Verkstead picked, and
+keyed by the directory.** Its id is the store's own, as Codex's is — opencode
+keeps a row per session in one database rather than a log apiece — and it
+arrives two ways. **The session says it**, in the state it reports on its own
+terminal, which carries the id from the moment there is a row to carry; and
+where no report ever comes, **the reader finds it**, the row recording this
+Worktree that appeared after this session was launched being the one. Either
+way the id goes on the record beside the session the moment it is known, and the
+session's own word is preferred for being both earlier and surer than a match on
+a directory and a moment. Its resume is the session flag with that id, the
+prompt under its own flag as it already is, and the model and the approvals
 unchanged.
 **What it needs put right is one column.** The sync carries the whole database,
 because narrowing further means writing rows of a schema that is opencode's own and
@@ -833,7 +869,7 @@ about a move.
 one. What the name is *for* is finding the log the harness keeps, and a resumed
 claude goes on writing the log it resumed — so a row naming anything else would be
 a **Transcript** read out of the wrong file.
-**Five things leave it Verkstead's Resume, and each of them is said on the
+**Six things leave it Verkstead's Resume, and each of them is said on the
 Timeline.** The human presses one thing and can see two outcomes from it: a
 resumed agent picks up mid-sentence and a re-primed one starts the state again
 from the record, and from the outside both are a session appearing. So the
@@ -859,19 +895,32 @@ harness other than the one that session ran on** is the third, a Conversation wh
 Profile was changed under it having a log no other backend can read. **A log that is
 not where the harness will look for it** is the fourth, and it is proved rather than
 assumed: Claude's store crosses as a labelled
-part each machine names its own path for, so it should land under this device's own
-encoding of this device's Worktree path with nothing to do — but the part the home
-device named it off is *its* worktrees directory joined onto the stem this Worktree
-carries, and a stem that came out differently here is a part asked for under a name
-the sending device never used. Grok's is the same word with the relocation above in
+part each machine names its own path for, so it lands under this device's own
+encoding of this device's Worktree path — the device holding the account answering
+off the entry its store keeps this Conversation's logs under, which is what makes
+that so however differently the two machines name their checkouts. A log that
+landed anywhere else in the store is moved under this Worktree's own entry, the one
+the sandbox joins, and what is left of the reason is a log that is nowhere in the
+store and a move the filesystem refused. Grok's is the same word with the relocation above in
 front of it: a store with no directory of this Worktree's, a session directory that
 did not cross, and a move the filesystem refused are each a log that is not there.
 Codex's is a rollout nothing in the store answers to — one that never crossed, and
 one whose opening line said nothing about which session it was, which is a session
 that was never named on the record at all. OpenCode's is the same said of a row: a
-store that did not come across, a store holding no row of that id, and one whose
-shape this build cannot write into.
-**And the fifth is the harness refusing**, which is the one reason nothing can know
+store that did not come across, a store holding no row of that id, one whose
+shape this build cannot write into, and a session that neither reported an id nor
+left a row the reader could find.
+**The record there more than once is the fifth**, and it is Claude's alone: an
+account written before a store held one log of a session or none keeps a second,
+and where none of the copies holds every other nothing says which of them is the
+conversation — ones that have gone different ways, and ones a copy of which could
+not be read. Picking one would be a conversation carried on from where it was not
+left, so none is, and all of them are left in the account for somebody to look
+at. The Notice says that much and no more — the record is there more than once
+and which copy is the conversation is not known — rather than that the record is
+missing, which it is not: the two are one outcome and two reasons, and the human
+reading the Timeline is owed the one that happened.
+**And the sixth is the harness refusing**, which is the one reason nothing can know
 before the launch: the log was proved to be there and the line was written, and the
 harness said no anyway. What says so is the shape of the ending rather than anything
 the harness printed — the session ended badly having never added a line to the record
@@ -1195,6 +1244,27 @@ the root is joined by each platform's own means: a bind on Linux, a symbolic
 link on a Mac, and on Windows a junction for a directory and a hard link for a
 file. On Windows the entries are written on the root and on each thing joined
 into it, and never on the account directory as a whole.
+**And a Windows session is told the machine's own names whole**, which are
+`SystemRoot`, `SystemDrive`, `ComSpec` and `PATHEXT`, where the programs are —
+`ProgramFiles` and the rest of that family, `ProgramData` and `ALLUSERSPROFILE`
+— `windir`, and what the processor is: nineteen of them, read off the server's
+own environment, left unsaid rather than invented where the machine has not got
+one, and refused to a **Descriptor** the way every name a sandbox sets is. Facts
+about the machine rather than choices a sandbox makes, which is the rule that
+says which: `PUBLIC` and `DriverData` name directories the whole machine shares
+and are not among them, a session's directories being its own.
+**What a Windows machine's Smart App Control takes away is running what a
+session built**, and Verkstead reads that setting and never writes it. Enforcing
+means an executable a session compiled in its own worktree will not start — *An
+Application Control policy has blocked this file* — whatever directory it is in,
+and no allow rule or locally trusted certificate changes it; building, testing
+and packaging are untouched. Evaluation blocks nothing today and is Windows
+deciding for itself whether to harden into enforcing, so a machine in it can
+cross into the broken state with nobody told. One read of the machine's
+code-integrity policy, said in three places: the onboarding wizard's machine
+step, the settings page's Sandbox section, and — enforcing only — what primes a
+Windows session, so an agent is told rather than discovering the block by eye.
+Turning it off is the human's one-way decision in Windows Security.
 _Avoid_: container, jail, isolation, environment
 
 **Sandbox Configuration**:
@@ -1480,7 +1550,10 @@ because a save from the settings page writes the whole file and an entry
 nothing could read is still text somebody is about to fix — and while it is
 there the **Build caches** part of the Sandbox pane draws that language's box off with the
 reason under it, naming the variable where a variable is what was
-refused, and saying which of the two became of it.
+refused and saying to take that name out of the entry — the list the sandbox
+sets itself grows, so a name written by hand to get a value the sandbox now says
+is the ordinary way an entry stops loading — and saying which of the two became
+of it.
 _Avoid_: language plugin, language definition, toolchain, language config
 
 **Build Cache**:
@@ -2867,10 +2940,12 @@ distribution's `claude` too old to connect and the human's own under
 `~/.local/bin` are the same tick and two different programs. One that is not
 there says where the name was seen, where it was seen at all — on an entry of
 the server's own `PATH` that a session's is not composed with, at the end of a
-link a session could not follow, or standing as the Claude Code **desktop app**
-rather than the CLI — because the first two are a `PATH` to fix rather than a
-program to install, and the third is Claude Code already on the machine with no
-CLI on the end of that name. The desktop app is recognised by shape and nothing
+link a session could not follow, standing as the Claude Code **desktop app**
+rather than the CLI, or answering as an opencode on the 1.x line — because the
+first two are a `PATH` to fix rather than a program to install, the third is
+Claude Code already on the machine with no CLI on the end of that name, and the
+fourth is an install to replace rather than one to start. The desktop app is
+recognised by shape and nothing
 is run to find out: a `claude` under `%LOCALAPPDATA%\AnthropicClaude`, or beside
 Squirrel's `Update.exe`. Two shapes and both of them seen — a shape guessed at
 would refuse a session on a machine it was wrong about, with nothing on the
@@ -2878,7 +2953,18 @@ Profile to overrule it. Its row says
 which of the two programs the file is and leaves the install to the row's own
 instruction beneath it, and a session whose Profile resolves to one is refused
 rather than started, with the same line in the log and in its Capture — that
-line naming an install, having no row under it to read one off. A name on no list at
+line naming an install, having no row under it to read one off. **And the
+OpenCode row is the one that asks a version**: the port to opencode 2 took the
+1.x backend with it, so a 1.x install is a program that is there, runs, and is
+refused at the first press — and a row that ticked on it would call this machine
+ready for work that press refuses. What it answered is read off
+`opencode --version`, which is the same reading the press makes, so the row and
+the refusal cannot disagree; a harness that would not answer, or that answered
+with no version in it, is left exactly as the walk found it. **The step after
+reads that row less strictly**, a card there asking whether the harness is
+installed at all: an account under a 1.x opencode is one to take on as a
+Profile, and what that Profile says until the install is lifted is its own row's
+to say. A name on no list at
 all is absent with nothing said. And where a session looks is the composed list
 itself, drawn
 above the rows on every platform, a session's `PATH` being the server's own
@@ -2890,10 +2976,11 @@ re-entry: nothing inside a run puts it back on, so deleting the last Profile
 mid-run is the settings page's own empty state to say rather than a first-run
 page thrown over work somebody has, and finishing the wizard is the one thing
 that ends it. What the wizard *shows* is a different thing from the verdict and
-is probed at every read — a `PATH` walked, one trivial `bwrap` run, the
-server's home looked in — so an install that lands in another window ticks its
-row within ten seconds without anybody touching the page, and a workbench
-nobody has open asks the machine nothing at all.
+is probed at every read — a `PATH` walked, one trivial `bwrap` run, one
+`opencode --version` where there is an opencode to ask, the server's home
+looked in — so an install that lands in another window ticks its row within ten
+seconds without anybody touching the page, and a workbench nobody has open asks
+the machine nothing at all.
 
 **Three steps, in the order a machine is set up in**, and the order is not the
 human's to pick: an account is an account under a harness, and the harness has
@@ -3671,11 +3758,11 @@ ever has, and the one a **Carried Conversation** on another device is resumed by
 
 **And a backend may keep no file of lines at all.** opencode writes its
 sessions into one database under its account — a row per session and a row per
-record within it — so the session is found by the same rule as a rollout asked
+message within it — so the session is found by the same rule as a rollout asked
 of a store instead of a directory: the row recording this Conversation's
 Worktree that was created after this session was launched, the newest where
 more than one matches. What is followed is the sequence number of the last
-record taken rather than a byte offset into a file, and each record still
+message taken rather than a byte offset into a file, and each one still
 reaches the Transcript verbatim, with the kind opencode filed it under and its
 place in that sequence around it.
 
@@ -3686,12 +3773,16 @@ proved was there, and the following of it opens at the end of what crossed. Each
 Event holds its own session's words, so a following that began at the top would
 draw the same conversation twice across the two machines.
 
-**And a record may be written over and over.** opencode writes a part of a
-message again every time it grows — an empty sentence, the sentence so far, the
-sentence finished — so what is drawn is the record that finished, and every one
-before it folds away with the backend's own bookkeeping. A turn is drawn once it
-is over rather than held open, which is what keeps one sentence one turn
-wherever the record is drawn, counted or quoted.
+**And a row may be written over and over.** opencode writes one step of a turn
+as a row and rewrites that row as the step goes on — the words so far, the tool
+called, the tool answered — so what reaches the Transcript is the row it has
+finished writing and no earlier state of it, and the reading stops at a row
+still being written rather than stepping over it. A turn is drawn once it is
+over rather than held open, which is what keeps one sentence one turn wherever
+the record is drawn, counted or quoted. Where that judgement is made differs:
+on a log it is the renderer's, because every emission is a line of its own and
+folding the unfinished ones is all it takes; on a rewritten row it is the
+reader's, a row read twice being indistinguishable from a row written twice.
 
 A session whose record never appears has the Capture as its whole record, which
 is what a session with no log has always had — and so does a session whose store
@@ -3868,14 +3959,26 @@ it repaints while it works and may go on repainting its prompt after it has
 stopped — so what says one has stopped is a line on its **Screen**, read one of
 two ways: an at-the-prompt line *standing* there, or an at-work line *gone* from
 it. Which way is a fact about the backend, and every one measured so far —
-Codex, Grok Build and OpenCode — is the second: the frame each leaves when its
-turn is over and the frame it draws mid-turn are the same screen but for the
-line saying it is working. One signature per backend, kept in one place and
-accepted to drift the way the usage-limit phrase does. The at-work reading asks
-for the ordinary silence beside it, because the line is equally missing from a
-session that has drawn nothing yet; the at-the-prompt one does not, and a
+Codex, Grok Build and the Antigravity CLI — is the second: the frame each leaves
+when its turn is over and the frame it draws mid-turn are the same screen but
+for the line saying it is working. One signature per backend, kept in one place
+and accepted to drift the way the usage-limit phrase does. The at-work reading
+asks for the ordinary silence beside it, because the line is equally missing from
+a session that has drawn nothing yet; the at-the-prompt one does not, and a
 silence mid-turn is not idle either way — a TUI that stops to think would
 otherwise be reaped out from under its own work.
+
+**And OpenCode is read off neither, because it says what it is doing.** opencode
+2 writes a state on its terminal whenever what it is doing changes — an escape
+sequence a terminal that understands one draws a spinner on its tab off — and
+that word is the agent's own about its own turn, where a line on a frame is a
+guess at one made from the furniture around it. `working` holds the session at
+work and everything else starts the road to rest, which keeps a state nobody
+here has seen on the right side of the question. The three-second silence stays
+in front of it, for the at-work line's reason: the report says the agent
+believes its turn is over, and the silence says the screen it was drawing has
+settled. And until the first report arrives the session is read by its silence
+alone, which is what keeps a build that says nothing readable at all.
 
 **With a long silence behind it as the long-stop.** A signature that has drifted
 reads as a session that never stops, and nothing else here would catch one: the
@@ -4154,11 +4257,11 @@ is the two that would stop a launch here, asked **in the order a launch would
 meet them**. **No device it is bound on with a login is reachable**, which is
 this device's own reading of its membership — the reading a machine is drawn
 unreachable off in the sidebar — and **names no device**: what is missing is a
-source, any of them. A binding whose account holds no login file is no source,
+source, any of them. A binding whose account holds no login is no source,
 which is what a Claude login in the macOS Keychain comes to, and a sign-out
 there with it; the fix is a login on that machine. **Except where the harness
-needs no login file**, which is OpenCode alone: its free models answer with no
-credentials, and a provider key it holds is in that file — so an OpenCode
+needs no login**, which is OpenCode alone: its free models answer with no
+credentials, and a provider key it holds is in its store — so an OpenCode
 account without one has not logged in rather than lapsed, every binding of it
 is a source, and a copy runs exactly what the bound device runs. Claude, Codex,
 Grok and the Antigravity CLI have no credentials but that file, so theirs keep
@@ -4168,11 +4271,26 @@ the Keychain (ADR-0011), so it reads as signed out, and the card's login, which
 writes `.credentials.json` into the account, is the fix there too. **Or the harness is not on
 this machine**, which is the onboarding probe's own question answered in the
 onboarding probe's own words, rather than a second vocabulary for one fact.
-**Whether an account holds a login file is its binding's to say**, and the
+**Or it is there and is an older release than Verkstead runs**, which today is
+an opencode 1.x: the 2.x port took the model off the launch line, moved the
+store's tables and stopped the login being a file, so a session started on one
+would come up and fail somewhere strange minutes later rather than at the
+launch. Read off the harness's own `opencode --version` when a press is about
+to start a session, remembered from that press the way a sign-out is, and
+pointing at setup, which is where an install is updated; the next press asks
+again, so an install updated in between is a press that goes through. It is
+asked per harness rather than per Profile — a release is a fact about the
+install, and a session under a Profile bound anywhere runs on this machine's
+own binary — and a harness that answers with no version in it is no finding at
+all.
+**Whether an account holds a login is its binding's to say**, and the
 device bound on it is the one that looks — at every read of its Profiles, at its
 start, and as a login written back lands — writing it on its binding where it
-moved, which replicates. The binding says the file and only the file; which
-harness needs one is every device's own reading of the record. On the device it
+moved, which replicates. The binding says what is there and only what is there;
+which harness needs one is every device's own reading of the record. **Where it
+looks is the harness's own place for a login**: the file for four of them, and
+for OpenCode a `credential` row in its store, asked by one read-only query —
+opencode 2 writes no `auth.json` at all. On the device it
 is bound on an account with none, of a harness that needs one, says *it cannot
 be used from another device*, which is a note rather than a trouble: it is
 perfectly runnable there, the Mac Keychain's Claude login above aside. An
@@ -4227,10 +4345,23 @@ builds it.
 **One rule for every harness, in four parts**, each harness's own files filling
 them:
 **The login, linked**, so a login or a token refresh from inside lands in the
-account: Claude's `.credentials.json`, `auth.json` for Codex, Grok Build and
-OpenCode, and for the Antigravity CLI the file agy falls to where its keyring
+account: Claude's `.credentials.json`, `auth.json` for Codex and Grok Build,
+and for the Antigravity CLI the file agy falls to where its keyring
 is unreachable — which inside a sandbox it is made to be, on every platform.
 An account with no login gets none.
+**OpenCode's is not a file, so it is lent rather than linked.** opencode 2
+keeps its credentials as `credential` rows inside the store in its data
+directory and writes no `auth.json` at all. With the memory switch on the
+session has that store itself, credentials and all, and there is nothing to
+lend; with it off the store is the root's own and starts empty, so the login
+goes in through the harness's own `opencode auth export` and `auth import` —
+export from the account, import into the root — and comes back out the same way
+as the session ends, which is what carries a login the human made *inside* a
+session to the session after it. Both halves run with `--standalone`, so
+neither reaches the background service opencode talks to by default; what
+`export` prints is secrets and reaches no log, record or refusal. A lend that
+fails starts the session anyway: OpenCode needs no login, and a session with
+none says so on its own screen.
 **The memory store, joined read-write only where the Profile's memory switch
 is on**, and made in the account first where missing. Claude's is two entries
 under `projects/` — the Repo's main checkout's, which holds Claude's memory of
@@ -4240,9 +4371,11 @@ no other repository's. Codex's is `sessions/`, where its rollouts go, and
 `conversations/`, `brain/` and `conversation_summaries.db` under
 `antigravity-cli/`, joined as one. OpenCode's is its
 whole data directory, because the database in it runs in write-ahead-log mode
-and one joined a file at a time will not open; its login is in there too.
-With the switch off each of those is the root's own and empty, and for
-OpenCode `auth.json` alone is linked into a data directory of the root's own.
+and a session given the one file would be writing a log the account never sees;
+its login is in that database too.
+With the switch off each of those is the root's own and empty — and for
+OpenCode empty is where it starts, the login being lent into the store it makes
+there rather than linked in beside it.
 **A configuration file Verkstead writes**, carrying only what the account's
 own says about reaching a model. Claude's `settings.json` holds the key that
 skips the bypass-permissions consent, and the account's `apiKeyHelper` and
@@ -4251,6 +4384,11 @@ Grok Build's `config.toml` holds `model`, `model_providers`, `auth_provider`,
 `auth`, `grok_com_config`, and where models are listed and reached out of
 `endpoints`. OpenCode's `opencode.json`, the only file in its config
 directory, holds `provider`, read from `opencode.json` or `opencode.jsonc`.
+**And OpenCode's holds one thing no other harness's file does: the model the
+session runs**, under `model`, because opencode 2 takes none on its launch
+line — so the Pairing's model is a key of this file or it is nowhere. The
+account's own `model` is not carried, as none of the rest of its configuration
+is: what a session finds there is the Pairing's.
 The Antigravity CLI's `settings.json` holds `modelProvider`, `customModelsConfig`
 and `gcp`; what a session needs of agy's settings goes on its line as a
 session-only `--settings`, never into the account.
@@ -4332,6 +4470,23 @@ their paths and their history — and each other harness's `config.toml` or
 instructions file, or any other repository's transcripts. The memory store is not
 on the list: it is joined rather than composed, and is carried entry by entry on
 its own terms — see **Memory sync**.
+**An OpenCode mirror carries its `opencode.json` and no login at all**, and
+that is what its login being rows in a store comes to: a store is not a file an
+allowlist can carry — it is the memory channel's, whole and with its
+write-ahead-log siblings. So nothing of an OpenCode login crosses on *this*
+channel in either direction: a session that logs in gives its login back to the
+mirror it ran from, where the session after it under that Profile finds it, and
+the device the account is bound on is told nothing. Which is the same door a
+local account's login goes through — see **Built Root** — asked of the mirror
+instead.
+**The memory channel is another matter, and it is the credentials' own file it
+carries.** A Profile sharing its memory syncs that store whole, rows and all, so
+a login does cross a link — see **Memory sync**. Within one Account: its own
+store moving between its own sessions and its own devices, under a switch the
+human turned on, and never one account's credentials reaching another's. Nothing
+blocks it and nothing relies on it: memory is optional, capped and
+newest-whole, and the session that has no login from it is the session the
+`export`/`import` pair is for.
 **A member's own call rather than the viewer's**: a bound device answers it at
 `/api/peer/v1/profiles/<uuid>/account` on the **Peer Listener** behind the
 **Member Gate**, by the uuid the Profile has on every device, and only for a
@@ -4437,10 +4592,24 @@ thing on every machine of a cluster and at a different path on each. Grok
 Build's is the same, its session directories picked out by the ids Verkstead
 named them with, and not its index of the whole store. OpenCode's is the one
 database Verkstead pins every session it runs onto, with the two siblings SQLite
-keeps beside it — the store runs in write-ahead-log mode and one carried a file
-at a time will not open — and not the data directory around it, which also holds
-the login the **Account mirror** carries and whatever other channel of opencode
-the host installed.
+keeps beside it — the store runs in write-ahead-log mode, and one carried
+mid-session a file at a time lands at whatever state was last folded into it,
+older and silent about it. **What an account at rest looks like is the
+platform's answer and not opencode's**: on a Linux opencode folds the log back
+in as it exits and takes the siblings with it, so an account at rest is the one
+file; on a Mac it folds it in and leaves them, so the log is there and empty;
+and on a Windows it does not fold it in at all, so the log is most of the
+conversation sitting there beside the database. Which is why all three are
+asked for, an empty one costs nothing, and a missing one is nothing to carry
+rather than a failure. Not the data directory around it, which also holds
+whatever other channel of opencode the host installed and three things of the
+sending machine's own, each left off deliberately: its logs, which record every
+run's command line and so the Brief with it; its snapshots, a git repository per
+directory keyed by the absolute path and borrowing that directory's own object
+store, so a copy on another device points at nothing; and its shell history,
+keyed the same way. **And the login is inside what does cross**, the credentials
+being rows of that database — see **Account mirror**, which carries none, for
+what that is and is not.
 **And OpenCode is the one harness whose unit is not this Repo's.** It keeps a
 row per session in that one database rather than a directory per working
 directory, so what crosses carries the sessions of every repository the human
@@ -4465,6 +4634,16 @@ living under one rather than under the Repo: the bound device joins **its own**
 worktrees directory onto the same stem this Worktree carries, which is the path
 it would have used for this work and is what leaves the transcript findable when
 the work comes home.
+**Except where its own store says otherwise**, which only Claude's is keyed finely
+enough to say: a checkout keeps the name it was cut under for good, so a branch
+renamed after one of the two was cut leaves the stem naming an entry on the bound
+device that holds nothing of this Conversation. So that device names the Worktree's
+part off whichever entry of its store keeps this Conversation's newest session's
+log, falling back to the stem where none does — the asking device going on naming
+the entry the session it is about to launch will write under. The one thing about a
+part the two ends name differently on purpose, and what makes a carried Claude
+conversation cross in both directions whatever each machine calls its checkout.
+See **Carried Conversation**.
 **A member's own call rather than the viewer's**, beside the account's: the bound
 device answers at `/api/peer/v1/profiles/<uuid>/memory` on the **Peer Listener**
 behind the **Member Gate**, and takes what the session left at
@@ -4500,11 +4679,21 @@ The name is said only where it is what tells two of them apart, which is a
 harness with more than one Profile saved; a harness with one says "Grok 4.6" and
 stops. The harness's name is dropped where the model's own has already said it,
 so an OpenCode account on minimax reads "OpenCode Minimax M2.1" and a Grok Build
-one does not read "Grok Build Grok 4.6". It is **composed** out of the three
+one does not read "Grok Build Grok 4.6". It is **composed** out of the
 recorded facts rather than written down per Pairing — the harness, the model id,
 the Profile's name — so a Profile saved a year ago reads the way one saved today
 does, and an id this build has not learned the name of reads as the id, which is
-legible where a blank would not be. Every site shares it: the four pairing
+legible where a blank would not be. **And a finished session's reading names
+the harness's release where its record holds one**, on the harness's own word —
+"OpenCode 2.3.0 Minimax M2.1" — a release being the harness's version and
+nothing else's, so the harness's name is never dropped where there is one to
+hang on it. Which release ran a session is written down as that session's
+Event opens, beside the harness, the model and the Profile's name, because an
+install is upgraded under Verkstead's feet and what ran is knowable then and
+not afterwards: it is what makes a behaviour measured off a transcript — an
+escape shape, a store schema — attributable to a release later. OpenCode is
+the one harness whose release Verkstead reads, so every other session's record
+names none and its reading says none. Every site shares it: the four pairing
 pickers, the second line of the Agent run card on the Timeline and the details
 pane it opens, and the Brief's three pairing facts. The pickers are drawn by
 hand rather than as a `<select>` for one reason — an `<option>` holds text and
@@ -5128,7 +5317,14 @@ for a place another roadmap has just taken, said on each waiting roadmap's own
 Timeline, because a roadmap passed over in silence reads as a roadmap forgotten
 — and said only where the places really are all taken once the look has finished
 starting, a Stage that went up to start and was refused having spent a place on
-paper and taken none. See ADR-0021, *What starts, and how many*.
+paper and taken none. **A look reads each roadmap from the highest Stage of it
+that settled**, or from the roadmap's own Conversation where none has, and a
+closed one gives it nothing to read from. So the close that takes away the last
+thing carrying a roadmap on — its foot, or the last Stage of it in flight, there
+being no settle left to read it off — says on its Timeline which Stages won't
+start by themselves now and that *Continue a roadmap* starts them: the waiting it
+said a moment ago is no longer true. See ADR-0021, *What
+starts, and how many*.
 _Avoid_: slot, seat, quota, capacity, concurrency limit, the roadmap's place
 (that is the other limit, counted off the record rather than off what runs)
 

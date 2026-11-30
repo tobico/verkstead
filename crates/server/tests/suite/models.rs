@@ -54,11 +54,27 @@ fn standing(dir: &Path, script: &str) -> PathBuf {
 }
 
 /// An OpenCode home with the two directories opencode keeps an account in.
+///
+/// **Resolved, because that is what an account's path is put through.** An
+/// Agent Profile's account goes through `resolved::resolve` before anything is
+/// done with it — `..` taken out and every symlink followed — so what the
+/// harness is handed as `XDG_CONFIG_HOME` is the resolved path and not the one
+/// a test wrote down. On Linux and Windows the two are the same string and a
+/// test could not tell; on **macOS the temporary root is a symlink** — both
+/// `/tmp` and the `/var/folders/…` the platform hands out live under `/private`
+/// — so a stand-in asked to recognise its own account saw
+/// `/private/tmp/…/.config` where this had written `/tmp/…/.config`, and every
+/// Mac failed this one test for it.
+///
+/// Resolved here rather than at each assertion so that one answer serves the
+/// path sent to the endpoint and the paths the stand-in is told to expect,
+/// which is the whole of what the test is about. `resolved.rs`'s own tests
+/// canonicalise both sides for the same reason.
 fn opencode_home(dir: &Path) -> PathBuf {
     let home = dir.join("accounts").join("free");
     std::fs::create_dir_all(home.join(".config/opencode")).unwrap();
     std::fs::create_dir_all(home.join(".local/share/opencode")).unwrap();
-    home
+    home.canonicalize().unwrap()
 }
 
 /// What the endpoint says of `account`.

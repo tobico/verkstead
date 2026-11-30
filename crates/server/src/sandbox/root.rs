@@ -180,37 +180,104 @@ const GROK_CARRIED: [&str; 7] = [
 ///
 /// Not the account's `node_modules/`, `package.json`, agents, commands, themes
 /// or skills, which are how the human works.
+///
+/// **And opencode puts nothing of its own here**, read off a real 2.3.0: a
+/// fresh account that had run one session had this directory made and empty.
+/// So everything in a human's is the human's, which is what makes the mirror's
+/// allowlist one file — see [`mirrored_of`]. In particular the **background
+/// service** does not register here, the Brief's reading of the 2.4.2 docs
+/// notwithstanding: 2.3.0 resolves `service.json` out of the state directory,
+/// and reads a copy here only as a legacy registration — see
+/// [`super::OPENCODE_CONFIG_INSIDE_HOME`].
 const OPENCODE_CONFIG: &str = super::OPENCODE_CONFIG_INSIDE_HOME;
 
 /// The directory OpenCode keeps its login and its database in, inside its home.
 ///
 /// **Joined whole where memory is shared, and never a file at a time.** Read
-/// off opencode 1.18.30: `opencode.db` runs in write-ahead-log mode, with
-/// `opencode.db-wal` and `opencode.db-shm` beside it, and a database linked
-/// apart from those will not open. The login, `mcp-auth.json`, snapshots and
-/// logs travel with it. Where memory is not shared, the directory is the
-/// root's own, the database in it starts empty, and the login alone is linked
-/// into it.
+/// off opencode 2.3.0: `opencode.db` runs in write-ahead-log mode —
+/// `pragma journal_mode` on a store a session wrote answers `wal` — so
+/// `opencode.db-wal` and `opencode.db-shm` stand beside it while that session
+/// runs, and a session given the one file alone would be writing a log the
+/// account never sees.
+///
+/// **What an account at rest looks like is the platform's answer rather than
+/// opencode's**, and it is why nothing here is conditional on the siblings.
+/// Three platforms, three answers, each off one `opencode run` in a fresh
+/// account that exited nought:
+///
+/// - **Linux**, 2.3.0: both gone. The log was folded back in and removed as it
+///   exited, so an account at rest was the one file — watched, the three there
+///   mid-turn and the one there a moment after.
+/// - **macOS**, 2.4.1 off the Homebrew bottle and 2.4.2 off npm alike: both
+///   there, and `opencode.db-wal` **nought bytes** — folded in, and the empty
+///   file left behind.
+/// - **Windows**, 2.4.2: both there, and `opencode.db-wal` **14.4 MB** beside
+///   a 14.1 MB `opencode.db` — not folded in at all.
+///
+/// The same release, 2.4.2, gives the second and third answers, so it is the
+/// platform that decides rather than the release. And the Windows one is why
+/// this matters: there the log is not a mid-turn detail but most of the
+/// conversation, sitting at rest, so a carry or a join that took the file alone
+/// would land a store that comes up older and says nothing about it (see
+/// [`crate::mirroring::memory`], which takes the three whichever of them are
+/// there — a nought-byte log costs nothing to carry and a missing one is
+/// nothing to carry).
+///
+/// **And the login is *in* that database on this line**, the credentials being
+/// rows of it. What else 2.3.0 writes under here travels with it, all of it
+/// this machine's own: `log/opencode.log`, which records every run's whole
+/// command line, the Brief under `--prompt` included; `snapshot/<project
+/// id>/<sha1 of the session's directory>`, a git repository per directory whose
+/// `objects/info/alternates` borrows that directory's own `.git/objects`;
+/// `shell/`, keyed the same way; and `repos/`, which `opencode debug paths
+/// repos` names and which a local session leaves empty. **No
+/// `mcp-auth.json`** — the 1.18.30 reading this replaces named one, and the
+/// string is not in the 2.3.0 binary at all. Nor an `auth.json`: 2.3.0 reads
+/// one only once, in a `import_legacy_credentials` migration that takes a 1.x
+/// file into the `credential` table and writes none of its own.
+///
+/// Where memory is not shared, the directory is the root's own, the database in
+/// it starts empty, and the login is lent into it rather than linked — see
+/// [`crate::opencode::lent`].
 const OPENCODE_DATA: &str = super::OPENCODE_DATA_INSIDE_HOME;
 
-/// The file OpenCode keeps a login in, inside its home.
+/// Where OpenCode keeps a login, inside its home: **the store, not a file of
+/// its own.**
 ///
-/// **Written in place**, like Codex's: read off opencode 1.18.30, whose
-/// `opencode auth logout` leaves the same inode behind. So a link of it stays
-/// the account's file for the session's whole life.
-const OPENCODE_AUTH: &str = ".local/share/opencode/auth.json";
+/// **The 1.x `auth.json` is gone with the 1.x line.** Read off opencode 2.3.0:
+/// the credentials are rows of a `credential` table inside `opencode.db`, and a
+/// fresh account that has logged in has no `auth.json` anywhere. So there is no
+/// file to link into a root, none to hand back, and none to carry on an account
+/// mirror; what stands in each of those places is a read-only `SELECT` or the
+/// `auth export` / `auth import` pair — see [`crate::opencode`], which is the
+/// whole of it.
+///
+/// Named all the same, because *where the login is* is still a question asked
+/// of an account — see [`login_at`] — and for OpenCode the answer is this
+/// database.
+const OPENCODE_STORE: &str = ".local/share/opencode/opencode.db";
 
 /// The configuration files OpenCode reads for the user, inside its config
 /// directory, in the order it reads them: a later file's keys win.
 const OPENCODE_CONFIGS: [&str; 2] = ["opencode.json", "opencode.jsonc"];
 
-/// Of the account's own configuration, the key a root's carries over:
-/// `provider`, which says where a custom provider is and how it is reached.
+/// Of the account's own configuration, the keys a root's carries over: where a
+/// custom provider is and how it is reached, under either of the two names
+/// opencode reads that under.
+///
+/// **`providers` is opencode 2's own spelling and `provider` is 1.x's**, and
+/// 2.3.0 reads both: the same entry under either name put its model in
+/// `opencode models`, and under a third name put nothing there. What reads the
+/// older one is a normaliser inside opencode that converts a 1.x entry into a
+/// 2.x one before merging the two together — so both names are carried, each
+/// under the name the account wrote it under. A root that moved the key would
+/// be doing that conversion itself, on a shape it does not read, instead of
+/// leaving it where opencode does it.
 ///
 /// **An allowlist**, for [`CARRIED`]'s reason. Everything else is how the human
-/// works — `mcp`, `plugin`, `agent`, `command`, `instructions`, `theme` — and
-/// none of it is a session's.
-const OPENCODE_CARRIED: &str = "provider";
+/// works — `mcp`, `plugins`, `agents`, `commands`, `instructions`, `theme` —
+/// and none of it is a session's.
+const OPENCODE_CARRIED: [&str; 2] = ["provider", "providers"];
 
 /// The two directories of the Antigravity CLI's account a root is made of,
 /// inside `~/.gemini`, each built empty for the files written into it: agy's own
@@ -409,16 +476,52 @@ const MCP_SERVERS_TOML: &str = "mcp_servers";
 const CODEX_HEADERS: &str = "http_headers";
 
 /// Of an OpenCode `opencode.json`, the key the Conversation's servers are
-/// written under, one entry apiece.
+/// written under, [`OPENCODE_MCP_SERVERS`] inside it.
 ///
 /// **The account's own key of the same name is still left out**, for
 /// [`MCP_SERVERS_TOML`]'s reason: it is not [`OPENCODE_CARRIED`].
 const OPENCODE_MCP: &str = "mcp";
 
+/// And inside it, the key the servers are entries of, one apiece:
+/// `mcp.servers.<name>`, which is opencode 2's own shape.
+///
+/// **Read off opencode 2.3.0, which writes this itself.** `opencode mcp add
+/// --url <url> --header <name>=<value> <name>` wrote
+/// `{"mcp": {"servers": {"<name>": {"type": "remote", "url": …, "headers":
+/// …}}}}`, its schema's `Config.MCP` is `{timeout, servers}`, and what the
+/// session reads is `config.mcp.servers`.
+///
+/// The 1.x shape — an entry straight under `mcp` — is still read, by the same
+/// normaliser [`OPENCODE_CARRIED`] describes: a key under `mcp` that is
+/// neither `servers` nor `timeout` is taken as a legacy entry and moved in
+/// beside these. So what is already on the record still launches, and a new
+/// one is written the way opencode writes it.
+const OPENCODE_MCP_SERVERS: &str = "servers";
+
 /// What an entry under it says about a transport: OpenCode's own word for the
-/// one transport a declaration can be, read off opencode 1.18.31. [`HTTP`] is
-/// Claude's word for the same thing.
+/// one transport a declaration can be, read off opencode 2.3.0, whose
+/// `McpRemoteConfig` is this `type` beside the `url`, the `headers`, the
+/// [`OAUTH`] and the [`CODEMODE`] below. [`HTTP`] is Claude's word for the same
+/// thing.
 const REMOTE: &str = "remote";
+
+/// And the key that says which model a session runs, which is the one thing a
+/// written configuration here says that the launch line used to.
+///
+/// **opencode 2 takes no model on its line at all**: the TUI rejects both `-m`
+/// and `--model` — driven against 2.3.0, which printed its help and exited —
+/// and the `mini` subcommand that does take `--model` has no `--auto`, which is
+/// the approvals bypass the whole launch stands on. So the model is a key of
+/// this file instead.
+///
+/// The value is the `provider/model` string the Pairing names, written whole:
+/// 2.3.0's own schema takes the key as exactly that pattern, and
+/// `opencode debug config` read one written here back as the provider and the
+/// model it splits into. A model the account cannot reach is *silently*
+/// dropped for the newest one available rather than refused, which is accepted:
+/// what the Screen draws names the model that is really running, and the human
+/// reads it there.
+const OPENCODE_MODEL: &str = "model";
 
 /// And the key that turns OpenCode's OAuth auto-detection off, which is written
 /// `false`.
@@ -427,9 +530,28 @@ const REMOTE: &str = "remote";
 /// finish a login in. Left to itself, opencode treats a server that answers
 /// `401` as one to register an OAuth client with — so the session would be
 /// waiting on a redirect that cannot arrive rather than reporting a server it
-/// could not reach. opencode 1.18.31's own schema gives this key for exactly
-/// that: *set to false to disable OAuth auto-detection*.
+/// could not reach. opencode 2.3.0's own schema still gives this key for
+/// exactly that, in the same words it gave in 1.18.31: *set to false to
+/// disable OAuth auto-detection*.
 const OAUTH: &str = "oauth";
+
+/// And the key that keeps a server's tools named after the server, which is
+/// written `false`.
+///
+/// **The names a Conversation's skills write down hang on this.** A skill
+/// addresses an OpenCode session's tools as `<server>_<tool>` — see
+/// [`crate::skills::tools_named`] — and opencode 2 names them that way only
+/// with this key off. Its default is on, which puts the server behind *Code
+/// Mode* instead: the session is given one `execute` tool that takes
+/// JavaScript, and the same tool is reached inside it as
+/// `tools.<server>.<tool>()`, a name no skill can say.
+///
+/// Measured against opencode 2.3.0, the same server twice over, against a
+/// session that recorded what it was asked: with the key absent the session
+/// called `execute {"code": "return await tools.verkstead.ping()"}`, and with
+/// it `false` it called `verkstead_ping`. Both reached the server and both
+/// answered; only the second answers to the name.
+const CODEMODE: &str = "codemode";
 
 /// Of the account's `.claude.json`, the key its per-path entries are under.
 const PROJECTS_CONFIG: &str = "projects";
@@ -550,10 +672,7 @@ impl Root {
         git_dir: &Path,
         worktree: &Path,
     ) -> Root {
-        let worktree = match platform {
-            Platform::Linux => worktree.to_owned(),
-            Platform::MacOs | Platform::Windows => resolved(worktree),
-        };
+        let worktree = as_started_in(platform, worktree);
 
         let mut named = Vec::new();
         let mut trusted = Vec::new();
@@ -745,32 +864,59 @@ impl Root {
     }
 
     /// The login file `account` keeps, where a session is given it as a file
-    /// of its own, whether or not the file is there. `memory` is the Profile's
-    /// memory switch.
+    /// of its own, whether or not the file is there.
     ///
-    /// `None` for an OpenCode account sharing its memory, whose login is inside
-    /// the data directory joined whole — see [`Root::login_alone`].
-    pub(crate) fn login_of(account: &crate::store::Account, memory: bool) -> Option<PathBuf> {
+    /// `None` for an OpenCode account, whose login is no file at all: with
+    /// memory shared it is in the data directory joined whole, and with memory
+    /// off it is lent into a store of the root's own — see [`Root::login_alone`]
+    /// and [`crate::opencode::lent`]. **So the memory switch says nothing here
+    /// any more**, and the argument that carried it is gone: the one harness it
+    /// ever decided anything for is the one with no file either way.
+    pub(crate) fn login_of(account: &crate::store::Account) -> Option<PathBuf> {
         match account {
-            crate::store::Account::OpenCode { .. } if memory => None,
+            crate::store::Account::OpenCode { .. } => None,
             account => Some(login_at(account)),
         }
     }
 
     /// Whether the login is joined as a file of its own. It always is, except
-    /// in an OpenCode root sharing its memory: there the login is inside the
-    /// data directory joined whole, so it is the account's with nothing more
-    /// said about it and nothing to hand back.
+    /// in an OpenCode root, on either memory switch: opencode 2 keeps its
+    /// credentials in its store, so there is no file to join, none to copy and
+    /// none to hand back. With memory shared the store is the account's and
+    /// whatever a session does to the login is done to the account; with memory
+    /// off the store is the root's own and the login crosses by
+    /// `auth export` / `auth import` — see [`crate::opencode`].
     pub(crate) fn login_alone(&self) -> bool {
-        !matches!((&self.harness, self.memory), (Harness::OpenCode, true))
+        !matches!(self.harness, Harness::OpenCode)
     }
 
-    /// Where the login file is, inside the account's directory.
+    /// Whether the account's login has to be **lent** into this root and taken
+    /// back out of it, which is an OpenCode root sharing no memory and no other.
+    ///
+    /// The store in such a root is its own and starts empty, so the credentials
+    /// in the account's store have to be put in it — by `auth export` and
+    /// `auth import`, the pair being the door opencode offers and the only one
+    /// that survives the schema moving (see [`crate::opencode`]). A root sharing
+    /// its memory has the account's store itself, credentials and all, so there
+    /// is nothing to lend and nothing to take back; and every other harness
+    /// keeps its login in a file, which is joined.
+    ///
+    /// **And lending has nothing to do with whether the account is this
+    /// device's.** A Profile bound elsewhere runs from a mirror of its account,
+    /// and this is asked of that mirror exactly as it is asked of a local
+    /// account — which is what makes a login made inside a session reach the
+    /// mirror the next session under that Profile runs from.
+    pub(crate) fn lends_a_login(&self) -> bool {
+        matches!(self.harness, Harness::OpenCode) && !self.memory
+    }
+
+    /// Where the login is, inside the account's directory — the store itself
+    /// for OpenCode, which keeps no file of its own.
     fn login(&self) -> &'static str {
         match self.harness {
             Harness::Claude { .. } => CREDENTIALS,
             Harness::Codex | Harness::Grok => AUTH,
-            Harness::OpenCode => OPENCODE_AUTH,
+            Harness::OpenCode => OPENCODE_STORE,
             Harness::Agy => AGY_LOGIN,
         }
     }
@@ -797,11 +943,19 @@ impl Root {
     /// A Claude root takes none of it here: its servers go in the copy rather
     /// than in the settings beside it — see [`Root::config`].
     ///
+    /// **And `model` is where an OpenCode session is told which model to run**,
+    /// this being the one harness whose written configuration says so: opencode
+    /// 2 takes no model on its launch line, so the Pairing's is a key of its
+    /// file — see [`opencode_config`]. Every other harness's file is the same
+    /// whatever is passed, and `None` is a Pairing naming no model or a
+    /// Profile's login, which runs none.
+    ///
     /// Blocking: one read, or two for OpenCode.
     pub(crate) fn written(
         &self,
         built: &Path,
         servers: &[AttachedServer],
+        model: Option<&str>,
     ) -> Vec<(PathBuf, Vec<u8>)> {
         let root = built.join(self.landing());
 
@@ -842,6 +996,7 @@ impl Root {
                             std::fs::read_to_string(self.account.join(config).join(file)).ok()
                         }),
                         servers,
+                        model,
                     ),
                 )
             }
@@ -1143,10 +1298,19 @@ impl Root {
     ///   written over it on the bound device would be a search that had lost the rest.
     /// - **OpenCode** — the one database Verkstead pins every session it runs
     ///   onto, and the two siblings SQLite keeps beside it: the store runs in
-    ///   write-ahead-log mode, and a database carried without its `-wal` and
-    ///   `-shm` will not open. Not the data directory whole, which also holds
-    ///   the login the account mirror carries and whatever other channel of
-    ///   opencode the host has installed — see [`super::OPENCODE_DB_FILE`].
+    ///   write-ahead-log mode, and a database carried mid-session without its
+    ///   `-wal` and `-shm` lands at whatever state was last folded into it —
+    ///   measured on 2.3.0 as a store two messages behind, saying nothing.
+    ///   Not the data directory whole, which on
+    ///   opencode 2.3.0 also holds whatever other channel of opencode the host
+    ///   has installed and three things of this machine's own, each left off
+    ///   deliberately: `log/`, which records every run's command line and so the
+    ///   Brief with it; `snapshot/`, a git repository per directory, keyed by the
+    ///   absolute path and borrowing that directory's own object store through
+    ///   `objects/info/alternates`, so a copy of one on another device points at
+    ///   nothing; and `shell/`, keyed the same way. What `snapshot/` is *for* —
+    ///   undoing an edit — is git's job in the Worktree here anyway. See
+    ///   [`super::OPENCODE_DB_FILE`] and [`super::OPENCODE_DATA_INSIDE_HOME`].
     ///
     ///   **And this is the one harness whose unit is not this Repo's.** opencode
     ///   keeps a row per session in that one database rather than a directory
@@ -1312,13 +1476,21 @@ pub(crate) enum Whose {
     /// **The one store that is a file rather than a tree.** opencode keeps a
     /// database per account, in write-ahead-log mode, and Verkstead pins the name
     /// every session it runs writes into it under — see
-    /// [`super::OPENCODE_DB_FILE`]. So the three go together or the database will
-    /// not open on the machine they land on, and nothing else in that directory
-    /// goes at all: the login is the account mirror's to carry, and another
-    /// channel's store is another channel's.
+    /// [`super::OPENCODE_DB_FILE`]. So the three go together or the store comes
+    /// up on the machine they land on at whatever state was last folded into
+    /// the file — older, and silent about it — and nothing else in that
+    /// directory goes at all: another channel's store is another channel's, and the logs,
+    /// the snapshots and the shell history are this machine's — see
+    /// [`Root::synced`], which says why each is left where it is.
+    ///
+    /// **And the login goes with the database rather than beside it**, this
+    /// being a store whose `credential` rows are the account's login on the 2.x
+    /// line. Which is the one thing here that is not narrower than it reads:
+    /// see [`login_inside`].
     ///
     /// A sibling that is not there is nothing to carry rather than a failure,
-    /// which is a database whose log has been folded back into it.
+    /// which is either a database whose log has been folded back into it or —
+    /// on opencode 2.3.0, measured — an account whose last session has exited.
     Database(&'static str),
 
     /// And a database apiece directly under the part, `<id>.db` for each of
@@ -1341,16 +1513,20 @@ pub(crate) enum Whose {
 /// [`login_inside`].
 ///
 /// [`Root::login_of`] is the same path where a session is given the file as one of
-/// its own, which is every root but an OpenCode one sharing its memory — there
-/// the login is inside the data directory joined whole, and this is still where it
-/// is.
+/// its own, which is every root but an OpenCode one — opencode 2 keeps its
+/// credentials in the store this names, so nothing of a session's is a file
+/// there, and this is still where the login is.
+///
+/// **So for an OpenCode account this is the store**, and reading it means a
+/// query rather than a `stat` — see [`crate::opencode::holds_a_login`], which
+/// is what asks it, and [`OPENCODE_STORE`].
 pub(crate) fn login_at(account: &crate::store::Account) -> PathBuf {
     match account {
         crate::store::Account::Claude { claude_dir, .. } => claude_dir.join(CREDENTIALS),
         crate::store::Account::Codex { home } | crate::store::Account::Grok { home } => {
             home.join(AUTH)
         }
-        crate::store::Account::OpenCode { home } => home.join(OPENCODE_AUTH),
+        crate::store::Account::OpenCode { home } => home.join(OPENCODE_STORE),
         crate::store::Account::Agy { home } => home.join(AGY_LOGIN),
     }
 }
@@ -1362,8 +1538,37 @@ pub(crate) fn login_at(account: &crate::store::Account) -> PathBuf {
 /// the login off its mirror at this path, and the device it was fetched from
 /// writes what arrives into its own account's own — see [`login_at`], which is the
 /// same file said of a real account.
-pub(crate) fn login_inside(agent_type: crate::store::AgentType) -> PathBuf {
-    login_at(&super::kept_in(agent_type, Path::new("")))
+///
+/// **`None` for OpenCode, whose mirror carries no login.** A login there is
+/// rows in a store, and a store is not a file a mirror can carry: it is the
+/// memory channel's, whole and with its write-ahead-log siblings, and a login
+/// may not ride on memory — memory is optional, capped and newest-whole. So an
+/// OpenCode mirror holds its configuration alone — see [`mirrored_of`] — and
+/// nothing of a login crosses *this* channel: a session that logs in gives its
+/// login to the mirror it ran from, where the next session under that Profile
+/// finds it, and the device the account is bound on is told nothing about the
+/// account channel.
+///
+/// **But the memory channel carries the store, and the store holds the rows.**
+/// A Profile sharing its memory syncs `opencode.db` whole — see
+/// [`Root::synced`] — and on the 2.x line a login is rows inside that file, so
+/// the credentials ride the memory carry as a side effect. Which is within one
+/// **Account**: its own store moving between its own sessions and its own
+/// devices, under a Profile the human bound and a switch the human turned on,
+/// and not an account's credentials reaching another account. So nothing blocks
+/// it, and no version gate stands in front of a transfer or a mirror.
+///
+/// What it is not is the channel anything *relies* on. Memory is optional,
+/// capped and newest-whole, so a session whose Profile shares none, or whose
+/// store was left behind for being too big, has no login from it at all — and
+/// that is exactly the session [`crate::opencode::lent`] exists for. The
+/// `auth export` / `auth import` pair is the door; this is a thing to know
+/// about the one that is not.
+pub(crate) fn login_inside(agent_type: crate::store::AgentType) -> Option<PathBuf> {
+    match agent_type {
+        crate::store::AgentType::OpenCode => None,
+        agent_type => Some(login_at(&super::kept_in(agent_type, Path::new("")))),
+    }
 }
 
 /// Every path a **mirror** of an account of `agent_type` holds, each said from
@@ -1390,7 +1595,8 @@ pub(crate) fn login_inside(agent_type: crate::store::AgentType) -> PathBuf {
 /// a root is then built out of.
 pub(crate) fn mirrored_of(agent_type: crate::store::AgentType) -> Vec<PathBuf> {
     // The login first, by the one name both ends of the write-back hold to — see
-    // [`login_inside`] — and the configuration after it.
+    // [`login_inside`] — and the configuration after it. OpenCode has no such
+    // name and its arm says so, carrying its configuration alone.
     let login = login_inside(agent_type);
 
     match agent_type {
@@ -1398,7 +1604,7 @@ pub(crate) fn mirrored_of(agent_type: crate::store::AgentType) -> Vec<PathBuf> {
             let claude = Path::new(super::CLAUDE_DIR_INSIDE_HOME);
 
             vec![
-                login,
+                login.expect("Claude keeps its login in a file"),
                 claude.join(SETTINGS),
                 PathBuf::from(super::CLAUDE_CONFIG_INSIDE_HOME),
             ]
@@ -1406,21 +1612,33 @@ pub(crate) fn mirrored_of(agent_type: crate::store::AgentType) -> Vec<PathBuf> {
 
         crate::store::AgentType::Codex => {
             vec![
-                login,
+                login.expect("Codex keeps its login in a file"),
                 Path::new(super::CODEX_INSIDE_HOME).join(CODEX_CONFIG),
             ]
         }
 
         crate::store::AgentType::Grok => {
-            vec![login, Path::new(super::GROK_INSIDE_HOME).join(GROK_CONFIG)]
+            vec![
+                login.expect("Grok Build keeps its login in a file"),
+                Path::new(super::GROK_INSIDE_HOME).join(GROK_CONFIG),
+            ]
         }
 
+        // The configuration alone: opencode 2 keeps its login in the store,
+        // which no mirror carries — see [`login_inside`]. And one file is the
+        // whole of it rather than the start of a list, re-read off a real
+        // 2.3.0: opencode writes nothing of its own into that directory, so
+        // everything beside this file in a human's is the human's — see
+        // [`OPENCODE_CONFIG`].
         crate::store::AgentType::OpenCode => {
-            vec![login, Path::new(OPENCODE_CONFIG).join(OPENCODE_CONFIGS[0])]
+            vec![Path::new(OPENCODE_CONFIG).join(OPENCODE_CONFIGS[0])]
         }
 
         crate::store::AgentType::Agy => {
-            vec![login, Path::new(super::AGY_INSIDE_HOME).join(AGY_SETTINGS)]
+            vec![
+                login.expect("the Antigravity CLI falls to a file for its login"),
+                Path::new(super::AGY_INSIDE_HOME).join(AGY_SETTINGS),
+            ]
         }
     }
 }
@@ -1485,13 +1703,13 @@ pub(crate) fn mirrored(account: &crate::store::Account) -> Vec<(PathBuf, Option<
             )),
         ],
 
-        crate::store::Account::OpenCode { home } => vec![
-            read(home.join(OPENCODE_AUTH)),
-            Some(opencode_config(
-                OPENCODE_CONFIGS.map(|file| text(home.join(OPENCODE_CONFIG).join(file))),
-                &[],
-            )),
-        ],
+        // The configuration alone, there being no login file to read: see
+        // [`login_inside`].
+        crate::store::Account::OpenCode { home } => vec![Some(opencode_config(
+            OPENCODE_CONFIGS.map(|file| text(home.join(OPENCODE_CONFIG).join(file))),
+            &[],
+            None,
+        ))],
 
         crate::store::Account::Agy { home } => vec![
             read(home.join(AGY_LOGIN)),
@@ -1547,19 +1765,42 @@ fn unnamed(copy: &mut Object) {
 /// `opencode.json` and `opencode.jsonc`, in that order, where there are any to
 /// read.
 ///
-/// The account's [`OPENCODE_CARRIED`] key and nothing else. A later file's
-/// providers are merged over an earlier one's, the way opencode merges its
-/// files. A file with comments or trailing commas is read the way opencode
-/// reads it — see [`uncommented`]. An account with neither file, or none that
-/// reads as a JSON object, is given a file with no provider in it.
+/// The account's [`OPENCODE_CARRIED`] keys and nothing else, each under the
+/// name the account wrote it under. A later file's providers are merged over an
+/// earlier one's, the way opencode merges its files. A file with comments or
+/// trailing commas is read the way opencode reads it — see [`uncommented`]. An
+/// account with neither file, or none that reads as a JSON object, is given a
+/// file with no provider in it.
 ///
-/// **And `servers` under [`OPENCODE_MCP`]**, one entry apiece:
-/// `{"type": "remote", "url": …, "oauth": false}`, with the headers it is
-/// spoken to with beside them where it has any. The account's own `mcp` is not
-/// among what is carried, so what a session finds under that key is the
-/// Conversation's and nothing else. A Conversation with none attached is no key
-/// at all, which is the file as it was written before there were any.
-fn opencode_config(account: [Option<String>; 2], servers: &[AttachedServer]) -> Vec<u8> {
+/// **And the Conversation's servers under [`OPENCODE_MCP`] and
+/// [`OPENCODE_MCP_SERVERS`]**, one entry apiece:
+/// `{"type": "remote", "url": …, "oauth": false, "codemode": false}`, with the
+/// headers it is spoken to with beside them where it has any. The account's own
+/// `mcp` is not among what is carried, so what a session finds under that key
+/// is the Conversation's and nothing else. A Conversation with none attached is
+/// no key at all, which is the file as it was written before there were any.
+///
+/// **And no `permissions` key.** That is where opencode 2 takes approvals — an
+/// ordered array of action, resource and effect rules over an allow-everything
+/// base — and the file written for a 1.x session carried nothing of the kind to
+/// port into it. The one approvals bypass is `--auto` on the launch line, which
+/// is ADR-0011's decision; measured against opencode 2.3.0, a session launched
+/// `--auto` against a file with no such key called an attached server's tool
+/// with no prompt in front of it. A key that changes nothing is a key not
+/// written, which is what [`CODEX_HEADERS`] says about codex's.
+///
+/// **And `model` under [`OPENCODE_MODEL`]**, which is where this backend is
+/// told what to run: `None` is no key at all, which is a Pairing naming no
+/// model and a login running none, and opencode then picks for itself. The
+/// account's own `model` is not among what is carried either, so what a session
+/// finds under that key is the Pairing's and nothing else — the model a session
+/// runs is the Pairing's half of the choice, not whatever the human last left
+/// in a file.
+fn opencode_config(
+    account: [Option<String>; 2],
+    servers: &[AttachedServer],
+    model: Option<&str>,
+) -> Vec<u8> {
     let mut written = Object::new();
 
     for text in account.iter().flatten() {
@@ -1567,14 +1808,20 @@ fn opencode_config(account: [Option<String>; 2], servers: &[AttachedServer]) -> 
             continue;
         };
 
-        if let Some(provider) = own.get(OPENCODE_CARRIED) {
-            match written.get_mut(OPENCODE_CARRIED) {
-                Some(kept) => merged_over(kept, provider),
-                None => {
-                    written.insert(OPENCODE_CARRIED.to_owned(), provider.clone());
+        for carried in OPENCODE_CARRIED {
+            if let Some(provider) = own.get(carried) {
+                match written.get_mut(carried) {
+                    Some(kept) => merged_over(kept, provider),
+                    None => {
+                        written.insert(carried.to_owned(), provider.clone());
+                    }
                 }
             }
         }
+    }
+
+    if let Some(model) = model {
+        written.insert(OPENCODE_MODEL.to_owned(), model.into());
     }
 
     if !servers.is_empty() {
@@ -1585,6 +1832,7 @@ fn opencode_config(account: [Option<String>; 2], servers: &[AttachedServer]) -> 
                 TYPE: REMOTE,
                 URL: server.url(),
                 OAUTH: false,
+                CODEMODE: false,
             });
 
             if !server.headers().is_empty() {
@@ -1594,7 +1842,10 @@ fn opencode_config(account: [Option<String>; 2], servers: &[AttachedServer]) -> 
             ours.insert(server.name().to_owned(), entry);
         }
 
-        written.insert(OPENCODE_MCP.to_owned(), serde_json::Value::Object(ours));
+        written.insert(
+            OPENCODE_MCP.to_owned(),
+            serde_json::json!({ OPENCODE_MCP_SERVERS: serde_json::Value::Object(ours) }),
+        );
     }
 
     self::written(&serde_json::Value::Object(written))
@@ -2192,6 +2443,75 @@ fn main_checkout(git_dir: &Path) -> PathBuf {
     }
 }
 
+/// The `projects/` entry a Claude session started in `worktree` reads and writes
+/// its log under — the one of the two a root joins that is the Worktree's, named
+/// exactly as [`Root::claude`] names it.
+///
+/// What a carried conversation's log is filed under before claude is told to
+/// resume it — see [`crate::transcript::carried`] — because inside the sandbox
+/// `projects/` holds this entry and the Repo's and nothing else, so a log under
+/// any other entry is one the resume cannot see.
+pub(crate) fn worktree_entry(platform: Platform, worktree: &Path) -> String {
+    entry_named(&super::plainly(&as_started_in(platform, worktree)))
+}
+
+/// `parts` with the Worktree's part named off `entry` rather than off the stem —
+/// **what the device holding the account answers the memory sync with**, where
+/// the entry its own store keeps this Conversation's logs under is not the one
+/// the stem names.
+///
+/// **The one place the two ends of the sync name a part differently on purpose.**
+/// Which directory of `projects/` is this Worktree's is a different name on every
+/// machine, so each end names its own and the label is all that crosses — and on
+/// the device about to run the session that name is where claude will look, while
+/// on the device holding the account it is wherever the logs of this Conversation
+/// were last written. Ordinarily they are the same answer twice: the stem is the
+/// Worktree directory's own name and both machines cut theirs under it. They come
+/// apart when the branch was renamed after one of the two checkouts was cut, and
+/// what the account holds is then under the entry for the other name — see
+/// [`crate::transcript::entry_holding`], which is what asks the store, and
+/// [`crate::peer::memory`], which is the end that answers.
+///
+/// Nothing at all for `None`, which is a store with nothing of this Conversation
+/// in it; and nothing where the entry found is the Repo's own, which that part
+/// carries already — a Worktree part naming the same directory would land one
+/// entry's files under two of them, and a store holding one log twice is what the
+/// filing has to undo.
+pub(crate) fn under_the_entry(parts: Vec<Part>, entry: Option<&str>) -> Vec<Part> {
+    let Some(inside) = entry.map(|entry| Path::new(PROJECTS).join(entry)) else {
+        return parts;
+    };
+
+    if parts
+        .iter()
+        .any(|part| part.label == REPO && part.inside == inside)
+    {
+        return parts;
+    }
+
+    parts
+        .into_iter()
+        .map(|part| match part.label {
+            WORKTREE => Part {
+                inside: inside.clone(),
+                ..part
+            },
+            _ => part,
+        })
+        .collect()
+}
+
+/// `worktree` as the directory Claude was started in reports it: resolved on a
+/// Mac and on Windows, where a session starts in the host's own path, and as
+/// stored on Linux, where a bind makes the Worktree at the path it was stored
+/// under — see [`Root::claude`].
+fn as_started_in(platform: Platform, worktree: &Path) -> PathBuf {
+    match platform {
+        Platform::Linux => worktree.to_owned(),
+        Platform::MacOs | Platform::Windows => resolved(worktree),
+    }
+}
+
 /// The name Claude gives the `projects/` entry for `path`.
 ///
 /// Read off Claude Code 2.1.268. Every UTF-16 unit outside `[a-zA-Z0-9]` becomes
@@ -2264,6 +2584,11 @@ mod tests {
     /// something else hands in.
     const NONE: &[AttachedServer] = &[];
 
+    /// And the model a root is written for where the test is about something
+    /// else — or where the harness takes no model in its file at all, which is
+    /// four of the five.
+    const NO_MODEL: Option<&str> = None;
+
     /// A Claude root's `projects/` entries.
     fn entries(root: &Root) -> Vec<String> {
         match &root.harness {
@@ -2298,6 +2623,26 @@ mod tests {
             )),
             "-var-lib-verkstead-worktrees-verkstead-built-roots-01"
         );
+    }
+
+    /// The Worktree's entry, asked for on its own, is the one the root joins for
+    /// it — which is what a carried log is filed under, so that the resume can
+    /// see it from inside the sandbox.
+    #[test]
+    fn the_worktree_s_entry_on_its_own_is_the_one_the_root_joins() {
+        let worktree = Path::new(r"\\?\C:\ProgramData\Verkstead\worktrees\verkstead-x");
+
+        let root = Root::claude(
+            Platform::Windows,
+            Path::new(r"C:\Users\ada\.claude"),
+            Path::new(r"\\?\C:\Users\ada\src\verkstead\.git"),
+            worktree,
+        );
+
+        let named = worktree_entry(Platform::Windows, worktree);
+
+        assert_eq!(named, "C--ProgramData-Verkstead-worktrees-verkstead-x");
+        assert_eq!(entries(&root).last(), Some(&named));
     }
 
     /// One dash for each UTF-16 unit rather than for each character, which is
@@ -2892,6 +3237,58 @@ mod tests {
         assert_eq!(entries(&same), [worktree_entry]);
     }
 
+    /// **The device holding the account answers for the entry its own store keeps
+    /// the logs under**, which is the one thing about a part the two ends of the
+    /// sync are allowed to name differently — see [`under_the_entry`].
+    ///
+    /// The Repo's part is left exactly where it was: what a device answers off its
+    /// own registry is one question and what it answers off its own store is
+    /// another.
+    #[test]
+    fn the_worktrees_part_can_be_named_off_the_entry_the_store_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let worktree = dir.path().join("worktrees/verkstead-opencode-2");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+
+        let account = dir.path().join("account/.claude");
+        let root = Root::claude(Platform::Linux, &account, &repo.join(".git"), &worktree);
+        let cut_as = entry_named(&dir.path().join("worktrees/verkstead-mellow-quarry"));
+
+        let named = under_the_entry(root.synced(None, &[]), Some(&cut_as));
+
+        assert_eq!(
+            named,
+            vec![
+                Part {
+                    label: REPO,
+                    inside: Path::new(PROJECTS).join(entry_named(&repo)),
+                    whose: Whose::Everything,
+                },
+                Part {
+                    label: WORKTREE,
+                    inside: Path::new(PROJECTS).join(&cut_as),
+                    whose: Whose::Everything,
+                },
+            ],
+        );
+
+        assert_eq!(
+            under_the_entry(root.synced(None, &[]), None),
+            root.synced(None, &[]),
+            "and a store with nothing of the Conversation in it names it off the stem, \
+             as it always did",
+        );
+
+        assert_eq!(
+            under_the_entry(root.synced(None, &[]), Some(&entry_named(&repo))),
+            root.synced(None, &[]),
+            "and the Repo's own entry is left to the part that carries it, one entry \
+             under two labels being one log in two places",
+        );
+    }
+
     /// With memory off, only the credentials are joined, and nothing is made
     /// under the account's `projects/`.
     #[test]
@@ -3343,7 +3740,7 @@ mod tests {
             ]
         );
 
-        let written = root.written(built, NONE);
+        let written = root.written(built, NONE, NO_MODEL);
 
         assert_eq!(written.len(), 2, "no servers, no `mcp_config.json`");
         assert_eq!(
@@ -3369,6 +3766,7 @@ mod tests {
                 ),
                 AttachedServer::of("open", "https://mcp.example.com/open", &[]),
             ],
+            NO_MODEL,
         );
 
         assert_eq!(
@@ -3390,7 +3788,7 @@ mod tests {
 
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(
-                &Root::agy(&dir.path().join("nowhere")).written(built, NONE)[0].1
+                &Root::agy(&dir.path().join("nowhere")).written(built, NONE, NO_MODEL)[0].1
             )
             .unwrap(),
             serde_json::json!({}),
@@ -3416,7 +3814,7 @@ mod tests {
                 &[],
             )][..],
         ] {
-            let written = root.written(built, servers);
+            let written = root.written(built, servers, NO_MODEL);
             let (path, bytes) = written.last().unwrap();
 
             assert_eq!(
@@ -3553,11 +3951,11 @@ mod tests {
     }
 
     /// An OpenCode root shares its data directory whole and builds its config
-    /// directory; with memory off it builds both, and links the login alone
-    /// into the data directory. Nothing is made in the account for a root that
-    /// joins none of its store.
+    /// directory; with memory off it builds both and the store in it starts
+    /// empty, the login being lent into it rather than joined. Nothing is made
+    /// in the account for a root that joins none of its store.
     #[test]
-    fn an_opencode_root_joins_its_data_directory_whole_or_its_login_alone() {
+    fn an_opencode_root_joins_its_data_directory_whole_and_never_its_login() {
         let dir = tempfile::tempdir().unwrap();
         let account = dir.path().join("account");
         std::fs::create_dir_all(account.join(".local/share")).unwrap();
@@ -3571,26 +3969,18 @@ mod tests {
         );
         assert!(
             forgetting.joined(Path::new("/inside")).is_empty(),
-            "no login in the account and no memory shared, so nothing is joined"
+            "no memory shared, so nothing of the account is joined"
         );
         assert!(!account.join(".local/share/opencode").exists());
         assert!(forgetting.unshared_in(Path::new("/built")).is_empty());
 
+        // And a store in the account changes none of that: a login there is
+        // rows in it, lent by `auth export` / `auth import` rather than linked.
         std::fs::create_dir_all(account.join(".local/share/opencode")).unwrap();
-        std::fs::write(account.join(OPENCODE_AUTH), "{}\n").unwrap();
+        std::fs::write(account.join(OPENCODE_STORE), "a store\n").unwrap();
 
-        assert!(forgetting.login_alone());
-        assert_eq!(
-            forgetting.joined(Path::new("/inside")),
-            [(
-                account.join(OPENCODE_AUTH),
-                PathBuf::from("/inside/.local/share/opencode/auth.json")
-            )]
-        );
-        assert_eq!(
-            forgetting.credentials_in(Path::new("/built")),
-            Path::new("/built/.local/share/opencode/auth.json")
-        );
+        assert!(!forgetting.login_alone());
+        assert!(forgetting.joined(Path::new("/inside")).is_empty());
 
         let remembering = Root::opencode(&account);
 
@@ -3602,31 +3992,43 @@ mod tests {
                 account.join(".local/share/opencode"),
                 PathBuf::from("/inside/.local/share/opencode")
             )],
-            "the data directory whole, with the login inside it"
+            "the data directory whole, with the store the login is in inside it"
         );
         assert_eq!(
-            remembering.written(Path::new("/built"), NONE)[0].0,
+            remembering.written(Path::new("/built"), NONE, NO_MODEL)[0].0,
             Path::new("/built/.config/opencode/opencode.json")
         );
 
         assert_eq!(
-            Root::login_of(
-                &crate::store::Account::OpenCode {
-                    home: account.clone()
-                },
-                true
-            ),
-            None
+            Root::login_of(&crate::store::Account::OpenCode {
+                home: account.clone()
+            }),
+            None,
+            "an OpenCode session is given no login file, on either switch"
         );
+    }
+
+    /// And an OpenCode mirror carries its configuration alone: the login is in
+    /// the store, which no mirror carries.
+    #[test]
+    fn an_opencode_mirror_carries_no_login() {
+        assert_eq!(login_inside(crate::store::AgentType::OpenCode), None);
         assert_eq!(
-            Root::login_of(
-                &crate::store::Account::OpenCode {
-                    home: account.clone()
-                },
-                false
-            ),
-            Some(account.join(OPENCODE_AUTH))
+            mirrored_of(crate::store::AgentType::OpenCode),
+            [PathBuf::from(".config/opencode/opencode.json")]
         );
+
+        let dir = tempfile::tempdir().unwrap();
+        let account = dir.path().join("account");
+        std::fs::create_dir_all(account.join(".local/share/opencode")).unwrap();
+        std::fs::write(account.join(OPENCODE_STORE), "a store\n").unwrap();
+
+        let held = mirrored(&crate::store::Account::OpenCode {
+            home: account.clone(),
+        });
+
+        assert_eq!(held.len(), 1, "the configuration and nothing else");
+        assert_eq!(held[0].0, PathBuf::from(".config/opencode/opencode.json"));
     }
 
     /// The provider comes over as it is, and nothing else of the account's.
@@ -3650,7 +4052,11 @@ mod tests {
         });
 
         assert_eq!(
-            read(&opencode_config([Some(account.to_string()), None], NONE)),
+            read(&opencode_config(
+                [Some(account.to_string()), None],
+                NONE,
+                NO_MODEL
+            )),
             serde_json::json!({
                 "provider": {
                     "proxy": {
@@ -3660,6 +4066,48 @@ mod tests {
                     },
                 },
             })
+        );
+    }
+
+    /// And an account that spells it opencode 2's way is carried just the same,
+    /// under the name it wrote — see [`OPENCODE_CARRIED`], which is why the key
+    /// is not moved from one name to the other. An account holding both is
+    /// carried for both.
+    #[test]
+    fn an_account_spelling_its_providers_opencode_2s_way_is_carried_as_well() {
+        let account = serde_json::json!({
+            "providers": {
+                "proxy": { "npm": "@ai-sdk/openai-compatible" },
+            },
+            "permissions": [{ "action": "*", "resource": "*", "effect": "deny" }],
+            "plugins": ["the-humans-plugin"],
+        });
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(account.to_string()), None],
+                NONE,
+                NO_MODEL
+            )),
+            serde_json::json!({
+                "providers": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
+            }),
+            "the 2.x spelling as it is, and none of what else the human works by"
+        );
+
+        let both = serde_json::json!({
+            "provider": { "old": { "npm": "@ai-sdk/openai-compatible" } },
+            "providers": { "new": { "npm": "@ai-sdk/openai-compatible" } },
+        });
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(both.to_string()), None],
+                NONE,
+                NO_MODEL
+            )),
+            both,
+            "and an account holding both keys is carried for both, each as it is"
         );
     }
 
@@ -3684,6 +4132,7 @@ mod tests {
             read(&opencode_config(
                 [Some(json.to_owned()), Some(jsonc.to_owned())],
                 NONE,
+                NO_MODEL,
             )),
             serde_json::json!({
                 "provider": {
@@ -3732,15 +4181,16 @@ mod tests {
         }
     }
 
-    /// And an OpenCode root is given the Conversation's servers under `mcp`,
-    /// each as the transport opencode calls a remote server, the URL it is
-    /// reached at, the OAuth auto-detection turned off and the headers it is
+    /// And an OpenCode root is given the Conversation's servers under
+    /// `mcp.servers`, each as the transport opencode calls a remote server, the
+    /// URL it is reached at, the OAuth auto-detection turned off, Code Mode
+    /// turned off so the tools keep the names skills use, and the headers it is
     /// spoken to with.
     ///
     /// Beside the provider the account is carried for, and with none of the
     /// account's own `mcp`: that key is not carried, the same as it never was.
     #[test]
-    fn an_opencode_config_carries_the_attached_servers_under_mcp() {
+    fn an_opencode_config_carries_the_attached_servers_under_mcp_servers() {
         let account = r#"{
             "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
             "mcp": { "the-humans": { "type": "local", "command": ["npx"] } }
@@ -3757,25 +4207,94 @@ mod tests {
                     ),
                     AttachedServer::of("tickets", "https://mcp.example.com/tickets", &[]),
                 ],
+                NO_MODEL,
             )),
             serde_json::json!({
                 "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
                 "mcp": {
-                    "docs": {
-                        "type": "remote",
-                        "url": "https://mcp.example.com/docs",
-                        "oauth": false,
-                        "headers": { "Authorization": "Bearer sk-averysecretkey" },
-                    },
-                    // And one that wants no header is written without the key,
-                    // the way it was before there were headers to write.
-                    "tickets": {
-                        "type": "remote",
-                        "url": "https://mcp.example.com/tickets",
-                        "oauth": false,
+                    "servers": {
+                        "docs": {
+                            "type": "remote",
+                            "url": "https://mcp.example.com/docs",
+                            "oauth": false,
+                            "codemode": false,
+                            "headers": { "Authorization": "Bearer sk-averysecretkey" },
+                        },
+                        // And one that wants no header is written without the
+                        // key, the way it was before there were headers to
+                        // write.
+                        "tickets": {
+                            "type": "remote",
+                            "url": "https://mcp.example.com/tickets",
+                            "oauth": false,
+                            "codemode": false,
+                        },
                     },
                 },
             })
+        );
+    }
+
+    /// And the model the Pairing named is a key of that file, which is where
+    /// this backend is told what to run at all: opencode 2 takes no model on
+    /// its launch line — see [`OPENCODE_MODEL`] — so a root that did not carry
+    /// it would be a session running whatever opencode picked.
+    ///
+    /// The `provider/model` string whole, which is what 2.3.0's own schema
+    /// takes and what the Pairing holds. Beside the provider the account is
+    /// carried for and the Conversation's servers, because all three are one
+    /// file; and over the account's own `model`, which is not carried, so what
+    /// a session finds there is the Pairing's and nothing else.
+    ///
+    /// A Pairing naming none — a Profile row somebody edited by hand — and a
+    /// Profile's login, which runs none, are no key at all rather than an empty
+    /// one: a key opencode could not read would be worse than the pick it makes
+    /// for itself.
+    #[test]
+    fn an_opencode_config_says_which_model_the_session_runs() {
+        let account = r#"{
+            "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
+            "model": "the-humans/own-pick"
+        }"#;
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(account.to_owned()), None],
+                &[AttachedServer::of(
+                    "docs",
+                    "https://mcp.example.com/docs",
+                    &[]
+                )],
+                Some("opencode/big-pickle"),
+            )),
+            serde_json::json!({
+                "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
+                "model": "opencode/big-pickle",
+                "mcp": {
+                    "servers": {
+                        "docs": {
+                            "type": "remote",
+                            "url": "https://mcp.example.com/docs",
+                            "oauth": false,
+                            "codemode": false,
+                        },
+                    },
+                },
+            }),
+            "the Pairing's model is the one in the file, beside the provider and \
+             the servers, and the account's own pick is not carried"
+        );
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(account.to_owned()), None],
+                NONE,
+                NO_MODEL,
+            )),
+            serde_json::json!({
+                "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
+            }),
+            "and a launch naming no model writes no key, rather than an empty one"
         );
     }
 
@@ -3785,16 +4304,21 @@ mod tests {
     fn an_account_with_no_opencode_config_to_read_is_given_one_with_no_provider() {
         let empty = serde_json::json!({});
 
-        assert_eq!(read(&opencode_config([None, None], NONE)), empty);
+        assert_eq!(read(&opencode_config([None, None], NONE, NO_MODEL)), empty);
         assert_eq!(
             read(&opencode_config(
                 [Some("{ not json".to_owned()), None],
-                NONE
+                NONE,
+                NO_MODEL
             )),
             empty
         );
         assert_eq!(
-            read(&opencode_config([None, Some("[1, 2]".to_owned())], NONE)),
+            read(&opencode_config(
+                [None, Some("[1, 2]".to_owned())],
+                NONE,
+                NO_MODEL
+            )),
             empty
         );
     }
@@ -3961,11 +4485,17 @@ mod tests {
             );
 
             // The login first and the configuration after it, which is the order
-            // the two halves of the list are read in.
+            // the two halves of the list are read in — and the configuration
+            // alone for OpenCode, whose login is in a store no mirror carries.
+            let least = match login_inside(agent_type) {
+                Some(_) => 2,
+                None => 1,
+            };
+
             assert!(
-                held.len() >= 2,
-                "{agent_type:?} mirrors its login and its \
-                 configuration: {held:?}"
+                held.len() >= least,
+                "{agent_type:?} mirrors its login, where it has one to mirror, \
+                 and its configuration: {held:?}"
             );
         }
     }
@@ -3973,6 +4503,10 @@ mod tests {
     /// And the login is the one path both ends of the write-back hold to: the
     /// device running from a copy reads what its session left off the mirror there,
     /// and the device it was fetched from writes it into the account's own file.
+    ///
+    /// **Apart from OpenCode, whose mirror carries none.** Its login is rows in
+    /// a store, so there is no file to be the one path and nothing of it goes
+    /// home — see [`login_inside`].
     #[test]
     fn a_mirrors_login_is_that_accounts_login_under_the_mirror() {
         let under = Path::new("/var/lib/verkstead/accounts/7");
@@ -3981,19 +4515,24 @@ mod tests {
             crate::store::AgentType::Claude,
             crate::store::AgentType::Codex,
             crate::store::AgentType::Grok,
-            crate::store::AgentType::OpenCode,
+            crate::store::AgentType::Agy,
         ] {
+            let inside = login_inside(agent_type)
+                .expect("every harness but OpenCode keeps its login in a file");
+
             assert_eq!(
                 mirrored_of(agent_type).first(),
-                Some(&login_inside(agent_type)),
+                Some(&inside),
                 "{agent_type:?} mirrors its login first",
             );
             assert_eq!(
-                under.join(login_inside(agent_type)),
+                under.join(&inside),
                 login_at(&crate::sandbox::kept_in(agent_type, under)),
                 "{agent_type:?}: a mirror is a home, so the login in it is the \
                  login of the account that home holds",
             );
         }
+
+        assert_eq!(login_inside(crate::store::AgentType::OpenCode), None);
     }
 }

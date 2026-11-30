@@ -159,15 +159,20 @@ pub async fn worked(pool: &SqlitePool, branch: &str) -> Worked {
 /// One session's worth of bulk: the Capture, the log it kept of itself, and the
 /// name Verkstead ran it under — with the summary the Timeline card is drawn
 /// from beside them, and how the session ended.
+///
+/// **An OpenCode session**, which is the one harness whose release Verkstead
+/// reads — so what this leaves behind includes the row that names it. A move
+/// and a delete are swept over every table a Conversation can hold, and a
+/// table no fixture ever puts a row in is one those sweeps never really reach.
 pub async fn printed(pool: &SqlitePool, id: i64, session: &str, said: &str) -> i64 {
     let profile = create_profile(
         pool,
         &ProfileFacts {
             name: Some(session.to_owned()),
-            account: Account::Codex {
-                home: PathBuf::from("/watched/accounts/work/.codex"),
+            account: Account::OpenCode {
+                home: PathBuf::from("/watched/accounts/work"),
             },
-            models: vec!["gpt-5".to_owned()],
+            models: vec!["opencode/big-pickle".to_owned()],
             memory: true,
         },
     )
@@ -177,10 +182,10 @@ pub async fn printed(pool: &SqlitePool, id: i64, session: &str, said: &str) -> i
 
     let pairing = Pairing {
         profile,
-        model: Some("gpt-5".to_owned()),
+        model: Some("opencode/big-pickle".to_owned()),
     };
 
-    let event = start_capture(pool, id, Some(session), Some(&pairing))
+    let event = start_capture(pool, id, Some(session), Some(&pairing), Some("2.3.0"))
         .await
         .unwrap();
 

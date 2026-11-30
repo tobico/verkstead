@@ -7315,7 +7315,7 @@ async fn a_sessions_event_says_what_it_was_launched_under() {
         model: picked.model,
     };
 
-    store::start_capture(&pool, id, Some("a-session"), Some(&pairing))
+    store::start_capture(&pool, id, Some("a-session"), Some(&pairing), Some("2.3.0"))
         .await
         .unwrap();
 
@@ -7334,6 +7334,12 @@ async fn a_sessions_event_says_what_it_was_launched_under() {
         output.agent_type,
         Some(AgentType::Claude),
         "and which agent ran it, which is what the harness mark is drawn from",
+    );
+    assert_eq!(
+        output.release.as_deref(),
+        Some("2.3.0"),
+        "and which release of that harness, which is what makes a behaviour \
+         measured off this transcript attributable to one later",
     );
 
     pool.close().await;
@@ -7362,7 +7368,7 @@ async fn a_sessions_event_says_which_harness_ran_it() {
         model: Some("gpt-5.2-codex".to_owned()),
     };
 
-    store::start_capture(&pool, id, Some("a-session"), Some(&pairing))
+    store::start_capture(&pool, id, Some("a-session"), Some(&pairing), None)
         .await
         .unwrap();
 
@@ -7411,7 +7417,7 @@ async fn what_the_profile_became_afterwards_changes_nothing() {
         model: picked.model,
     };
 
-    store::start_capture(&pool, id, Some("a-session"), Some(&pairing))
+    store::start_capture(&pool, id, Some("a-session"), Some(&pairing), None)
         .await
         .unwrap();
 
@@ -7491,7 +7497,9 @@ async fn a_session_that_was_never_paired_says_nothing_about_it() {
         .await
         .unwrap();
 
-    store::start_capture(&pool, id, None, None).await.unwrap();
+    store::start_capture(&pool, id, None, None, None)
+        .await
+        .unwrap();
 
     let output = printed(&app, id).await;
     assert_eq!(output.profile, None, "nothing was paired with this one");
@@ -7537,7 +7545,7 @@ async fn a_session_paired_before_the_agent_was_recorded_says_nothing_about_it() 
         model: picked.model,
     };
 
-    let event = store::start_capture(&pool, id, Some("a-session"), Some(&pairing))
+    let event = store::start_capture(&pool, id, Some("a-session"), Some(&pairing), None)
         .await
         .unwrap();
     sqlx::query("DELETE FROM session_agents WHERE event_id = ?")

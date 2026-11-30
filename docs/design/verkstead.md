@@ -488,7 +488,22 @@ flowchart LR
   adopted stage by stage, with no Conversation that wrote it, holds nothing; nor
   does a press of *Continue a roadmap*, which is the human asking rather than
   the scheduler deciding. ADR-0021 is unchanged: what a declared stage stands on
-  is still what its line says.
+  is still what its line says. *Refined 2026-11-29, building
+  closing-says-what-it-strands*: **the close that stops a roadmap being carried
+  on says what it stranded.** A look reads each roadmap from the foot of its
+  chain and stops at a foot with no Worktree, which a closed Conversation is, so
+  *it starts when one of them comes free* was the last word said on a stage
+  nothing was ever going to start. The close that takes away the last thing
+  carrying a roadmap on — its foot, or the last stage of it in flight, there
+  being no settle left to read it off — now says on its own Timeline which
+  stages won't start by themselves and that *Continue a roadmap* starts them.
+  What would start is read as though every place were free, the question being
+  what this close stranded rather than what the machine has room for. A close
+  with a stage of the roadmap still in flight says nothing, that stage's settle
+  being the roadmap carrying itself on; and nothing is said of a roadmap whose
+  own Conversation was closed before it ever wrapped up, whose roots read as
+  ready only because that hold has gone — a roadmap the human dropped is not
+  work to offer back at the moment they dropped it.
 - **Stages always stack.** The next stage's branch stacks on the unmerged
   predecessor (`gh stack`), per the repo's stacked review process — *refined
   2026-08-21, building stage 04*: per the mechanism that repo **records**, in

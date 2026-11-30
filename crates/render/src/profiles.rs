@@ -149,6 +149,23 @@ pub enum Broken {
     /// rather than in a second vocabulary for one fact.
     HarnessMissing,
 
+    /// The harness is on this machine and is a release Verkstead no longer
+    /// runs: an opencode 1.x, where every OpenCode session is launched on the
+    /// 2.x line.
+    ///
+    /// **A refusal rather than a fallback**, because there is nothing to fall
+    /// back to: the model came off the launch line, the store's tables moved
+    /// and the login stopped being a file, and the 1.x arm went with them. A
+    /// session started on one would come up and fail somewhere strange several
+    /// minutes later, which is worse than a row saying what to go and update.
+    ///
+    /// Read off the harness's own `--version` when a press was about to start
+    /// a session, and remembered from that press the way the sign-out below is
+    /// — see [`Broken::SignedOut`]. The next press asks again, so an install
+    /// updated in between is a press that goes through. A harness that
+    /// answered with no version in it is no finding at all.
+    HarnessTooOld,
+
     /// The account bound here has no login: `claude auth status` or `agy
     /// models` said so when a press was about to start a session under it.
     ///
@@ -694,8 +711,20 @@ pub struct MemoryWanted {
     /// findable when the work comes home.
     pub worktree: Option<String>,
 
-    /// And every session id Verkstead has given this Conversation, for the one
-    /// harness whose store files a session's directory under it.
+    /// And every session id Verkstead has given this Conversation, in the order
+    /// it had them, for the three stores that are keyed by one.
+    ///
+    /// **Which files to carry**, for the two harnesses that file a session's own
+    /// directory or database under its id: Grok Build's sessions, and the
+    /// Antigravity CLI's conversations and brain.
+    ///
+    /// **And which directory to carry them out of**, for Claude's — the one
+    /// thing the two ends of the sync name differently on purpose. The answering
+    /// device names the Worktree's part off whichever entry of its own
+    /// `projects/` keeps the newest of these sessions' log, rather than off
+    /// `worktree` above, because a checkout keeps the name it was cut under and a
+    /// renamed branch leaves the stem naming an entry that holds nothing. Which
+    /// is why the order matters.
     pub sessions: Vec<String>,
 }
 

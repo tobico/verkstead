@@ -134,8 +134,11 @@ pub struct Lent {
     /// write-back is addressed by, the way every press over a mirror is.
     profile: String,
 
-    /// Where the mirror keeps its login, on this device.
-    login: PathBuf,
+    /// Where the mirror keeps its login, on this device — or `None` where this
+    /// harness keeps no login a mirror can carry, which is OpenCode's store:
+    /// see [`root::login_inside`]. Nothing of the login then goes home, the
+    /// login a session made having gone into the mirror it ran from.
+    login: Option<PathBuf>,
 
     /// And what came down in it, or nothing where the account it was fetched from
     /// had no login file at all — which is the case a session that logs in for the
@@ -270,24 +273,25 @@ pub async fn fetched(
     let under = homes.account_mirror(&profile.id);
     let agent_type = profile.agent_type();
     let inside = root::login_inside(agent_type);
-    let login = under.join(&inside);
+    let login = inside.as_ref().map(|inside| under.join(inside));
 
     // What came down in the login, taken before the answer is written down and off
     // the answer rather than off the file: this is the one thing the ending has to
     // hold, and a session running beside this one may write the mirror's own file
     // between here and there.
-    let mut came_down = login_of(&said, &inside);
+    let mut came_down = login_of(&said, inside.as_deref());
     let mut said = said;
 
     // And a refresh a session here made that no ending has sent home yet, which
     // what came down would otherwise be written over — see [`unsent`].
-    let unsent = tokio::task::spawn_blocking({
-        let login = login.clone();
-
-        move || unsent(&login, came_down)
-    })
-    .await
-    .unwrap_or(None);
+    // Nothing where this harness keeps no login a mirror carries — see
+    // [`root::login_inside`].
+    let unsent = match login.clone() {
+        Some(login) => tokio::task::spawn_blocking(move || unsent(&login, came_down))
+            .await
+            .unwrap_or(None),
+        None => None,
+    };
 
     // Whether the mirror's login stays as it is rather than taking what came down.
     let mut kept = false;
@@ -321,7 +325,7 @@ pub async fn fetched(
                 )
                 .await?;
 
-                came_down = login_of(&said, &inside);
+                came_down = login_of(&said, inside.as_deref());
             }
 
             // Home did not take it, and what came down is the login the refresh
@@ -364,7 +368,9 @@ pub async fn fetched(
         }
     }
 
-    knows(&login, came_down);
+    if let Some(login) = &login {
+        knows(login, came_down);
+    }
 
     Ok(Some(Mirrored {
         profile: store::Profile {
@@ -639,6 +645,14 @@ impl Lending {
 
         let devices = devices.as_ref();
 
+        // A harness whose login a mirror never carried has nothing to send
+        // home: what a session made is in the mirror's own store, where the
+        // next session under this Profile finds it — see
+        // [`root::login_inside`].
+        let Some(login) = login else {
+            return;
+        };
+
         let over = known(&login).unwrap_or(came_down);
 
         let left = tokio::task::spawn_blocking({
@@ -867,8 +881,11 @@ fn left_behind(login: &Path, held: Option<Fingerprint>) -> Option<String> {
 }
 
 /// What came down in the login of an account's answer `said`, where the login is
-/// at `inside` — or `None` where the account it was fetched from has no login file.
-fn login_of(said: &[AccountFile], inside: &Path) -> Option<Fingerprint> {
+/// at `inside` — or `None` where the account it was fetched from has no login file,
+/// or where this harness keeps no login a mirror carries (`inside` is `None`).
+fn login_of(said: &[AccountFile], inside: Option<&Path>) -> Option<Fingerprint> {
+    let inside = inside?;
+
     said.iter()
         .find(|file| named(&file.inside).as_deref() == Some(inside))
         .and_then(|file| file.text.as_deref())
@@ -1012,7 +1029,7 @@ fn written(
 
     for inside in root::mirrored_of(agent_type) {
         let path = under.join(&inside);
-        let is_login = inside == login;
+        let is_login = login.as_deref() == Some(inside.as_path());
 
         if is_login && kept {
             continue;

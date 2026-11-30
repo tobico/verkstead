@@ -225,16 +225,34 @@ as its tool output seconds after the human answered; the same call with no
 timeout and no variable was killed at exactly 120 000 ms; and with the variable
 set and no timeout passed it held past the default and came back.
 
+Amended (opencode 2): **the variable is gone, and the Guide's instruction is
+now the whole of it.** opencode 2 honours no such name — with it set to a day
+2.4.2 still killed a shell call at exactly 120 s, and 2.3.0's binary does not
+carry the name at all; what is left of the spelling in there is the passthrough
+list for Claude Code's own `BASH_DEFAULT_TIMEOUT_MS`. No configuration key
+replaces it either: that release's schema has timeouts for MCP and for a
+provider and none for the shell tool. A timeout the agent *passes* is still
+honoured, which is the half the Guide asks for.
+
+**The loss is taken rather than worked around.** What went is the second line
+of defence — the one that held a blocking ask open under a session that ignored
+its Guide. What stands is the instruction, and behind it the unanswered Set
+itself, which counts the session as open whatever its terminal does. A session
+that ignores its Guide now loses an ask two minutes in and carries on without
+the answer; the alternative was launching through a wrapper of Verkstead's own,
+which is a shell between the agent and every command it runs for one default's
+sake.
+
 **A held ask is a session at work, and not a quiet one.** opencode animates the
-dial beside its `esc interrupt` label for as long as the shell tool holds the
-command — writing every 20–40 ms and leaving the label standing — so a session
-waiting on the human reads *at work* by this backend's own signature, and
-neither the enders nor Rescue nor the byte-quiet long-stop is anywhere near it.
-The unanswered Set that holds such a session open is therefore the second line
-of defence here rather than the only one, which is the right way round: it is
-what stands the day the label moves or the renderer settles, and it is what
-Verkstead's own suite proves against a session that is quiet and shows no label
-at all.
+dial beside its status bar for as long as the shell tool holds the command —
+writing every 20–40 ms — and on 2.x it has said `state=working` before the turn
+started and says nothing else until the turn is over, so a session waiting on
+the human reads *at work* by this backend's own word, and neither the enders nor
+Rescue nor the byte-quiet long-stop is anywhere near it. The unanswered Set that
+holds such a session open is therefore the second line of defence here rather
+than the only one, which is the right way round: it is what stands the day the
+report stops coming or the renderer settles, and it is what Verkstead's own
+suite proves against a session that has said its turn is over and gone quiet.
 
 ## Quiet is read off the screen for a full-screen TUI
 
@@ -346,6 +364,66 @@ So every backend that draws a screen has now been measured and every one of them
 reads by an at-work line. The at-the-prompt reading stands unused: what it is
 there for is the backend that turns out to differ, and none has.
 
+Amended a fourth time (opencode 2): **OpenCode is no longer read off its screen
+at all, because it says what it is doing.** Measured against opencode **2.3.0**
+on Linux, driven under a pseudo-terminal with a stand-in provider behind it.
+
+opencode 2 writes an operating system command numbered 7501 whenever what it is
+doing changes — the sequence a terminal that understands one draws a spinner on
+its tab off. Across one session it wrote these, in this order:
+
+```text
+ESC ] 7501 ; ? ESC \
+ESC ] 7501 ; state=idle:app=opencode ESC \
+ESC ] 7501 ; state=working:app=opencode:title=R3JlZXRpbmc= ESC \
+ESC ] 7501 ; state=working:id=ses_dddf2a62cffeBPZywTtkczzkHj:app=opencode:title=R3JlZXRpbmc= ESC \
+ESC ] 7501 ; state=clear:id=ses_dddf2a62cffeBPZywTtkczzkHj ESC \
+ESC ] 7501 ; state=idle:app=opencode ESC \
+```
+
+- **The payload is colon-separated `key=value` fields.** The keys 2.3.0's own
+  emitter carries are `state`, `id`, `app`, `title`, `msg`, `progress` and
+  `kind`; `title` and `msg` are base64, which is what keeps a colon out of a
+  value. Two are read and the rest are decoration.
+- **`state` is the judgement.** The states 2.3.0 wrote are `idle`, `working` and
+  `clear`, and the ones it names in its own capability handshake are `idle`,
+  `working`, `done`, `blocked` and `error`. `working` alone is a session with
+  something going on, so the reading is that one word against all the others —
+  which puts a sixth word opencode adds on the right side of the question
+  without an edit.
+- **`id` is the row in the store**, `ses_` and thirty characters, and it is the
+  same string `session_v2.id` holds. It appears once there is a session to name:
+  the first two reports of the session above carried none. So the id arrives on
+  the terminal rather than being looked for, and the finder in the store reader
+  stays behind it as the answer for a session that never reports one.
+- **It is unconditional.** The `?` sequence is a query, and a terminal that
+  handles it answers with the states it supports. Verkstead's pseudo-terminal
+  answers nothing, and 2.3.0 reported throughout anyway. The query carries no
+  `state`, so it reads as nothing to say.
+- **It is byte-silent once the turn is over.** The reports above landed at
+  1.70 s, 1.86 s and 3.99 s after launch, and the session then printed not one
+  byte for the forty seconds it was left sitting there. So the three-second quiet
+  asked for beside the report is met at rest and never met mid-turn.
+
+The reading is therefore the at-work line's arithmetic with the agent's own word
+where the frame was: `working` holds the session at work, anything else starts
+the three-second quiet, and the long-stop stays behind all of it for the session
+whose `working` never clears. **And a session that has reported nothing is read
+by its silence**, which is Claude's own rule standing in: the sequence is
+opencode's and will move, and a build that stopped writing it would otherwise be
+a build every session of which was at work from its launch to the long-stop.
+
+**What it costs is a scanner that buffers across reads.** A read off a
+pseudo-terminal lands wherever the kernel put it, so a sequence falling across
+the boundary is the ordinary case — the same thing the Capture already holds the
+beginning of a character for. Nothing else in the server extracted an escape
+before this: the Capture only *skips* them, and the screen model's vt crate
+keeps the grid without exposing a payload.
+
+**And the at-work label retires with it.** `esc interrupt` was read off
+opencode 1.18.25 and is not what this build launches; what replaces it is the
+word above, and nothing is left reading opencode's status bar.
+
 **And opencode takes the alternate screen, with no flag to keep it inline.**
 codex and grok each take `--no-alt-screen` because the Capture is the record of
 what a session did and an alternate screen is a record thrown away as the
@@ -370,6 +448,13 @@ in a status bar of its own, so the signature reads under either. It is not
 reached for here, because what it costs is the interface a human attaching to
 the Screen gets and what it buys is a record this backend does not depend on.
 It is what to reach for the day the Capture has to be that record.
+
+Amended (opencode 2): **it is a subcommand now, `opencode mini`, and it costs
+the approvals bypass.** 2.3.0's `mini` takes `--model`, `--prompt`, `--session`,
+`--fork`, `--replay` and `--agent`, and no `--auto` — so a session launched
+that way would stop at the first approval nobody is there to give. The
+alternative is still there the day the Capture has to be the record, but it is
+no longer free: it would want the bypass said some other way first.
 
 ## The skills move to a neutral path
 
@@ -523,13 +608,154 @@ above, the last of them settled in review:
   `~/.grok/bin`, where xAI's installer puts `grok`, so read-only `PATH`
   directories under a root's name are bound again after it.
 - **OpenCode's data directory is joined whole with memory on**, as decided: it
-  holds `opencode.db` with its `-wal` and `-shm` siblings, checked on opencode
-  1.18.30, and the login, `mcp-auth.json` and logs travel with it. With memory
-  off it is the root's own, `auth.json` alone is linked in, and the database
-  starts empty; `opencode auth logout` rewrites `auth.json` in place, so the
-  link stays the account's file. The config directory is built either way and
-  holds only an `opencode.json` carrying `provider`, read from `opencode.json`
-  and then `opencode.jsonc`, comments allowed, the later file's keys winning.
+  holds `opencode.db`, and the login is rows inside it. With memory off it is
+  the root's own and the database starts empty.
+  The config directory is built either way and
+  holds only an `opencode.json` carrying the account's providers, read from
+  `opencode.json` and then `opencode.jsonc`, comments allowed, the later file's
+  keys winning.
+
+  Amended (opencode 2): **that is both spellings of the key, each carried under
+  its own name.** `providers` is 2.x's and `provider` is 1.x's, and 2.3.0 reads
+  either — the same entry under either name put its model in `opencode models`,
+  and under a third name put nothing there, because what reads the older one is
+  a normaliser inside opencode that converts a 1.x entry before merging the two.
+  So neither key is moved to the other: the conversion is opencode's, on a shape
+  Verkstead does not read.
+
+  **Re-read off a real opencode 2.3.0**, a fresh account in a scratch HOME that
+  had run one session, the 1.18.30 list this replaces having named files 2.x
+  does not write. The store is in write-ahead-log mode — `pragma journal_mode`
+  answers `wal` — but its `-wal` and `-shm` siblings stand beside it **only
+  while a session runs**: watched through a turn, the three were there mid-turn
+  and the one was there a moment after opencode exited, which folds the log back
+  in and removes them. So a join still takes the directory rather than a file,
+  and a sibling that is not there is an account at rest rather than a failure.
+
+  **And what the siblings are worth was measured rather than assumed**, the 1.x
+  wording having been that a database without them will not open. Eight captures
+  taken through one real 2.3.0 session: the three files together read thirteen
+  and then fourteen `session_message` rows, where the same capture's database
+  alone read twelve throughout, with a log that grew to 342 KB. So the file
+  carried alone opens perfectly well and comes up *older*, saying nothing about
+  it — which is worse than a refusal, and is the reason the three go together as
+  a rule rather than when the timing happens to matter.
+  Beside the store 2.3.0 writes `log/opencode.log`, which records every run's
+  whole command line and so the Brief under `--prompt`; `snapshot/<project
+  id>/<sha1 of the session's directory>`, a git repository per directory whose
+  `objects/info/alternates` borrows that directory's own `.git/objects`;
+  `shell/`, keyed the same way; and `repos/`, which a local session leaves
+  empty. **No `mcp-auth.json`** — the string is not in the 2.3.0 binary at all —
+  and no `auth.json`: 2.3.0 reads one only in an `import_legacy_credentials`
+  migration that takes a 1.x file into the `credential` table, and writes none.
+  The config directory of that account was **empty**: opencode 2.3.0 puts
+  nothing of its own there, so the allowlist's one `opencode.json` is the whole
+  of what a mirror has to carry. And the **background service** registers under
+  `$XDG_STATE_HOME/opencode/service.json` rather than in the config directory —
+  with an `opencode-drive/instances/<id>.json` beside it — so a session whose
+  fresh HOME resolves the XDG defaults inside it cannot find the human's
+  registration even before `--standalone` stops it looking.
+
+  Amended (opencode 2): **the login is not a file, so it is lent rather than
+  linked.** The 1.x reading was that `auth.json` alone went into a root sharing
+  no memory, hard-linked or bound, and that `opencode auth logout` rewrote it in
+  place so the link stayed the account's file. Read off a real opencode 2.3.0:
+  there is no `auth.json` anywhere in an account. The credentials are rows of a
+  `credential` table — `id`, `integration_id`, `label`, `value`, `connector_id`,
+  `method_id`, `active`, `time_created`, `time_updated` — inside `opencode.db`,
+  and `value` is one of `{"type":"oauth",…}`, `{"type":"key",…}` or
+  `{"type":"external",…}`, which is what the binary's own schema annotations say
+  and what the store refuses anything else as.
+
+  So the two things Verkstead did with that file are done two other ways.
+  **Whether an account holds a login is one read-only `SELECT` against
+  `credential`**, asked of the store at the file name Verkstead pins — a row is
+  a login, an empty table or no store is none, and a store this build cannot
+  open says nothing of the kind rather than refusing anything. **And moving one
+  is `opencode auth export` and `opencode auth import`**, which 2.x grew for
+  exactly this: `export` prints the credentials as JSON on standard output and
+  `import` reads the same JSON back on standard input, so neither end has to
+  know the schema and a release that moves a column moves both halves with it.
+  The pair was chosen over writing rows directly because it is the supported
+  door and it survives the schema drifting; the cost is two runs of the harness
+  per session, each about a second on 2.3.0 and each bounded at thirty.
+
+  Measured on 2.3.0, end to end: an account holding one `{"type":"key",…}`
+  credential exported
+  `[{"id":"cred_…","integrationID":"anthropic","label":"work","active":true,"value":{…}}]`,
+  which `auth import` in an empty account answered with *Imported 1 credential*
+  and a matching row. An empty account exports `[]`, which imports as *Imported
+  0 credentials*; the same JSON imported twice says *Imported 0 credentials,
+  skipped 1 already present*, so a lend is idempotent by credential id and the
+  ending can hand back the whole set rather than work out what the session
+  added. Bad input exits 1 with a complaint on standard error that names the
+  path it failed at and never the value there.
+
+  **`--standalone` on both halves, always.** opencode 2 talks to a background
+  service of the human's unless it is told not to, and that service serves
+  whichever account started it: an `auth list` run without the flag left an
+  `opencode serve --service` behind bound to the first account asked, and every
+  later ask against another account came back *Managed service port 49374 … is
+  already in use*. A lend that reached that service would read one account's
+  credentials and write them into another.
+
+  **What `export` prints is secrets**, so it goes from one process's output
+  straight into the other's input and is dropped: no log, no record, no
+  refusal, and nothing of it written to a file of Verkstead's own. What the log
+  carries is that a login was lent, or that it could not be, and the one-line
+  complaint the harness made.
+
+  **Where it runs, and when.** A root sharing its memory has the account's own
+  store, credentials and all, so nothing is lent and nothing handed back. A root
+  sharing none has a store of its own: the export runs against the account and
+  the import against the root, immediately after the rendering has made that
+  directory — any earlier and it would be emptied with it — and only where this
+  launch built the root rather than shared one still running. As the session
+  ends, the same pair runs the other way, which is what carries a login the
+  human made *inside* a session to the session after it. A lend that fails
+  starts the session anyway: OpenCode needs no login, and a session with none
+  says so on its own screen, which beats a session refused for a login the human
+  may not have made yet.
+
+  **But a sign-out made inside such a session stays inside it.** The pair
+  carries credentials one way only: `auth import` adds rows and deletes none,
+  and an export that comes back `[]` is nothing to import rather than something
+  that failed — so the ending stops there and the account keeps what it lent.
+  Somebody who signs out inside a memory-off session to change provider finds
+  the old login lent straight back to the session after it. The 1.x reading did
+  propagate it, `auth logout` rewriting the hard-linked `auth.json` in place so
+  that the sign-out was the account's own, and this is the one thing that
+  reading bought which this one does not. Carrying it across would mean working
+  out which credential ids the root no longer has and running a logout per id,
+  which is exactly the schema knowledge the `export`/`import` pair was chosen to
+  avoid. A session sharing its memory is unaffected: its store *is* the
+  account's, so a sign-out in it is the account's at once. Taken rather than
+  paid for, and written here so that it is read rather than rediscovered.
+
+  **And an account mirror carries no OpenCode login at all.** A store is not a
+  file an allowlist can carry — it is the memory channel's, whole and with its
+  write-ahead-log siblings — and a login may not ride on memory, which is
+  optional, capped and newest-whole. So an OpenCode mirror holds its
+  `opencode.json` and nothing else, and the lend above is asked of that mirror
+  exactly as it is asked of a local account: a session that logs in gives its
+  login back to the mirror it ran from, where the next session under that
+  Profile finds it, and the device the account is bound on is told nothing. The
+  write-back across the link, and the sign-out note beside it, are the four
+  file-keeping harnesses' and not this one's.
+
+  **But the memory channel carries the store, and so the rows ride with it.**
+  A Profile sharing its memory syncs `opencode.db` whole — narrowing further
+  means writing rows of opencode's own schema — and a login is rows of that
+  file, so credentials cross a link on the memory channel as a side effect of
+  the memory crossing it. Which is within one Account: its own store moving
+  between its own sessions and its own devices, under a Profile the human bound
+  and a switch the human turned on, and not one account's credentials reaching
+  another's. The grilling for the 2.x port ruled out version gates on transfer
+  and on the mirror, so nothing blocks it. What it is *not* is the channel
+  anything relies on — memory is optional, capped and newest-whole, and a
+  session that shares none is exactly the session the `export`/`import` pair
+  above exists for. Said here rather than left to be rediscovered: the sentence
+  before this one, read alone, says no OpenCode login ever crosses a link.
 - **Discovery reads where the store really is on the host, not the built root.**
   The roadmap said every transcript reader would look in the session's root.
   That holds only with memory off, where the root under `homes/<id>` is the one
@@ -595,10 +821,85 @@ the two things this backend *is* told there are both about something else: the
 name of its store and how long its shell tool holds a command. opencode has no
 sandbox of its own to switch off, so the flag is the whole of it.
 
+Amended again (opencode 2): **`--auto` survives, `--standalone` joins it, and
+the model comes off the line altogether.** Read off opencode 2.3.0 and the
+2.4.2 docs:
+
+- **`--standalone`**, because opencode 2 talks to a background service by
+  default — one process per machine, outside any sandbox, holding every
+  session's state. A sandboxed session must be whole in itself, so every launch
+  runs a private server instead. This is the safety half of the port and goes
+  on every line, opening or resuming.
+- **`--auto` is still the one approvals flag**, so the paragraph above stands
+  for all five backends.
+- **The model is no longer on the line.** 2.3.0's TUI rejects `-m` and
+  `--model` outright — it prints its help and exits — and the `mini` subcommand
+  that does take `--model` has no `--auto`, which is the bypass this whole
+  launch stands on. So the Pairing's model is written into the `opencode.json`
+  Verkstead already writes for the session, as its top-level `model` key:
+  `opencode debug config` read one back as the provider and the model it splits
+  into. A model the account cannot reach is *silently* dropped for the newest
+  available rather than refused; that silence is accepted, because the banner
+  opencode draws names what is really running and the human reads it on the
+  Screen.
+- **And the sandbox's environment now says one thing rather than two**: the
+  name of the store. See the amendment under *Running the ask* for the one that
+  went.
+
+So OpenCode is the one backend whose model is a file rather than an argument,
+and the one whose written configuration says anything about what to run.
+
 The host provides the binaries, as it provides `claude` today: the installer
 puts `codex`, `grok` and `opencode` on the system profile the sandbox
 already reads, and a Profile whose binary is missing fails at session start,
 named in the Capture.
+
+Amended (opencode 2): **which release the binary is, is a reading of its own —
+one the record keeps, and one that refuses a press.** The 1.x launch arm is
+gone with the port: the model came off the line, the store's tables moved, the
+login stopped being a file. A session started on a 1.x opencode would therefore
+not fail at the launch but several minutes later, somewhere strange — so the
+release is read in front of the press instead.
+
+- **`opencode --version`, run on the host.** Read off the two real binaries:
+  opencode **1.19.6**, the last of the 1.x line, prints `1.19.6`, and opencode
+  **2.3.0** prints `opencode v2.3.0`, both on standard output with an exit of
+  0. So the reading takes a version with an `opencode` word and a `v` in front
+  of it where they are there, and reads nothing else at all: a program
+  answering `--version` its own way is no answer rather than a release.
+- **No `--standalone` on this one**, alone among the invocations Verkstead
+  makes of opencode 2. `--version` starts no background service — measured on
+  2.3.0 — and the flag is exactly what a probe of an unknown binary cannot
+  assume.
+- **In a home of Verkstead's own**, under the Data Directory: `--version`
+  writes opencode's whole directory skeleton before it answers, and neither
+  the human's home nor an account's is the place for it. The release is a fact
+  about the install, so the answer is the same whichever account would have
+  run on it, and it is kept per harness rather than per Profile.
+- **Asked once per press and remembered in between**, which is the sign-out
+  check's own arrangement: a process spawned is not something a Profile list
+  being drawn can afford, and the next press asking again is what lets a human
+  refused over a 1.x install update it and have the press after go through.
+- **A 1.x install is a broken Profile**, refused by name through the surface
+  every other broken Profile is refused through, pointing at setup. Not an
+  error and not a silent fallback.
+- **And setup is what it points at**, so the dependencies step asks the same
+  question: its OpenCode row reads *there, and the wrong line* on a 1.x
+  install, and the press replaces the install — the npm package having changed
+  with the major. That row asks blocking and remembers nothing, somebody
+  standing at that step waiting for an install to land, where the press's
+  reading is remembered between presses. See ADR-0016's *Installing what is
+  missing*.
+- **And every session's record names the release that ran it**, beside the
+  Profile, the model and the harness. That is what makes a behaviour measured
+  off a transcript — an escape shape, a store schema — attributable to a
+  release afterwards, and it is the whole of what version-awareness buys:
+  there is no gate anywhere else, and transfer and mirror stay ungated
+  deliberately.
+
+A binary that answers with neither a 1.x nor a 2.x version, or does not answer,
+stays what the existing readings make of it — missing, or broken — and this
+adds no suspicion beyond the 1.x case.
 
 ## Parity where the backend gives less
 
@@ -635,6 +936,96 @@ named in the Capture.
   Capture-only**, said in the log rather than silently: the layout is
   opencode's own and moves between releases, and none of that may fail a
   session when the Capture is a complete record on its own.
+
+  Amended again (opencode 2): **the tables moved, and the rule that a record is
+  appended moved with them.** Read off a real opencode 2.3.0 on Linux, driven
+  against a stand-in provider so that the store was written by opencode rather
+  than described. What is there now is `session_v2`, a row per session, and
+  `session_message`, a row per message with the conversation inside it. The
+  `session` table is gone; `event` is still there and nothing writes to it. A
+  `session_part` table is there too and stays empty — it is filled only under
+  the `experimental.part_rows` flag, which is off in a release, and a Transcript
+  may not hang off a flag.
+
+  Three of the four rules survive untouched. *Which* session is the same two
+  tests asked of `session_v2`: the row whose recorded directory is this
+  Conversation's Worktree, created at or after launch, newest first, and not one
+  opencode started under its own. *Storing* is ADR-0006 unchanged: the payload
+  reaches the Transcript byte for byte, with opencode's own kind — the message's
+  `type` column, as `event.type` was before it — and the sequence around it.
+  And the read-only, poll-again, Capture-only failure modes are as they were,
+  that last one now covering the 1.x store this reader has left behind as much
+  as the 3.x one it has not met.
+
+  **What changed is *following*, because 2 rewrites a row where 1.x appended
+  one.** opencode writes an assistant message as the model starts a step and
+  rewrites that one row as the words stream, as each tool is called and as each
+  answers. So a poll that took the row as it found it would put half a sentence
+  on the Transcript and, the poll after, the whole of it again — and nothing a
+  renderer can do fixes that, a row read twice being indistinguishable from a
+  row written twice. **So the cursor takes the row opencode has finished
+  writing and no other**, said by `time.completed` being there, and the reading
+  **stops** at the first row that has not: a turn typed at the prompt while the
+  agent works is a finished row of a *higher* sequence, and a cursor that jumped
+  to it would leave the reply behind for good.
+
+  That is still parsed at render time and not here. Which rows a poll may take
+  is asked of the store, in SQL, the way the finder's directory test is; what
+  any of them *says* is nobody's business until the renderer has it.
+
+  **And it is live at the step rather than the turn**, which is close enough to
+  what 1.x drew: opencode stops the model at every tool call, so one Brief is a
+  row per step rather than one row, and each step's words and calls land as its
+  tools answer. A turn put to the session, written once, lands at once.
+
+  Amended a third time (opencode 2.3.0): **the finder is no longer the first
+  answer to *which* session, only the standing one.** opencode 2 reports the
+  row's id on its own terminal, in the state sequence above, from the moment
+  there is a row — so the id arrives before anything has been written into it,
+  and it is the session's own word rather than a match on a directory and a
+  moment. Where it comes, the reader is told which row to read and the two
+  tests are never asked; where it never comes — a build that stopped reporting,
+  an interface of one that never did — the finder answers exactly as it did
+  before, which is why it stays.
+
+  Amended a fourth time (opencode 2.4.2, read off a real one on Windows):
+  **the conversation moved out of the message row, and the directory is not
+  spelled this platform's way.** Two findings of the Windows pass, each of
+  which the reader was wrong about and neither of which showed up on Linux.
+
+  `session_part` does not stay empty. The flag that filled it on 2.3.0 is how
+  2.4.2 writes a conversation down: every assistant row's `content` is `[]`,
+  and what the model said is a row apiece beside it — a `reasoning`, a `text`,
+  a `tool` carrying its input and its answer or its error, each the same shape
+  it had inside the row. So a message is handed over **with its parts**, under
+  a key of its own on the line, and the renderer draws the parts where a line
+  carries any and the message's own content where it carries none. Both
+  releases go on being read, and neither payload is parsed on the way through:
+  it is two readings of a store rather than two renderings of a conversation,
+  and ADR-0006 is untouched again. A Transcript may not hang off a flag, which
+  is why 2.3.0's empty table was left alone; a release that writes a
+  conversation there is not a flag.
+
+  And the directory column is written with forward slashes on every platform.
+  A session started in `C:\…\proj` records `C:/…/proj`, and so do the
+  `project` and `worktree` rows it is listed against — so the finder, holding
+  a Windows path against that column, matched nothing at all on the platform,
+  silently and for every session. It now asks for **either spelling**, this
+  platform's and opencode's, rather than being taught the one shape it was
+  read off; and the one write an arrival makes puts the Worktree there the way
+  opencode would have. That write was never what made a resume work — the same
+  2.4.2 resumed a session whose row had been rewritten with backslashes and
+  came up exactly where it said — so this is the row reading as opencode's own
+  beside the rows it is listed against, rather than a fix to the resume.
+
+  Confirmed a fifth time on a Mac (opencode 2.4.1 off the Homebrew bottle and
+  2.4.2 off npm): the parts are where the conversation is there too, and the
+  XDG layout under the home is where the store is on all three platforms, so
+  neither reading above is a Windows peculiarity. What *is* the Mac's own is
+  opencode's scratch directory, which lands outside the home there and is
+  shared by every session on the box — recorded where the platforms' answers
+  are compared, at `sandbox::temporary_inside`, because what decides it is the
+  environment a session is given rather than anything this backend does.
 - **Usage limits.** The phrases ship as known — Codex's is confirmed, and so
   is the wording Grok Build gives a free account — and the rest are filled in
   when first observed; until then such a stop lands as an ordinary stall,

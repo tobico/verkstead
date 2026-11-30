@@ -119,11 +119,17 @@ pub(crate) async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 /// the name in the same transaction and for the same reason — see
 /// [`crate::RanUnder`], which is where the copy rather than the reference is
 /// argued. `None` where nothing paired this session with anything.
+///
+/// `release` is which release of that Pairing's harness is about to run it,
+/// written down beside the Pairing in the same transaction and for the same
+/// reason again — see [`crate::RanUnder::release`]. `None` for a harness whose
+/// release Verkstead does not read, and for one that would not say.
 pub async fn start_capture(
     pool: &SqlitePool,
     conversation_id: i64,
     session_id: Option<&str>,
     ran_under: Option<&super::Pairing>,
+    release: Option<&str>,
 ) -> Result<i64> {
     let mut tx = super::writing(pool, "starting a Capture").await?;
 
@@ -149,7 +155,7 @@ pub async fn start_capture(
     }
 
     if let Some(ran_under) = ran_under {
-        super::session_pairings::pair_session(&mut tx, event_id, ran_under).await?;
+        super::session_pairings::pair_session(&mut tx, event_id, ran_under, release).await?;
     }
 
     tx.commit().await.context("starting a Capture")?;

@@ -105,6 +105,9 @@ impl Grilling {
         Sandbox::for_conversation(
             &self.conversation,
             profile,
+            // The model a Pairing on this Profile would fall back to, which is
+            // what a sandbox built under it runs — see `Sandbox::model`.
+            profile.model(),
             &Homes::on(
                 Platform::HERE,
                 self.home.path().to_owned(),
