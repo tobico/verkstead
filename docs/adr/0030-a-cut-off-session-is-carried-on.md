@@ -54,7 +54,14 @@ named is what was turned down.
   **run**'s is the state of the task it was building, read off `.tasks/` and the
   branch by the same reading the launch itself makes of them: every step of a run
   ends in a commit, so a session that left its work standing was part way through
-  and one that got its commit in stopped between two steps. A **follow-up**'s and
+  and one that got its commit in stopped between two steps. **Except a Stage's
+  planning** (*refined 2026-11-30, after a planning session signed out reading
+  its Answers and was started over*): it is the step that writes `.tasks/`, so
+  before it lands there is no step there to read, and the backlog's reading
+  said *between steps* over every planning cut off. So a Stage whose branch has
+  written no backlog reads *part way through* — its landing is the plan commit
+  and nothing else — by the same reading that decides the launch is the
+  planning. A **follow-up**'s and
   an **investigation**'s are how the session ended, a round of either being a
   conversation with nothing of it on the branch: a session taken away while it
   was running and one that fell over where it stood were each mid-sentence, and

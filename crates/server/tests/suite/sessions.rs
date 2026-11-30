@@ -28544,10 +28544,11 @@ async fn resuming_a_stage_that_never_planned_runs_the_planning_again() {
 /// server's `runner::backlog_again`.
 ///
 /// The row is written here the way an arrival or an answer that widened a
-/// sandbox writes one, which is what a row standing in front of an empty backlog
-/// really is: a run's own cut-off reads *between steps* over a `.tasks/` that
-/// names no step. A planning session ended for either of those, before it had
-/// committed, is exactly this shape.
+/// sandbox writes one, before the press, so it stands whatever the run's own
+/// cut-off reads. That reading writes the same row by itself over a stage that
+/// never planned — see
+/// [`a_stage_planning_cut_off_by_a_sign_out_is_carried_on_to_read_its_answers`] —
+/// and finds this one already standing.
 #[tokio::test]
 async fn a_stage_that_never_planned_is_carried_on_as_its_planning_and_not_as_a_finish() {
     let spill = tempfile::tempdir().unwrap();
@@ -28623,6 +28624,148 @@ async fn a_stage_that_never_planned_is_carried_on_as_its_planning_and_not_as_a_f
     );
 
     assert_eq!(fixture.view().await.state, Lifecycle::Implementing);
+}
+
+/// A stage whose planning session writes claude's log, puts its breakdown to the
+/// human and signs out before it has committed anything — and which, where it is
+/// resumed, says so and lands the plan, so that what comes after it is the
+/// backlog's first task.
+///
+/// Every session after the planning writes down which skill it was and holds,
+/// which is how the test tells the run going on from the plan from the planning
+/// being run over again.
+fn plans_until_it_signs_out(worked: &Path) -> String {
+    format!(
+        r#"
+{CLAUDES_LOG}
+case "$3" in
+--resume)
+    printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Reading the answers."}}]}}}}' >> "$log"
+    printf 'carried on\r\n'
+    mkdir -p .tasks
+    printf '# Count the requests\n\n## Tasks\n\n- [ ] 01: count them — [details](01-count.md)\n' > .tasks/TODO.md
+    printf '# 01. count them\n' > .tasks/01-count.md
+    git add -A
+    git commit --quiet -m 'chore: plan counter tasks'
+    : > /tmp/verkstead/done
+    sleep 300
+    ;;
+*)
+    case "$2" in
+    *next-stage/SKILL.md*)
+        printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Five tasks, or six?"}}]}}}}' > "$log"
+        printf 'putting the breakdown to you\r\n'
+{signed_out}
+        sleep 300
+        ;;
+    *)
+        printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {worked}
+        printf 'working the stage backlog\r\n'
+        sleep 300
+        ;;
+    esac
+    ;;
+esac
+"#,
+        signed_out = says_it_signed_out(),
+        worked = quoted(worked),
+    )
+}
+
+/// **A stage's planning cut off by a sign-out is carried on**, so the
+/// conversation that put the breakdown to the human is the one that reads the
+/// Answers, rather than a fresh planning session grounding the stage all over
+/// again.
+///
+/// The incident. A stage's planning session asked its Question Set and idled on
+/// it; the human answered hours later, the login had expired by then, and the
+/// run stopped. Logging in again started the planning from the top: the fresh
+/// session read the skill and the brief again, and what it had worked out before
+/// asking was gone. The run's own cut-off read *between steps* over the stage,
+/// because the planning is the step that writes `.tasks/` and before it lands
+/// `.tasks/` names no step to have been part way through. What says it was part
+/// way through is the stage's plan not having landed. See the server's
+/// `resume::mid_turn`.
+///
+/// Pressed here rather than logged in again: a login carries a sign-out on by
+/// the same recompute the press goes through, and it is the reading in that
+/// recompute this is about.
+#[tokio::test]
+async fn a_stage_planning_cut_off_by_a_sign_out_is_carried_on_to_read_its_answers() {
+    let spill = tempfile::tempdir().unwrap();
+    let worked = spill.path().join("task-prompts");
+
+    let fixture = adopting_asking(spill, &plans_until_it_signs_out(&worked), NO_PULL_REQUEST).await;
+
+    // Waited for as the Notice the Conversation is blocked on rather than as the
+    // last one written: an adopted stage says what it was adopted from before
+    // anything has run in it at all.
+    let signed_out = fixture
+        .until(|view| {
+            said(view)
+                .into_iter()
+                .find(|notice| Some(notice.id) == view.blocked_on)
+                .cloned()
+        })
+        .await;
+
+    assert!(
+        signed_out
+            .html
+            .contains("<strong>implementation</strong> account has signed out"),
+        "the planning stopped because the account signed out: {:?}",
+        signed_out.html,
+    );
+
+    fixture.quiet().await;
+
+    let worktree = PathBuf::from(fixture.view().await.worktree.unwrap().path);
+
+    assert!(
+        !worktree.join(".tasks").exists(),
+        "and it stopped before it wrote a backlog, so `.tasks/` names no step for \
+         the run to read a cut-off off",
+    );
+
+    assert_eq!(fixture.resume().await, Resumed::Resumed);
+
+    let resumed = fixture
+        .until(|view| {
+            outputs(view)
+                .get(1)
+                .filter(|output| output.lines > 0)
+                .map(|output| output.id)
+        })
+        .await;
+
+    let said = fixture.capture(resumed).await.replace("\r\n", "\n");
+
+    assert!(
+        said.contains("carried on"),
+        "the harness was told to resume the planning the sign-out took away: {said:?}",
+    );
+    assert!(
+        !said.contains("putting the breakdown to you"),
+        "rather than a fresh planning session grounding the stage again: {said:?}",
+    );
+
+    let notices = notices(&fixture.view().await);
+
+    assert!(
+        notices.iter().any(|notice| notice
+            .contains("The session that stopped here was part way through")
+            && notice.contains("carries it on")),
+        "the Timeline says which of the two resumes it was: {notices:?}",
+    );
+
+    // And the carried session is seen out as the planning it was: its plan
+    // commit lands, and the run goes on to the backlog's first task.
+    let started = until_written_saying(&worked, "next-task").await;
+
+    assert!(
+        started.contains("/verkstead/skills/next-task/SKILL.md"),
+        "the backlog the carried planning wrote is worked from there: {started:?}",
+    );
 }
 
 /// A stub that carries a roadmap stage the whole way on its own: plans it, works

@@ -770,11 +770,14 @@ async fn backlog_again(
     // [`wrote_a_backlog`], where *written* is also the careful answer to a git
     // that will not say.
     //
-    // A run's own cut-off never reads this way: `.tasks/` naming no step is no
-    // step to have been part way through, so [`mid_step`] answers *between
-    // steps* over one and writes no row. A row standing here was written by an
-    // arrival or by an answer that ended the session to widen its sandbox, each
-    // of which has a session mid-turn on the other side of it all the same.
+    // A run's own cut-off writes a row here only for that stage: `.tasks/`
+    // naming no step is no step to have been part way through, so [`mid_step`]
+    // answers *between steps* over one, and what says *part way through* is the
+    // stage's planning not having landed — see `crate::resume::mid_turn`. A
+    // backlog worked to empty is read as between steps there, so a row standing
+    // over one was written by an arrival or by an answer that ended the session
+    // to widen its sandbox, each of which has a session mid-turn on the other
+    // side of it all the same.
     let step = match decide(working_in).await {
         Step::Nothing
             if carrying_on(&state, conversation_id).await
