@@ -954,7 +954,13 @@ grilling with a session behind it was cut off whatever stopped it. A **run**'s i
 the state of the task it was building, read off `.tasks/` and the branch by the
 same reading the launch makes of the two — every step of a run ends in a commit,
 so a session that left its work standing was part way through its step and one
-that got its commit in stopped between two. A **follow-up**'s is how its session
+that got its commit in stopped between two. **A Stage's planning is the one step
+of a run that reading cannot see**, being the step that writes `.tasks/`: before
+it lands there is nothing there to read. So a Stage whose branch has written no
+backlog was part way through its planning, whatever stopped the session running
+it. Its landing is the plan commit and nothing else, and the session it carries
+on is often the one that put its breakdown to the human and idled on the Answers.
+A **follow-up**'s is how its session
 ended, a round being a conversation with nothing of it on the branch to read: a
 session taken away while it was running and one that fell over where it stood
 were each mid-sentence, and one that exited cleanly had the turn it was having.

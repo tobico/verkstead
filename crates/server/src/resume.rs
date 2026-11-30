@@ -495,7 +495,19 @@ async fn recompute(
             // refuse and launch nothing at all, and a conversation standing to
             // be carried on is what holds the Question Sets the gone session was
             // idling on open rather than locking them.
-            cut_off(state, conversation_id, mid_turn(direction, &worktree).await).await;
+            cut_off(
+                state,
+                conversation_id,
+                mid_turn(
+                    state,
+                    conversation_id,
+                    direction,
+                    &worktree,
+                    conversation.base_commit.as_deref(),
+                )
+                .await,
+            )
+            .await;
 
             starting(state, conversation_id, resuming).await?;
 
@@ -779,12 +791,38 @@ enum MidTurn {
 /// with no session in it at all, which is no place for a row that only a launch
 /// spends. See [`MidTurn::AtTheLaunch`], and [`cut_off_at_the_launch`], which is
 /// where the two of them write it.
-async fn mid_turn(direction: Direction, worktree: &Path) -> MidTurn {
+///
+/// **And a roadmap stage whose backlog was never planned was part way through
+/// its planning**, which is the one step of a task list `.tasks/` cannot be read
+/// for: it is the step that writes `.tasks/`, so before it lands there is nothing
+/// there to read, and [`crate::runner::mid_step`] answers *between steps* over
+/// it. That answer would be wrong here. The planning's landing is its plan
+/// commit and nothing else, so a stage whose branch has written no backlog is a
+/// planning that has not finished, whatever stopped the session running it. A
+/// planning session regularly puts a Question Set to the human and idles on it
+/// for hours, and the conversation it was having when it was cut off is the one
+/// that reads the Answers. Read by [`crate::runner::stage_to_plan`], which is the
+/// same reading the launch makes a moment later to decide that it is the
+/// planning that runs. And where no session ever ran, so nothing was cut off,
+/// [`cut_off`] says nothing.
+async fn mid_turn(
+    state: &AppState,
+    conversation_id: i64,
+    direction: Direction,
+    worktree: &Path,
+    base: Option<&str>,
+) -> MidTurn {
     match direction {
-        Direction::TaskList => match crate::runner::mid_step(worktree).await {
-            true => MidTurn::PartWayThrough,
-            false => MidTurn::BetweenSteps,
-        },
+        Direction::TaskList => {
+            if crate::runner::mid_step(worktree).await {
+                return MidTurn::PartWayThrough;
+            }
+
+            match crate::runner::stage_to_plan(state, conversation_id, worktree, base).await {
+                Some(_) => MidTurn::PartWayThrough,
+                None => MidTurn::BetweenSteps,
+            }
+        }
 
         Direction::Inline | Direction::Roadmap => MidTurn::AtTheLaunch,
     }
