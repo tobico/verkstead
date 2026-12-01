@@ -9,13 +9,22 @@
 //! wraps up, which starts whatever stood on it. Nothing in the loop asks for
 //! permission.
 //!
-//! **Every ready stage rather than the lowest of them**, up to as many of one
-//! roadmap at a time as the settings say — three where nobody has said, which is
-//! [`stages::AT_ONCE`] — and a place is held by every stage the record has in
-//! flight, whatever that stage is doing. The number is read out of `config.yaml`
-//! here, at every settle, the way the git author and the build cache are: a limit
-//! changed on the settings page is in force at the next start without a restart,
-//! and nothing already running is stopped by it.
+//! **The lowest ready stage alone where nobody has said otherwise, and every
+//! ready stage where they have.** Running a roadmap's stages side by side is a
+//! choice and it is off until somebody makes it — ADR-0031, *Stages run side by
+//! side only where asked* — so an unconfigured Verkstead drives every roadmap one
+//! stage at a time, and the tick turned on gives it as many of one roadmap at a
+//! time as the settings say, three where nobody has said a number, which is
+//! [`stages::AT_ONCE`]. The ready set is the same one either way: a stage is
+//! ready when every stage it stands on has settled, and what the switch decides
+//! is how many of the ready ones may be under way together.
+//!
+//! A place is held by every stage the record has in flight, whatever that stage
+//! is doing. The switch and the number are read out of `config.yaml` here, at
+//! every settle, the way the git author and the build cache are — see
+//! [`stages::RoadmapPlaces`], which is the two of them read together: a tick or a
+//! limit changed on the settings page is in force at the next start without a
+//! restart, and nothing already running is stopped by it.
 //!
 //! **And up to as many Conversations across the whole server**, whatever roadmap
 //! or Process they belong to — a setting as well, four where nobody has said,
@@ -358,11 +367,13 @@ fn places_full(state: &AppState) -> bool {
 
 /// Start every stage of `conversation_id`'s roadmap that may start now.
 ///
-/// **Every** rather than the one after it, up to as many of one roadmap at a time
-/// as `at_once.roadmap_stages` says — see [`stages::next_stage`], which is where
-/// that arithmetic is and where a stage that waited for a place gets its
-/// sentence. Each start is taken in turn and each is its own act: one that halts
-/// says so and the next is attempted anyway.
+/// **Every one there is a place for** rather than the one after it, which is one
+/// stage where the roadmap's stages run in sequence and as many as
+/// `at_once.roadmap_stages` says where they run side by side — see
+/// [`stages::RoadmapPlaces`] for the two read together, and
+/// [`stages::next_stage`], which is where that arithmetic is and where a stage
+/// that waited for a place gets its sentence. Each start is taken in turn and
+/// each is its own act: one that halts says so and the next is attempted anyway.
 ///
 /// Called when a wrap-up settles, on every Conversation rather than on the ones
 /// somebody thought were roadmap stages. Which roadmap this one is a stage of is

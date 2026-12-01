@@ -104,13 +104,20 @@ pub(crate) const INDEX: &str = "ROADMAP.md";
 /// a stage branch reads as the roadmap's work at a glance.
 pub(crate) const STAGES: &str = "roadmaps";
 
-/// How many stages of **one roadmap** Verkstead runs at once where nobody has
-/// said otherwise.
+/// How many stages of **one roadmap** Verkstead runs at once where its stages
+/// run side by side and nobody has said how many.
 ///
 /// Three, which is the number
 /// [ADR-0021](../../../../docs/adr/0021-parallel-stages.md) settled: enough that
 /// a roadmap shaped like a fan gets on with its fan, few enough that the human is
 /// never handed more breakdown Sets at once than they can read.
+///
+/// **It is not what a roadmap runs where nobody has said anything at all.**
+/// Running stages side by side is a choice and is off until somebody makes it —
+/// ADR-0031, *Stages run side by side only where asked* — so a Verkstead nobody
+/// has been to the Scheduling pane of runs every roadmap one stage at a time and
+/// never reads this number. See [`RoadmapPlaces`], which is the switch and this
+/// number read together, and which is what the readings here are handed.
 ///
 /// **A place is taken by every stage of the roadmap the record has in flight**,
 /// whatever that stage is doing — see [`Ready::Stages`], which is where they are
@@ -122,9 +129,9 @@ pub(crate) const STAGES: &str = "roadmaps";
 /// The default rather than the rule: what it is on this machine is
 /// `at_once.roadmap_stages` in `config.yaml`, read afresh at every start — see
 /// [`crate::settings::AtOnce`], which falls back to this, and the carry-on, which
-/// reads the file and passes the number into [`next_stage`]. Passed in rather
-/// than read here so that where a start is permitted stays the one place, and how
-/// many are permitted is the caller's to say.
+/// reads the file and passes the roadmap's places into [`next_stage`]. Passed in
+/// rather than read here so that where a start is permitted stays the one place,
+/// and how many are permitted is the caller's to say.
 pub(crate) const AT_ONCE: usize = 3;
 
 /// How many Conversations Verkstead runs at once **across the whole server**,
