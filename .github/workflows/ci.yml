@@ -1202,6 +1202,17 @@ jobs:
       # for this and for the `pwsh` a Conversation Terminal opens on. Nothing
       # here compiles through it — `RUSTC_WRAPPER` is unset, so the build and
       # the test run below are as cold as they were.
+      #
+      # The download retries, as every one on the Linux legs does and for the
+      # same reason: a release asset is served off a CDN that refuses the odd
+      # request outright — `jwt:expired` from a Fastly edge is the one seen —
+      # and un-retried that blip fails the leg before it has compiled a line.
+      # The loop rather than `Invoke-WebRequest -MaximumRetryCount` because
+      # that flag waits only on the statuses it recognises, and the status a
+      # CDN picks for its own trouble is not reliably one of them; the loop
+      # retries whatever the failure was. `pwsh` steps run with
+      # `$ErrorActionPreference = 'Stop'`, so a refused download throws here
+      # rather than falling through to an `Expand-Archive` of nothing.
       - name: Install sccache
         shell: pwsh
         run: |
@@ -1209,8 +1220,19 @@ jobs:
           $release = "sccache-$version-x86_64-pc-windows-msvc"
           $archive = Join-Path $env:RUNNER_TEMP 'sccache.zip'
           $into = Join-Path $env:RUNNER_TEMP 'sccache'
+          $url = "https://github.com/mozilla/sccache/releases/download/$version/$release.zip"
 
-          Invoke-WebRequest -Uri "https://github.com/mozilla/sccache/releases/download/$version/$release.zip" -OutFile $archive
+          for ($attempt = 1; ; $attempt++) {
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $archive
+              break
+            } catch {
+              if ($attempt -ge 5) { throw }
+              Write-Host "::warning::$release did not download on attempt $attempt ($($_.Exception.Message)); retrying"
+              Start-Sleep -Seconds (5 * $attempt)
+            }
+          }
+
           Expand-Archive -LiteralPath $archive -DestinationPath $into
 
           Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $into $release)
@@ -1250,7 +1272,8 @@ jobs:
       # serial by `.config/nextest.toml`, which says why.
       #
       # Pinned to a release, unpacked and put on the `PATH`, the way sccache is
-      # above.
+      # above — and retried the way sccache's is, for sccache's reason: this is
+      # the other step a CDN's blip has taken a leg down in.
       - name: Install cargo-nextest
         shell: pwsh
         run: |
@@ -1258,8 +1281,19 @@ jobs:
           $release = "cargo-nextest-$version"
           $archive = Join-Path $env:RUNNER_TEMP 'cargo-nextest.zip'
           $into = Join-Path $env:RUNNER_TEMP 'cargo-nextest'
+          $url = "https://github.com/nextest-rs/nextest/releases/download/$release/$release-x86_64-pc-windows-msvc.zip"
 
-          Invoke-WebRequest -Uri "https://github.com/nextest-rs/nextest/releases/download/$release/$release-x86_64-pc-windows-msvc.zip" -OutFile $archive
+          for ($attempt = 1; ; $attempt++) {
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $archive
+              break
+            } catch {
+              if ($attempt -ge 5) { throw }
+              Write-Host "::warning::$release did not download on attempt $attempt ($($_.Exception.Message)); retrying"
+              Start-Sleep -Seconds (5 * $attempt)
+            }
+          }
+
           Expand-Archive -LiteralPath $archive -DestinationPath $into
 
           Add-Content -Path $env:GITHUB_PATH -Value $into
