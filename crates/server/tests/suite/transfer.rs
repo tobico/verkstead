@@ -174,13 +174,13 @@ const LOOKING: Duration = Duration::from_millis(50);
 const LISTENING: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 8422);
 
-/// One Verkstead: its store, its identity, its Peer Listener up behind the
-/// Member Gate, and the router its own browser presses.
 /// Who every session in these tests commits as, which is the whole of what a
 /// bench's `config.yaml` says until a test writes something else into it.
 const THE_AUTHOR: &str =
     "authors:\n  - id: work\n    name: Verkstead Test\n    email: test@verkstead.invalid\n";
 
+/// One Verkstead: its store, its identity, its Peer Listener up behind the
+/// Member Gate, and the router its own browser presses.
 struct Verkstead {
     device: Device,
     pool: SqlitePool,
