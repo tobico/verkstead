@@ -176,6 +176,11 @@ const LISTENING: SocketAddr =
 
 /// One Verkstead: its store, its identity, its Peer Listener up behind the
 /// Member Gate, and the router its own browser presses.
+/// Who every session in these tests commits as, which is the whole of what a
+/// bench's `config.yaml` says until a test writes something else into it.
+const THE_AUTHOR: &str =
+    "authors:\n  - id: work\n    name: Verkstead Test\n    email: test@verkstead.invalid\n";
+
 struct Verkstead {
     device: Device,
     pool: SqlitePool,
@@ -249,11 +254,7 @@ impl Verkstead {
         let elsewhere = tempfile::tempdir().unwrap();
 
         // Who a session commits as, which every sandbox is configured out of.
-        std::fs::write(
-            dir.path().join("config.yaml"),
-            "authors:\n  - id: work\n    name: Verkstead Test\n    email: test@verkstead.invalid\n",
-        )
-        .unwrap();
+        std::fs::write(dir.path().join("config.yaml"), THE_AUTHOR).unwrap();
 
         let pool = open_database(&dir.path().join("verkstead.db"))
             .await
@@ -9228,6 +9229,16 @@ async fn adopting_across(
     a.linked_to(&b.device, B_MACHINE, b_os, vec![b.at()]).await;
     let (machine, os) = this_machine();
     b.linked_to(&a.device, &machine, &os, vec![a.at()]).await;
+
+    // The fan-out, which is what this press is for: three stages stand on
+    // nothing, and a bench nobody has ticked the box on would start the lowest of
+    // them alone — ADR-0031. Written beside the author rather than over it, that
+    // being what every sandbox here is configured out of.
+    std::fs::write(
+        a._dir.path().join("config.yaml"),
+        format!("{THE_AUTHOR}at_once:\n  stages_side_by_side: true\n"),
+    )
+    .unwrap();
 
     let theirs = a.repo().await;
     let roadmap = theirs.join("docs/roadmaps/rate-limiting");

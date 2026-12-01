@@ -1400,8 +1400,9 @@ async fn create_repo(
         &state.github,
         &creation,
         // What the Repo pane this comes back with says is waiting in it, which is
-        // bounded by the same setting the notice is — see [`crate::stages::waiting`].
-        config.at_once().roadmap_stages(),
+        // bounded by the same section of Settings the notice is — see
+        // [`crate::stages::waiting`] and [`crate::stages::RoadmapPlaces`].
+        crate::stages::RoadmapPlaces::now(config.at_once()),
     )
     .await
     {
@@ -1691,12 +1692,13 @@ async fn abandoned_roadmaps(State(state): State<AppState>) -> HttpResponse {
         }
     };
 
-    // And how many stages of one roadmap run at once, which is what bounds the
+    // And what places a roadmap of this machine has, which is what bounds the
     // stages each row names: the press starts every ready stage there is a place
-    // for, so the row offers every ready stage there is a place for.
-    let at_once = state.settings.config().at_once().roadmap_stages();
+    // for, so the row offers every ready stage there is a place for — one of them
+    // where stages run in sequence. See [`crate::stages::RoadmapPlaces`].
+    let places = crate::stages::RoadmapPlaces::now(state.settings.config().at_once());
 
-    Json(crate::stages::abandoned(&state.pool, repos, at_once).await).into_response()
+    Json(crate::stages::abandoned(&state.pool, repos, places).await).into_response()
 }
 
 /// `GET /api/ui/conversations` — the sidebar, in the order the human put it in.
@@ -2425,7 +2427,7 @@ pub(crate) async fn conversation_view(
                     .credential(),
                 conversation.base_commit.clone(),
                 roadmap,
-                state.settings.config().at_once().roadmap_stages(),
+                crate::stages::RoadmapPlaces::now(state.settings.config().at_once()),
             )
             .await,
         ),
@@ -7160,9 +7162,16 @@ async fn save_settings(
                 // roadmap with no places starts nothing and a server with none
                 // starts nothing at all — and a save carrying one anyway
                 // configures nothing, which is that default again.
+                //
+                // And the switch beside them from the file rather than from the
+                // page, because no page draws it yet: every pane sends the whole
+                // file, so a save of any of them would write the mode away were
+                // it not kept here. What draws it and sends it is the Scheduling
+                // pane's own tick.
                 AtOnce::of(
                     Some(edit.at_once.roadmap_stages),
                     Some(edit.at_once.conversations),
+                    settings.config().at_once().stages_side_by_side(),
                 ),
                 // And how a conflict is resolved, in every Repo there is, which
                 // is one of two words and never absent: there is no third state

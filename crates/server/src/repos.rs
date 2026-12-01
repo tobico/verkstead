@@ -43,6 +43,7 @@ use crate::github::Gh;
 use crate::relaying::{self, Call, Streamed, as_json};
 use crate::resolved::{Resolved, resolve};
 use crate::settings::{Author, Config, Signature};
+use crate::stages::RoadmapPlaces;
 use crate::store;
 use crate::unseen::Unseen;
 
@@ -317,7 +318,7 @@ pub(crate) async fn create(
     config: &Config,
     gh: &Gh,
     creation: &Creation,
-    at_once: usize,
+    places: RoadmapPlaces,
 ) -> Result<Created> {
     let authors = config.authors();
 
@@ -423,7 +424,7 @@ pub(crate) async fn create(
     // The whole opened Repo rather than the row it was registered as — see
     // [`Created::Made`]. `None` is a Repo taken off the registry between the two
     // reads, which is nothing that happens to somebody making one.
-    Ok(match opened(pool, authors, repo.id, at_once).await? {
+    Ok(match opened(pool, authors, repo.id, places).await? {
         Some(repo) => match unpushed {
             Some(why) => Created::MadeWithoutRemote { repo, why },
             None => Created::Made(repo),
@@ -905,7 +906,7 @@ async fn opened(
     pool: &SqlitePool,
     authors: &[Author],
     id: i64,
-    at_once: usize,
+    places: RoadmapPlaces,
 ) -> Result<Option<RepoView>> {
     let Some(repo) = store::registered_repo(pool, id).await? else {
         return Ok(None);
@@ -922,7 +923,7 @@ async fn opened(
     let (branches, roadmaps) = tokio::task::spawn_blocking(move || {
         (
             crate::worktrees::branches(&read.path),
-            crate::stages::waiting(&read, &record, at_once),
+            crate::stages::waiting(&read, &record, places),
         )
     })
     .await?;

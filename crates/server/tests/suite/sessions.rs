@@ -8984,6 +8984,15 @@ fn configure(fixture: &Grilling, more: &str) {
 const THE_AUTHOR: &str =
     "authors:\n  - id: work\n    name: Verkstead Test\n    email: test@verkstead.invalid\n";
 
+/// What a test writes to have a roadmap's stages run **side by side**, which is
+/// off where nobody has said so — ADR-0031.
+///
+/// A bench nobody has configured runs every roadmap one stage at a time, so a
+/// test about the fan-out says so first, exactly as the human does. The two
+/// limits are untouched by it: this is the switch alone, and
+/// [`configure`] is what writes it in.
+const STAGES_SIDE_BY_SIDE: &str = "at_once:\n  stages_side_by_side: true\n";
+
 /// What Verkstead has written down about whether this Conversation's own pull
 /// request merges, which is the reading a card is drawn off long after anything
 /// stopped watching.
@@ -23255,6 +23264,12 @@ async fn a_settled_wrap_up_starts_the_next_stage_on_a_conversation_of_its_own() 
 /// Each of them a Conversation of its own, on a branch of its own, in a Worktree
 /// of its own — a stage cannot be anything else — and the Conversation that
 /// settled names both of them where the human was watching when it happened.
+///
+/// **Side by side, which is a tick on the Scheduling pane** — ADR-0031, and
+/// [`STAGES_SIDE_BY_SIDE`]: the fan-out is what this test is about, so it says so
+/// first, the way the human does. See
+/// [`a_settle_on_a_roadmap_in_sequence_starts_one_stage`] for what a bench
+/// nobody has ticked it on does with the same roadmap.
 #[tokio::test]
 async fn a_settle_starts_every_ready_stage_of_a_declaring_roadmap() {
     let spill = tempfile::tempdir().unwrap();
@@ -23267,6 +23282,8 @@ async fn a_settle_starts_every_ready_stage_of_a_declaring_roadmap() {
         &gh_about(GREEN, "", ""),
     )
     .await;
+
+    configure(&fixture, STAGES_SIDE_BY_SIDE);
 
     staged_and_settled(&fixture).await;
 
@@ -23335,6 +23352,66 @@ async fn a_settle_starts_every_ready_stage_of_a_declaring_roadmap() {
     );
 }
 
+/// And **with nothing configured the same settle starts one stage**, which is
+/// what a Verkstead nobody has been to the Scheduling pane of does: the lower of
+/// the two roots goes, and the other is told that stages run in sequence.
+///
+/// The roadmap is the one above, declarations and all — both roots stand on
+/// nothing, so what differs is the places rather than the reading. Which is the
+/// point of the setting: the roadmap file keeps the true dependency record, and
+/// ticking the box fans the same roadmap out from the next start. See ADR-0031.
+///
+/// Nothing is written into `config.yaml` here at all, because what is being
+/// tested is the bench as it comes up.
+#[tokio::test]
+async fn a_settle_on_a_roadmap_in_sequence_starts_one_stage() {
+    let spill = tempfile::tempdir().unwrap();
+    let planning = spill.path().join("stage-prompts");
+    let worked = spill.path().join("task-prompts");
+
+    let fixture = grilling_spilling(
+        spill,
+        &a_roadmap_then_wraps_up(&planning, &worked, TWO_ROOTS, RECORDS_STACKING, ""),
+        &gh_about(GREEN, "", ""),
+    )
+    .await;
+
+    staged_and_settled(&fixture).await;
+
+    let stages = stages_of(&fixture, 1).await;
+
+    assert_eq!(
+        stages[0].branch, "roadmaps/rate-limiting/01-counter",
+        "the lowest-numbered of the two roots is the one that started",
+    );
+
+    // Said after the one that started, the waiting being a consequence of it.
+    let said = said_on(&fixture, fixture.id, "waiting for a place").await;
+
+    assert!(
+        said.contains("Stage 02") && said.contains("runs its stages in sequence"),
+        "which stage is waiting, and that it is the mode holding it: {said:?}",
+    );
+    assert!(
+        !said.contains("one stage at a time") && !said.contains("its places are taken"),
+        "and no limit is named: nobody set one: {said:?}",
+    );
+
+    assert_eq!(
+        conversations(&fixture.app).await.len(),
+        2,
+        "the roadmap's own Conversation and one stage, this roadmap running in sequence",
+    );
+    assert!(
+        !git(
+            &fixture.repo(),
+            &["branch", "--list", "roadmaps/rate-limiting/02-refusing"],
+        )
+        .contains("02-refusing"),
+        "and no branch was cut for the root that waited",
+    );
+}
+
 /// And how many stages of one roadmap start at once is a **setting**: set to one,
 /// a roadmap declaring two roots starts the lower of them and tells the other it
 /// is waiting for a place.
@@ -23359,7 +23436,10 @@ async fn the_settings_say_how_many_stages_of_one_roadmap_start_at_once() {
 
     // One place, said while the roadmap was being planned — nothing was restarted
     // for it, and nothing had to be.
-    configure(&fixture, "at_once:\n  roadmap_stages: 1\n");
+    configure(
+        &fixture,
+        "at_once:\n  roadmap_stages: 1\n  stages_side_by_side: true\n",
+    );
 
     staged_and_settled(&fixture).await;
 
@@ -23419,6 +23499,10 @@ async fn a_fourth_ready_stage_waits_for_a_place_and_is_told_so() {
         &gh_about(GREEN, "", ""),
     )
     .await;
+
+    // Three places, which is the fan-out's own number and a tick away — see
+    // [`STAGES_SIDE_BY_SIDE`].
+    configure(&fixture, STAGES_SIDE_BY_SIDE);
 
     staged_and_settled(&fixture).await;
 
@@ -23494,7 +23578,10 @@ async fn the_servers_places_hold_a_settle_back_and_never_a_press() {
 
     // Five places of its own, so the roadmap's limit is not what holds anything
     // back here: what is left is the server's four, and nothing else is running.
-    configure(&fixture, "at_once:\n  roadmap_stages: 5\n");
+    configure(
+        &fixture,
+        "at_once:\n  roadmap_stages: 5\n  stages_side_by_side: true\n",
+    );
 
     staged_and_settled(&fixture).await;
 
@@ -23753,7 +23840,10 @@ esac
 
     // Five places of its own against four roots, so nothing here is ever waiting
     // on its own roadmap: what holds the fourth back is the server's four.
-    configure(&fixture, "at_once:\n  roadmap_stages: 5\n");
+    configure(
+        &fixture,
+        "at_once:\n  roadmap_stages: 5\n  stages_side_by_side: true\n",
+    );
 
     // And the investigation, started before the roadmap settles so that it is
     // already holding a place when the carry-on counts them.
@@ -24335,7 +24425,10 @@ async fn the_settings_say_how_many_conversations_the_server_runs_at_once() {
     // Nothing lets go of anything for it, so nothing wakes a look — this is the
     // slow look behind the wake-up, and the whole of what that one is for. A
     // limit changed under a full server frees a place and says so to nobody.
-    configure(&fixture, "at_once:\n  conversations: 2\n");
+    configure(
+        &fixture,
+        "at_once:\n  conversations: 2\n  stages_side_by_side: true\n",
+    );
 
     let stages = stages_of(&fixture, 1).await;
 
@@ -24393,7 +24486,10 @@ esac
 
     // One place across the whole server, said while the roadmap was being planned
     // — nothing was restarted for it, and nothing had to be.
-    configure(&fixture, "at_once:\n  conversations: 1\n");
+    configure(
+        &fixture,
+        "at_once:\n  conversations: 1\n  stages_side_by_side: true\n",
+    );
 
     // And the investigation, started before the roadmap settles so that it is
     // already holding that one place when the carry-on counts them. A press, so
@@ -24463,7 +24559,10 @@ async fn closing_the_conversation_a_waiting_stage_starts_from_says_it_wont_start
     // A place made rather than freed, so that nothing but a look comes of it —
     // and many looks' worth of waiting, this bench looking every tenth of a
     // second.
-    configure(&fixture, "at_once:\n  conversations: 2\n");
+    configure(
+        &fixture,
+        "at_once:\n  conversations: 2\n  stages_side_by_side: true\n",
+    );
 
     tokio::time::sleep(LOOKING.places * 30).await;
 
@@ -24601,7 +24700,7 @@ async fn a_restart_starts_the_stage_that_was_waiting_when_a_place_comes_free() {
     // roadmap's own five carried over from the bench, one save writing both.
     configure(
         &fixture,
-        "at_once:\n  roadmap_stages: 5\n  conversations: 5\n",
+        "at_once:\n  roadmap_stages: 5\n  conversations: 5\n  stages_side_by_side: true\n",
     );
 
     // Nothing starts under the first server, whose slow look is ten minutes out
@@ -24739,7 +24838,7 @@ async fn two_roadmaps_waiting_for_a_place(at_once: usize, pace: Pace) -> (Grilli
 
     configure(
         &fixture,
-        &format!("at_once:\n  roadmap_stages: {at_once}\n"),
+        &format!("at_once:\n  roadmap_stages: {at_once}\n  stages_side_by_side: true\n"),
     );
 
     // The investigation first, so that it is already holding one of the four
@@ -24982,7 +25081,10 @@ async fn a_look_that_started_nothing_does_not_say_a_stage_is_waiting_again() {
 
     // One place across the whole server, so the roadmap's own three never come
     // into it: what holds 02 back is 01 having gone up to start.
-    configure(&fixture, "at_once:\n  conversations: 1\n");
+    configure(
+        &fixture,
+        "at_once:\n  conversations: 1\n  stages_side_by_side: true\n",
+    );
 
     // And 01's branch already taken, which is the start that refuses *after* the
     // reading has counted its place as spent.
@@ -25136,6 +25238,10 @@ async fn a_stage_whose_branch_is_taken_leaves_its_siblings_started() {
         &gh_about(GREEN, "", ""),
     )
     .await;
+
+    // The fan-out, there being no sibling to leave started without it — see
+    // [`STAGES_SIDE_BY_SIDE`].
+    configure(&fixture, STAGES_SIDE_BY_SIDE);
 
     // Stage 01 already on a branch, which is a stage somebody — or some earlier
     // run — has started already.

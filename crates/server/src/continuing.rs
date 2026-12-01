@@ -992,11 +992,15 @@ async fn find(
                     &roadmap,
                     &branch,
                     &record,
-                    // How many of one roadmap run at once, off the settings file
-                    // as it stands this moment — three where nobody has said, and
-                    // never fewer than one whatever the file holds. See
+                    // What places this roadmap has of its own, off the settings
+                    // file as it stands this moment: one where its stages run in
+                    // sequence, which is where nobody has ticked the box, and the
+                    // number it holds where they run side by side — three where
+                    // nobody has said that either, and never fewer than one
+                    // whatever the file holds. See
+                    // [`crate::stages::RoadmapPlaces`] and
                     // [`crate::settings::AtOnce`].
-                    at_once.roadmap_stages(),
+                    stages::RoadmapPlaces::now(at_once),
                     // And how many places the server has left over: how many it
                     // has, off the same read of the same file, less the ones its
                     // two registers were holding a moment ago. Four where nobody

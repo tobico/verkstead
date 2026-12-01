@@ -75,7 +75,13 @@ const CONFIG: &str = "config.yaml";
 const THE_AUTHOR: &str =
     "authors:\n  - id: work\n    name: Verkstead Test\n    email: test@verkstead.invalid\n";
 
-/// How many stages of one roadmap this workbench runs side by side.
+/// How many stages of one roadmap this workbench runs side by side, the switch
+/// that lets them written in beside the number.
+///
+/// Both, because the number means nothing without the switch: a roadmap of a
+/// workbench nobody has configured runs one stage at a time whatever it says —
+/// ADR-0031 — so a test naming a number is a test about the fan-out and says so.
+/// [`side_by_side`] is the same opt-in without a number.
 ///
 /// Written into the file rather than saved through the settings page, for the
 /// reason the author above is: what these tests are about is the press that reads
@@ -84,7 +90,17 @@ const THE_AUTHOR: &str =
 fn at_once(dir: &tempfile::TempDir, stages: usize) {
     std::fs::write(
         dir.path().join(CONFIG),
-        format!("{THE_AUTHOR}at_once:\n  roadmap_stages: {stages}\n"),
+        format!("{THE_AUTHOR}at_once:\n  roadmap_stages: {stages}\n  stages_side_by_side: true\n"),
+    )
+    .unwrap();
+}
+
+/// And the switch alone, which leaves a roadmap the three places nobody has said
+/// a number for: what a test about the fan-out itself wants.
+fn side_by_side(dir: &tempfile::TempDir) {
+    std::fs::write(
+        dir.path().join(CONFIG),
+        format!("{THE_AUTHOR}at_once:\n  stages_side_by_side: true\n"),
     )
     .unwrap();
 }
@@ -9840,6 +9856,9 @@ async fn a_companion_adoption_cannot_deliver_refuses_the_press_by_name() {
 #[tokio::test]
 async fn adopting_a_declaring_roadmap_starts_every_stage_that_is_ready() {
     let (elsewhere, dir, app, repo, repo_id) = workbench().await;
+
+    // The fan-out, which is what this press is about — see [`side_by_side`].
+    side_by_side(&dir);
     roadmap(&repo, TWO_ROOTS, &["01-workbench.md", "02-grilling.md"]);
     let tip = git(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
 
@@ -9938,7 +9957,10 @@ async fn adopting_a_declaring_roadmap_starts_every_stage_that_is_ready() {
 /// than the row it was copied from.
 #[tokio::test]
 async fn a_typed_companion_branch_does_not_follow_the_stages_started_beside() {
-    let (elsewhere, _dir, app, repo, repo_id) = workbench().await;
+    let (elsewhere, dir, app, repo, repo_id) = workbench().await;
+
+    // The fan-out, this press being about the stages it starts beside the first.
+    side_by_side(&dir);
     roadmap(&repo, TWO_ROOTS, &["01-workbench.md", "02-grilling.md"]);
 
     let writing = second_repo(&app, elsewhere.path(), "askance").await;
@@ -9997,7 +10019,10 @@ async fn a_typed_companion_branch_does_not_follow_the_stages_started_beside() {
 /// does not arrive at all.
 #[tokio::test]
 async fn the_stages_a_press_starts_may_go_wherever_the_draft_may() {
-    let (elsewhere, _dir, app, pool, repo_id) = workbench_and_pool().await;
+    let (elsewhere, dir, app, pool, repo_id) = workbench_and_pool().await;
+
+    // The fan-out, so there is a stage beside the draft's own to look at.
+    side_by_side(&dir);
     roadmap(
         &elsewhere.path().join("verkstead"),
         TWO_ROOTS,
@@ -10047,7 +10072,10 @@ async fn the_stages_a_press_starts_may_go_wherever_the_draft_may() {
 /// nothing: this device is the stage's own birth key, never a tick.
 #[tokio::test]
 async fn a_draft_with_nothing_ticked_gives_its_stages_nothing() {
-    let (elsewhere, _dir, app, pool, repo_id) = workbench_and_pool().await;
+    let (elsewhere, dir, app, pool, repo_id) = workbench_and_pool().await;
+
+    // The fan-out, so there is a stage beside the draft's own to look at.
+    side_by_side(&dir);
     roadmap(
         &elsewhere.path().join("verkstead"),
         TWO_ROOTS,
@@ -10083,7 +10111,10 @@ async fn a_draft_with_nothing_ticked_gives_its_stages_nothing() {
 /// come to.
 #[tokio::test]
 async fn a_stage_that_cannot_start_beside_the_adopted_one_is_said_on_the_timeline() {
-    let (elsewhere, _dir, app, repo, repo_id) = workbench().await;
+    let (elsewhere, dir, app, repo, repo_id) = workbench().await;
+
+    // The fan-out, this press being about the stages it starts beside the first.
+    side_by_side(&dir);
     roadmap(&repo, TWO_ROOTS, &["01-workbench.md", "02-grilling.md"]);
 
     let writing = second_repo(&app, elsewhere.path(), "askance").await;
