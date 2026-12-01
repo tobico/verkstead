@@ -10,20 +10,40 @@
 //! effort is open at once, and the server's is there for the machine, a stage
 //! being a heavy build and a test run on hardware everything else shares.
 //!
-//! **Three and four where nobody has said**, which is a declared roadmap shaped
-//! like a fan getting on with its fan while no one roadmap takes the whole
-//! server. Set the roadmap's to one and a declared roadmap runs its stages one at
-//! a time in whatever order its declarations allow; set the server's to one and
-//! Verkstead starts nothing by itself while anything at all is running — which is
-//! what somebody reaches for on a machine that is doing too much.
+//! **And whether a roadmap fans out at all is the tick the first of them stands
+//! under** — *Run stages side by side* — which is **off where nobody has said**,
+//! unlike every other default in this section. In sequence a roadmap's branches
+//! are one chain, every stage cut from the top of it and every join rebase moving
+//! nothing, which is the cheaper of the two answers to be handed by a Verkstead
+//! nobody has been to. It saves itself the moment it is pressed, the way the Git
+//! pane's share-on-Done tick does, and what rides along with it is the numbers as
+//! the *server* holds them rather than as the fields do — see [`heldAtOnce`]: a
+//! tick pressed halfway through typing a limit writes the tick and nothing else.
+//!
+//! **Three and four where nobody has said the numbers**, which, side by side, is
+//! a declared roadmap shaped like a fan getting on with its fan while no one
+//! roadmap takes the whole server. Set the roadmap's to one and a declared
+//! roadmap runs its stages one at a time in whatever order its declarations
+//! allow; set the server's to one and Verkstead starts nothing by itself while
+//! anything at all is running — which is what somebody reaches for on a machine
+//! that is doing too much.
+//!
+//! **The roadmap's limit hangs off that tick**, so while stages run in sequence it
+//! is drawn disabled, with the number still in it and a line beside it saying when
+//! it applies: one at a time is the mode rather than a limit anybody chose, and a
+//! field cleared on the human's behalf would throw away something they typed. The
+//! card says the mode in the count's place for that same reason — *stages in
+//! sequence · 4 conversations*, rather than a *1 stage* claiming somebody set a
+//! one.
 //!
 //! **A place is taken by every stage that is under way, whatever it is doing**,
 //! and a place on the server by every Conversation with a session running or a
 //! driver registered — a grilling, a Review, a Tinker, another roadmap's stage
 //! alike. A stage waiting on an answer and a stage waiting to join the chain are
-//! both holding one, so a roadmap set to one starts its next stage when the one
-//! before it settles and not before. That is the human's own choice rather than
-//! an oversight, and the pane says it in a line.
+//! both holding one, so a roadmap in sequence — or one set to a limit of one —
+//! starts its next stage when the one before it settles and not before. That is
+//! the human's own choice rather than an oversight, and the pane says it in a
+//! line.
 //!
 //! **And the pane says how many of the server's places are taken as it was
 //! drawn.** A server whose places are all held by stages waiting on answers
@@ -41,8 +61,9 @@
 //!
 //! One press per field, the way a duration on the Cleanup pane is saved: the
 //! numbers are typed, so nothing is committed while somebody is halfway through
-//! writing one. Either press sends both, the page having one request to write the
-//! whole file with.
+//! writing one. Either press sends both numbers and the tick with them, the page
+//! having one request to write the whole file with. The tick is the one control
+//! here that is its own press.
 //!
 //! **And these are the one pair of fields here the page itself refuses.** The
 //! ignore rules can be turned down as well, but by the server, over a pattern it
@@ -62,18 +83,26 @@ import {
   type JSX,
 } from "solid-js";
 
+import { Check, Nested } from "../Check";
 import { PaneSticky } from "../Panes";
 import { loadSettings, saveSettings } from "../api/client";
 import type {
   AtOnceEdit,
   AtOnceView,
+  SettingsEdit,
   SettingsSaved,
   SettingsView,
 } from "../api/types";
 import { useReading } from "../freshness";
 import { Empty, ErrorLine, Note } from "../notices";
 import { PaneHead } from "../workbench/PaneHead";
-import { heldAuthor, heldCleanup, heldLanguages, heldPaths } from "./held";
+import {
+  heldAtOnce,
+  heldAuthor,
+  heldCleanup,
+  heldLanguages,
+  heldPaths,
+} from "./held";
 import styles from "./AtOnce.module.css";
 import { SettingsCard } from "./SettingsCard";
 
@@ -94,6 +123,19 @@ function useSettings() {
 /// `1 stages`.
 function counted(many: number, one: string): string {
   return `${many} ${one}${many === 1 ? "" : "s"}`;
+}
+
+/// What the card's line says of the roadmap's half: how many of its stages may
+/// run together, or the mode in that count's place while they run in sequence.
+///
+/// The number is still there to be drawn while the tick is off — it is the limit
+/// kept for when the tick goes back on — but a card saying *1 stage* would be
+/// reading as a limit somebody chose, which is the one thing one at a time is
+/// not.
+function howMuchOfOneRoadmap(at: AtOnceView): string {
+  return at.stages_side_by_side
+    ? counted(at.roadmap_stages, "stage")
+    : "stages in sequence";
 }
 
 /// How much Verkstead runs at once, as the card that opens the section.
@@ -122,7 +164,7 @@ export function AtOnceCard(props: {
             title={TITLE}
             open={props.open}
             press={props.press}
-            status={`${counted(atOnce().roadmap_stages, "stage")} · ${counted(
+            status={`${howMuchOfOneRoadmap(atOnce())} · ${counted(
               atOnce().conversations,
               "conversation",
             )}`}
@@ -196,6 +238,12 @@ export function AtOncePane(props: {
       serverTyped(),
     );
 
+  /// Where the side-by-side tick stands, which is off until somebody has been
+  /// here — the read's answer rather than a signal of this page's, the way the
+  /// Git pane's share-on-Done tick is: a box shows where things stand rather
+  /// than where somebody pressed, so only an answer arriving moves it.
+  const sideBySide = () => atOnce()?.stages_side_by_side ?? false;
+
   /// What is wrong with what is in each box, where anything is: the one refusal
   /// on this page that is the page's own rather than the server's.
   const stagesTrouble = () => refused(stages(), "stages");
@@ -207,59 +255,93 @@ export function AtOncePane(props: {
   const both = (): AtOnceEdit => ({
     roadmap_stages: stages().trim(),
     conversations: conversations().trim(),
-    // And the tick the first of them stands under, as the read left it: this
-    // pane draws no control for it yet, and a save that said nothing about it
-    // would untick it — one request writes the whole of `config.yaml`.
-    stages_side_by_side: atOnce()?.stages_side_by_side ?? false,
+    // And the tick the first of them stands under, where it stands: a save that
+    // said nothing about it would untick it, one request writing the whole of
+    // `config.yaml`. The tick commits itself, so where it stands is the read.
+    stages_side_by_side: sideBySide(),
   });
 
-  const save = useMutation(() => ({
-    mutationFn: (at_once: AtOnceEdit) =>
-      saveSettings({
-        // The rest of both files as they stand: the endpoint writes them whole,
-        // so a section left out would be a section emptied.
-        git_author: heldAuthor(told()),
-        // Untouched. This form has no business with the credentials, and a
-        // blank token field read as *clear this* is exactly what `Keep` is
-        // here to stop.
-        github_token: "Keep",
-        // And the languages as they stand — see [`heldLanguages`].
-        ...heldLanguages(told()),
-        // And what becomes of an archived Conversation — see [`heldCleanup`].
-        cleanup: heldCleanup(told()),
-        conflict_resolution: told()?.conflict_resolution ?? "Merge",
-        share_on_done: told()?.share_on_done ?? false,
-        // And the paths as they stand — see [`heldPaths`].
-        ...heldPaths(told()),
-        // And the text every session is given, left where it is: it is one
-        // record for the whole cluster, and a form that sent the text it last
-        // read could write it back over a newer one — see [`InstructionsEdit`].
-        instructions: "Keep",
-        // And the ignore rules left exactly where they are. Alone among the
-        // settings they travel as an action rather than a value: this form has
-        // nothing to say about them, and one that spoke for them could have its
-        // own save refused over a pattern it never showed anybody — see
-        // [`IgnoredCommentsEdit`].
-        ignored_comments: "Keep",
-        // And the declared MCP servers, for the reason beside it: they are the
-        // other setting that travels as an action, and a section that spoke for
-        // them could have its own save refused over a name somebody hand-edited
-        // into the file weeks ago — see [`McpServersEdit`].
-        mcp_servers: "Keep",
-        // And the one thing this form is about, as it was typed: an empty field
-        // is the default asked for back, and the press never sends a number
-        // nothing could be run at — see [`refused`].
-        at_once,
-      }),
-    onSuccess: (saved: SettingsSaved) => {
-      // What was typed goes, because the answer is now what the fields follow.
-      setStagesTyped(null);
-      setServerTyped(null);
+  /// What a save from this pane carries, given what it has to say about the
+  /// limits: everything else in both files as it stands.
+  ///
+  /// One place that knows it, rather than one per control to fall out of step —
+  /// the fields' Save and the tick's own press both go through here, as the Git
+  /// pane's checkbox and select go through its `beside`.
+  const beside = (at_once: AtOnceEdit): SettingsEdit => ({
+    // The rest of both files as they stand: the endpoint writes them whole,
+    // so a section left out would be a section emptied.
+    git_author: heldAuthor(told()),
+    // Untouched. This form has no business with the credentials, and a
+    // blank token field read as *clear this* is exactly what `Keep` is
+    // here to stop.
+    github_token: "Keep",
+    // And the languages as they stand — see [`heldLanguages`].
+    ...heldLanguages(told()),
+    // And what becomes of an archived Conversation — see [`heldCleanup`].
+    cleanup: heldCleanup(told()),
+    conflict_resolution: told()?.conflict_resolution ?? "Merge",
+    share_on_done: told()?.share_on_done ?? false,
+    // And the paths as they stand — see [`heldPaths`].
+    ...heldPaths(told()),
+    // And the text every session is given, left where it is: it is one
+    // record for the whole cluster, and a form that sent the text it last
+    // read could write it back over a newer one — see [`InstructionsEdit`].
+    instructions: "Keep",
+    // And the ignore rules left exactly where they are. Alone among the
+    // settings they travel as an action rather than a value: this form has
+    // nothing to say about them, and one that spoke for them could have its
+    // own save refused over a pattern it never showed anybody — see
+    // [`IgnoredCommentsEdit`].
+    ignored_comments: "Keep",
+    // And the declared MCP servers, for the reason beside it: they are the
+    // other setting that travels as an action, and a section that spoke for
+    // them could have its own save refused over a name somebody hand-edited
+    // into the file weeks ago — see [`McpServersEdit`].
+    mcp_servers: "Keep",
+    // And the one thing this form is about — see [`both`] for what the fields'
+    // press sends and [`flipping`] for what the tick's does.
+    at_once,
+  });
 
-      // The save's answer *is* a fresh read of both files, so a second read
-      // would learn nothing and could only disagree with what is on screen.
-      queries.setQueryData(["settings"], saved.settings);
-    },
+  /// What the answer to any save from here does: the fields follow it from then
+  /// on, and the page is told what both files now hold.
+  const landed = (saved: SettingsSaved) => {
+    // What was typed goes, because the answer is now what the fields follow.
+    setStagesTyped(null);
+    setServerTyped(null);
+
+    // The save's answer *is* a fresh read of both files, so a second read
+    // would learn nothing and could only disagree with what is on screen.
+    queries.setQueryData(["settings"], saved.settings);
+  };
+
+  const save = useMutation(() => ({
+    mutationFn: (at_once: AtOnceEdit) => saveSettings(beside(at_once)),
+    onSuccess: landed,
+  }));
+
+  /// The tick's own save, which is its own press — the way the Git pane's
+  /// share-on-Done checkbox saves itself.
+  ///
+  /// The numbers it carries are the *server's* rather than the fields' — see
+  /// [`heldAtOnce`]. A tick pressed halfway through typing a limit would
+  /// otherwise commit the `5` of a `50` somebody thought better of, and a press
+  /// that is not the limit's Save has no business writing the limit. It would
+  /// have the page's own refusal to get past as well, over a number this press
+  /// was never about.
+  ///
+  /// And the answer puts the fields back on what the file holds — [`landed`] is
+  /// the fields' own save's as well — so nothing is left in a box claiming to
+  /// have been saved. Which matters most here: a tick going off greys the
+  /// roadmap's field, and a half-typed number greyed out is one nobody can
+  /// finish.
+  ///
+  /// A mutation of its own rather than the fields', so a save the tick could not
+  /// make is said under the tick that made it.
+  const flipping = useMutation(() => ({
+    mutationFn: (stages_side_by_side: boolean) =>
+      saveSettings(beside({ ...heldAtOnce(told()), stages_side_by_side })),
+    onSuccess: landed,
   }));
 
   /// A press on either field, which sends both as the page holds them — and is
@@ -309,33 +391,66 @@ export function AtOncePane(props: {
                   change applies from the next start, and stops nothing.
                 </Note>
 
-                <label for="at-once-roadmap-stages">
-                  Stages of one roadmap at once
-                </label>
-                <div class={styles.field}>
-                  <input
-                    id="at-once-roadmap-stages"
-                    type="text"
-                    inputmode="numeric"
-                    autocapitalize="off"
-                    autocorrect="off"
-                    spellcheck={false}
-                    // The default, so an empty box reads as the number nobody has
-                    // chosen rather than as no number at all.
-                    placeholder={String(set().roadmap_stages)}
-                    value={stages()}
-                    disabled={save.isPending}
-                    onInput={(ev) => setStagesTyped(ev.currentTarget.value)}
+                {/* Whether a roadmap fans out at all, which the limit under it
+                  hangs off. Its own press: the tick is the answer, so there is
+                  nothing half-written for a Save to wait for. */}
+                <div class={styles.mode}>
+                  <Check
+                    label="Run stages side by side"
+                    on={sideBySide()}
+                    disabled={flipping.isPending}
+                    flip={(on) => flipping.mutate(on)}
                   />
-                  <button type="submit" disabled={save.isPending}>
-                    Save
-                  </button>
                 </div>
 
-                <Show when={stagesTrouble()}>
-                  {(why) => (
-                    <ErrorLine class={styles.failure}>{why()}</ErrorLine>
-                  )}
+                <Show when={flipping.isError}>
+                  <ErrorLine class={styles.failure}>
+                    The settings couldn't be saved. {flipping.error?.message}
+                  </ErrorLine>
+                </Show>
+
+                {/* The limit, hanging off that tick: while stages run in
+                  sequence it is not consulted, so the browser greys it and
+                  refuses it for nothing — and the number stays in the box,
+                  because it is the limit the roadmap goes back to. */}
+                <Nested on={sideBySide()}>
+                  <label for="at-once-roadmap-stages">
+                    Stages of one roadmap at once
+                  </label>
+                  <div class={styles.field}>
+                    <input
+                      id="at-once-roadmap-stages"
+                      type="text"
+                      inputmode="numeric"
+                      autocapitalize="off"
+                      autocorrect="off"
+                      spellcheck={false}
+                      // The default, so an empty box reads as the number nobody
+                      // has chosen rather than as no number at all.
+                      placeholder={String(set().roadmap_stages)}
+                      value={stages()}
+                      disabled={save.isPending}
+                      onInput={(ev) => setStagesTyped(ev.currentTarget.value)}
+                    />
+                    <button type="submit" disabled={save.isPending}>
+                      Save
+                    </button>
+                  </div>
+
+                  <Show when={stagesTrouble()}>
+                    {(why) => (
+                      <ErrorLine class={styles.failure}>{why()}</ErrorLine>
+                    )}
+                  </Show>
+                </Nested>
+
+                {/* And why it is greyed, outside the group rather than in it: a
+                  line dimmed with the fields it explains is the one line here
+                  somebody has to be able to read. */}
+                <Show when={!sideBySide()}>
+                  <p class={styles.inSequence}>
+                    This limit applies while stages run side by side.
+                  </p>
                 </Show>
 
                 <label for="at-once-conversations">

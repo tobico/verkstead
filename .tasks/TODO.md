@@ -17,4 +17,4 @@ every start like the limits beside it.
 
 - [x] 01: The scheduler runs stages in sequence — [details](01-scheduler-in-sequence.md)
 - [x] 02: The setting over the wire — [details](02-setting-over-the-wire.md)
-- [ ] 03: The tick on the Scheduling pane — [details](03-scheduling-pane-tick.md)
+- [x] 03: The tick on the Scheduling pane — [details](03-scheduling-pane-tick.md)

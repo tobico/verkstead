@@ -21,6 +21,14 @@
 //! is sent — checked here, because a page that quietly saved three instead would be
 //! saving something nobody typed.
 //!
+//! **And whether a roadmap fans out at all is a tick rather than a field**, so
+//! it is its own press: there is nothing half-written for a Save to wait for, and
+//! the numbers it carries are the ones the server holds rather than the ones in
+//! the boxes. The roadmap's limit is nested under it — the page's pattern for
+//! configuration that only means something while something else is on — greyed
+//! with the number still in it while stages run in sequence, and the card says
+//! the mode in that number's place for the same reason.
+//!
 //! **And how many places are taken is a reading rather than a setting**: it is
 //! drawn beside the limit it is measured against and goes back nowhere, because a
 //! server holding every place starts nothing more until one comes free and that
@@ -28,9 +36,10 @@
 //!
 //! The read is a fixture the server's own tests wrote, so what the page is drawn
 //! from is the shape the endpoint really answers with: `settings.json` is the
-//! Verkstead that has been told everything — one stage of a roadmap at a time and
-//! two Conversations across the server — and `settings-unset.json` is the one
-//! nobody has been to, which is three and four.
+//! Verkstead that has been told everything — stages side by side, one stage of a
+//! roadmap at a time and two Conversations across the server — and
+//! `settings-unset.json` is the one nobody has been to, which is in sequence at
+//! three and four.
 
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
@@ -39,6 +48,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SettingsSaved, SettingsView } from "../src/api/types";
 import card from "../src/CardButton.module.css";
+import check from "../src/Check.module.css";
 import { AtOnceCard, AtOncePane } from "../src/settings/AtOnce";
 import styles from "../src/settings/AtOnce.module.css";
 import line from "../src/settings/SettingsCard.module.css";
@@ -98,6 +108,7 @@ function limited(
     conversations?: number;
     conversations_configured?: boolean;
     places_taken?: number;
+    stages_side_by_side?: boolean;
   },
 ): SettingsView {
   return { ...standing, at_once: { ...standing.at_once, ...limits } };
@@ -133,6 +144,18 @@ function mountCard(open = false) {
 function mountPane() {
   const back = vi.fn();
   return { ...mounting(() => <AtOncePane back={back} />), back };
+}
+
+/// Both halves at once, over the one query client — which is the page as the
+/// human has it with this section open, and the only way to watch the card
+/// follow a press made in the pane.
+function mountBoth() {
+  return mounting(() => (
+    <>
+      <AtOnceCard open press={vi.fn()} />
+      <AtOncePane back={vi.fn()} />
+    </>
+  ));
 }
 
 function theSettings(
@@ -202,6 +225,32 @@ async function theServerField(): Promise<HTMLInputElement> {
   )) as HTMLInputElement;
 }
 
+/// And the tick above them, which is what says whether that first field means
+/// anything.
+function theTick(): HTMLInputElement {
+  return screen.getByRole("checkbox", {
+    name: "Run stages side by side",
+  }) as HTMLInputElement;
+}
+
+/// The group the roadmap's limit hangs in, which is the `fieldset` the browser
+/// greys and refuses input through while the tick above it is off.
+function theGroup(container: ParentNode): HTMLFieldSetElement {
+  const nested = container.querySelector<HTMLFieldSetElement>(
+    `.${check.nested}`,
+  );
+  expect(nested, "expected the limit to hang off the tick").not.toBeNull();
+  return nested!;
+}
+
+/// The same settings with the tick somewhere else, which is the one thing
+/// `limited` is asked for most.
+const fanningOut = (standing: SettingsView): SettingsView =>
+  limited(standing, { stages_side_by_side: true });
+
+const inSequence = (standing: SettingsView): SettingsView =>
+  limited(standing, { stages_side_by_side: false });
+
 /// A press per field, in the order the fields stand in — the same shape the
 /// Cleanup pane's two durations are pressed by.
 const theSaves = () => screen.getAllByRole("button", { name: "Save" });
@@ -214,7 +263,7 @@ describe("the card", () => {
   /// default is as much an answer to *how many* as a choice would be. The
   /// roadmap's limit comes first on the line, as a count of stages.
   it("says how much of one roadmap runs at once", async () => {
-    theSettings(UNSET);
+    theSettings(fanningOut(UNSET));
     const { container } = mountCard();
 
     expect((await theStatus(container)).textContent).toMatch(/^3 stages · /);
@@ -223,11 +272,36 @@ describe("the card", () => {
   /// And the other limit beside it on the same line, because there are two and
   /// the card is what somebody scanning the page reads both off.
   it("says how many conversations the whole server runs at once", async () => {
-    theSettings(UNSET);
+    theSettings(fanningOut(UNSET));
     const { container } = mountCard();
 
     expect((await theStatus(container)).textContent).toBe(
       "3 stages · 4 conversations",
+    );
+  });
+
+  /// And the mode in the count's place while stages run in sequence, which is
+  /// what a Verkstead nobody has been to does. The limit is not consulted there,
+  /// so a card saying *3 stages* would be naming a number nothing is being run
+  /// at — and the server's own count stands beside it as it always does.
+  it("says stages run in sequence while the tick is off", async () => {
+    theSettings(UNSET);
+    const { container } = mountCard();
+
+    expect((await theStatus(container)).textContent).toBe(
+      "stages in sequence · 4 conversations",
+    );
+  });
+
+  /// Even over a limit somebody set. The number is kept for when the tick goes
+  /// back on rather than being what the roadmap is doing now, and *1 stage*
+  /// there would read as the choice that is holding the roadmap to one.
+  it("says the mode over a limit somebody chose", async () => {
+    theSettings(inSequence(TOLD));
+    const { container } = mountCard();
+
+    expect((await theStatus(container)).textContent).toBe(
+      "stages in sequence · 2 conversations",
     );
   });
 
@@ -391,6 +465,184 @@ describe("the limit as the pane draws it", () => {
   });
 });
 
+/// Whether a roadmap fans out at all: the tick the roadmap's limit hangs off.
+///
+/// It is its own press, the way the Git pane's share-on-Done tick is, and it
+/// shows where things stand rather than where somebody pressed — so a save still
+/// in flight, or one that came back refused, leaves the box saying what is true.
+describe("running stages side by side", () => {
+  /// Off for a Verkstead nobody has been to, which is the one default in this
+  /// section that is not what a human would have chosen anyway: in sequence a
+  /// roadmap's branches are one chain and every join rebase moves nothing.
+  it("draws the tick off where nobody has said", async () => {
+    theSettings(UNSET);
+    mountPane();
+
+    await waitFor(() => expect(theTick().checked).toBe(false));
+  });
+
+  it("draws it ticked where stages run side by side", async () => {
+    theSettings(TOLD);
+    mountPane();
+
+    await waitFor(() => expect(theTick().checked).toBe(true));
+  });
+
+  /// One press is the save: a tick is the whole answer, so there is nothing
+  /// half-written for a Save to wait for. What rides along is everything else in
+  /// both files as the read left it, this one request writing them whole.
+  it("saves itself the moment it is pressed", async () => {
+    const fetching = theSettings(TOLD, json(answering(inSequence(TOLD))));
+    mountPane();
+
+    await waitFor(() => expect(theTick().checked).toBe(true));
+    fireEvent.click(theTick());
+
+    await waitFor(() =>
+      expect(sent(fetching)).toEqual({
+        ...REST,
+        at_once: {
+          roadmap_stages: "1",
+          conversations: "2",
+          stages_side_by_side: false,
+        },
+      }),
+    );
+
+    // And the box follows the answer rather than the press.
+    await waitFor(() => expect(theTick().checked).toBe(false));
+  });
+
+  /// And the numbers it carries are the server's rather than the fields': a tick
+  /// pressed halfway through typing a limit would otherwise write the `9` of a
+  /// `90` somebody thought better of, and this press was never about the limit.
+  /// The answer then puts the box back on what the file holds, so nothing is
+  /// left in it claiming to have been saved — and a tick going off greys that
+  /// box, where a half-typed number is one nobody can finish.
+  it("sends the stored limit rather than a half-typed one", async () => {
+    const fetching = theSettings(TOLD, json(answering(inSequence(TOLD))));
+    mountPane();
+
+    fireEvent.input(await theField(), { target: { value: "9" } });
+    fireEvent.click(theTick());
+
+    await waitFor(() =>
+      expect(sent(fetching)).toEqual({
+        ...REST,
+        at_once: {
+          roadmap_stages: "1",
+          conversations: "2",
+          stages_side_by_side: false,
+        },
+      }),
+    );
+
+    // And the box is back on what the file holds rather than on the 9.
+    await waitFor(async () => expect((await theField()).value).toBe("1"));
+  });
+
+  /// Said under the tick that made it, rather than under the fields' own Save:
+  /// a save the tick could not make is the tick's to report.
+  it("says so when the tick's own save fails", async () => {
+    theSettings(TOLD, () =>
+      Promise.resolve(
+        new Response("nope", { status: 503, statusText: "Unavailable" }),
+      ),
+    );
+    mountPane();
+
+    await waitFor(() => expect(theTick().checked).toBe(true));
+    fireEvent.click(theTick());
+
+    await waitFor(() => screen.getByText(/couldn't be saved/));
+
+    // And the box still says what is true, which is where the server has it.
+    expect(theTick().checked).toBe(true);
+  });
+
+  /// The limit hangs off the tick: while stages run in sequence it is greyed and
+  /// refuses input, with the number still in it — ticking the box again is the
+  /// roadmap back at the limit it had, and a field cleared on somebody's behalf
+  /// would throw away what they typed.
+  it("greys the roadmap's limit while stages run in sequence", async () => {
+    theSettings(inSequence(TOLD));
+    const { container } = mountBoth();
+
+    await waitFor(() => expect(theTick().checked).toBe(false));
+
+    expect(theGroup(container).disabled).toBe(true);
+    expect((await theField()).matches(":disabled")).toBe(true);
+    expect((await theField()).value).toBe("1");
+    expect(theSave().matches(":disabled")).toBe(true);
+
+    screen.getByText(/applies while stages run side by side/);
+  });
+
+  /// A greyed group refuses input rather than only looking as though it would:
+  /// the browser will not take the press at all, so nothing is saved.
+  it("refuses a save from the greyed limit", async () => {
+    const fetching = theSettings(inSequence(TOLD));
+    mountPane();
+
+    await waitFor(() => expect(theTick().checked).toBe(false));
+
+    fireEvent.click(theSave());
+
+    expect(saved(fetching), "a disabled press is no press").toBe(false);
+  });
+
+  /// And the limit takes input again once the tick is on, with nothing said
+  /// beside it: there is nothing to explain about a field that applies.
+  it("takes the roadmap's limit while stages run side by side", async () => {
+    theSettings(TOLD);
+    const { container } = mountBoth();
+
+    await waitFor(() => expect(theTick().checked).toBe(true));
+
+    expect(theGroup(container).disabled).toBe(false);
+    expect((await theField()).matches(":disabled")).toBe(false);
+    expect(
+      screen.queryByText(/applies while stages run side by side/),
+    ).toBeNull();
+  });
+
+  /// The server's limit never hangs off the tick. It is there for the machine,
+  /// whatever any one roadmap is doing.
+  it("leaves the server's limit alone", async () => {
+    theSettings(inSequence(TOLD));
+    mountPane();
+
+    await waitFor(() => expect(theTick().checked).toBe(false));
+
+    expect((await theServerField()).matches(":disabled")).toBe(false);
+    expect(theServerSave().matches(":disabled")).toBe(false);
+  });
+
+  /// And one press is the whole page following: the save's answer is a fresh read
+  /// of both files, so the card's line and the field beside it move without
+  /// anything being read again.
+  it("carries the card and the field with one press", async () => {
+    theSettings(TOLD, json(answering(inSequence(TOLD))));
+    const { container } = mountBoth();
+
+    await waitFor(async () =>
+      expect((await theStatus(container)).textContent).toBe(
+        "1 stage · 2 conversations",
+      ),
+    );
+
+    fireEvent.click(theTick());
+
+    await waitFor(async () =>
+      expect((await theStatus(container)).textContent).toBe(
+        "stages in sequence · 2 conversations",
+      ),
+    );
+    expect(theGroup(container).disabled).toBe(true);
+    expect((await theField()).value).toBe("1");
+  });
+});
+
 describe("changing the limits", () => {
   /// The press saves the number, and everything else in the file rides along as
   /// the read left it: one request writes both files, so a save here must not be
@@ -414,7 +666,7 @@ describe("changing the limits", () => {
         at_once: {
           roadmap_stages: "2",
           conversations: "2",
-          // And the tick as the read left it: no control draws it here yet.
+          // And the tick where it stands, the tick having committed itself.
           stages_side_by_side: true,
         },
       }),
@@ -442,7 +694,7 @@ describe("changing the limits", () => {
         at_once: {
           roadmap_stages: "1",
           conversations: "6",
-          // And the tick as the read left it: no control draws it here yet.
+          // And the tick where it stands, the tick having committed itself.
           stages_side_by_side: true,
         },
       }),
@@ -479,7 +731,7 @@ describe("changing the limits", () => {
         at_once: {
           roadmap_stages: "",
           conversations: "",
-          // And the tick as the read left it: no control draws it here yet.
+          // And the tick where it stands, the tick having committed itself.
           stages_side_by_side: true,
         },
       }),
