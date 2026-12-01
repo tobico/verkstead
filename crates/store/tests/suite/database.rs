@@ -196,3 +196,66 @@ async fn writes_that_arrive_at_once_all_land() {
         );
     }
 }
+
+/// A write dropped part-way through opening its transaction leaves the database
+/// to the next one, wherever it was dropped.
+///
+/// The failure this is written against took a server's every write with it. A
+/// caller that stops waiting — a press whose page went away, a `select!` that
+/// took the other arm — drops the write wherever it had got to, and sqlx's
+/// `begin_with` has a moment where that is fatal: the `BEGIN IMMEDIATE` has run
+/// and been counted, and the transaction that would roll it back on drop does
+/// not exist yet. Dropped there, the connection goes back to the pool still
+/// inside a transaction and still holding the write lock. From then on every
+/// other connection's write waits out its busy timeout and is refused with
+/// *database is locked*, and every write handed that connection is refused at
+/// once, saying *attempted to call begin_with at non-zero transaction depth* —
+/// which is what a press on Start work answered with until the server was
+/// restarted.
+///
+/// So a start is dropped after one poll, then after two, and so on, with a
+/// moment between polls for the connection's own thread to get on, and after each a
+/// write has to land in well under the thirty seconds a held database is waited
+/// out for.
+#[tokio::test]
+async fn a_write_dropped_while_its_transaction_opens_leaves_the_database_free() {
+    let (_dir, pool) = fresh_pool().await;
+
+    let repo = register_repo(&pool, Path::new("/srv/verkstead"), "verkstead", "main")
+        .await
+        .unwrap()
+        .expect("nothing is registered at that path yet")
+        .id;
+
+    for polls in 1..=40 {
+        let branch = format!("dropped-after-{polls}");
+        let mut dropped = Box::pin(start_conversation(&pool, repo, &branch, THIS_DEVICE, None));
+
+        for _ in 0..polls {
+            let polled = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(dropped.as_mut().poll(cx).is_ready())
+            })
+            .await;
+
+            if polled {
+                break;
+            }
+
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+
+        drop(dropped);
+
+        let next = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            start_conversation(&pool, repo, &format!("after-{polls}"), THIS_DEVICE, None),
+        )
+        .await;
+
+        assert!(
+            matches!(next, Ok(Ok(Some(_)))),
+            "a write after one dropped at poll {polls} found the database held rather \
+             than landing: {next:?}",
+        );
+    }
+}
