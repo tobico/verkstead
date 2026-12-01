@@ -968,17 +968,21 @@ pub(crate) fn next_stage(
             // naming one would send the human to a settings field to raise a
             // number that is not what is holding the stage.
             //
-            // *The stage ahead of it has the place*, rather than *a stage of it
-            // is under way*: what is true as this is written is that a
-            // lower-numbered stage has the one place, and the stage that took it
-            // may yet halt for itself a moment later — a branch already taken,
-            // a brief nobody wrote. The place is still not this stage's until a
-            // later look frees it.
+            // *A stage of it is already under way*, naming neither which stage
+            // holds the place nor a single settle that frees it, because in
+            // sequence neither is reliably one thing. A roadmap can be over its
+            // one place — the tick turned off while three of its stages were
+            // running, which is a flip ADR-0031 allows at any moment — and then
+            // the stage that waited is not freed by the next settle but by the
+            // last of them. Nor is the stage holding the place always the one
+            // above it in the list: a line may declare a lower-numbered stage
+            // onto a higher-numbered one, `after 03` on stage 02, so *the stage
+            // ahead* would be pointing the human at the wrong row.
             held.push(Held::Roadmap(match roadmap_places {
                 RoadmapPlaces::InSequence => format!(
                     "Stage {} of the `{roadmap}` roadmap, *{}*, is ready and waiting for a \
-                     place. This roadmap runs its stages in sequence, and the stage ahead of \
-                     it has the place. It starts when that one settles.",
+                     place. This roadmap runs its stages in sequence, and a stage of it is \
+                     already under way. It starts when the stages under way have settled.",
                     entry.label, entry.title,
                 ),
                 RoadmapPlaces::SideBySide(at_once) => format!(
@@ -5192,6 +5196,50 @@ Turns this askance clone into Verkstead.
             assert!(
                 said.contains("runs its stages in sequence"),
                 "and told that is what holds it: {said:?}",
+            );
+        }
+    }
+
+    /// And a roadmap **over** its one place promises no single settle, which is
+    /// the sentence's whole reason for naming neither the stage holding the place
+    /// nor the one settle that frees it.
+    ///
+    /// Two stages of it in flight at once is what the tick turned off on a
+    /// fanned-out roadmap leaves behind — a flip ADR-0031 allows at any moment,
+    /// the switch being read afresh at every start — and the stage that waited is
+    /// then freed by the last of them rather than by the next.
+    #[test]
+    fn a_roadmap_in_sequence_over_its_place_promises_no_one_settle() {
+        let repo = four_roots();
+
+        let next = repo.next_in_sequence(
+            "mvp",
+            "",
+            &record([
+                ("mvp", "01", store::StageStanding::InFlight),
+                ("mvp", "02", store::StageStanding::InFlight),
+            ]),
+        );
+
+        assert!(
+            starting(&next).is_empty(),
+            "two stages are somebody's and in sequence there was one place: {next:?}",
+        );
+
+        let held = holding(next);
+
+        assert_eq!(held.len(), 2, "and the two roots left wait: {held:?}");
+
+        for said in &held {
+            assert!(
+                said.contains("a stage of it is already under way")
+                    && said.contains("when the stages under way have settled"),
+                "told what holds it without promising one settle: {said:?}",
+            );
+            assert!(
+                !said.contains("the stage ahead of it") && !said.contains("that one settles"),
+                "and neither the stage holding the place nor one settle is named, \
+                 because here neither is one thing: {said:?}",
             );
         }
     }
