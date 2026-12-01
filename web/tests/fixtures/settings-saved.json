@@ -9,7 +9,8 @@
       "conversations_configured": true,
       "places_taken": 0,
       "roadmap_stages": 1,
-      "roadmap_stages_configured": true
+      "roadmap_stages_configured": true,
+      "stages_side_by_side": true
     },
     "authors": [
       {

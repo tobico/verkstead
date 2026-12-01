@@ -252,16 +252,26 @@ fn cleanup_unset() -> serde_json::Value {
 }
 
 /// And how much Verkstead runs at once as a save that is not about it sends it:
-/// both fields empty, which is nobody having said and the defaults asked for
-/// back.
+/// both fields empty and the tick off, which is nobody having said and the
+/// defaults asked for back — in sequence being the default the tick has.
 fn at_once_unset() -> serde_json::Value {
-    serde_json::json!({ "roadmap_stages": "", "conversations": "" })
+    serde_json::json!({
+        "roadmap_stages": "",
+        "conversations": "",
+        "stages_side_by_side": false,
+    })
 }
 
 /// Save how much Verkstead runs at once and leave everything else alone, which
-/// is what a press on that pane sends: the field it was pressed from and the one
-/// beside it, because one request writes the whole of `config.yaml`.
-async fn save_at_once(app: &Router, roadmap_stages: &str, conversations: &str) -> SettingsSaved {
+/// is what a press on that pane sends: the field it was pressed from, the one
+/// beside it and the tick they stand under, because one request writes the whole
+/// of `config.yaml`.
+async fn save_at_once(
+    app: &Router,
+    roadmap_stages: &str,
+    conversations: &str,
+    stages_side_by_side: bool,
+) -> SettingsSaved {
     save(
         app,
         &serde_json::json!({
@@ -272,6 +282,7 @@ async fn save_at_once(app: &Router, roadmap_stages: &str, conversations: &str) -
             "at_once": {
                 "roadmap_stages": roadmap_stages,
                 "conversations": conversations,
+                "stages_side_by_side": stages_side_by_side,
             },
             "conflict_resolution": "Merge",
             "share_on_done": false,
@@ -1649,7 +1660,7 @@ async fn a_limit_nobody_has_configured_is_three_stages_and_four_conversations() 
 async fn the_limits_go_in_and_come_back() {
     let (dir, app) = app().await;
 
-    let saved = save_at_once(&app, "1", "2").await;
+    let saved = save_at_once(&app, "1", "2", false).await;
 
     assert_eq!(saved.settings.at_once.roadmap_stages, 1);
     assert!(saved.settings.at_once.roadmap_stages_configured);
@@ -1681,7 +1692,7 @@ async fn the_limits_go_in_and_come_back() {
 async fn the_servers_places_are_a_setting_apart_from_the_roadmaps() {
     let (_dir, app) = app().await;
 
-    let saved = save_at_once(&app, "", "1").await;
+    let saved = save_at_once(&app, "", "1", false).await;
 
     assert_eq!(saved.settings.at_once.conversations, 1);
     assert!(saved.settings.at_once.conversations_configured);
@@ -1699,10 +1710,10 @@ async fn the_servers_places_are_a_setting_apart_from_the_roadmaps() {
 async fn a_limit_cleared_is_the_default_again() {
     let (_dir, app) = app().await;
 
-    save_at_once(&app, "2", "2").await;
+    save_at_once(&app, "2", "2", false).await;
 
     for typed in ["", "  ", "none", "0"] {
-        let saved = save_at_once(&app, typed, typed).await;
+        let saved = save_at_once(&app, typed, typed, false).await;
 
         assert_eq!(
             saved.settings.at_once.roadmap_stages, 3,
@@ -1723,7 +1734,7 @@ async fn a_limit_cleared_is_the_default_again() {
 async fn a_save_carrying_the_limit_as_it_stands_leaves_it() {
     let (_dir, app) = app().await;
 
-    save_at_once(&app, "1", "2").await;
+    save_at_once(&app, "1", "2", false).await;
 
     let saved = save(
         &app,
@@ -1732,7 +1743,11 @@ async fn a_save_carrying_the_limit_as_it_stands_leaves_it() {
             "github_token": "Keep",
             "languages": rust(true, "5G"),
             "cleanup": cleanup_unset(),
-            "at_once": { "roadmap_stages": "1", "conversations": "2" },
+            "at_once": {
+                "roadmap_stages": "1",
+                "conversations": "2",
+                "stages_side_by_side": false,
+            },
             "conflict_resolution": "Merge",
             "share_on_done": false,
             "sandbox_binds": [],
@@ -1769,13 +1784,114 @@ async fn how_many_places_are_taken_rides_back_with_the_limit() {
 
     assert_eq!(settings(&app).await.at_once.places_taken, 0);
     assert_eq!(
-        save_at_once(&app, "", "1")
+        save_at_once(&app, "", "1", false)
             .await
             .settings
             .at_once
             .places_taken,
         0,
         "and a save answers with it too, the answer being a fresh read",
+    );
+}
+
+/// Whether a roadmap's stages may run side by side where nobody has said: off,
+/// which is the other way about from the two numbers it stands over.
+///
+/// The point of that shape: a fanned-out roadmap's branches are several stacks to
+/// put back into one sequence before they can merge, and that costs more than
+/// the fan-out buys — so a Verkstead nobody has been to the settings page of
+/// runs its roadmaps one stage at a time (ADR-0031).
+#[tokio::test]
+async fn running_stages_side_by_side_nobody_has_configured_is_off() {
+    let (_dir, app) = app().await;
+
+    assert!(!settings(&app).await.at_once.stages_side_by_side);
+}
+
+/// And what a save of the tick says: it goes into the file the scheduler reads
+/// at every start and comes back off it — including from a router started afresh
+/// on the same directory, which is what a restart is.
+///
+/// The number beside it keeps its value through the tick going on and off, which
+/// is what it is for: nothing consults it while the tick is off, and ticking the
+/// box again is the roadmap back at the limit it had.
+#[tokio::test]
+async fn running_stages_side_by_side_goes_in_and_comes_back() {
+    let (dir, app) = app().await;
+
+    let saved = save_at_once(&app, "2", "", true).await;
+
+    assert!(saved.settings.at_once.stages_side_by_side);
+    assert_eq!(
+        saved.settings.at_once.roadmap_stages, 2,
+        "and the number beside it is the one somebody typed"
+    );
+
+    // In the file the next start reads, rather than only in the answer, and in
+    // the words a human hand-editing it would write.
+    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
+    assert!(
+        written.contains("stages_side_by_side: true"),
+        "the tick is in config.yaml: {written}"
+    );
+
+    assert!(settings(&app).await.at_once.stages_side_by_side);
+
+    // And to a server that has just come up on the same Data Directory, which
+    // is the whole of what surviving a restart means here.
+    let restarted = restarted(dir.path()).await;
+    let after = settings(&restarted).await.at_once;
+
+    assert!(after.stages_side_by_side);
+    assert_eq!(after.roadmap_stages, 2);
+
+    // And the tick off again, which is the mode the file says rather than a key
+    // left behind: the read says in sequence, and the number beside it is still
+    // the one somebody typed.
+    let saved = save_at_once(&app, "2", "", false).await;
+
+    assert!(!saved.settings.at_once.stages_side_by_side);
+    assert_eq!(saved.settings.at_once.roadmap_stages, 2);
+}
+
+/// A save from another section carries the tick as it stands, and that is what
+/// leaves it alone — the same contract both limits above are saved under,
+/// because one request writes the whole of `config.yaml`.
+#[tokio::test]
+async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
+    let (_dir, app) = app().await;
+
+    save_at_once(&app, "", "", true).await;
+
+    // The Language support section's own save, which is about a size and carries
+    // every other section as the page read it — the tick included, there being
+    // nothing else a section with no control for it could honestly send.
+    let saved = save(
+        &app,
+        &serde_json::json!({
+            "git_author": { "display_name": "", "name": "", "email": "" },
+            "github_token": "Keep",
+            "languages": rust(true, "5G"),
+            "cleanup": cleanup_unset(),
+            "at_once": {
+                "roadmap_stages": "",
+                "conversations": "",
+                "stages_side_by_side": true,
+            },
+            "conflict_resolution": "Merge",
+            "share_on_done": false,
+            "sandbox_binds": [],
+            "ignored_comments": "Keep",
+            "mcp_servers": "Keep",
+            "instructions": "Keep",
+        }),
+    )
+    .await;
+
+    assert_eq!(rust_told(&saved.settings).size, "5G");
+    assert!(
+        saved.settings.at_once.stages_side_by_side,
+        "the tick stands"
     );
 }
 

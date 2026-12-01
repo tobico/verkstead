@@ -411,7 +411,12 @@ describe("changing the limits", () => {
     await waitFor(() =>
       expect(sent(fetching)).toEqual({
         ...REST,
-        at_once: { roadmap_stages: "2", conversations: "2" },
+        at_once: {
+          roadmap_stages: "2",
+          conversations: "2",
+          // And the tick as the read left it: no control draws it here yet.
+          stages_side_by_side: true,
+        },
       }),
     );
 
@@ -434,7 +439,12 @@ describe("changing the limits", () => {
     await waitFor(() =>
       expect(sent(fetching)).toEqual({
         ...REST,
-        at_once: { roadmap_stages: "1", conversations: "6" },
+        at_once: {
+          roadmap_stages: "1",
+          conversations: "6",
+          // And the tick as the read left it: no control draws it here yet.
+          stages_side_by_side: true,
+        },
       }),
     );
 
@@ -466,7 +476,12 @@ describe("changing the limits", () => {
     await waitFor(() =>
       expect(sent(fetching)).toEqual({
         ...REST,
-        at_once: { roadmap_stages: "", conversations: "" },
+        at_once: {
+          roadmap_stages: "",
+          conversations: "",
+          // And the tick as the read left it: no control draws it here yet.
+          stages_side_by_side: true,
+        },
       }),
     );
 

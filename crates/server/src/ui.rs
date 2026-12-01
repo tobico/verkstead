@@ -7163,15 +7163,16 @@ async fn save_settings(
                 // starts nothing at all — and a save carrying one anyway
                 // configures nothing, which is that default again.
                 //
-                // And the switch beside them from the file rather than from the
-                // page, because no page draws it yet: every pane sends the whole
-                // file, so a save of any of them would write the mode away were
-                // it not kept here. What draws it and sends it is the Scheduling
-                // pane's own tick.
+                // And the switch they stand under as the page has it, which is a
+                // tick rather than a field: two answers and no empty state, so
+                // what is sent is what the file holds afterwards. Every pane
+                // sends it, each from what its own read said — one request
+                // writes the whole file, and a section that spoke for the
+                // numbers and not for the tick would untick it.
                 AtOnce::of(
                     Some(edit.at_once.roadmap_stages),
                     Some(edit.at_once.conversations),
-                    settings.config().at_once().stages_side_by_side(),
+                    edit.at_once.stages_side_by_side,
                 ),
                 // And how a conflict is resolved, in every Repo there is, which
                 // is one of two words and never absent: there is no third state
@@ -7685,6 +7686,10 @@ fn as_told(
             roadmap_stages_configured: at_once.roadmap_stages_configured().is_some(),
             conversations: at_once.conversations(),
             conversations_configured: at_once.conversations_configured().is_some(),
+            // And the switch the first of them stands under, with no flag beside
+            // it: a tick has two answers, and the three ways of saying nothing
+            // here all mean off — see [`crate::settings::AtOnce`].
+            stages_side_by_side: at_once.stages_side_by_side(),
             // And the one thing on this page that is out of neither file: how many
             // of those places are taken this moment, counted off the two registers
             // a place is counted off — see [`taken`].

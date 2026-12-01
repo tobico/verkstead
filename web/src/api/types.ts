@@ -648,8 +648,19 @@ identity: DeviceIdentity, };
  * roadmap — or a server — that never starts anything, and there is no reading of
  * that worth writing down. A save carrying one anyway configures nothing, which
  * is the default again.
+ *
+ * And the switch those two stand under as a value rather than a string, a tick
+ * having two answers and no empty state: a save says which of the two this is,
+ * the way [`SettingsEdit::share_on_done`] does.
  */
-export type AtOnceEdit = { roadmap_stages: string, conversations: string, };
+export type AtOnceEdit = { roadmap_stages: string, conversations: string, 
+/**
+ * Whether a roadmap's stages may run side by side at all. Sent by every
+ * section, as every value here is: one request writes the whole of
+ * `config.yaml`, so a save that left the tick out would be a save that
+ * unticked it.
+ */
+stages_side_by_side: boolean, };
 
 /**
  * How much Verkstead runs at once, as the settings page draws it.
@@ -659,6 +670,10 @@ export type AtOnceEdit = { roadmap_stages: string, conversations: string, };
  * there, the way the Cleanup's days are, with the flag beside it saying whether
  * it is one somebody chose — which is what lets the field draw the default as a
  * placeholder.
+ *
+ * And the switch the first of those numbers stands under: whether a roadmap's
+ * stages may run side by side at all, which is **off where nobody has said**
+ * and the one answer on this page given before anybody chose it.
  *
  * And **how many of the server's places are taken**, which is neither a setting
  * nor a default but a reading: a server whose places are all held by stages
@@ -689,6 +704,17 @@ conversations: number,
  * And whether *that* number is one somebody typed.
  */
 conversations_configured: boolean, 
+/**
+ * Whether a roadmap's stages may run **side by side**, which is what the
+ * first number above is a limit on: unticked, a roadmap runs one stage at a
+ * time whatever its lines declare, and nothing consults that number.
+ *
+ * A switch with no flag beside it, unlike the two numbers: there is no
+ * third state to draw. Off is both the answer nobody has given and an
+ * answer somebody chose, because the cheaper of the two — one chain, every
+ * stage cut from the top of it — is what an unasked human gets (ADR-0031).
+ */
+stages_side_by_side: boolean, 
 /**
  * How many of those places are taken, **as of the moment the page asked**.
  *

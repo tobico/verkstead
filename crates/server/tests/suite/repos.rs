@@ -1244,7 +1244,7 @@ async fn adding_a_second_author_keeps_a_repo_that_recorded_none_as_the_first() {
                 "trim": { "enabled": true, "days": "" },
                 "delete": { "enabled": false, "days": "" },
             },
-            "at_once": { "roadmap_stages": "", "conversations": "" },
+            "at_once": { "roadmap_stages": "", "conversations": "", "stages_side_by_side": false },
             "conflict_resolution": "Merge",
             "share_on_done": false,
             "sandbox_binds": [],

@@ -207,6 +207,10 @@ export function AtOncePane(props: {
   const both = (): AtOnceEdit => ({
     roadmap_stages: stages().trim(),
     conversations: conversations().trim(),
+    // And the tick the first of them stands under, as the read left it: this
+    // pane draws no control for it yet, and a save that said nothing about it
+    // would untick it — one request writes the whole of `config.yaml`.
+    stages_side_by_side: atOnce()?.stages_side_by_side ?? false,
   });
 
   const save = useMutation(() => ({

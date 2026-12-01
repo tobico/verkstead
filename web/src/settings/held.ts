@@ -118,6 +118,11 @@ function asEdit(language: SettingsView["languages"][number]): LanguageEdit {
 /// echoed it would be writing a choice into the file on behalf of somebody who
 /// never made it.
 ///
+/// And the tick the first of those numbers stands under where the read left it,
+/// which is off where the read has not landed: a switch has two answers and no
+/// empty state, so a section that sent nothing would be a section that unticked
+/// it. Off is what the server writes for a Verkstead nobody has told anything.
+///
 /// How many places are *taken* goes back nowhere. It is a reading rather than a
 /// setting, and there is nothing in the edit for it to be sent as.
 export function heldAtOnce(told: SettingsView | undefined): AtOnceEdit {
@@ -128,6 +133,7 @@ export function heldAtOnce(told: SettingsView | undefined): AtOnceEdit {
     conversations: told?.at_once.conversations_configured
       ? String(told.at_once.conversations)
       : "",
+    stages_side_by_side: told?.at_once.stages_side_by_side ?? false,
   };
 }
 
