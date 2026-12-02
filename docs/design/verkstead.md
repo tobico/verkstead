@@ -1131,7 +1131,12 @@ already asks about a close that would discard uncommitted changes and about the
 human's own checkout standing on the branch. The stop names the branch, the
 commit it stands at and how many commits of its own would go; *Start anyway*
 moves the branch on to origin's tip as a compare-and-set and takes up, and the
-Timeline says what went. **Ahead stays refused**: discarding there would lose
+Timeline says what went. The say-so is for *this take-up*, so a take-up refused
+after the move puts the branch back where it stood — which leaves a branch merely
+caught up as the one move there is nothing to undo. And the stop is drawn only
+where the press could go through: git holds one checkout per branch, so a branch
+standing where neither a switch nor a close frees it is refused by name rather
+than asked about. **Ahead stays refused**: discarding there would lose
 commits with nothing newer replacing them, and the way on is a push. Discarding
 unasked was rejected, a diverged branch being able to hold work written here and
 never pushed; so was confirming only where the local commits are not

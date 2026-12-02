@@ -5442,12 +5442,17 @@ a git that would not say how the two stand, and a branch `for-each-ref` lists an
 `rev-parse` will not resolve, that one deleted and cut off origin's rather than
 moved, there being no commit to move. The Timeline names the commit the branch
 stood at and how many went, or says plainly what could not be told, and
-`git reflog <branch>` in the repo finds what went, the move being a ref write.
-Asked after the switch below, the stops being one per thing — so a start that
-needs a close, a switch and this is three presses. A branch found diverged
-*after* the closes, which no confirmation covers, is refused by name as it always
-was: the stop is the answer, and the refusal is what catches a race between the
-two presses. **One the human is standing on is theirs to give up, and they
+`git reflog <branch>` in the repo finds what went, the move being a ref write —
+and a take-up **refused after the move** puts the branch back where it stood, the
+say-so having been for a take-up rather than for a refusal, which leaves a branch
+merely caught up as the one move nothing undoes. Asked after the switch below,
+the stops being one per thing — so a start that needs a close, a switch and this
+is three presses. **Asked only where the press could go through**: git holds one
+checkout per branch, so one standing where neither a switch nor a close frees it
+is refused by name without being asked about, that refusal being where the press
+was going to end whatever they said. A branch found diverged *after* the closes,
+which no confirmation covers, is refused by name as it always was: the stop is
+the answer, and the refusal is what catches a race between the two presses. **One the human is standing on is theirs to give up, and they
 are asked once**: the head branch checked out somewhere that is no Conversation's —
 their own checkout of the Repo, or a worktree they made by hand — stops the press
 naming the checkout and the branch it is on, with nothing switched, closed or
