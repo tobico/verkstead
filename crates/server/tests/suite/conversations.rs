@@ -12031,6 +12031,72 @@ async fn a_branch_git_will_not_resolve_stops_with_no_tip_and_is_cut_off_origins(
         "and the Timeline says what was done about it: {said}",
     );
 }
+
+/// And a take-up refused *after* the branch was given up puts the branch back.
+///
+/// The human agreed to let those commits go for a take-up, and a take-up that
+/// did not happen is not a thing to have let them go for — which is `take_up`'s
+/// rule for everything else it does before a refusal, and the one the
+/// fast-forward was the exception to because catching a branch up loses nothing.
+/// Nothing below the move reaches the Timeline either, so a give-up left
+/// standing would be commits gone with nothing ever saying so.
+///
+/// Refused over a companion, that being where a refusal after `settled` comes
+/// from: `askance` already has a branch of the name, so `plan` refuses by name
+/// — with the Conversation's own branch already moved on to origin's tip.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_take_up_refused_after_the_branch_was_given_up_puts_it_back() {
+    let (elsewhere, _dir, app, repo, upstream, repo_id) = workbench_reviewing().await;
+    head_on_origin(&upstream, "rate-limiting");
+    opened_on_github(&repo, 41, "rate-limiting");
+
+    git(&repo, &["checkout", "-b", "rate-limiting"]);
+    let gone = commit(&repo, "elsewhere.md");
+    git(&repo, &["checkout", "main"]);
+
+    // The companion's own copy of the name, which is in the way.
+    let askance = second_repo(&app, elsewhere.path(), "askance").await;
+    git(
+        &elsewhere.path().join("askance"),
+        &["branch", "rate-limiting"],
+    );
+
+    let id = ready_to_review(&app, elsewhere.path(), repo_id, "Wrap #41 up.\n").await;
+    add_companion(&app, id, askance).await;
+    companion_mode(&app, id, askance, CompanionMode::ReadWrite).await;
+
+    assert_eq!(
+        press_take_up(&app, id).await,
+        TakenUp::WouldMove {
+            branch: "rate-limiting".to_owned(),
+            tip: Some(gone.clone()),
+            commits: Some(1),
+        },
+    );
+
+    assert_eq!(
+        press_take_up_moving(&app, id, "rate-limiting", Some(&gone)).await,
+        TakenUp::Companion {
+            repo: "askance".to_owned(),
+            why: CompanionRefusal::BranchExists,
+        },
+        "refused over the companion, which is reached only once the branch has moved",
+    );
+
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/heads/rate-limiting"]).trim(),
+        gone,
+        "and the branch is back where it stood",
+    );
+    assert_eq!(
+        upstream_of(&repo, "rate-limiting"),
+        "",
+        "with nothing else of it touched either",
+    );
+    nothing_taken_up(&app, id, &repo).await;
+}
+
 /// And a pull request another Conversation is still at work on is refused naming
 /// that Conversation: there is one *open* Conversation per pull request, so the
 /// way on is the one that has it rather than a second wrap-up over the same

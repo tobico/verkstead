@@ -727,17 +727,21 @@ pub(crate) fn switch(at: &Path, branch: &str, detaching: bool) -> Result<(), Str
 /// branch between the reading and here.
 ///
 /// **What the move means is the caller's**, and git has no opinion about it —
-/// `update-ref` writes whatever it is given. Its two callers are the two meanings,
-/// both in `crate::conversations`' own `settled`:
+/// `update-ref` writes whatever it is given. Its meanings are three, all in
+/// `crate::conversations`:
 ///
 /// - a branch standing *behind* origin's is **caught up**, which is nothing to ask
 ///   about and nothing to undo;
 /// - a branch that has *gone its own way* is **given up**, which the human has to
 ///   have said. The commits it held are nowhere else, so what asks is the stop at
-///   `TakenUp::WouldMove` and this is what the press after it runs.
+///   `TakenUp::WouldMove` and this is what the press after it runs. Both are
+///   `settled`'s;
+/// - and a give-up a refusal came after is **put back**, which is this same write
+///   run the other way — `put_back`'s, because the human agreed to the give-up
+///   for a take-up rather than for a refusal.
 ///
-/// Either way the old tip stays in the branch's reflog, which is what makes a
-/// branch given up recoverable afterwards.
+/// Every one of them leaves the old tip in the branch's reflog, which is what
+/// makes a branch given up findable whether or not it was put back.
 pub(crate) fn move_onto(repo: &Path, branch: &str, from: &str, to: &str) -> bool {
     git(
         repo,

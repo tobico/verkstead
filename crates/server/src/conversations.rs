@@ -3601,9 +3601,12 @@ fn predecessor(repo: &Path, commit: &str, named: &str, default: &str) -> Option<
 ///
 /// **Then git, and then the store**, which is [`adopt`]'s order for [`adopt`]'s
 /// reason. Nothing made before a refusal outlives it — a worktree made is
-/// unmade, with the branch it cut — with the one exception the fast-forward is:
-/// a branch moved on to origin's own copy of it is a branch that has caught up,
-/// which is nothing to undo.
+/// unmade, with the branch it cut; a branch *given up* goes back where it stood,
+/// by [`put_back`], because the human agreed to that for this take-up and not
+/// for a refusal — with the one exception a branch merely **caught up** is: one
+/// moved on to origin's own copy of it has lost nothing, so there is nothing
+/// there to undo. The one give-up that cannot go back is a name git would not
+/// resolve, there being no commit to put back; the stop said the name would go.
 ///
 /// **And the pull request is recorded last, because recording it is the move.**
 /// [`store::record_pull_request`] writes the row, the Event and the state in one
@@ -3876,7 +3879,11 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
     let freeing: Vec<std::path::PathBuf> = switching
         .iter()
         .map(|one| std::path::PathBuf::from(&one.at))
-        .chain(giving_way.iter().filter_map(|holder| holder.worktree.clone()))
+        .chain(
+            giving_way
+                .iter()
+                .filter_map(|holder| holder.worktree.clone()),
+        )
         .collect();
 
     let read = tokio::task::spawn_blocking({
@@ -3969,32 +3976,58 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
             // somewhere else by now stops the press all over again.
             let (holds, commit, discarded) = settled(&repo, &head, moving.as_ref())?;
 
-            let mut planned = vec![Checkout {
-                companion: None,
-                repo,
-                path,
-                holds,
-                commit: commit.clone(),
-            }];
+            // And everything after it is a refusal that has to put the branch
+            // back, which is why the rest is a closure rather than more `?` here.
+            // The human agreed to give those commits up *for this take-up*, so a
+            // take-up that does not happen is not a thing to have given them up
+            // for — and nothing below this reaches the Timeline, which is the one
+            // place a give-up would otherwise have been said. See [`put_back`].
+            let planning = {
+                let repo = repo.clone();
+                let commit = commit.clone();
+                let head = head.clone();
 
-            // And the companions beside it, by the same [`plan`] both other
-            // presses use: a Conversation taking something up drafts like any
-            // other, so its setup card put those rows there like any other's.
-            for companion in companions {
-                let beside = plan(&data_dir, &gh, id, &head, companion, &planned)
-                    .map_err(Unmade::taking_up)?;
+                move || -> Result<_, TakenUp> {
+                    let mut planned = vec![Checkout {
+                        companion: None,
+                        repo,
+                        path,
+                        holds,
+                        commit: commit.clone(),
+                    }];
 
-                planned.push(beside);
+                    // And the companions beside it, by the same [`plan`] both
+                    // other presses use: a Conversation taking something up
+                    // drafts like any other, so its setup card put those rows
+                    // there like any other's.
+                    for companion in companions {
+                        let beside = plan(&data_dir, &gh, id, &head, companion, &planned)
+                            .map_err(Unmade::taking_up)?;
+
+                        planned.push(beside);
+                    }
+
+                    // Held from the first directory this makes to the record
+                    // naming it, as both other presses hold it and for their
+                    // reason — see [`crate::AppState::checkouts`].
+                    let making = checkouts.blocking_lock_owned();
+
+                    make(&planned).map_err(Unmade::taking_up)?;
+
+                    Ok((recorded(&planned), making))
+                }
+            };
+
+            match planning() {
+                Ok((checkouts, making)) => Ok((commit, discarded, checkouts, making)),
+                Err(refusal) => {
+                    if let Some(discarded) = &discarded {
+                        put_back(&repo, &head, &commit, discarded);
+                    }
+
+                    Err(refusal)
+                }
             }
-
-            // Held from the first directory this makes to the record naming it,
-            // as both other presses hold it and for their reason — see
-            // [`crate::AppState::checkouts`].
-            let making = checkouts.blocking_lock_owned();
-
-            make(&planned).map_err(Unmade::taking_up)?;
-
-            Ok((commit, discarded, recorded(&planned), making))
         }
     })
     .await?;
@@ -5299,9 +5332,9 @@ fn settled(
 
     // Written down the moment it happens rather than left to the Timeline, which
     // is only reached by a press that goes all the way through: a take-up refused
-    // further along leaves the move made, exactly as a branch caught up is left
-    // caught up, so the commit the branch stood at belongs in the log either way.
-    // It is in the branch's reflog from here on, which is what makes it findable.
+    // further along puts the branch back — see [`put_back`] — and the log is where
+    // the two halves of that read against each other. It is in the branch's
+    // reflog from here on either way, which is what makes it findable.
     if let Some(Discarded { tip: Some(tip), .. }) = &discarded {
         tracing::info!(
             repo = %repo.display(),
@@ -5314,6 +5347,63 @@ fn settled(
     }
 
     Ok((standing(head, upstream), origin, discarded))
+}
+
+/// Put a branch that was given up back where it stood, a take-up refused after
+/// the move having asked for nothing.
+///
+/// [`take_up`]'s own rule, which this is what makes true of a give-up: *nothing
+/// made before a refusal outlives it*. [`switch_all`]'s checkouts go back by
+/// [`switch_back`] on exactly the same path, and for exactly the same reason —
+/// the human agreed to all of it *for this take-up*, and a take-up that did not
+/// happen is not a thing to have agreed to. Which matters more here than it does
+/// for a switch: nothing below the move reaches [`taken`], so a give-up left
+/// standing would be commits gone with no Timeline note ever saying so.
+///
+/// `from` is origin's tip, which is where the move left the branch, so this is
+/// [`worktrees::move_onto`] run the other way and compare-and-set the same way:
+/// a branch something else has touched since is left alone rather than written
+/// over. Nothing is lost either way — the tip the move left is origin's own, and
+/// the tip this writes is in the reflog twice over.
+///
+/// **A branch that had no tip cannot be put back**, and is the one thing here
+/// that outlives a refusal: [`settled`] deleted a name git would not resolve,
+/// there was no commit to record, and nothing can invent one. That the name
+/// would go is what the stop said in so many words, so it is a thing to log
+/// rather than a thing to mend. [`Discarded::tip`] is where the two part.
+fn put_back(repo: &Path, head: &str, from: &str, discarded: &Discarded) {
+    let Some(tip) = &discarded.tip else {
+        tracing::warn!(
+            repo = %repo.display(),
+            head,
+            "a take-up was refused after a local branch git would not resolve had been deleted \
+             with the human's say-so, and there is no commit to put back — the branch stands \
+             where origin's does, or is gone with the worktree that cut it",
+        );
+
+        return;
+    };
+
+    if worktrees::move_onto(repo, head, from, tip) {
+        tracing::info!(
+            repo = %repo.display(),
+            head,
+            back_to = tip,
+            "a take-up was refused after the local branch had been given up, so the branch is \
+             back where it stood and nothing was given up for it",
+        );
+
+        return;
+    }
+
+    tracing::error!(
+        repo = %repo.display(),
+        head,
+        back_to = tip,
+        from,
+        "a take-up was refused after the local branch had been given up, and putting the branch \
+         back failed — it stands where origin's does, and `git reflog` finds the tip it had",
+    );
 }
 
 /// How a local branch stands against origin's copy of it, where both resolve and
