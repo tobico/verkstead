@@ -13451,7 +13451,9 @@ async fn a_review_over_a_branch_git_will_not_move_is_refused_by_name() {
 
     // And the default branch itself, which the human's own checkout is on: there
     // is no switching that checkout to the default branch to free it, so nothing
-    // is asked and the press is refused naming where it is, as it always was.
+    // is asked and the press is refused naming where it is, as it always was —
+    // and *that* holds whether or not it has gone its own way, which is the next
+    // test over.
     let id = ready_to_review_under(
         &app,
         repo_id,
@@ -13474,6 +13476,60 @@ async fn a_review_over_a_branch_git_will_not_move_is_refused_by_name() {
         repo.canonicalize().unwrap(),
     );
     assert_eq!(opened(&app, id).await.state, Lifecycle::Draft);
+}
+
+/// And a branch that has gone its own way **and** is standing in a checkout
+/// nothing here frees is refused rather than asked about, which is the whole of
+/// what the early read has to know about who is standing where.
+///
+/// Git holds one checkout per branch, so this press was never going to go
+/// through whatever the human said about giving the branch up — and asking them
+/// to let commits go for a press that ends in a refusal anyway is the one
+/// question worse than not asking. The default branch is the case that cannot be
+/// switched away to free it, so it is where this shows: their own checkout is on
+/// `main`, and the two copies of `main` have gone different ways.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_diverged_branch_nothing_frees_is_refused_rather_than_asked_about() {
+    let (elsewhere, _dir, app, repo, upstream, repo_id) = workbench_reviewing().await;
+
+    // The two copies of the default branch, each with a commit the other has
+    // not. Their own checkout is standing on the local one.
+    commit(&upstream, "theirs.md");
+    commit(&repo, "mine.md");
+
+    let implementation = profile(&app, elsewhere.path(), "opus").await;
+    let review = profile(&app, elsewhere.path(), "haiku").await;
+
+    let id = ready_to_review_under(
+        &app,
+        repo_id,
+        "Read main again.\n",
+        &implementation,
+        &review,
+    )
+    .await;
+    assert_eq!(
+        name_target(&app, id, "main").await,
+        TargetRecorded::Recorded,
+    );
+
+    let refused = press_take_up(&app, id).await;
+    let TakenUp::CheckedOutElsewhere { at } = &refused else {
+        panic!("expected the refusal rather than a question, got {refused:?}");
+    };
+    assert_eq!(
+        PathBuf::from(at).canonicalize().unwrap(),
+        repo.canonicalize().unwrap(),
+        "named by where they are standing, as it always was",
+    );
+
+    nothing_taken_up(&app, id, &repo).await;
+    assert_eq!(
+        on_branch(&repo),
+        "main",
+        "and their checkout was left exactly where it was",
+    );
 }
 
 /// The branch on the human's own checkout of the Repo — the case this was built
