@@ -5655,9 +5655,15 @@ fn standing(head: &str, upstream: String) -> Holds {
 /// the human pressed one button and something of theirs moved, and the Timeline
 /// is where they read what. With the one command that finds the commits again,
 /// because the move is a ref write and nothing is gone: `git reflog <branch>`
-/// still holds the tip. Where git would not say how much of the branch was its
-/// own, or there was no tip to name at all, it says that instead of a number —
-/// the honest reading being part of what the human is being told.
+/// still holds the tip.
+///
+/// **And it claims no more than the stop did.** Where git would not say how the
+/// two stood, the stop said so in those words and the human decided off that, so
+/// the note says it too rather than asserting a divergence nothing could tell —
+/// and where there was no tip to name at all it says what was done about the
+/// name instead. The honest reading is part of what the human is being told, and
+/// a note that read differently from the stop it answers would be the one place
+/// they could not check the two against each other.
 fn taken(
     taking: &Target,
     named: &str,
@@ -5745,24 +5751,36 @@ fn taken(
     // Named by the branch rather than as *the branch*, because the sentence this
     // follows may have been about a pull request's head.
     let taken = match discarded {
+        // Two readings rather than one with a clause swapped in, because what is
+        // being *claimed* differs. A count is a branch known to have gone its own
+        // way; no count is a git that would not say how the two stood, and saying
+        // it had gone its own way there would assert the one thing that could not
+        // be told — which is not what the stop said, and the human decided off
+        // the stop. See [`TakenUp::WouldMove::commits`].
         Some(Discarded {
             tip: Some(tip),
-            commits,
-        }) => {
-            let held = match commits {
-                Some(1) => " and held 1 commit origin's hasn't".to_owned(),
-                Some(commits) => format!(" and held {commits} commits origin's hasn't"),
-                None => ", and git wouldn't say what of it was its own".to_owned(),
-            };
-
-            format!(
-                "{taken} The local branch here had gone its own way, so it was moved on to \
-                 origin's. It stood at `{tip}`{held}. `git reflog {branch}` in the repo finds \
-                 what went.",
-                branch = taking.head(),
-                tip = short(tip),
-            )
-        }
+            commits: Some(commits),
+        }) => format!(
+            "{taken} The local branch here had gone its own way, so it was moved on to \
+             origin's. It stood at `{tip}` and held {held}. `git reflog {branch}` in the repo \
+             finds what went.",
+            branch = taking.head(),
+            tip = short(tip),
+            held = match commits {
+                1 => "1 commit origin's hasn't".to_owned(),
+                commits => format!("{commits} commits origin's hasn't"),
+            },
+        ),
+        Some(Discarded {
+            tip: Some(tip),
+            commits: None,
+        }) => format!(
+            "{taken} Verkstead couldn't tell how the local branch here stood against origin's, \
+             so it was moved on to origin's with your say-so. It stood at `{tip}`. `git reflog \
+             {branch}` in the repo finds what went.",
+            branch = taking.head(),
+            tip = short(tip),
+        ),
         Some(Discarded { tip: None, .. }) => format!(
             "{taken} Git listed a local branch `{branch}` and wouldn't resolve it, so it was \
              deleted and the branch was cut off origin's instead. Nothing can be said about \

@@ -11970,8 +11970,17 @@ async fn a_branch_git_cannot_place_against_origins_stops_with_no_count() {
 
     let said = notices(&opened(&app, id).await).join("\n");
     assert!(
-        said.contains("and git wouldn't say what of it was its own"),
-        "and the Timeline says that rather than a number: {said}",
+        said.contains(&format!(
+            "Verkstead couldn't tell how the local branch here stood against origin's, so it \
+             was moved on to origin's with your say-so. It stood at <code>{}</code>.",
+            &gone[..8],
+        )),
+        "the Timeline claims no more than the stop did — no count, and no divergence \
+         nothing could tell: {said}",
+    );
+    assert!(
+        !said.contains("had gone its own way"),
+        "which is the one thing that couldn't be told, so it isn't said: {said}",
     );
 }
 
