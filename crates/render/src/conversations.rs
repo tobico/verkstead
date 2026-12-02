@@ -6026,11 +6026,68 @@ pub enum TakenUp {
     /// them would be Verkstead throwing work away.
     BranchAhead,
 
-    /// There is a local branch by that name and it has gone its own way: each
-    /// of the two holds commits the other does not. Reconciling them is the
-    /// human's, for the reason above — and a git that would not say how the two
-    /// stand reads as this, which is the reading that never takes a branch it
-    /// should not.
+    /// A local branch by that name has gone its own way, so the press stops and
+    /// asks whether to give it up. Nothing is switched, closed or made: the Draft
+    /// is still a Draft.
+    ///
+    /// **Which is a stop rather than a refusal because origin is the authority.**
+    /// What is being taken up lives on the remote, and this repository's copy of
+    /// the branch is a copy — so the way on is the copy going, and the one thing
+    /// in the way of doing that unasked is that a diverged branch can hold work
+    /// somebody made here and never pushed. A take-up cannot tell a stale copy of
+    /// a rebase from commits written by hand, so it names what it would throw away
+    /// and lets the human say.
+    ///
+    /// **Never silently, and never a guess about which it is.** Discarding without
+    /// asking was rejected for the unpushed work, and so was asking only where the
+    /// local commits are not patch-equivalent to origin's: the confirm costs one
+    /// press and is never wrong.
+    ///
+    /// The press that follows is the confirming one: it sends this back as
+    /// [`Confirming::moving`], and the server moves the local branch on to origin's
+    /// tip and takes up. Read again on that press rather than trusted from this
+    /// one, as [`Self::WouldDiscard`]'s list is: a branch no longer diverged by then
+    /// is taken up by the ordinary rules, and one standing somewhere other than
+    /// [`Self::WouldMove::tip`] stops the press all over again.
+    ///
+    /// Asked after [`Self::WouldSwitch`] where both would stop the press, the stops
+    /// being one per thing — so a start that needs a discard, a switch and this is
+    /// three presses.
+    ///
+    /// **A branch merely *ahead* of origin is no stop at all**: see
+    /// [`Self::BranchAhead`], which stays a refusal. Discarding there would lose
+    /// commits with nothing newer replacing them.
+    WouldMove {
+        /// The local branch that would be moved on to origin's copy of it.
+        branch: String,
+
+        /// The commit it stands at, which is both what the human is being asked
+        /// about and what the confirming press is checked against.
+        ///
+        /// `None` where git lists the branch and will not resolve it — a
+        /// repository answering two ways about one name. There is no tip to
+        /// compare and nothing to move, so confirming means giving up whatever
+        /// the name holds: the branch is deleted and one is cut off origin's in
+        /// its place.
+        tip: Option<String>,
+
+        /// How many commits it holds that origin's copy has not, which is what
+        /// would go.
+        ///
+        /// `None` where git would not say how the two stand. The stop then says
+        /// plainly that what the local branch holds cannot be told, and
+        /// confirming gives it up all the same.
+        commits: Option<u32>,
+    },
+
+    /// A local branch that has gone its own way, found too late to ask about.
+    ///
+    /// **A backstop now rather than the answer**, which is [`Self::WouldMove`]
+    /// above: a press stops there with nothing closed and nothing switched, and
+    /// what reaches this is divergence no confirmation covers — a branch moved
+    /// between the two presses, or one that went its own way after the stop was
+    /// drawn. Refused having made way, which is a thing to say rather than a thing
+    /// to undo, and pressing again asks the question over the branch as it stands.
     BranchDiverged,
 
     /// Git would not move the local branch on to origin's, though it stands
@@ -6137,6 +6194,38 @@ pub struct Confirming {
     /// name stops the press all over again.
     #[serde(default)]
     pub switching: Vec<String>,
+
+    /// The local branch that may be given up: the one a [`TakenUp::WouldMove`]
+    /// named, sent back by the press that confirms it.
+    ///
+    /// Read again on this press, as the two above are. A branch that is no longer
+    /// diverged is taken up by the ordinary rules and this means nothing; one
+    /// standing somewhere other than the tip named here stops the press all over
+    /// again, naming where it stands now.
+    #[serde(default)]
+    pub moving: Option<Moving>,
+}
+
+/// The local branch a press says to give up, as the press before it named it.
+///
+/// What [`Confirming::moving`] carries, and the whole of what makes the
+/// confirmation honest: the human saw this branch at this tip, and a press is
+/// only an answer to the question it was asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub struct Moving {
+    /// The branch, as [`TakenUp::WouldMove`] named it.
+    pub branch: String,
+
+    /// The commit it stood at when the stop was drawn, which the server checks
+    /// the branch against before it writes: the move is a compare-and-set, so a
+    /// branch that has moved since refuses the write rather than losing what
+    /// arrived on it.
+    ///
+    /// `None` where the stop had no tip to name — a branch git lists and will not
+    /// resolve. Confirming that means giving up whatever the name holds, there
+    /// being nothing to compare.
+    pub tip: Option<String>,
 }
 
 /// What became of pressing Stop or Force stop.

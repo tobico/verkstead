@@ -1619,18 +1619,21 @@ export function adoptRoadmap(device: Device, id: number): Promise<Adopted> {
 /// now are the record's and the repository's own answers — read when the button
 /// is pressed rather than taken from a page that read them a moment ago.
 ///
-/// The one exception is the two things the press asks about. A take-up may close
-/// the conversation that had the pull request, and a close takes its worktree
-/// away with whatever was left uncommitted in it, so a press over that stops and
-/// names who would lose something — and the press that follows sends those
-/// conversations back as `discarding`, which is the human saying to go ahead.
-/// And a branch the human's own checkout is standing on stops it the same way,
-/// the press that follows sending those checkouts back as `switching`. Both
-/// empty on every press that was not stopped, which is nearly all of them.
+/// The one exception is the three things the press asks about. A take-up may
+/// close the conversation that had the pull request, and a close takes its
+/// worktree away with whatever was left uncommitted in it, so a press over that
+/// stops and names who would lose something — and the press that follows sends
+/// those conversations back as `discarding`, which is the human saying to go
+/// ahead. A branch the human's own checkout is standing on stops it the same way,
+/// the press that follows sending those checkouts back as `switching`. And a
+/// local branch that has gone its own way from origin's stops it too, the press
+/// that follows sending the branch and the tip it was named at back as `moving`.
+/// All three empty on every press that was not stopped, which is nearly all of
+/// them.
 export function takeUpPullRequest(
   device: Device,
   id: number,
-  confirming: Confirming = { discarding: [], switching: [] },
+  confirming: Confirming = { discarding: [], switching: [], moving: null },
 ): Promise<TakenUp> {
   return post<TakenUp>(
     on(device, `/api/ui/conversations/${id}/take-up`),

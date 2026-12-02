@@ -5418,11 +5418,41 @@ it over and has finished with it, and is refused where that one is still at work
 see **Steer**. Taking
 it up puts the
 Conversation on the pull request's head branch, named for it and never
-invented — made off origin's, or a local one fast-forwarded where it is behind —
-with the head at take-up as its base commit and GitHub's base branch beside it,
+invented — made off origin's, or a local one moved on to origin's tip where it is
+not standing there — with the head at take-up as its base commit and GitHub's base
+branch beside it,
 so the Timeline draws only what Verkstead adds from here and a conflict merge of
-the base drags nothing. One ahead, diverged or not on origin at all is refused by
-name, on the composer where the press was. **One the human is standing on is theirs to give up, and they
+the base drags nothing. One ahead of origin or not on origin at all is refused by
+name, on the composer where the press was: those commits are somebody's with
+nothing newer replacing them, and the way on is a push. **One that has gone its
+own way is theirs to give up, and they are asked once**: origin is the authority
+over everything a take-up settles and this repository's copy of the branch is a
+copy, so the press stops naming the branch, the commit it stands at and how many
+commits of its own would go, with nothing switched, closed or made, and the press
+under it reads *Start anyway*. That one moves the local branch on to origin's tip
+as a compare-and-set and takes up, so a branch that moved between the two presses
+refuses the write and stops the press again naming where it stands now — the same
+*what may be lost rather than what will be* the discard is read under. Discarding
+unasked was rejected: a diverged branch can hold commits written here and never
+pushed, and nothing can tell those from a stale copy of a rebase. So was asking
+only where the local commits are not patch-equivalent to origin's, which is
+machinery around a fallible guess where the confirm costs one press and is never
+wrong. **The two reads that only *look* diverged get the same stop and say so** —
+a git that would not say how the two stand, and a branch `for-each-ref` lists and
+`rev-parse` will not resolve, that one deleted and cut off origin's rather than
+moved, there being no commit to move. The Timeline names the commit the branch
+stood at and how many went, or says plainly what could not be told, and
+`git reflog <branch>` in the repo finds what went, the move being a ref write —
+and a take-up **refused after the move** puts the branch back where it stood, the
+say-so having been for a take-up rather than for a refusal, which leaves a branch
+merely caught up as the one move nothing undoes. Asked after the switch below,
+the stops being one per thing — so a start that needs a close, a switch and this
+is three presses. **Asked only where the press could go through**: git holds one
+checkout per branch, so one standing where neither a switch nor a close frees it
+is refused by name without being asked about, that refusal being where the press
+was going to end whatever they said. A branch found diverged *after* the closes,
+which no confirmation covers, is refused by name as it always was: the stop is
+the answer, and the refusal is what catches a race between the two presses. **One the human is standing on is theirs to give up, and they
 are asked once**: the head branch checked out somewhere that is no Conversation's —
 their own checkout of the Repo, or a worktree they made by hand — stops the press
 naming the checkout and the branch it is on, with nothing switched, closed or

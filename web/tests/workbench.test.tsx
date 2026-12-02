@@ -3277,7 +3277,7 @@ describe("the page of a draft from before, holding a pull request", () => {
     await waitFor(() =>
       expect(
         sent(fetching, `/api/ui/conversations/${HOLDING.id}/take-up`),
-      ).toEqual({ discarding: [], switching: [] }),
+      ).toEqual({ discarding: [], switching: [], moving: null }),
     );
 
     expect(writes(fetching, `/api/ui/conversations/${HOLDING.id}/grill`)).toBe(
@@ -7763,7 +7763,7 @@ describe("starting the work", () => {
     await waitFor(() =>
       expect(
         sent(fetching, `/api/ui/conversations/${OPEN.id}/take-up`),
-      ).toEqual({ discarding: [], switching: [] }),
+      ).toEqual({ discarding: [], switching: [], moving: null }),
     );
     expect(writes(fetching, `/api/ui/conversations/${OPEN.id}/grill`)).toBe(0);
   });
@@ -7793,7 +7793,7 @@ describe("starting the work", () => {
     await waitFor(() =>
       expect(
         sent(fetching, `/api/ui/conversations/${OPEN.id}/take-up`),
-      ).toEqual({ discarding: [], switching: [] }),
+      ).toEqual({ discarding: [], switching: [], moving: null }),
     );
     expect(writes(fetching, `/api/ui/conversations/${OPEN.id}/grill`)).toBe(0);
   });
@@ -7906,7 +7906,7 @@ describe("starting the work", () => {
     await waitFor(() =>
       expect(
         sent(fetching, `/api/ui/conversations/${OPEN.id}/take-up`, 1),
-      ).toEqual({ discarding: [77], switching: [] }),
+      ).toEqual({ discarding: [77], switching: [], moving: null }),
     );
   });
 
@@ -7956,7 +7956,112 @@ describe("starting the work", () => {
     await waitFor(() =>
       expect(
         sent(fetching, `/api/ui/conversations/${OPEN.id}/take-up`, 1),
-      ).toEqual({ discarding: [], switching: ["/home/you/verkstead"] }),
+      ).toEqual({
+        discarding: [],
+        switching: ["/home/you/verkstead"],
+        moving: null,
+      }),
+    );
+  });
+
+  /// And a stop over a local branch that has gone its own way names the branch,
+  /// where it stands and what would go, and the press after it sends the branch
+  /// and that tip back — which is what the server checks the press against.
+  ///
+  /// The tip is drawn short and travels whole, because the two are for different
+  /// readers: eight characters is what reads on a phone, and the compare-and-set
+  /// behind the press needs the commit.
+  it("names a branch that has gone its own way, and gives it up on the press after", async () => {
+    const fetching = theWorkbenchWith(
+      { process: "FixMergeIssues" },
+      whenever(
+        `/api/ui/conversations/${OPEN.id}/take-up`,
+        json({
+          WouldMove: {
+            branch: "rate-limiting",
+            tip: "1f4e9c2aa0d3b65718c4e0f2d9ab3c5e6f708192",
+            commits: 2,
+          },
+        } satisfies TakenUp),
+        "POST",
+      ),
+    );
+    const { container } = mount(`/conversations/${OPEN.id}`);
+
+    const start = await drawn(
+      container,
+      `.${composer.startGrilling} .${composer.start}`,
+    );
+
+    fireEvent.click(start);
+
+    await waitFor(() => expect(screen.getByText("1f4e9c2a").tagName).toBe("CODE"));
+    expect(start.closest("form, div")?.parentElement?.textContent).toMatch(
+      /The local branch rate-limiting is at 1f4e9c2a, and holds 2 commits origin's hasn't\. Press Start anyway to move it on to origin's and let what it holds go\./,
+    );
+
+    await waitFor(() => expect(start.textContent).toContain("Start anyway"));
+
+    fireEvent.click(start);
+
+    await waitFor(() =>
+      expect(
+        sent(fetching, `/api/ui/conversations/${OPEN.id}/take-up`, 1),
+      ).toEqual({
+        discarding: [],
+        switching: [],
+        moving: {
+          branch: "rate-limiting",
+          tip: "1f4e9c2aa0d3b65718c4e0f2d9ab3c5e6f708192",
+        },
+      }),
+    );
+  });
+
+  /// And the one with no tip to name — a branch git lists and will not resolve —
+  /// says that, and the press after it carries the branch with no tip, which is
+  /// what says to give up whatever the name holds.
+  it("names a branch git will not resolve, and gives up the name", async () => {
+    const fetching = theWorkbenchWith(
+      { process: "FixMergeIssues" },
+      whenever(
+        `/api/ui/conversations/${OPEN.id}/take-up`,
+        json({
+          WouldMove: { branch: "rate-limiting", tip: null, commits: null },
+        } satisfies TakenUp),
+        "POST",
+      ),
+    );
+    const { container } = mount(`/conversations/${OPEN.id}`);
+
+    const start = await drawn(
+      container,
+      `.${composer.startGrilling} .${composer.start}`,
+    );
+
+    fireEvent.click(start);
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/won't resolve it, so what it holds can't be told/),
+      ).toBeTruthy(),
+    );
+    expect(start.closest("form, div")?.parentElement?.textContent).toMatch(
+      /Press Start anyway to delete it and cut the branch off origin's\./,
+    );
+
+    await waitFor(() => expect(start.textContent).toContain("Start anyway"));
+
+    fireEvent.click(start);
+
+    await waitFor(() =>
+      expect(
+        sent(fetching, `/api/ui/conversations/${OPEN.id}/take-up`, 1),
+      ).toEqual({
+        discarding: [],
+        switching: [],
+        moving: { branch: "rate-limiting", tip: null },
+      }),
     );
   });
 
@@ -8021,6 +8126,7 @@ describe("starting the work", () => {
       ).toEqual({
         discarding: [77],
         switching: ["/home/you/verkstead", "/home/you/by-hand"],
+        moving: null,
       }),
     );
   });

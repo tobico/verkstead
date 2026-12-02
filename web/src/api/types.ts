@@ -1597,7 +1597,17 @@ discarding: Array<number>,
  * on the branch is left alone, and one standing there that this does not
  * name stops the press all over again.
  */
-switching: Array<string>, };
+switching: Array<string>, 
+/**
+ * The local branch that may be given up: the one a [`TakenUp::WouldMove`]
+ * named, sent back by the press that confirms it.
+ *
+ * Read again on this press, as the two above are. A branch that is no longer
+ * diverged is taken up by the ordinary rules and this means nothing; one
+ * standing somewhere other than the tip named here stops the press all over
+ * again, naming where it stands now.
+ */
+moving: Moving | null, };
 
 /**
  * How a merge conflict between a pull request and its base branch is resolved.
@@ -4296,6 +4306,30 @@ export type MovedEvent = { id: number,
  * When it moved, RFC 3339.
  */
 at: string, state: Lifecycle, };
+
+/**
+ * The local branch a press says to give up, as the press before it named it.
+ *
+ * What [`Confirming::moving`] carries, and the whole of what makes the
+ * confirmation honest: the human saw this branch at this tip, and a press is
+ * only an answer to the question it was asked.
+ */
+export type Moving = { 
+/**
+ * The branch, as [`TakenUp::WouldMove`] named it.
+ */
+branch: string, 
+/**
+ * The commit it stood at when the stop was drawn, which the server checks
+ * the branch against before it writes: the move is a compare-and-set, so a
+ * branch that has moved since refuses the write rather than losing what
+ * arrived on it.
+ *
+ * `None` where the stop had no tip to name — a branch git lists and will not
+ * resolve. Confirming that means giving up whatever the name holds, there
+ * being nothing to compare.
+ */
+tip: string | null, };
 
 /**
  * Starting one to adopt a roadmap with: which Repo, and which of its roadmaps.
@@ -7804,7 +7838,31 @@ at: string,
 /**
  * What git said, as it said it.
  */
-said: string, } } | "NoImplementationProfile" | "NoReviewProfile" | { "ProfileBroken": ProfileTrouble } | "NoGitAuthor" | { "RepoAuthorGone": { repo: string, } } | { "RepoAuthorUnpicked": { repo: string, } } | { "RepoAuthorTokenAwaited": { repo: string, } } | { "OtherAuthor": OtherAuthor } | "FetchFailed" | "NoHeadBranch" | "BranchAhead" | "BranchDiverged" | "FastForwardFailed" | { "CheckedOutElsewhere": { 
+said: string, } } | "NoImplementationProfile" | "NoReviewProfile" | { "ProfileBroken": ProfileTrouble } | "NoGitAuthor" | { "RepoAuthorGone": { repo: string, } } | { "RepoAuthorUnpicked": { repo: string, } } | { "RepoAuthorTokenAwaited": { repo: string, } } | { "OtherAuthor": OtherAuthor } | "FetchFailed" | "NoHeadBranch" | "BranchAhead" | { "WouldMove": { 
+/**
+ * The local branch that would be moved on to origin's copy of it.
+ */
+branch: string, 
+/**
+ * The commit it stands at, which is both what the human is being asked
+ * about and what the confirming press is checked against.
+ *
+ * `None` where git lists the branch and will not resolve it — a
+ * repository answering two ways about one name. There is no tip to
+ * compare and nothing to move, so confirming means giving up whatever
+ * the name holds: the branch is deleted and one is cut off origin's in
+ * its place.
+ */
+tip: string | null, 
+/**
+ * How many commits it holds that origin's copy has not, which is what
+ * would go.
+ *
+ * `None` where git would not say how the two stand. The stop then says
+ * plainly that what the local branch holds cannot be told, and
+ * confirming gives it up all the same.
+ */
+commits: number | null, } } | "BranchDiverged" | "FastForwardFailed" | { "CheckedOutElsewhere": { 
 /**
  * Where it is checked out, as git named it.
  */

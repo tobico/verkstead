@@ -28,12 +28,14 @@
 //! with the rest of the work in it — and the refusals travel to that draft
 //! rather than dying with the page that made it, see [`refusedOnCreate`].
 //!
-//! **And the one outcome that is not a refusal travels whole**, which is a take-up
-//! stopped to ask what closing another conversation would discard: what answers it
-//! is a press, and the press is on the draft this made. So the draft's own take-up
-//! picks up the outcome and its press is the confirming one — see
-//! [`stoppedOnCreate`]. A sentence would have said *press start again to go ahead*
-//! about a press that had no way of knowing what had been asked.
+//! **And the outcomes that are not refusals travel whole**, which are the three a
+//! take-up stops on: what closing another conversation would discard, which of
+//! the human's own checkouts stand on a branch the start needs, and a local branch
+//! that has gone its own way from origin's. What answers each is a press, and the
+//! press is on the draft this made. So the draft's own take-up picks up the
+//! outcome and its press is the confirming one — see [`stoppedOnCreate`]. A
+//! sentence would have said *press start again to go ahead* about a press that had
+//! no way of knowing what had been asked.
 //!
 //! **The files are not held the same way**, because a `File` is a handle the
 //! browser gave this page rather than text a device can write down: they are
@@ -775,14 +777,15 @@ export async function create(
       // is the Develop every draft defaults to, which is pointed at nothing.
       const outcome = await takeUpPullRequest(to, id);
 
-      // And the two outcomes that are not refusals: the press stopped to ask what
-      // closing another conversation would discard, or whether to move the
-      // human's own checkout off a branch it needs, and the answer is a press. So
-      // each travels as the outcome rather than as a sentence about it — the
-      // draft's own composer takes it up and draws it, and the first press there
-      // is the confirming one. Left as a sentence it would have read *press start
-      // again to go ahead* over a press that could only ask the same question
-      // over again.
+      // And the outcomes that are not refusals: the press stopped to ask what
+      // closing another conversation would discard, whether to move the human's
+      // own checkout off a branch it needs, or whether to give up a local branch
+      // that has gone its own way — and the answer to each is a press. So each
+      // travels as the outcome rather than as a sentence about it — the draft's
+      // own composer takes it up and draws it, and the first press there is the
+      // confirming one. Left as a sentence it would have read *press start again
+      // to go ahead* over a press that could only ask the same question over
+      // again.
       if (goingAhead(outcome)) {
         stopped = outcome;
       } else {

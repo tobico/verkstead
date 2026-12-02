@@ -11065,6 +11065,25 @@ async fn press_take_up_switching(app: &Router, id: i64, switching: &[&str]) -> T
     .await
 }
 
+/// And the press that confirms giving up a local branch that has gone its own
+/// way, named by the branch and the tip the press before it stopped at.
+///
+/// `tip` is `None` for the one case that has none to name — a branch
+/// `for-each-ref` lists and `rev-parse` will not resolve — where confirming is
+/// about the name rather than about a commit.
+async fn press_take_up_moving(app: &Router, id: i64, branch: &str, tip: Option<&str>) -> TakenUp {
+    post(
+        app,
+        &format!("/api/ui/conversations/{id}/take-up"),
+        &serde_json::json!({
+            "discarding": [],
+            "switching": [],
+            "moving": { "branch": branch, "tip": tip },
+        }),
+    )
+    .await
+}
+
 /// Put the pull request's head branch on the upstream, which is where a pull
 /// request's branch lives: this checkout has heard nothing about it until it
 /// fetches.
@@ -11776,27 +11795,401 @@ async fn a_review_over_a_fork_is_refused_by_name() {
     nothing_taken_up(&app, id, &repo).await;
 }
 
-/// And the branch refusals are the same road: a Review's press runs today's
-/// take-up on what GitHub answered, so a head branch that has gone its own way
-/// is refused here by exactly the name it is refused by at the other door.
+/// A head branch whose local copy has gone its own way stops the press and names
+/// what would go, and the press after it gives the branch up and takes up — the
+/// case this was built for: the human presses Start on a **Fix merge issues** and
+/// their checkout is holding an older copy of the head branch.
+///
+/// The whole round trip in one test, because the whole of it is one act: what the
+/// stop says is what the press after it answers, and the Timeline is where the
+/// human reads what went.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_review_whose_head_branch_has_diverged_is_refused_by_name() {
+async fn a_review_whose_head_branch_has_diverged_stops_and_is_taken_on_the_press_after() {
     let (elsewhere, _dir, app, repo, upstream, repo_id) = workbench_reviewing().await;
-    head_on_origin(&upstream, "rate-limiting");
+    let head = head_on_origin(&upstream, "rate-limiting");
     opened_on_github(&repo, 41, "rate-limiting");
 
     // A local branch of that name with a commit of its own on it, off a base
     // origin's copy never had.
     git(&repo, &["checkout", "-b", "rate-limiting"]);
-    commit(&repo, "elsewhere.md");
+    let gone = commit(&repo, "elsewhere.md");
     git(&repo, &["checkout", "main"]);
 
     let id = ready_to_review(&app, elsewhere.path(), repo_id, "Wrap #41 up.\n").await;
 
-    assert_eq!(press_take_up(&app, id).await, TakenUp::BranchDiverged);
-    assert_eq!(opened(&app, id).await.state, Lifecycle::Draft);
+    assert_eq!(
+        press_take_up(&app, id).await,
+        TakenUp::WouldMove {
+            branch: "rate-limiting".to_owned(),
+            tip: Some(gone.clone()),
+            commits: Some(1),
+        },
+        "the stop names the branch, where it stands and what would go",
+    );
+    nothing_taken_up(&app, id, &repo).await;
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/heads/rate-limiting"]).trim(),
+        gone,
+        "and the branch is where it was: a stop is a press that changed nothing",
+    );
+
+    assert_eq!(
+        press_take_up_moving(&app, id, "rate-limiting", Some(&gone)).await,
+        TakenUp::TakenUp,
+    );
+
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/heads/rate-limiting"]).trim(),
+        head,
+        "the branch was moved on to origin's",
+    );
+    assert_eq!(
+        upstream_of(&repo, "rate-limiting"),
+        "origin/rate-limiting",
+        "and pointed at origin's, which the wrap-up's bare `git push` needs",
+    );
+    assert!(
+        git(&repo, &["reflog", "show", "--format=%H", "rate-limiting"]).contains(&gone),
+        "and what went is in the branch's reflog, which is what the Timeline points at",
+    );
+
+    let view = opened(&app, id).await;
+    assert_eq!(view.state, Lifecycle::Wrapping);
+    assert_eq!(view.branch, "rate-limiting");
+    assert_eq!(view.base_commit.as_deref(), Some(head.as_str()));
+
+    let said = notices(&view).join("\n");
+    assert!(
+        said.contains(&format!(
+            "It stood at <code>{}</code> and held 1 commit origin's hasn't.",
+            &gone[..8],
+        )),
+        "the Timeline names the commit it stood at and how many went: {said}",
+    );
+    assert!(
+        said.contains("<code>git reflog rate-limiting</code> in the repo finds what went"),
+        "and the one command that finds them: {said}",
+    );
 }
+
+/// And a branch that moved between the two presses stops the press all over
+/// again, naming where it stands now: the confirmation is an answer to the
+/// question it was asked, and a commit that arrived since is one the human was
+/// never shown.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_diverged_branch_that_moved_between_the_presses_stops_again() {
+    let (elsewhere, _dir, app, repo, upstream, repo_id) = workbench_reviewing().await;
+    head_on_origin(&upstream, "rate-limiting");
+    opened_on_github(&repo, 41, "rate-limiting");
+
+    git(&repo, &["checkout", "-b", "rate-limiting"]);
+    let gone = commit(&repo, "elsewhere.md");
+    git(&repo, &["checkout", "main"]);
+
+    let id = ready_to_review(&app, elsewhere.path(), repo_id, "Wrap #41 up.\n").await;
+
+    let stopped = press_take_up(&app, id).await;
+    let TakenUp::WouldMove { tip, .. } = &stopped else {
+        panic!("expected the press to stop over the branch, got {stopped:?}");
+    };
+    assert_eq!(tip.as_deref(), Some(gone.as_str()));
+
+    // Another commit of their own lands on it while the stop is drawn.
+    git(&repo, &["checkout", "rate-limiting"]);
+    let moved = commit(&repo, "later.md");
+    git(&repo, &["checkout", "main"]);
+
+    assert_eq!(
+        press_take_up_moving(&app, id, "rate-limiting", Some(&gone)).await,
+        TakenUp::WouldMove {
+            branch: "rate-limiting".to_owned(),
+            tip: Some(moved.clone()),
+            commits: Some(2),
+        },
+        "the stop is drawn again over the branch as it stands now",
+    );
+    nothing_taken_up(&app, id, &repo).await;
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/heads/rate-limiting"]).trim(),
+        moved,
+        "and nothing of theirs was given up",
+    );
+
+    assert_eq!(
+        press_take_up_moving(&app, id, "rate-limiting", Some(&moved)).await,
+        TakenUp::TakenUp,
+        "the press that answers the question it was asked goes ahead",
+    );
+}
+
+/// A local branch git will not place against origin's at all — one off a root of
+/// its own, which `git merge-base` answers nothing about — gets the same stop,
+/// and says that what it holds cannot be told rather than inventing a count.
+///
+/// The human chose this over keeping it a hard refusal: the branch is still
+/// theirs to give up, and *Verkstead cannot tell* is a thing to say rather than
+/// a reason not to ask.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_branch_git_cannot_place_against_origins_stops_with_no_count() {
+    let (elsewhere, _dir, app, repo, upstream, repo_id) = workbench_reviewing().await;
+    let head = head_on_origin(&upstream, "rate-limiting");
+    opened_on_github(&repo, 41, "rate-limiting");
+
+    // A branch with a root of its own, so the two share no history and
+    // `merge-base` exits non-zero rather than answering either way.
+    git(&repo, &["checkout", "--orphan", "rate-limiting"]);
+    git(&repo, &["rm", "--quiet", "-r", "--cached", "."]);
+    let gone = commit(&repo, "unrelated.md");
+    git(&repo, &["checkout", "--force", "main"]);
+
+    let id = ready_to_review(&app, elsewhere.path(), repo_id, "Wrap #41 up.\n").await;
+
+    assert_eq!(
+        press_take_up(&app, id).await,
+        TakenUp::WouldMove {
+            branch: "rate-limiting".to_owned(),
+            tip: Some(gone.clone()),
+            commits: None,
+        },
+        "the stop names where it stands and says nothing it cannot know",
+    );
+    nothing_taken_up(&app, id, &repo).await;
+
+    assert_eq!(
+        press_take_up_moving(&app, id, "rate-limiting", Some(&gone)).await,
+        TakenUp::TakenUp,
+    );
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/heads/rate-limiting"]).trim(),
+        head,
+        "and it was given up all the same",
+    );
+
+    let said = notices(&opened(&app, id).await).join("\n");
+    assert!(
+        said.contains(&format!(
+            "Verkstead couldn't tell how the local branch here stood against origin's, so it \
+             was moved on to origin's with your say-so. It stood at <code>{}</code>.",
+            &gone[..8],
+        )),
+        "the Timeline claims no more than the stop did — no count, and no divergence \
+         nothing could tell: {said}",
+    );
+    assert!(
+        !said.contains("had gone its own way"),
+        "which is the one thing that couldn't be told, so it isn't said: {said}",
+    );
+}
+
+/// And a name `for-each-ref` lists that `rev-parse` will not resolve — a
+/// repository answering two ways about one branch — stops with no tip at all,
+/// there being no commit to name. Confirming that deletes the name and cuts the
+/// branch off origin's instead, which is the only move there is.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_branch_git_will_not_resolve_stops_with_no_tip_and_is_cut_off_origins() {
+    let (elsewhere, _dir, app, repo, upstream, repo_id) = workbench_reviewing().await;
+    let head = head_on_origin(&upstream, "rate-limiting");
+    opened_on_github(&repo, 41, "rate-limiting");
+
+    // A loose ref pointing at a tree. `git update-ref` refuses to write one, so
+    // it is written as a file — which is the state this is about: something git
+    // lists as a branch and will not dereference to a commit.
+    let tree = git(&repo, &["rev-parse", "main^{tree}"]).trim().to_owned();
+    std::fs::write(
+        repo.join(".git/refs/heads/rate-limiting"),
+        format!("{tree}\n"),
+    )
+    .unwrap();
+
+    let id = ready_to_review(&app, elsewhere.path(), repo_id, "Wrap #41 up.\n").await;
+
+    assert_eq!(
+        press_take_up(&app, id).await,
+        TakenUp::WouldMove {
+            branch: "rate-limiting".to_owned(),
+            tip: None,
+            commits: None,
+        },
+        "no tip and no count: the stop is about the name",
+    );
+    nothing_taken_up(&app, id, &repo).await;
+
+    assert_eq!(
+        press_take_up_moving(&app, id, "rate-limiting", None).await,
+        TakenUp::TakenUp,
+    );
+
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/heads/rate-limiting"]).trim(),
+        head,
+        "the name went and the branch was cut off origin's",
+    );
+    assert_eq!(
+        upstream_of(&repo, "rate-limiting"),
+        "origin/rate-limiting",
+        "tracking it, which is what cutting a branch off a remote-tracking one gives",
+    );
+
+    let said = notices(&opened(&app, id).await).join("\n");
+    assert!(
+        said.contains("wouldn't resolve it, so it was deleted and the branch was cut off"),
+        "and the Timeline says what was done about it: {said}",
+    );
+}
+
+/// And a take-up refused *after* the branch was given up puts the branch back.
+///
+/// The human agreed to let those commits go for a take-up, and a take-up that
+/// did not happen is not a thing to have let them go for — which is `take_up`'s
+/// rule for everything else it does before a refusal, and the one the
+/// fast-forward was the exception to because catching a branch up loses nothing.
+/// Nothing below the move reaches the Timeline either, so a give-up left
+/// standing would be commits gone with nothing ever saying so.
+///
+/// Refused over a companion, that being where a refusal after `settled` comes
+/// from: `askance` already has a branch of the name, so `plan` refuses by name
+/// — with the Conversation's own branch already moved on to origin's tip.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_take_up_refused_after_the_branch_was_given_up_puts_it_back() {
+    let (elsewhere, _dir, app, repo, upstream, repo_id) = workbench_reviewing().await;
+    head_on_origin(&upstream, "rate-limiting");
+    opened_on_github(&repo, 41, "rate-limiting");
+
+    git(&repo, &["checkout", "-b", "rate-limiting"]);
+    let gone = commit(&repo, "elsewhere.md");
+    git(&repo, &["checkout", "main"]);
+
+    // The companion's own copy of the name, which is in the way.
+    let askance = second_repo(&app, elsewhere.path(), "askance").await;
+    git(
+        &elsewhere.path().join("askance"),
+        &["branch", "rate-limiting"],
+    );
+
+    let id = ready_to_review(&app, elsewhere.path(), repo_id, "Wrap #41 up.\n").await;
+    add_companion(&app, id, askance).await;
+    companion_mode(&app, id, askance, CompanionMode::ReadWrite).await;
+
+    assert_eq!(
+        press_take_up(&app, id).await,
+        TakenUp::WouldMove {
+            branch: "rate-limiting".to_owned(),
+            tip: Some(gone.clone()),
+            commits: Some(1),
+        },
+    );
+
+    assert_eq!(
+        press_take_up_moving(&app, id, "rate-limiting", Some(&gone)).await,
+        TakenUp::Companion {
+            repo: "askance".to_owned(),
+            why: CompanionRefusal::BranchExists,
+        },
+        "refused over the companion, which is reached only once the branch has moved",
+    );
+
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/heads/rate-limiting"]).trim(),
+        gone,
+        "and the branch is back where it stood",
+    );
+    assert_eq!(
+        upstream_of(&repo, "rate-limiting"),
+        "",
+        "with nothing else of it touched either",
+    );
+    nothing_taken_up(&app, id, &repo).await;
+}
+
+/// And a press stopped over the branch has closed nothing, which is the whole
+/// reason the divergence is read before the closes rather than left to `settled`.
+///
+/// The Conversation that had the pull request is Done and still holding its
+/// Worktree while the stop is drawn, and the press that answers the stop is what
+/// closes it. A close is the one thing here that is never undone, so a stop that
+/// had closed it first would be a question asked too late to be worth asking.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_stop_over_a_diverged_branch_closes_nothing() {
+    let (elsewhere, _dir, app, repo, upstream, repo_id) = workbench_reviewing().await;
+    head_on_origin(&upstream, "rate-limiting");
+    opened_on_github(&repo, 41, "rate-limiting");
+
+    let implementation = profile(&app, elsewhere.path(), "opus").await;
+    let review = profile(&app, elsewhere.path(), "haiku").await;
+
+    let holder =
+        ready_to_review_under(&app, repo_id, "Wrap #41 up.\n", &implementation, &review).await;
+    assert_eq!(press_take_up(&app, holder).await, TakenUp::TakenUp);
+    finished_with_it(&app, holder).await;
+
+    // A commit of its own in the Worktree it is still holding, and another on
+    // origin's copy: the two have gone different ways, and the local branch is
+    // standing in the holder's checkout while they do.
+    let standing = PathBuf::from(
+        opened(&app, holder)
+            .await
+            .worktree
+            .expect("a Done Conversation keeps its Worktree")
+            .path,
+    );
+    let gone = commit(&standing, "theirs.md");
+
+    git(&upstream, &["checkout", "rate-limiting"]);
+    commit(&upstream, "ours.md");
+    git(&upstream, &["checkout", "main"]);
+
+    let second = ready_to_review_under(
+        &app,
+        repo_id,
+        "Read the limiter again.\n#41\n",
+        &implementation,
+        &review,
+    )
+    .await;
+
+    assert_eq!(
+        press_take_up(&app, second).await,
+        TakenUp::WouldMove {
+            branch: "rate-limiting".to_owned(),
+            tip: Some(gone.clone()),
+            commits: Some(1),
+        },
+        "the stop is drawn over a branch a close is what frees",
+    );
+
+    let waiting = opened(&app, holder).await;
+
+    assert_eq!(
+        waiting.state,
+        Lifecycle::Done,
+        "and the holder is where it was: a stop is a press that closed nothing",
+    );
+    assert_eq!(
+        waiting.worktree.map(|one| PathBuf::from(one.path)),
+        Some(standing),
+        "still holding the Worktree the close would take away",
+    );
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/heads/rate-limiting"]).trim(),
+        gone,
+        "and the branch still stands where their commit left it",
+    );
+
+    assert_eq!(
+        press_take_up_moving(&app, second, "rate-limiting", Some(&gone)).await,
+        TakenUp::TakenUp,
+        "and the press that answers the stop is the one that closes it",
+    );
+    assert_eq!(opened(&app, holder).await.state, Lifecycle::Closed);
+    assert_eq!(opened(&app, second).await.state, Lifecycle::Wrapping);
+}
+
 /// And a pull request another Conversation is still at work on is refused naming
 /// that Conversation: there is one *open* Conversation per pull request, so the
 /// way on is the one that has it rather than a second wrap-up over the same
@@ -12950,11 +13343,12 @@ async fn a_review_over_a_branch_that_is_not_on_origin_is_refused_by_name() {
     }
 }
 
-/// And the local branch refusals are the same road over a bare branch as over a
-/// pull request's head: one that is ahead and one that has gone its own way are
-/// each refused by the name they already had — and one checked out on the default
-/// branch, which no switch to the default branch could free, still meets the
-/// `CheckedOutElsewhere` that `settled` keeps as its backstop.
+/// And the local branch readings are the same road over a bare branch as over a
+/// pull request's head: one that is ahead is refused by the name it already had,
+/// one that has gone its own way stops the press naming what would go, and one
+/// checked out on the default branch, which no switch to the default branch could
+/// free, still meets the `CheckedOutElsewhere` that `settled` keeps as its
+/// backstop.
 ///
 /// In one test because they are one question asked of one branch — see the
 /// server's `settled` — and what is worth proving is that a branch target reaches
@@ -12994,9 +13388,20 @@ async fn a_review_over_a_branch_git_will_not_move_is_refused_by_name() {
     commit(&upstream, "theirs.md");
     git(&upstream, &["checkout", "main"]);
 
+    let gone = git(&repo, &["rev-parse", "refs/heads/gone-its-own-way"])
+        .trim()
+        .to_owned();
+
     for (branch, expected) in [
         ("ahead", TakenUp::BranchAhead),
-        ("gone-its-own-way", TakenUp::BranchDiverged),
+        (
+            "gone-its-own-way",
+            TakenUp::WouldMove {
+                branch: "gone-its-own-way".to_owned(),
+                tip: Some(gone.clone()),
+                commits: Some(1),
+            },
+        ),
     ] {
         let id = ready_to_review_under(
             &app,
@@ -13015,9 +13420,40 @@ async fn a_review_over_a_branch_git_will_not_move_is_refused_by_name() {
         nothing_taken_up(&app, id, &repo).await;
     }
 
+    // And the stop over a branch target goes ahead on the press after it, the
+    // same way a pull request's head does: a branch is the other name for the
+    // same piece of work.
+    let id = ready_to_review_under(
+        &app,
+        repo_id,
+        "The limiter is built.\n",
+        &implementation,
+        &review,
+    )
+    .await;
+    assert_eq!(
+        name_target(&app, id, "gone-its-own-way").await,
+        TargetRecorded::Recorded,
+    );
+    assert_eq!(
+        press_take_up_moving(&app, id, "gone-its-own-way", Some(&gone)).await,
+        TakenUp::TakenUp,
+    );
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/heads/gone-its-own-way"]).trim(),
+        git(
+            &repo,
+            &["rev-parse", "refs/remotes/origin/gone-its-own-way"]
+        )
+        .trim(),
+        "the branch stands where origin's does",
+    );
+
     // And the default branch itself, which the human's own checkout is on: there
     // is no switching that checkout to the default branch to free it, so nothing
-    // is asked and the press is refused naming where it is, as it always was.
+    // is asked and the press is refused naming where it is, as it always was —
+    // and *that* holds whether or not it has gone its own way, which is the next
+    // test over.
     let id = ready_to_review_under(
         &app,
         repo_id,
@@ -13040,6 +13476,60 @@ async fn a_review_over_a_branch_git_will_not_move_is_refused_by_name() {
         repo.canonicalize().unwrap(),
     );
     assert_eq!(opened(&app, id).await.state, Lifecycle::Draft);
+}
+
+/// And a branch that has gone its own way **and** is standing in a checkout
+/// nothing here frees is refused rather than asked about, which is the whole of
+/// what the early read has to know about who is standing where.
+///
+/// Git holds one checkout per branch, so this press was never going to go
+/// through whatever the human said about giving the branch up — and asking them
+/// to let commits go for a press that ends in a refusal anyway is the one
+/// question worse than not asking. The default branch is the case that cannot be
+/// switched away to free it, so it is where this shows: their own checkout is on
+/// `main`, and the two copies of `main` have gone different ways.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_diverged_branch_nothing_frees_is_refused_rather_than_asked_about() {
+    let (elsewhere, _dir, app, repo, upstream, repo_id) = workbench_reviewing().await;
+
+    // The two copies of the default branch, each with a commit the other has
+    // not. Their own checkout is standing on the local one.
+    commit(&upstream, "theirs.md");
+    commit(&repo, "mine.md");
+
+    let implementation = profile(&app, elsewhere.path(), "opus").await;
+    let review = profile(&app, elsewhere.path(), "haiku").await;
+
+    let id = ready_to_review_under(
+        &app,
+        repo_id,
+        "Read main again.\n",
+        &implementation,
+        &review,
+    )
+    .await;
+    assert_eq!(
+        name_target(&app, id, "main").await,
+        TargetRecorded::Recorded,
+    );
+
+    let refused = press_take_up(&app, id).await;
+    let TakenUp::CheckedOutElsewhere { at } = &refused else {
+        panic!("expected the refusal rather than a question, got {refused:?}");
+    };
+    assert_eq!(
+        PathBuf::from(at).canonicalize().unwrap(),
+        repo.canonicalize().unwrap(),
+        "named by where they are standing, as it always was",
+    );
+
+    nothing_taken_up(&app, id, &repo).await;
+    assert_eq!(
+        on_branch(&repo),
+        "main",
+        "and their checkout was left exactly where it was",
+    );
 }
 
 /// The branch on the human's own checkout of the Repo — the case this was built
