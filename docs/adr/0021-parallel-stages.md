@@ -98,6 +98,11 @@ sibling still being worked.
 
 ## What starts, and how many
 
+*Revised by [ADR-0031](0031-stages-in-sequence.md), **Stages run side by side
+only where asked**: the fan-out below is a choice now, and off where nobody has
+made it. Everything in this section holds while it is on, and with it off a
+roadmap runs one stage at a time. Nothing else in this document is touched.*
+
 **Every stage whose dependencies have settled starts**, up to two limits, both
 server settings:
 

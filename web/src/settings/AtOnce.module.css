@@ -31,10 +31,37 @@
   font-size: 1rem;
 }
 
-.atOnce label {
+/* The labels over the fields. Said as a child rather than as a descendant
+   because the tick above them carries a label of its own, which wraps its box
+   and is laid out by `Check.module.css` — a block rule reaching into it would
+   put the tick under its own words. */
+.atOnce > label,
+.atOnce fieldset > label {
   display: block;
   margin: 1.25rem 0 0.35rem;
   font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
+/* And the roadmap's own, which hangs off the tick: the space above it is the
+   nested group's — see `Check.module.css`, which is where the indent it is read
+   by lives too. */
+.atOnce fieldset > label {
+  margin-top: 0;
+}
+
+/* The tick the roadmap's limit hangs off, with the air a label over a field
+   would have had above it. */
+.mode {
+  margin-top: 1.25rem;
+}
+
+/* And why that limit is greyed while the tick is off: the same quiet as the
+   line under the server's field, close enough to the group to read as being
+   about it. */
+.inSequence {
+  margin: 0.4rem 0 0;
+  font-size: 0.85rem;
   color: var(--ink-soft);
 }
 

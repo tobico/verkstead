@@ -5020,6 +5020,24 @@ press that goes ahead over that limit rather than waiting for one. And the
 declarations are **read afresh at every start, off the top of the chain**, so a
 hand edit committed to a running roadmap decides what starts next.
 
+**But only where Settings says its Stages may run side by side at all**, which
+is a tick on the Scheduling pane and is **off where nobody has said** (ADR-0031,
+*Stages run side by side only where asked*). Unticked, every roadmap is driven
+**one Stage at a time**: the ready set is the same one — a Stage is ready when
+every Stage it stands on has settled — and the lowest-numbered ready Stage starts
+alone, so the roadmap's branches form one chain, every Stage is cut from the top
+of it, and every join rebase moves nothing. The limit beside the tick keeps its
+value and its meaning for when the tick goes back on, and nothing consults it
+while it is off: one is the way the roadmap is run rather than a limit somebody
+set. *Continue a roadmap* is clamped the same way, the press starting the one
+lowest-numbered ready Stage. **What declares is untouched by it** — the roadmap
+file keeps the true dependency record, so ticking the box fans the same roadmap
+out again from its next start, a roadmap already in flight included, the tick
+being read afresh at every start like the limits beside it. A Stage held back
+because another Stage of its roadmap is under way is told that on its Timeline,
+in those words rather than in a limit's: it is not waiting on a number anybody
+could raise.
+
 **Waiting for a place is a third way a Stage is neither started nor halted**,
 beside waiting on a dependency that has not settled and **waiting to join** the
 chain. Nothing has gone wrong in any of the three and none of them is anybody's

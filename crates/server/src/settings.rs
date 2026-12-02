@@ -45,6 +45,7 @@
 //! at_once:
 //!   roadmap_stages: 3
 //!   conversations: 4
+//!   stages_side_by_side: false
 //! conflict_resolution: merge
 //! share_on_done: false
 //! sandbox_binds:
@@ -146,6 +147,16 @@
 //! one, because a limit that would start nothing is not a state worth having —
 //! the settings page refuses one, and a hand-edit that wrote one is read as a key
 //! nobody set, which is the default again.
+//!
+//! **And `stages_side_by_side` in front of the first of the two**, which is a
+//! switch rather than a number: unset or false, a roadmap runs **one stage at a
+//! time** whatever its lines declare, and only `true` lets its stages run side
+//! by side at all. Off where nobody has said, unlike everything else in this
+//! section, because a fanned-out roadmap's branches are several stacks to put
+//! back into one sequence before they can merge and that costs more than the
+//! fan-out buys — ADR-0031. `roadmap_stages` keeps its value while the switch
+//! is off and nothing consults it; the switch is what says whether a roadmap
+//! has one place or that many.
 //!
 //! `conflict_resolution` is written that way too, and the default it falls back
 //! to is the safe half of the choice: a conflicted pull request has its base
@@ -2311,6 +2322,15 @@ fn days_typed(days: String) -> Option<u32> {
 /// four came from, and why the second sits beside the first: one roadmap cannot
 /// take the whole server by default.
 ///
+/// **And a switch in front of the first of them**, because whether a roadmap's
+/// stages run side by side at all is a choice now and the fan-out is off where
+/// nobody has made it — ADR-0031, *Stages run side by side only where asked*.
+/// Unset, false, or anything else that is not `true` runs every roadmap one
+/// stage at a time, which is [`crate::stages::RoadmapPlaces::InSequence`]; the
+/// number beside it keeps its value and its meaning for when the switch is on,
+/// and nothing consults it while it is off. See
+/// [`crate::stages::RoadmapPlaces::now`], where the two are read together.
+///
 /// A section rather than two keys on their own because the question both answer
 /// is *how much of this machine does Verkstead help itself to*, and the settings
 /// page draws it as one card for that reason.
@@ -2334,6 +2354,9 @@ pub struct AtOnce {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conversations: Option<usize>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stages_side_by_side: Option<bool>,
 }
 
 impl AtOnce {
@@ -2344,10 +2367,18 @@ impl AtOnce {
     /// that is not a whole number of at least one — the page refuses those
     /// rather than sending them, and a save that carried one anyway is a save
     /// that configured nothing.
-    pub fn of(roadmap_stages: Option<String>, conversations: Option<String>) -> AtOnce {
+    /// And the switch beside them as the page has it, which is a tick rather than
+    /// a field: two answers, and the save says which of the two this is — the
+    /// shape [`Config::share_on_done`] has, for the reason it has it.
+    pub fn of(
+        roadmap_stages: Option<String>,
+        conversations: Option<String>,
+        stages_side_by_side: bool,
+    ) -> AtOnce {
         AtOnce {
             roadmap_stages: roadmap_stages.and_then(limit_typed),
             conversations: conversations.and_then(limit_typed),
+            stages_side_by_side: Some(stages_side_by_side),
         }
     }
 
@@ -2364,6 +2395,11 @@ impl AtOnce {
         AtOnce {
             roadmap_stages: self.roadmap_stages.filter(|places| *places >= 1),
             conversations: self.conversations.filter(|places| *places >= 1),
+
+            // Nothing to tidy beside them: a switch has two answers, and every
+            // other way of writing one down is nobody having said — which the
+            // accessor below reads as off.
+            stages_side_by_side: self.stages_side_by_side,
         }
     }
 
@@ -2396,6 +2432,22 @@ impl AtOnce {
     /// above it is read that way.
     pub fn conversations_configured(&self) -> Option<usize> {
         self.conversations
+    }
+
+    /// Whether a roadmap's stages may run **side by side**, which is off where
+    /// nobody has said otherwise.
+    ///
+    /// Off rather than on because putting a fanned-out roadmap's branches back
+    /// into one sequence to merge them costs more than the fan-out buys —
+    /// ADR-0031 — so the three ways of saying nothing here all mean the cheaper
+    /// of the two. The numbers above are the answer a human would have chosen
+    /// anyway; this is the answer they get before they have chosen.
+    ///
+    /// Read afresh at the point of use rather than held from startup, the way
+    /// those numbers are: a tick flipped from a phone decides what the next
+    /// start does, and nothing already running is stopped by it.
+    pub fn stages_side_by_side(&self) -> bool {
+        self.stages_side_by_side.unwrap_or(false)
     }
 }
 
@@ -4009,7 +4061,7 @@ mod tests {
 
         for typed in ["", "   ", "0", "lots", "2.5", "-1"] {
             assert_eq!(
-                AtOnce::of(Some(typed.to_owned()), None).roadmap_stages_configured(),
+                AtOnce::of(Some(typed.to_owned()), None, false).roadmap_stages_configured(),
                 None,
                 "nothing a roadmap could run in {typed:?}",
             );
@@ -4028,7 +4080,7 @@ mod tests {
                 None,
                 Languages::default(),
                 Cleanup::default(),
-                AtOnce::of(Some("1".to_owned()), Some("2".to_owned())),
+                AtOnce::of(Some("1".to_owned()), Some("2".to_owned()), false),
                 ConflictResolution::Merge,
                 false,
                 vec![],
@@ -4061,7 +4113,7 @@ mod tests {
                 None,
                 Languages::default(),
                 Cleanup::default(),
-                AtOnce::of(Some(String::new()), Some(String::new())),
+                AtOnce::of(Some(String::new()), Some(String::new()), false),
                 ConflictResolution::Merge,
                 false,
                 vec![],
@@ -4165,11 +4217,136 @@ mod tests {
 
         for typed in ["", "   ", "0", "lots", "2.5", "-1"] {
             assert_eq!(
-                AtOnce::of(None, Some(typed.to_owned())).conversations_configured(),
+                AtOnce::of(None, Some(typed.to_owned()), false).conversations_configured(),
                 None,
                 "nothing a server could run in {typed:?}",
             );
         }
+    }
+
+    /// Whether a roadmap's stages run side by side is the switch's to say, and
+    /// only `true` says so.
+    #[test]
+    fn whether_stages_run_side_by_side_is_what_the_config_file_says() {
+        assert!(
+            Config::read("at_once:\n  stages_side_by_side: true\n")
+                .unwrap()
+                .at_once()
+                .stages_side_by_side(),
+        );
+
+        for text in [
+            "",
+            "git_author:\n  name: Tobias Cohen\n",
+            "at_once:\n",
+            "at_once:\n  stages_side_by_side:\n",
+            "at_once:\n  stages_side_by_side: false\n",
+            "at_once:\n  roadmap_stages: 3\n  conversations: 4\n",
+        ] {
+            assert!(
+                !Config::read(text).unwrap().at_once().stages_side_by_side(),
+                "nothing said here runs a roadmap in sequence: {text:?}",
+            );
+        }
+
+        let both = Config::read(
+            "at_once:\n  roadmap_stages: 2\n  conversations: 6\n  stages_side_by_side: true\n",
+        )
+        .unwrap();
+
+        assert!(both.at_once().stages_side_by_side());
+        assert_eq!(
+            both.at_once().roadmap_stages(),
+            2,
+            "and the limits beside it are untouched",
+        );
+        assert_eq!(both.at_once().conversations(), 6);
+    }
+
+    /// And the switch is read **afresh** at every look, so a tick flipped in the
+    /// file decides what the next start does with nothing restarted.
+    ///
+    /// The shape every key in these files has — see
+    /// [`Settings::config`] — written down for this one because what it decides
+    /// is how a roadmap already in flight runs its next stage.
+    #[test]
+    fn the_side_by_side_switch_is_read_afresh_from_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings::in_data_dir(dir.path());
+
+        assert!(
+            !settings.config().at_once().stages_side_by_side(),
+            "a Data Directory with no config file in it runs roadmaps in sequence",
+        );
+
+        std::fs::write(
+            settings.config_path(),
+            "at_once:\n  stages_side_by_side: true\n",
+        )
+        .unwrap();
+
+        assert!(
+            settings.config().at_once().stages_side_by_side(),
+            "and the next look sees the tick, with nothing restarted",
+        );
+
+        std::fs::write(
+            settings.config_path(),
+            "at_once:\n  stages_side_by_side: false\n",
+        )
+        .unwrap();
+
+        assert!(
+            !settings.config().at_once().stages_side_by_side(),
+            "and the look after that sees it flipped back",
+        );
+
+        std::fs::write(settings.config_path(), "at_once: [oh\n").unwrap();
+
+        assert!(
+            !settings.config().at_once().stages_side_by_side(),
+            "and a file nothing can parse is nobody having said, which is off",
+        );
+    }
+
+    /// And a saved switch keeps the limits beside it, which is what says a
+    /// roadmap set to one and a roadmap in sequence are two different things to
+    /// be: the number stays in the file, with its meaning for when the tick goes
+    /// back on.
+    #[test]
+    fn saving_the_switch_keeps_the_stored_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings::in_data_dir(dir.path());
+
+        settings
+            .save_config(&Config::of(
+                None,
+                Languages::default(),
+                Cleanup::default(),
+                AtOnce::of(Some("2".to_owned()), Some("6".to_owned()), false),
+                ConflictResolution::Merge,
+                false,
+                vec![],
+                vec![],
+                vec![],
+                String::new(),
+            ))
+            .unwrap();
+
+        let written = std::fs::read_to_string(settings.config_path()).unwrap();
+
+        assert!(written.contains("stages_side_by_side: false"), "{written}");
+        assert!(written.contains("roadmap_stages: 2"), "{written}");
+
+        let read = settings.config();
+
+        assert!(!read.at_once().stages_side_by_side());
+        assert_eq!(
+            read.at_once().roadmap_stages_configured(),
+            Some(2),
+            "the limit is still the number somebody chose",
+        );
+        assert_eq!(read.at_once().conversations_configured(), Some(6));
     }
 
     /// How a conflict is resolved is the human's word for it, and what they

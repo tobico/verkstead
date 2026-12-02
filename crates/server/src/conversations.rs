@@ -2561,8 +2561,11 @@ fn recorded(planned: &[Checkout]) -> Vec<store::CompanionWorktree> {
 /// of the rest starts beside it as a Conversation of its own.
 ///
 /// **Every** rather than the lowest, up to as many of one roadmap at a time as
-/// `at_once.roadmap_stages` says: the press stands in for whatever would
-/// otherwise have started them, so what it starts is what a settle would have.
+/// the `at_once` section allows — which is one where its stages run in sequence,
+/// the number it holds where they run side by side, and
+/// [`crate::stages::RoadmapPlaces`] either way: the press stands in for whatever
+/// would otherwise have started them, so what it starts is what a settle would
+/// have, and on a roadmap run one stage at a time that is one stage.
 /// Which stages those are is [`crate::stages::startable`]'s answer, and it is the
 /// same answer the notice and the page were drawn by — so what the human was
 /// offered is what pressing does. The rest are [`alongside`]'s, each given the
@@ -2706,13 +2709,15 @@ pub(crate) async fn adopt(state: &AppState, id: i64) -> Result<Adopted> {
         return Ok(Adopted::NoGitAuthor);
     };
 
-    // And how many stages of one roadmap run side by side, off the same file and
-    // at the same moment: the press starts every ready stage there is a place for,
-    // so a limit changed from a phone is in force at this press. The same setting
-    // the carry-on reads at every settle — see [`crate::settings::AtOnce`] — and
-    // the same one the notice and the page were drawn by, so what was offered is
-    // what this starts.
-    let at_once = config.at_once().roadmap_stages();
+    // And what places a roadmap of this machine has, off the same file and at the
+    // same moment: whether its stages run side by side at all, and how many of
+    // them where they do — see [`crate::stages::RoadmapPlaces`]. The press starts
+    // every ready stage there is a place for, so a tick or a number changed from a
+    // phone is in force at this press, and a roadmap in sequence has the press
+    // start one stage. The same section the carry-on reads at every settle — see
+    // [`crate::settings::AtOnce`] — and the same one the notice and the page were
+    // drawn by, so what was offered is what this starts.
+    let roadmap_places = crate::stages::RoadmapPlaces::now(config.at_once());
 
     // Where the stage branches from. The override where the human fixed one —
     // which is how an unmerged predecessor is stacked on, that being their move
@@ -2769,7 +2774,7 @@ pub(crate) async fn adopt(state: &AppState, id: i64) -> Result<Adopted> {
             // taken from either, because a roadmap is a document anybody may
             // have moved since. Which clause refused it is the answer to the
             // button: each of them is a different thing to go and do about it.
-            match crate::stages::startable(&repo, &commit, &roadmap, &record, at_once) {
+            match crate::stages::startable(&repo, &commit, &roadmap, &record, roadmap_places) {
                 Startable::Stage(abandoned) => {
                     let stacks_on = predecessor(&repo, &commit, &named, &default);
 

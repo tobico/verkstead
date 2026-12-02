@@ -901,10 +901,16 @@ testers.runNixOSTest {
                         for which, step in stood["cleanup"].items()
                     },
                     "at_once": {
-                        which: str(stood["at_once"][which])
-                        if stood["at_once"][f"{which}_configured"]
-                        else ""
-                        for which in ("roadmap_stages", "conversations")
+                        **{
+                            which: str(stood["at_once"][which])
+                            if stood["at_once"][f"{which}_configured"]
+                            else ""
+                            for which in ("roadmap_stages", "conversations")
+                        },
+                        # The tick those two stand under, where the read left it:
+                        # a switch has two answers and no empty state, so a save
+                        # that said nothing about it would untick it.
+                        "stages_side_by_side": stood["at_once"]["stages_side_by_side"],
                     },
                     "conflict_resolution": stood["conflict_resolution"],
                     "share_on_done": stood["share_on_done"],

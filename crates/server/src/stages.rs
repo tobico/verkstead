@@ -104,13 +104,20 @@ pub(crate) const INDEX: &str = "ROADMAP.md";
 /// a stage branch reads as the roadmap's work at a glance.
 pub(crate) const STAGES: &str = "roadmaps";
 
-/// How many stages of **one roadmap** Verkstead runs at once where nobody has
-/// said otherwise.
+/// How many stages of **one roadmap** Verkstead runs at once where its stages
+/// run side by side and nobody has said how many.
 ///
 /// Three, which is the number
 /// [ADR-0021](../../../../docs/adr/0021-parallel-stages.md) settled: enough that
 /// a roadmap shaped like a fan gets on with its fan, few enough that the human is
 /// never handed more breakdown Sets at once than they can read.
+///
+/// **It is not what a roadmap runs where nobody has said anything at all.**
+/// Running stages side by side is a choice and is off until somebody makes it —
+/// ADR-0031, *Stages run side by side only where asked* — so a Verkstead nobody
+/// has been to the Scheduling pane of runs every roadmap one stage at a time and
+/// never reads this number. See [`RoadmapPlaces`], which is the switch and this
+/// number read together, and which is what the readings here are handed.
 ///
 /// **A place is taken by every stage of the roadmap the record has in flight**,
 /// whatever that stage is doing — see [`Ready::Stages`], which is where they are
@@ -122,9 +129,9 @@ pub(crate) const STAGES: &str = "roadmaps";
 /// The default rather than the rule: what it is on this machine is
 /// `at_once.roadmap_stages` in `config.yaml`, read afresh at every start — see
 /// [`crate::settings::AtOnce`], which falls back to this, and the carry-on, which
-/// reads the file and passes the number into [`next_stage`]. Passed in rather
-/// than read here so that where a start is permitted stays the one place, and how
-/// many are permitted is the caller's to say.
+/// reads the file and passes the roadmap's places into [`next_stage`]. Passed in
+/// rather than read here so that where a start is permitted stays the one place,
+/// and how many are permitted is the caller's to say.
 pub(crate) const AT_ONCE: usize = 3;
 
 /// How many Conversations Verkstead runs at once **across the whole server**,
@@ -171,6 +178,72 @@ pub(crate) const AT_ONCE: usize = 3;
 /// free, [`crate::places`].
 pub(crate) const CONVERSATIONS_AT_ONCE: usize = 4;
 
+/// A roadmap's **own** places: whether its stages may run side by side at all,
+/// and how many of them where they may.
+///
+/// Two answers rather than one number, because *one place* and *in sequence* are
+/// two different things to be and a stage held back by each of them is waiting
+/// for a different reason — ADR-0031, *Stages run side by side only where
+/// asked*. A roadmap set to one place is a roadmap somebody put a limit on; a
+/// roadmap in sequence is every roadmap on a Verkstead nobody has been to the
+/// settings page of, and the sentence it holds a stage back with says so instead
+/// of naming a limit nobody set.
+///
+/// What it is **not** is a second scheduler. The declarations are still the
+/// roadmap's own and are read exactly as they always were — a stage is ready when
+/// every stage it stands on has settled — and this says only how many of the
+/// ready ones may be under way together. So the roadmap file keeps the true
+/// dependency record whichever way the switch is set, and flipping it back fans
+/// a roadmap out again from the next start, in-flight roadmaps included.
+///
+/// Handed in as a value for the reason the server's places are: where a start is
+/// permitted stays the one place, and how many are permitted is the caller's to
+/// say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RoadmapPlaces {
+    /// **One stage at a time**, whatever number is stored beside the switch: the
+    /// roadmap's branches then form one chain, every stage cut from the top of
+    /// it, and every join rebase moves nothing. Where nobody has said otherwise.
+    InSequence,
+
+    /// **Side by side**, with as many places as Settings holds — [`AT_ONCE`]
+    /// where nobody has said a number either.
+    SideBySide(usize),
+}
+
+impl RoadmapPlaces {
+    /// What Settings says, the switch and the number read together.
+    ///
+    /// The switch is what decides which of the two this is; the number is only
+    /// ever read where it is on, so a stored limit keeps its value and its
+    /// meaning for when somebody ticks the box again.
+    ///
+    /// Read at the point of use rather than held, the way both numbers in that
+    /// section are: a tick flipped from a phone decides what the next start does,
+    /// and nothing already running is stopped by it.
+    pub(crate) fn now(at_once: &crate::settings::AtOnce) -> RoadmapPlaces {
+        if at_once.stages_side_by_side() {
+            RoadmapPlaces::SideBySide(at_once.roadmap_stages())
+        } else {
+            RoadmapPlaces::InSequence
+        }
+    }
+
+    /// How many stages of the roadmap may be under way together: one in
+    /// sequence, and the stored limit side by side.
+    ///
+    /// What the two have in common, and all that the counting needs — which is
+    /// why a stage held back still reads *waiting for a place* either way. What
+    /// they do not have in common is what to tell it, and that is read off the
+    /// two arms themselves rather than off this number.
+    fn places(self) -> usize {
+        match self {
+            RoadmapPlaces::InSequence => 1,
+            RoadmapPlaces::SideBySide(at_once) => at_once,
+        }
+    }
+}
+
 /// How many places there are for a stage to run in, at the moment a page is
 /// drawn — which is the other half of what says a ready stage is **waiting for a
 /// place** rather than merely not started.
@@ -192,8 +265,9 @@ pub(crate) const CONVERSATIONS_AT_ONCE: usize = 4;
 /// it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Places {
-    /// How many stages of **one roadmap** run at once.
-    roadmap: usize,
+    /// How many stages of **one roadmap** run at once, and whether side by side
+    /// at all — see [`RoadmapPlaces`].
+    roadmap: RoadmapPlaces,
 
     /// How many Conversations the **whole server** runs at once.
     server: usize,
@@ -210,7 +284,7 @@ impl Places {
         let at_once = config.at_once();
 
         Places {
-            roadmap: at_once.roadmap_stages(),
+            roadmap: RoadmapPlaces::now(at_once),
             server: at_once.conversations(),
             taken: state.drivers.taking(&state.sessions.working()).len(),
         }
@@ -753,13 +827,19 @@ pub(crate) struct Declaring<'a> {
 /// about, so the record is what skips it, and the annotation the roadmap keeps
 /// beside the line is the fallback where the record has no label for it.
 ///
-/// **Every ready stage there is a place for**, lowest number first. `at_once` is
-/// how many stages of one roadmap run at once, which is the setting the carry-on
-/// reads and [`AT_ONCE`] where nobody has set it — and every stage
-/// the record has in flight is already holding one of those places, so what starts
-/// here is what is left over. Where there are more ready stages than places the
-/// lowest-numbered ones start and the rest are held: the roadmap's order is still
-/// the roadmap's own, and a stage that waited is told so rather than dropped.
+/// **Every ready stage there is a place for**, lowest number first. `places` is
+/// what the roadmap's own places are, which is the switch and the number the
+/// carry-on reads together — see [`RoadmapPlaces`] — and every stage the record
+/// has in flight is already holding one of them, so what starts here is what is
+/// left over. Where there are more ready stages than places the lowest-numbered
+/// ones start and the rest are held: the roadmap's order is still the roadmap's
+/// own, and a stage that waited is told so rather than dropped.
+///
+/// **In sequence that is one place**, which is a roadmap driven one stage at a
+/// time: the ready set is computed exactly as it is side by side, declarations
+/// and all, and the lowest-numbered ready stage starts alone. What a held stage
+/// is told is the one thing the two arms do not share — a stage waiting on the
+/// mode is not waiting on a limit anybody set, so it is not told a number.
 ///
 /// **And a place on the server, which is the second limit**, in front of the
 /// first. `server_places` is how many of them are left over once every
@@ -802,7 +882,7 @@ pub(crate) fn next_stage(
     roadmap: &str,
     branch: &str,
     record: &store::StageStandings,
-    at_once: usize,
+    roadmap_places: RoadmapPlaces,
     server_places: usize,
 ) -> Next {
     let index = format!("{ROADMAPS}/{roadmap}/{INDEX}");
@@ -862,8 +942,9 @@ pub(crate) fn next_stage(
     // What is left over once the stages somebody is on have taken theirs. Saturating
     // because the record can hold more in flight than the limit allows — the limit
     // is lowered in Settings, or a stage was started by hand — and a roadmap over
-    // its limit starts nothing rather than going backwards.
-    let places = at_once.saturating_sub(in_flight);
+    // its limit starts nothing rather than going backwards. A roadmap in sequence
+    // has one place to begin with, so one stage in flight leaves none.
+    let places = roadmap_places.places().saturating_sub(in_flight);
 
     // Where each of them is placed, off the judged declaration rather than the
     // line — see [`declared_platforms`].
@@ -887,14 +968,39 @@ pub(crate) fn next_stage(
             // How many are in flight is deliberately not said: three of them may
             // have started a moment ago, in this very reading, and the record the
             // count came off was read before any of that.
-            held.push(Held::Roadmap(format!(
-                "Stage {} of the `{roadmap}` roadmap, *{}*, is ready and waiting for a place. \
-                 This roadmap runs {} at a time, and its places are taken. It starts when one of \
-                 them settles.",
-                entry.label,
-                entry.title,
-                how_many_places(at_once),
-            )));
+            //
+            // And which of the two the roadmap is running says which sentence it
+            // gets — see [`RoadmapPlaces`]. A roadmap in sequence is not a
+            // roadmap whose one place is taken: nobody set a limit of one, so
+            // naming one would send the human to a settings field to raise a
+            // number that is not what is holding the stage.
+            //
+            // *A stage of it is already under way*, naming neither which stage
+            // holds the place nor a single settle that frees it, because in
+            // sequence neither is reliably one thing. A roadmap can be over its
+            // one place — the tick turned off while three of its stages were
+            // running, which is a flip ADR-0031 allows at any moment — and then
+            // the stage that waited is not freed by the next settle but by the
+            // last of them. Nor is the stage holding the place always the one
+            // above it in the list: a line may declare a lower-numbered stage
+            // onto a higher-numbered one, `after 03` on stage 02, so *the stage
+            // ahead* would be pointing the human at the wrong row.
+            held.push(Held::Roadmap(match roadmap_places {
+                RoadmapPlaces::InSequence => format!(
+                    "Stage {} of the `{roadmap}` roadmap, *{}*, is ready and waiting for a \
+                     place. This roadmap runs its stages in sequence, and a stage of it is \
+                     already under way. It starts when the stages under way have settled.",
+                    entry.label, entry.title,
+                ),
+                RoadmapPlaces::SideBySide(at_once) => format!(
+                    "Stage {} of the `{roadmap}` roadmap, *{}*, is ready and waiting for a \
+                     place. This roadmap runs {} at a time, and its places are taken. It \
+                     starts when one of them settles.",
+                    entry.label,
+                    entry.title,
+                    how_many_places(at_once),
+                ),
+            }));
 
             continue;
         }
@@ -1448,6 +1554,12 @@ fn states(
 /// of the two — see [`Places`], and [`next_stage`], which spends them in this
 /// same order.
 ///
+/// A roadmap whose stages run **in sequence** has one place of its own, which is
+/// where that first number comes from on a Verkstead nobody has ticked the box
+/// on — see [`RoadmapPlaces`]. The word is the same either way: a stage held
+/// back is *waiting for a place* whether what holds it is a limit or the mode,
+/// and which of the two it is, is the Timeline's to say rather than this word's.
+///
 /// **The lowest-numbered take the places and the rest wait**, which is the
 /// scheduler's own order: [`ready`] answers lowest first, and the stages past the
 /// free places are the ones that would not be started. So a roadmap with one
@@ -1484,7 +1596,11 @@ fn waiting_for_a_place<'a>(
     // — whichever of the two is the shorter. Saturating for [`next_stage`]'s
     // reason: the record can hold more in flight than a lowered limit allows, and
     // a roadmap over its limit has no places rather than fewer than none.
-    let free = places.roadmap.saturating_sub(in_flight).min(places.free());
+    let free = places
+        .roadmap
+        .places()
+        .saturating_sub(in_flight)
+        .min(places.free());
 
     std::iter::once(lowest)
         .chain(rest)
@@ -2028,7 +2144,7 @@ impl Startable {
 pub(crate) async fn abandoned(
     pool: &SqlitePool,
     repos: Vec<store::Repo>,
-    at_once: usize,
+    roadmap_places: RoadmapPlaces,
 ) -> Vec<AbandonedRepo> {
     let mut reading = Vec::with_capacity(repos.len());
 
@@ -2048,7 +2164,7 @@ pub(crate) async fn abandoned(
     let read = tokio::task::spawn_blocking(move || {
         reading
             .iter()
-            .filter_map(|(repo, record)| notice(repo, record, at_once))
+            .filter_map(|(repo, record)| notice(repo, record, roadmap_places))
             .collect::<Vec<_>>()
     })
     .await;
@@ -2067,9 +2183,9 @@ pub(crate) async fn abandoned(
 fn notice(
     repo: &store::Repo,
     record: &store::StageStandings,
-    at_once: usize,
+    roadmap_places: RoadmapPlaces,
 ) -> Option<AbandonedRepo> {
-    let roadmaps = waiting(repo, record, at_once);
+    let roadmaps = waiting(repo, record, roadmap_places);
 
     (!roadmaps.is_empty()).then(|| AbandonedRepo {
         repo_id: repo.id,
@@ -2144,7 +2260,7 @@ fn notice(
 pub(crate) fn waiting(
     repo: &store::Repo,
     record: &store::StageStandings,
-    at_once: usize,
+    roadmap_places: RoadmapPlaces,
 ) -> Vec<AbandonedRoadmap> {
     let named = worktrees::default_ref(&repo.path, &repo.default_branch);
     let Some(commit) = worktrees::resolve(&repo.path, &named) else {
@@ -2158,7 +2274,7 @@ pub(crate) fn waiting(
 
     let readings = bases
         .flat_map(|(base, commit)| {
-            abandoned_at(&repo.path, &commit, record, at_once)
+            abandoned_at(&repo.path, &commit, record, roadmap_places)
                 .into_iter()
                 .map(move |abandoned| (base.clone(), abandoned))
         })
@@ -2270,11 +2386,11 @@ fn abandoned_at(
     repo: &Path,
     commit: &str,
     record: &store::StageStandings,
-    at_once: usize,
+    roadmap_places: RoadmapPlaces,
 ) -> Vec<Abandoned> {
     names(repo, commit)
         .into_iter()
-        .filter_map(|name| startable(repo, commit, &name, record, at_once).stage())
+        .filter_map(|name| startable(repo, commit, &name, record, roadmap_places).stage())
         .collect()
 }
 
@@ -2352,11 +2468,17 @@ fn indexed(path: &str) -> Option<&str> {
 /// **Every one of them the roadmap has a place for**, and not the lowest alone:
 /// the press starts them all, so the notice and the page name them all. The
 /// lowest is [`Abandoned::stage`], that being the one the Conversation doing the
-/// pressing becomes, and the rest are [`Abandoned::beside`]. `at_once` is how many
-/// stages of one roadmap run at once — [`crate::settings::AtOnce`], the same
-/// setting the carry-on hands [`next_stage`] — and every stage the record has in
-/// flight is already holding one of those places, so a roadmap whose places are
-/// all taken has nothing to offer however many of its lines are ready.
+/// pressing becomes, and the rest are [`Abandoned::beside`]. `roadmap_places` is
+/// what the roadmap's own places are — [`RoadmapPlaces`], read off the same
+/// section of Settings the carry-on hands [`next_stage`] — and every stage the
+/// record has in flight is already holding one of them, so a roadmap whose
+/// places are all taken has nothing to offer however many of its lines are
+/// ready.
+///
+/// **And in sequence that is one place**, so the press starts the one
+/// lowest-numbered ready stage rather than every ready stage: the press stands
+/// in for whatever would have started them, and what would have started them
+/// one at a time starts one.
 ///
 /// `record` is what Verkstead knows about the stages of this Repo's roadmaps. A
 /// value rather than a lookup, so this stays a reading — the rows are read once
@@ -2371,7 +2493,7 @@ pub(crate) fn startable(
     commit: &str,
     name: &str,
     record: &store::StageStandings,
-    at_once: usize,
+    roadmap_places: RoadmapPlaces,
 ) -> Startable {
     let Some(index) = at(repo, commit, &format!("{ROADMAPS}/{name}/{INDEX}")) else {
         return Startable::NoRoadmap;
@@ -2417,7 +2539,7 @@ pub(crate) fn startable(
     // than the limit allows — the limit lowered in Settings, or a stage started by
     // hand — and a roadmap over its limit starts nothing rather than going
     // backwards.
-    let places = at_once.saturating_sub(in_flight);
+    let places = roadmap_places.places().saturating_sub(in_flight);
 
     if places == 0 {
         return Startable::InFlight;
@@ -2602,7 +2724,7 @@ pub(crate) async fn adopting(
     credential: Credential,
     base: Option<String>,
     roadmap: String,
-    at_once: usize,
+    roadmap_places: RoadmapPlaces,
 ) -> AdoptionView {
     // The roadmap is the one thing here that was never the repository's to say,
     // so it is what the page is drawn with whatever the reading comes back as.
@@ -2664,8 +2786,9 @@ pub(crate) async fn adopting(
             }
         };
 
-        let found = worktrees::resolve(&repo.path, &commit)
-            .and_then(|commit| startable(&repo.path, &commit, &roadmap, &record, at_once).stage());
+        let found = worktrees::resolve(&repo.path, &commit).and_then(|commit| {
+            startable(&repo.path, &commit, &roadmap, &record, roadmap_places).stage()
+        });
 
         let Some(abandoned) = found else {
             return AdoptionView {
@@ -2914,6 +3037,11 @@ Turns this askance clone into Verkstead.
         /// ready. Every other reading here runs at [`AT_ONCE`], which is what the
         /// carry-on passes where nobody has set the number in Settings.
         ///
+        /// **Side by side**, which is what every test taking a number is about:
+        /// a roadmap in sequence has one place whatever number is stored, so a
+        /// reading of it is [`Repo::next_in_sequence`] rather than a number
+        /// passed here.
+        ///
         /// On an **empty server**: every place there is stands free, which is the
         /// reading every test but the ones about the second limit wants. See
         /// [`Repo::next_on_a_server`], which is those.
@@ -2932,7 +3060,32 @@ Turns this askance clone into Verkstead.
                 roadmap,
                 branch,
                 record,
-                at_once,
+                RoadmapPlaces::SideBySide(at_once),
+                CONVERSATIONS_AT_ONCE,
+            )
+        }
+
+        /// And the same reading of a roadmap whose stages run **in sequence**,
+        /// which is what a Verkstead nobody has been to the settings page of
+        /// does — see [`RoadmapPlaces::InSequence`].
+        ///
+        /// On an empty server, for the reason [`Repo::next_running`] is: what
+        /// these tests are about is the roadmap's own places.
+        fn next_in_sequence(
+            &self,
+            roadmap: &str,
+            branch: &str,
+            record: &store::StageStandings,
+        ) -> Next {
+            let commit = self.committed();
+
+            self.next_with_places(
+                "main",
+                &commit,
+                roadmap,
+                branch,
+                record,
+                RoadmapPlaces::InSequence,
                 CONVERSATIONS_AT_ONCE,
             )
         }
@@ -2949,7 +3102,7 @@ Turns this askance clone into Verkstead.
             roadmap: &str,
             branch: &str,
             record: &store::StageStandings,
-            at_once: usize,
+            roadmap_places: RoadmapPlaces,
             server_places: usize,
         ) -> Next {
             next_stage(
@@ -2958,7 +3111,7 @@ Turns this askance clone into Verkstead.
                 roadmap,
                 branch,
                 record,
-                at_once,
+                roadmap_places,
                 server_places,
             )
         }
@@ -2979,7 +3132,15 @@ Turns this askance clone into Verkstead.
         ) -> Next {
             let commit = self.committed();
 
-            self.next_with_places("main", &commit, roadmap, "", record, at_once, server_places)
+            self.next_with_places(
+                "main",
+                &commit,
+                roadmap,
+                "",
+                record,
+                RoadmapPlaces::SideBySide(at_once),
+                server_places,
+            )
         }
 
         /// What this roadmap would start with only `at_once` places to give, the
@@ -3062,7 +3223,12 @@ Turns this askance clone into Verkstead.
         /// about the stages of this Repo's roadmaps, which is what says a stage is
         /// done wherever it says anything at all.
         fn abandoned_with(&self, record: &store::StageStandings) -> Vec<Abandoned> {
-            abandoned_at(self.path(), &self.tip(), record, AT_ONCE)
+            abandoned_at(
+                self.path(),
+                &self.tip(),
+                record,
+                RoadmapPlaces::SideBySide(AT_ONCE),
+            )
         }
 
         /// And what one roadmap of it comes back as, which is the same reading
@@ -3081,13 +3247,34 @@ Turns this askance clone into Verkstead.
         /// And with a limit of its own, which is the other half of what the
         /// adoption offers: every ready stage there is a *place* for, and the
         /// places a roadmap has are a setting.
+        ///
+        /// Side by side, that being what a number is about — see
+        /// [`Repo::startable_in_sequence`] for the other way a roadmap runs.
         fn startable_running(
             &self,
             name: &str,
             record: &store::StageStandings,
             at_once: usize,
         ) -> Startable {
-            startable(self.path(), &self.tip(), name, record, at_once)
+            startable(
+                self.path(),
+                &self.tip(),
+                name,
+                record,
+                RoadmapPlaces::SideBySide(at_once),
+            )
+        }
+
+        /// And what the press is offered of a roadmap whose stages run **in
+        /// sequence**, which is one place however many of its lines are ready.
+        fn startable_in_sequence(&self, name: &str, record: &store::StageStandings) -> Startable {
+            startable(
+                self.path(),
+                &self.tip(),
+                name,
+                record,
+                RoadmapPlaces::InSequence,
+            )
         }
 
         /// A branch of its own and nothing on it — which is what a stage in
@@ -3117,7 +3304,7 @@ Turns this askance clone into Verkstead.
             waiting(
                 &self.registered(),
                 &store::StageStandings::default(),
-                AT_ONCE,
+                RoadmapPlaces::SideBySide(AT_ONCE),
             )
         }
 
@@ -3206,18 +3393,32 @@ Turns this askance clone into Verkstead.
     /// about the places wants.
     fn all_free() -> Places {
         Places {
-            roadmap: AT_ONCE,
+            roadmap: RoadmapPlaces::SideBySide(AT_ONCE),
             server: CONVERSATIONS_AT_ONCE,
             taken: 0,
         }
     }
 
     /// And a server with `taken` of its `server` places given away, its roadmaps
-    /// running `roadmap` stages apiece — which is what Settings and the two
-    /// registers hand the readings.
+    /// running `roadmap` stages apiece **side by side** — which is what Settings
+    /// and the two registers hand the readings.
+    ///
+    /// Side by side because a number is what these are about: a roadmap in
+    /// sequence has one place whatever is stored beside the switch, and
+    /// [`in_sequence`] is the reading of one.
     fn places(roadmap: usize, server: usize, taken: usize) -> Places {
         Places {
-            roadmap,
+            roadmap: RoadmapPlaces::SideBySide(roadmap),
+            server,
+            taken,
+        }
+    }
+
+    /// And the same with the roadmap's stages running **in sequence**, which is
+    /// one place of its own however many the server has free.
+    fn in_sequence(server: usize, taken: usize) -> Places {
+        Places {
+            roadmap: RoadmapPlaces::InSequence,
             server,
             taken,
         }
@@ -3232,7 +3433,11 @@ Turns this askance clone into Verkstead.
     /// One Repo's notice, with a record holding nothing — [`Repo::abandoned`]'s
     /// reason, one level up.
     fn notice_of(repo: &store::Repo) -> Option<AbandonedRepo> {
-        notice(repo, &store::StageStandings::default(), AT_ONCE)
+        notice(
+            repo,
+            &store::StageStandings::default(),
+            RoadmapPlaces::SideBySide(AT_ONCE),
+        )
     }
 
     /// A store of its own, with nothing whatever in it, for the two readings that
@@ -3854,6 +4059,19 @@ Turns this askance clone into Verkstead.
             ],
             "02 is ready and this roadmap's one place is taken, so what it is \
              waiting for is a place rather than a stage",
+        );
+
+        assert_eq!(
+            states(&repo.lists_with_places(&record, &HashSet::new(), in_sequence(4, 1))),
+            [
+                StageState::InProgress,
+                StageState::WaitingForAPlace,
+                behind(&["02"]),
+                behind(&["01", "03"]),
+            ],
+            "and a roadmap whose stages run in sequence reads exactly the same: \
+             the word is the state and which of the two holds it is the Timeline's \
+             to say",
         );
     }
 
@@ -4878,6 +5096,161 @@ Turns this askance clone into Verkstead.
         );
     }
 
+    /// And **in sequence** the same settle starts the lower-numbered root alone,
+    /// which is what a Verkstead nobody has ticked the box on does — ADR-0031.
+    ///
+    /// The ready set is the fan-out's own: 01 and 02 both stand on nothing, and
+    /// what differs is how many of them there is a place for. The declarations
+    /// are still read and still honoured, so the roadmap file keeps the true
+    /// dependency record either way.
+    #[test]
+    fn a_settle_on_a_roadmap_in_sequence_starts_the_lowest_ready_stage_alone() {
+        let repo = Repo::with(&[]);
+        repo.write("mvp", DECLARED);
+        repo.brief("mvp", "01-workbench.md", "# 01. Workbench\n");
+        repo.brief("mvp", "02-grilling.md", "# 02. Grilling\n");
+
+        let next = repo.next_in_sequence("mvp", "", &store::StageStandings::default());
+
+        assert_eq!(
+            starting(&next),
+            ["01"],
+            "the lower-numbered root takes the one place there is",
+        );
+
+        let held = holding(next);
+
+        assert_eq!(held.len(), 1, "and the other root waits: {held:?}");
+        assert!(
+            held[0].contains("02") && held[0].contains("runs its stages in sequence"),
+            "told what is holding it, which is the mode: {held:?}",
+        );
+        assert!(
+            !held[0].contains("runs one stage at a time")
+                && !held[0].contains("at most")
+                && !held[0].contains("its places are taken"),
+            "and not told a limit: nobody set one, so there is no number to raise: {held:?}",
+        );
+    }
+
+    /// And the stage that waited starts off the settle of the one ahead of it,
+    /// which is how a roadmap in sequence gets through its roots: one place, given
+    /// up and taken again.
+    #[test]
+    fn the_stage_that_waited_in_sequence_starts_when_the_one_ahead_settles() {
+        let repo = Repo::with(&[]);
+        repo.write("mvp", DECLARED);
+        repo.brief("mvp", "01-workbench.md", "# 01. Workbench\n");
+        repo.brief("mvp", "02-grilling.md", "# 02. Grilling\n");
+        repo.brief("mvp", "03-implementation.md", "# 03. Implementation\n");
+
+        assert!(
+            starting(&repo.next_in_sequence(
+                "mvp",
+                "",
+                &record([("mvp", "01", store::StageStanding::InFlight)]),
+            ))
+            .is_empty(),
+            "while 01 is somebody's there is no place for 02, whatever its line declares",
+        );
+
+        let next = repo.next_in_sequence(
+            "mvp",
+            "roadmaps/mvp/01-workbench",
+            &record([("mvp", "01", store::StageStanding::Settled)]),
+        );
+
+        assert_eq!(
+            starting(&next),
+            ["02"],
+            "and with 01 settled the place is 02's",
+        );
+        assert_eq!(
+            holding(next).len(),
+            0,
+            "03 stands on 02, which has not settled, so it is waiting on a stage rather than \
+             for a place",
+        );
+    }
+
+    /// And a roadmap in sequence whose one place is held by a stage **waiting on
+    /// the human** starts nothing, the way a roadmap set to one does: what the
+    /// stage holding the place is doing never comes into it.
+    #[test]
+    fn a_roadmap_in_sequence_starts_nothing_while_a_stage_of_it_is_in_flight() {
+        let repo = four_roots();
+
+        let next = repo.next_in_sequence(
+            "mvp",
+            "",
+            &record([("mvp", "01", store::StageStanding::InFlight)]),
+        );
+
+        assert!(
+            starting(&next).is_empty(),
+            "01 is somebody's, and in sequence it is the only place there is: {next:?}",
+        );
+
+        let held = holding(next);
+
+        assert_eq!(held.len(), 3, "and the three roots left wait: {held:?}");
+
+        for (stage, said) in ["02", "03", "04"].iter().zip(&held) {
+            assert!(
+                said.contains(stage) && said.contains("waiting for a place"),
+                "each told which stage it is and that it is waiting: {said:?}",
+            );
+            assert!(
+                said.contains("runs its stages in sequence"),
+                "and told that is what holds it: {said:?}",
+            );
+        }
+    }
+
+    /// And a roadmap **over** its one place promises no single settle, which is
+    /// the sentence's whole reason for naming neither the stage holding the place
+    /// nor the one settle that frees it.
+    ///
+    /// Two stages of it in flight at once is what the tick turned off on a
+    /// fanned-out roadmap leaves behind — a flip ADR-0031 allows at any moment,
+    /// the switch being read afresh at every start — and the stage that waited is
+    /// then freed by the last of them rather than by the next.
+    #[test]
+    fn a_roadmap_in_sequence_over_its_place_promises_no_one_settle() {
+        let repo = four_roots();
+
+        let next = repo.next_in_sequence(
+            "mvp",
+            "",
+            &record([
+                ("mvp", "01", store::StageStanding::InFlight),
+                ("mvp", "02", store::StageStanding::InFlight),
+            ]),
+        );
+
+        assert!(
+            starting(&next).is_empty(),
+            "two stages are somebody's and in sequence there was one place: {next:?}",
+        );
+
+        let held = holding(next);
+
+        assert_eq!(held.len(), 2, "and the two roots left wait: {held:?}");
+
+        for said in &held {
+            assert!(
+                said.contains("a stage of it is already under way")
+                    && said.contains("when the stages under way have settled"),
+                "told what holds it without promising one settle: {said:?}",
+            );
+            assert!(
+                !said.contains("the stage ahead of it") && !said.contains("that one settles"),
+                "and neither the stage holding the place nor one settle is named, \
+                 because here neither is one thing: {said:?}",
+            );
+        }
+    }
+
     /// And an undeclared roadmap starts one stage still, which is what *in order*
     /// comes to: every stage of it stands on the one before it, so there is never
     /// a second ready stage for a second place to be given to.
@@ -4982,6 +5355,57 @@ Turns this askance clone into Verkstead.
         assert!(
             held[0].contains("04") && held[0].contains("waiting for a place"),
             "told it is waiting rather than left to look forgotten: {held:?}",
+        );
+    }
+
+    /// What places a roadmap has is the `at_once` section's to say — the switch
+    /// and the number read together, which is the whole of [`RoadmapPlaces::now`].
+    ///
+    /// The switch decides which of the two a roadmap is running, and the number is
+    /// read only where it is on: a stored limit keeps its value and its meaning
+    /// for when somebody ticks the box again, rather than being read as a limit of
+    /// one while the box is off.
+    #[test]
+    fn what_places_a_roadmap_has_is_the_switch_and_the_number_together() {
+        let in_sequence = crate::settings::Config::read("").unwrap();
+
+        assert_eq!(
+            RoadmapPlaces::now(in_sequence.at_once()),
+            RoadmapPlaces::InSequence,
+            "nothing configured runs a roadmap one stage at a time",
+        );
+
+        let kept = crate::settings::Config::read("at_once:\n  roadmap_stages: 2\n").unwrap();
+
+        assert_eq!(
+            RoadmapPlaces::now(kept.at_once()),
+            RoadmapPlaces::InSequence,
+            "and a stored limit with the box unticked is still in sequence",
+        );
+        assert_eq!(
+            RoadmapPlaces::InSequence.places(),
+            1,
+            "whose places are one, whatever that limit says",
+        );
+
+        let ticked = crate::settings::Config::read(
+            "at_once:\n  roadmap_stages: 2\n  stages_side_by_side: true\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            RoadmapPlaces::now(ticked.at_once()),
+            RoadmapPlaces::SideBySide(2),
+            "and the tick is what reads the limit beside it",
+        );
+
+        let ticked_without_a_number =
+            crate::settings::Config::read("at_once:\n  stages_side_by_side: true\n").unwrap();
+
+        assert_eq!(
+            RoadmapPlaces::now(ticked_without_a_number.at_once()),
+            RoadmapPlaces::SideBySide(AT_ONCE),
+            "with the number nobody has said where nobody has said one",
         );
     }
 
@@ -6878,16 +7302,20 @@ Turns this askance clone into Verkstead.
         );
 
         assert_eq!(
-            notice(&repo.registered(), &record, AT_ONCE)
-                .expect("the Repo is holding a roadmap with a stage to adopt")
-                .roadmaps
-                .iter()
-                .map(|roadmap| (
-                    roadmap.name.as_str(),
-                    roadmap.stage.as_str(),
-                    roadmap.base.as_str(),
-                ))
-                .collect::<Vec<_>>(),
+            notice(
+                &repo.registered(),
+                &record,
+                RoadmapPlaces::SideBySide(AT_ONCE)
+            )
+            .expect("the Repo is holding a roadmap with a stage to adopt")
+            .roadmaps
+            .iter()
+            .map(|roadmap| (
+                roadmap.name.as_str(),
+                roadmap.stage.as_str(),
+                roadmap.base.as_str(),
+            ))
+            .collect::<Vec<_>>(),
             [("mvp", "02", "roadmaps/mvp/01-workbench")],
             "so the notice draws stage 02 off the branch holding stage 01's work \
              rather than off the default tip, which does not hold it: both bases \
@@ -6919,7 +7347,11 @@ Turns this askance clone into Verkstead.
             "somebody is on stage 01, and the press says so by name",
         );
         assert_eq!(
-            notice(&repo.registered(), &on_it, AT_ONCE),
+            notice(
+                &repo.registered(),
+                &on_it,
+                RoadmapPlaces::SideBySide(AT_ONCE)
+            ),
             None,
             "so the Repo is holding nothing to adopt",
         );
@@ -7097,6 +7529,44 @@ Turns this askance clone into Verkstead.
                 "mvp",
                 &record([("mvp", "01", store::StageStanding::InFlight)]),
                 1,
+            ),
+            Startable::InFlight,
+        );
+    }
+
+    /// And *Continue a roadmap* is clamped the same way **in sequence**: the press
+    /// starts the one lowest-numbered ready stage rather than every ready stage.
+    ///
+    /// The press stands in for whatever would otherwise have started them, so what
+    /// it starts is what a settle would have — and a roadmap run one stage at a
+    /// time has a settle start one. See ADR-0031.
+    #[test]
+    fn the_adoption_offers_one_stage_of_a_roadmap_in_sequence() {
+        let repo = Repo::with(&[]);
+        repo.write("mvp", DECLARED);
+        repo.brief("mvp", "01-workbench.md", "# 01. Workbench\n");
+        repo.brief("mvp", "02-grilling.md", "# 02. Grilling\n");
+        repo.commit();
+
+        let Startable::Stage(abandoned) =
+            repo.startable_in_sequence("mvp", &store::StageStandings::default())
+        else {
+            panic!("01 stands on nothing, so it may start whichever way the roadmap runs");
+        };
+
+        assert_eq!(abandoned.stage.label, "01");
+        assert!(
+            abandoned.beside.is_empty(),
+            "and 02 is not offered beside it, ready though it is",
+        );
+
+        // And the one place a roadmap in sequence has is held by the stage in
+        // flight the same way a limit of one is, so there is nothing to offer: what
+        // it is waiting for is that stage to settle.
+        assert_eq!(
+            repo.startable_in_sequence(
+                "mvp",
+                &record([("mvp", "01", store::StageStanding::InFlight)]),
             ),
             Startable::InFlight,
         );
@@ -7549,7 +8019,7 @@ Turns this askance clone into Verkstead.
             Credential::host(),
             None,
             "mvp".to_owned(),
-            AT_ONCE,
+            RoadmapPlaces::SideBySide(AT_ONCE),
         )
         .await;
 
@@ -7594,7 +8064,7 @@ Turns this askance clone into Verkstead.
             Credential::host(),
             None,
             "mvp".to_owned(),
-            AT_ONCE,
+            RoadmapPlaces::SideBySide(AT_ONCE),
         )
         .await;
 
@@ -7648,7 +8118,7 @@ Turns this askance clone into Verkstead.
             Credential::host(),
             None,
             "mvp".to_owned(),
-            AT_ONCE,
+            RoadmapPlaces::SideBySide(AT_ONCE),
         )
         .await;
         assert_eq!(
@@ -7663,7 +8133,7 @@ Turns this askance clone into Verkstead.
             Credential::host(),
             Some(before),
             "mvp".to_owned(),
-            AT_ONCE,
+            RoadmapPlaces::SideBySide(AT_ONCE),
         )
         .await;
         assert_eq!(
@@ -7703,7 +8173,7 @@ Turns this askance clone into Verkstead.
                 Credential::host(),
                 base,
                 roadmap.to_owned(),
-                AT_ONCE,
+                RoadmapPlaces::SideBySide(AT_ONCE),
             )
             .await;
 
@@ -7732,7 +8202,7 @@ Turns this askance clone into Verkstead.
             Credential::host(),
             None,
             "mvp".to_owned(),
-            AT_ONCE,
+            RoadmapPlaces::SideBySide(AT_ONCE),
         )
         .await;
 

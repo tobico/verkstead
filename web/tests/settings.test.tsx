@@ -132,9 +132,13 @@ const CLEANUP = {
 };
 
 /// And how much Verkstead runs at once as a save puts it back: both numbers as
-/// the strings a form holds, carried by every section for that reason again —
-/// see [`heldAtOnce`].
-const AT_ONCE = { roadmap_stages: "1", conversations: "2" };
+/// the strings a form holds and the tick they stand under where the read left
+/// it, carried by every section for that reason again — see [`heldAtOnce`].
+const AT_ONCE = {
+  roadmap_stages: "1",
+  conversations: "2",
+  stages_side_by_side: true,
+};
 const PROFILES = profiles as ProfileEntry[];
 const REPOS = repos as RepoEntry[];
 const FIRST_REPO = REPOS[0]!;

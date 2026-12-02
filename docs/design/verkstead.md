@@ -503,7 +503,19 @@ flowchart LR
   being the roadmap carrying itself on; and nothing is said of a roadmap whose
   own Conversation was closed before it ever wrapped up, whose roots read as
   ready only because that hold has gone — a roadmap the human dropped is not
-  work to offer back at the moment they dropped it.
+  work to offer back at the moment they dropped it. *Refined 2026-12-01,
+  building stages-in-sequence/01*: running a roadmap's stages side by side is a
+  **choice, and off where nobody has made it** — a tick on the Scheduling pane,
+  `at_once.stages_side_by_side` in the file. Unticked, every roadmap is driven
+  one stage at a time: the ready set is the same one and the lowest-numbered
+  ready stage starts alone, so the roadmap's branches are one chain, every stage
+  cut from the top of it, and every join rebase moves nothing — which is what
+  putting a fanned-out roadmap back into sequence to merge it had been costing.
+  The scheduler alone is what reads it: `ROADMAP.md` keeps the true dependency
+  record either way, so the tick reaches roadmaps already in flight at their
+  next start, and *Continue a roadmap* starts one stage while it is off. The
+  limit beside it keeps its value and its meaning for when it goes back on. See
+  [ADR-0031](../adr/0031-stages-in-sequence.md).
 - **Stages always stack.** The next stage's branch stacks on the unmerged
   predecessor (`gh stack`), per the repo's stacked review process — *refined
   2026-08-21, building stage 04*: per the mechanism that repo **records**, in

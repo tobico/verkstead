@@ -818,9 +818,9 @@ is fetched from GitHub by the reader's own browser.
 
 `"share_on_done"` is whether a conversation's record is published and linked on
 its pull request when the work settles to Done, which is otherwise something the
-human presses for. It is the one setting here that is **off** with nothing
-configured — an absent key, an absent file and one nothing can parse all mean
-off — because what it turns on publishes a gist under the human's own account
+human presses for. It is one of the two settings here that are **off** with
+nothing configured — an absent key, an absent file and one nothing can parse all
+mean off — because what it turns on publishes a gist under the human's own account
 and comments on a pull request other people are reading. It is set from the Git
 pane, beside the token it is published with.
 
@@ -856,17 +856,33 @@ file the size it was; a pass that found nothing does not. And it touches nothing
 outside Verkstead's own record: the git branch stays, and a published share
 stays published.
 
-`"at_once"` is how much Verkstead runs at once, which is two numbers and two
-limits, both in force. `"roadmap_stages"` is how many stages of one roadmap may
-be under way together, three where nobody has said, and a place there is held by
-every stage that is under way whatever it is doing, a stage waiting on an answer
-included. `"conversations"` is how many Conversations take a place across the
+`"at_once"` is how much Verkstead runs at once, which is a tick and two numbers.
+`"stages_side_by_side"` is whether a roadmap's stages may run side by side at
+all, and it is the other of the two settings here that are **off** with nothing
+configured — an absent key, an absent file and one nothing can parse all mean
+off — because a fanned-out roadmap's branches are several GitHub stacks to put
+back into one sequence before they can merge, and that costs more than the
+fan-out buys ([ADR 0031](adr/0031-stages-in-sequence.md)). Off, every roadmap is
+driven one stage at a time: the ready set is the same one, declarations and all,
+and the lowest-numbered ready stage starts alone, so the branches form one chain
+and every join rebase moves nothing. A tick rather than a field, so there is no
+`"stages_side_by_side_configured"` beside it: off is both the answer nobody has
+given and an answer somebody chose, and there is no third state to draw.
+
+Then the two numbers, which are two limits and both in force.
+`"roadmap_stages"` is how many stages of one roadmap may be under way together,
+three where nobody has said, and a place there is held by every stage that is
+under way whatever it is doing, a stage waiting on an answer included. **Nothing
+consults it while the tick is off** — one is the way the roadmap is run rather
+than a limit somebody set — and it keeps its value and its meaning through the
+tick going on and off, so ticking the box again is the roadmap back at the limit
+it had. `"conversations"` is how many Conversations take a place across the
 **whole server**, whatever roadmap or Process they belong to, four where nobody
 has said — so one roadmap cannot take the whole server by default — and a place
 there is held by every Conversation with a session running or a driver
 registered: a grilling, a Review, a Tinker, another roadmap's stage alike. For
 either, an absent key, an absent file and one nothing can parse all mean the
-default. Both are read afresh at every start and at every look for a stage
+default. All three are read afresh at every start and at every look for a stage
 waiting on a place — which is a look made as a place comes free, with a slow one
 behind it for the ways one can come free unannounced — so a change is in force at
 the next start without a restart and stops nothing already running;

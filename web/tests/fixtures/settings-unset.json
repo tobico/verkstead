@@ -5,7 +5,8 @@
     "conversations_configured": false,
     "places_taken": 0,
     "roadmap_stages": 3,
-    "roadmap_stages_configured": false
+    "roadmap_stages_configured": false,
+    "stages_side_by_side": false
   },
   "authors": [],
   "cleanup": {
