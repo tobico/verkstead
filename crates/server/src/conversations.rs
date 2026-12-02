@@ -3862,6 +3862,23 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
     //
     // After the switch for the reason the switch is after the discard: one stop
     // per thing, so a start that needs all three is three presses.
+    //
+    // **And every checkout this press frees goes with it**, because a stop is only
+    // worth drawing over a press that could go through. Git holds one checkout per
+    // branch, so a branch standing in one that nothing here frees is
+    // [`settled`]'s [`TakenUp::CheckedOutElsewhere`] whatever the human says about
+    // giving it up — and asking them to give commits up for a press that was
+    // always going to be refused is the one question worse than not asking. The
+    // two that are freed are the switches gathered above and the Worktrees of the
+    // holders about to be closed; what is left is the two [`elsewhere`] hands to
+    // [`settled`] on purpose — a branch that *is* the default branch, and one
+    // another Conversation is standing on that no close here makes way for.
+    let freeing: Vec<std::path::PathBuf> = switching
+        .iter()
+        .map(|one| std::path::PathBuf::from(&one.at))
+        .chain(giving_way.iter().filter_map(|holder| holder.worktree.clone()))
+        .collect();
+
     let read = tokio::task::spawn_blocking({
         let own = state.github.as_author(conversation.repo.author.as_deref());
         let repo = conversation.repo.path.clone();
@@ -3879,7 +3896,7 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
                 return Some(TakenUp::FetchFailed);
             }
 
-            diverging(&repo, &head, moving.as_ref())
+            diverging(&repo, &head, moving.as_ref(), &freeing)
         }
     })
     .await?;
@@ -5372,16 +5389,39 @@ fn against(repo: &Path, (local, upstream): (&str, &str), (origin, head): (&str, 
 /// over again, naming where it stands now rather than quietly giving up commits
 /// the human never saw.
 ///
-/// **And who is standing on the branch is not asked here**, though [`settled`]
-/// asks it first: whatever a checkout holds, the branch holds the same commits,
-/// and by the time [`settled`] runs the checkouts in the way have been switched
-/// off it or closed. Reading divergence only over a free branch would be
-/// divergence found after all of that, which is the refusal this exists to stop.
-fn diverging(repo: &Path, head: &str, moving: Option<&Moving>) -> Option<TakenUp> {
+/// **And who is standing on the branch is asked only for what it decides**,
+/// which is whether this press could go through at all. Whatever a checkout
+/// holds, the branch holds the same commits, so a checkout `freeing` names — one
+/// of the switches above, or the Worktree of a holder about to be closed — is no
+/// reason to leave the divergence to [`settled`]: that is exactly the refusal
+/// this exists to stop, since by then the close has happened and cannot be
+/// undone.
+///
+/// One it does *not* name is the other way about. Git holds one checkout per
+/// branch, so that branch is [`settled`]'s [`TakenUp::CheckedOutElsewhere`]
+/// however the human answers, and a stop there would be asking them to give
+/// commits up for a press that was always going to be refused. [`elsewhere`]
+/// hands two such checkouts to [`settled`] on purpose — a branch that *is* the
+/// default branch, and one another Conversation is standing on — and `None` here
+/// is what lets that refusal arrive as it always did.
+fn diverging(
+    repo: &Path,
+    head: &str,
+    moving: Option<&Moving>,
+    freeing: &[std::path::PathBuf],
+) -> Option<TakenUp> {
     let upstream = format!("origin/{head}");
     let origin = worktrees::resolve(repo, &upstream)?;
 
     if !worktrees::branch_taken(repo, head) {
+        return None;
+    }
+
+    // Asked in [`settled`]'s own order, and answered the other way: there it is
+    // the refusal, here it is the one reading that means *not mine to ask about*.
+    if let Some(at) = worktrees::checked_out_at(repo, head)
+        && !freeing.iter().any(|freed| freed == &at)
+    {
         return None;
     }
 
