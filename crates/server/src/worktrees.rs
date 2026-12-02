@@ -715,23 +715,30 @@ pub(crate) fn switch(at: &Path, branch: &str, detaching: bool) -> Result<(), Str
 
 /// Move `branch` on to `to` in `repo`, and say whether it went.
 ///
-/// What a take-up does to a local head branch that stands behind origin's: the
-/// pull request's work is on the remote, this checkout's copy is older, and the
-/// worktree is about to be made on it. A fetch cannot do it — the branch is not
-/// checked out anywhere, which is exactly why it is safe to move — so the ref is
-/// written directly.
+/// What a take-up does to a local head branch that is not standing where origin's
+/// is: the work is on the remote, this repository's copy of the branch is a copy,
+/// and the worktree is about to be made on it. A fetch cannot do it — the branch
+/// is not checked out anywhere, which is exactly why it is safe to move — so the
+/// ref is written directly.
 ///
 /// `from` is where it stands now, and it is passed to git rather than assumed:
 /// `update-ref` takes an old value and refuses the write where the ref has
 /// moved since, which is what makes this safe against anything that touched the
 /// branch between the reading and here.
 ///
-/// Only ever called where the caller has established that `to` contains `from`,
-/// so this is a fast-forward in fact as well as in name. Git has no opinion
-/// about that — `update-ref` writes whatever it is given — and the deciding is
-/// the caller's, where the refusals for a branch that is ahead or has diverged
-/// are.
-pub(crate) fn fast_forward(repo: &Path, branch: &str, from: &str, to: &str) -> bool {
+/// **What the move means is the caller's**, and git has no opinion about it —
+/// `update-ref` writes whatever it is given. Its two callers are the two meanings,
+/// both in `crate::conversations`' own `settled`:
+///
+/// - a branch standing *behind* origin's is **caught up**, which is nothing to ask
+///   about and nothing to undo;
+/// - a branch that has *gone its own way* is **given up**, which the human has to
+///   have said. The commits it held are nowhere else, so what asks is the stop at
+///   `TakenUp::WouldMove` and this is what the press after it runs.
+///
+/// Either way the old tip stays in the branch's reflog, which is what makes a
+/// branch given up recoverable afterwards.
+pub(crate) fn move_onto(repo: &Path, branch: &str, from: &str, to: &str) -> bool {
     git(
         repo,
         &[
@@ -741,6 +748,51 @@ pub(crate) fn fast_forward(repo: &Path, branch: &str, from: &str, to: &str) -> b
             to,
             from,
         ],
+    )
+    .is_some()
+}
+
+/// How many commits `branch` holds in `repo` that `upstream` has not, or `None`
+/// where git would not say.
+///
+/// What the stop over a branch that has gone its own way names, which is the
+/// whole of what the human is being asked to give up: the commits on this side
+/// of the two. Asked as a count rather than as a list because what decides the
+/// press is how much there is, and a line per commit on a phone is a list
+/// nobody reads to the end of.
+///
+/// `None` for a repository git would not answer about, and for an answer that
+/// was not a number. The stop then says plainly that what the branch holds
+/// cannot be told, which is the honest reading and still a stop.
+pub(crate) fn ahead_of(repo: &Path, upstream: &str, branch: &str) -> Option<u32> {
+    let counted = git(
+        repo,
+        &[
+            "rev-list",
+            "--count",
+            "--end-of-options",
+            &format!("{upstream}..{branch}"),
+        ],
+    )?;
+
+    counted.trim().parse().ok()
+}
+
+/// Delete `branch` from `repo` whatever it holds, and say whether it went.
+///
+/// The one thing a take-up can do about a branch `for-each-ref` lists and
+/// `rev-parse` will not resolve — a repository answering two ways about one
+/// name. There is no commit to compare and none to move on to origin's, so with
+/// the human's say-so the name goes and the branch is cut off origin's in its
+/// place. See `crate::conversations`' own `settled`.
+///
+/// `--force`, because the question git would otherwise ask — whether the branch
+/// is merged — is the question the human has already answered. A delete git
+/// refuses is a refusal, as it was before anybody was asked.
+pub(crate) fn delete_branch(repo: &Path, branch: &str) -> bool {
+    git(
+        repo,
+        &["branch", "--delete", "--force", "--end-of-options", branch],
     )
     .is_some()
 }

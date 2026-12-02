@@ -43,10 +43,10 @@ use verkstead_render::{
     Adopted, Attached, AttachedServerView, AttachmentRemoved, AttachmentView, BaseRecorded,
     BranchRenamed, BriefSaved, CheckedOut, CompanionAdded, CompanionBaseRecorded,
     CompanionBranchRenamed, CompanionMode, CompanionModeChosen, CompanionRefusal, CompanionRemoved,
-    Confirming, ConversationClosed, ConversationMove, GrillingStarted, OtherAuthor, PairingView,
-    PickedView, Process, ProcessPicked, ProfileEntry, ProfileTrouble, RepoPairingsView,
-    RepoSwitched, ServerAttached, ServerRemoved, Started, TakenUp, TargetRecorded, Uncommitted,
-    Worktree,
+    Confirming, ConversationClosed, ConversationMove, GrillingStarted, Moving, OtherAuthor,
+    PairingView, PickedView, Process, ProcessPicked, ProfileEntry, ProfileTrouble,
+    RepoPairingsView, RepoSwitched, ServerAttached, ServerRemoved, Started, TakenUp,
+    TargetRecorded, Uncommitted, Worktree,
 };
 use verkstead_schema::{Direction, Nudge};
 
@@ -3555,10 +3555,26 @@ fn predecessor(repo: &Path, commit: &str, named: &str, default: &str) -> Option<
 /// The work lives on the remote — that is what makes it something to wrap up —
 /// so what the branch *is* is what origin
 /// holds: with no local branch one is cut off origin's, tracking it; with a
-/// local one standing behind origin's, that branch is fast-forwarded on to it;
-/// and one that is ahead, or that has gone its own way, is refused rather than
-/// moved — those commits are somebody's, and Verkstead is not the thing to
-/// decide what becomes of them.
+/// local one standing behind origin's, that branch is moved on to it; and one
+/// that is *ahead* is refused rather than moved — those commits are somebody's,
+/// nothing newer replaces them, and the way on is a push.
+///
+/// **And a local branch that has gone its own way is given up, once they have
+/// said to.** Origin is the authority over all of the above and this
+/// repository's copy of the branch is a copy, so the way on is the copy going —
+/// but it can hold commits written here and never pushed, and nothing here can
+/// tell those from a stale copy of a rebase. So a press over one stops as
+/// [`TakenUp::WouldMove`], naming the branch, the commit it stands at and how
+/// many commits of its own would go, and having switched, closed and made
+/// nothing. The press after it carries that in `confirming.moving`, and the
+/// branch is moved on to origin's tip as a compare-and-set — so a branch that
+/// moved between the two presses refuses the write and stops the press all over
+/// again. Read before anything is closed rather than left to [`settled`], which
+/// is the whole of why it is read twice: a close is never undone, so divergence
+/// found there could only be refused having made way. See [`diverging`], and
+/// [`TakenUp::BranchDiverged`], which is that refusal and is the backstop now.
+/// The Timeline says what went, and `git reflog` finds it — the move is a ref
+/// write. Asked after the switch below, the stops being one per thing.
 ///
 /// **And a branch the human is standing on is theirs to give up, once they have
 /// said to.** Git holds one checkout per branch, so the head branch — or a link of
@@ -3822,6 +3838,55 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
         });
     }
 
+    // And the last thing there is to ask about: a local branch of that name that
+    // has gone its own way. Origin is the authority over everything the take-up
+    // settles and this repository's copy of the branch is a copy, so the way on
+    // is the copy going — but it can hold commits somebody wrote here and never
+    // pushed, and nothing here can tell those from a stale copy of a rebase. So
+    // the press stops, naming the branch, the tip it stands at and what would go,
+    // and the press after it is the human saying to. See [`diverging`].
+    //
+    // **Read here rather than left to [`settled`]**, which is the whole point of
+    // it being read twice: by the time [`settled`] runs, the Conversations that
+    // were standing on the branch have been closed and a close is never undone,
+    // so what it finds can only be refused having made way. A stop is a press
+    // that changed nothing.
+    //
+    // **And origin is fetched in front of it**, which is where the fetch used to
+    // sit inside the run below: a remote-tracking ref is only ever as fresh as
+    // the last fetch, and a stop naming a tip off week-old refs would be naming
+    // the wrong commit. One fetch rather than two — nothing between here and
+    // [`settled`] touches a remote — and off the runtime's threads, a fetch being
+    // a process. The human is at this button, so being offline is theirs to go
+    // and fix.
+    //
+    // After the switch for the reason the switch is after the discard: one stop
+    // per thing, so a start that needs all three is three presses.
+    let read = tokio::task::spawn_blocking({
+        let own = state.github.as_author(conversation.repo.author.as_deref());
+        let repo = conversation.repo.path.clone();
+        let head = head.clone();
+
+        move || {
+            if let worktrees::Fetched::Failed(said) = worktrees::fetch(&repo, &own.credential()) {
+                tracing::error!(
+                    said,
+                    repo = %repo.display(),
+                    "fetching a Repo's remotes failed, so nothing of it is being taken up",
+                );
+
+                return Some(TakenUp::FetchFailed);
+            }
+
+            diverging(&repo, &head)
+        }
+    })
+    .await?;
+
+    if let Some(stopped) = read {
+        return Ok(stopped);
+    }
+
     // Confirmed, so each is switched — before anything is closed, so that a
     // switch git refuses over the human's own files refuses the whole start with
     // every Done Conversation left Done. All or nothing, as the closes are: the
@@ -3865,34 +3930,26 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
 
     let path = worktrees::worktree_path(&state.data_dir, id, &conversation.repo.name, &head);
 
-    // Everything git has to be asked, off the runtime's threads: fetching,
-    // resolving, moving a ref and making a worktree all block.
+    // Everything else git has to be asked, off the runtime's threads: resolving,
+    // moving a ref and making a worktree all block. The fetch is above, where the
+    // stop that reads origin needed it.
     let made = tokio::task::spawn_blocking({
         let gh = state.github.clone();
-        let own = state.github.as_author(conversation.repo.author.as_deref());
         let repo = conversation.repo.path.clone();
         let path = path.clone();
         let head = head.clone();
         let data_dir = state.data_dir.clone();
         let companions = conversation.companions.clone();
         let checkouts = state.checkouts.clone();
+        let moving = confirming.moving.clone();
 
         move || {
-            // Before anything resolves, for the reason a grill start fetches
-            // first: a remote-tracking ref is only as fresh as the last fetch,
-            // and the whole of what is being taken up lives on the remote. The
-            // human is at this button, so being offline is theirs to go and fix.
-            if let worktrees::Fetched::Failed(said) = worktrees::fetch(&repo, &own.credential()) {
-                tracing::error!(
-                    said,
-                    repo = %repo.display(),
-                    "fetching a Repo's remotes failed, so nothing of it is being taken up",
-                );
-
-                return Err(TakenUp::FetchFailed);
-            }
-
-            let (holds, commit) = settled(&repo, &head)?;
+            // Settled against origin as the read above fetched it, and against
+            // what this press says may be given up — which is read again here
+            // rather than trusted from the stop that asked: a branch no longer
+            // diverged is taken up by the ordinary rules, and one standing
+            // somewhere else by now stops the press all over again.
+            let (holds, commit, discarded) = settled(&repo, &head, moving.as_ref())?;
 
             let mut planned = vec![Checkout {
                 companion: None,
@@ -3919,12 +3976,12 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
 
             make(&planned).map_err(Unmade::taking_up)?;
 
-            Ok((commit, recorded(&planned), making))
+            Ok((commit, discarded, recorded(&planned), making))
         }
     })
     .await?;
 
-    let (commit, checkouts, making) = match made {
+    let (commit, discarded, checkouts, making) = match made {
         Ok(made) => made,
         Err(refusal) => {
             // Nothing was taken up, so the human's checkouts go back on the
@@ -4075,6 +4132,7 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
         &named,
         made_way.as_deref().zip(number),
         (&switching, &default),
+        discarded.as_ref(),
         narrowed,
         stack,
     );
@@ -5079,14 +5137,28 @@ async fn opened_on(
 ///   that is the question just above this one — and written as a compare-and-set
 ///   so that anything which touched it in between refuses the write.
 /// - **Level with origin's**: checked out where it stands, nothing moved.
-/// - **Ahead, or gone its own way**: refused. Those commits are somebody's and
-///   what becomes of them is theirs to say.
+/// - **Ahead**: refused. Those commits are somebody's, nothing newer replaces
+///   them, and the way on is pushing, which is theirs.
+/// - **Gone its own way**: moved on to origin's tip where `moving` says the human
+///   has agreed to give the local branch up, and refused where it does not. Each
+///   of the two holds commits the other has not, so origin being the authority
+///   makes the copy the one to go — and it can hold work written here and never
+///   pushed, which is why it is asked about rather than moved. [`diverging`] is
+///   what asks, before anything is closed; what reaches here unconfirmed is
+///   divergence that stop never saw, and it is refused as it always was.
 ///
-/// Of the three that a local branch can be, *checked out somewhere* is asked
+/// Of the four that a local branch can be, *checked out somewhere* is asked
 /// first, because it holds whatever that branch stands at: git allows one
 /// checkout per branch, so a branch somebody is standing on is not one to move
 /// *or* to check out, and the refusal names where they are standing.
-fn settled(repo: &Path, head: &str) -> Result<(Holds, String), TakenUp> {
+///
+/// **Hands back what was given up, where something was.** The Timeline says what
+/// went — see [`taken`] — and that is the whole of what [`Discarded`] is for.
+fn settled(
+    repo: &Path,
+    head: &str,
+    moving: Option<&Moving>,
+) -> Result<(Holds, String, Option<Discarded>), TakenUp> {
     let upstream = format!("origin/{head}");
 
     let Some(origin) = worktrees::resolve(repo, &upstream) else {
@@ -5104,6 +5176,7 @@ fn settled(repo: &Path, head: &str) -> Result<(Holds, String), TakenUp> {
                 upstream,
             },
             origin,
+            None,
         ));
     }
 
@@ -5115,39 +5188,250 @@ fn settled(repo: &Path, head: &str) -> Result<(Holds, String), TakenUp> {
 
     let Some(local) = worktrees::resolve(repo, head) else {
         // A branch `for-each-ref` listed and `rev-parse` will not resolve is a
-        // repository answering two ways about the same name, which is a
-        // repository to leave alone.
-        return Err(TakenUp::BranchDiverged);
+        // repository answering two ways about the same name. There is no commit
+        // to compare and none to move on to origin's, so the only way past it is
+        // the name going — which is the human's to say, and is said by a press
+        // carrying no tip, there being none to name. See [`Moving::tip`].
+        if !confirmed(moving, head, None) {
+            return Err(TakenUp::BranchDiverged);
+        }
+
+        if !worktrees::delete_branch(repo, head) {
+            tracing::error!(
+                repo = %repo.display(),
+                head,
+                "deleting a local branch git lists and will not resolve failed, so nothing of \
+                 that repository is being taken up",
+            );
+
+            return Err(TakenUp::BranchDiverged);
+        }
+
+        tracing::info!(
+            repo = %repo.display(),
+            head,
+            "a local branch git listed and would not resolve was deleted with the human's \
+             say-so, so the branch is being cut off origin's instead",
+        );
+
+        return Ok((
+            Holds::Track {
+                branch: head.to_owned(),
+                upstream,
+            },
+            origin,
+            Some(Discarded {
+                tip: None,
+                commits: None,
+            }),
+        ));
     };
 
     if local == origin {
-        return Ok((standing(head, upstream), origin));
+        return Ok((standing(head, upstream), origin, None));
     }
 
-    // Whether origin's tip has this branch's own in its history, which is the
-    // whole of *behind*. `Some(false)` is a branch with commits origin has not
-    // got, and which of the two that is comes from asking the same question the
-    // other way round; a git that would not say reads as diverged, which is the
-    // reading that never takes a branch it should not.
-    match worktrees::merged(repo, &local, &upstream) {
-        Some(true) => {}
-        Some(false) if worktrees::merged(repo, &origin, head) == Some(true) => {
-            return Err(TakenUp::BranchAhead);
+    // And what the move about to happen means, which is the whole of what decides
+    // whether it may happen at all. See [`Against`], which is the one reading of
+    // this that [`diverging`] shares.
+    let discarded = match against(repo, (&local, &upstream), (&origin, head)) {
+        // Behind, so moving it on is the catching up it always was: nothing is
+        // lost and nobody is asked.
+        Against::Behind => None,
+
+        // Ahead, and the way on is a push rather than anything Verkstead does.
+        Against::Ahead => return Err(TakenUp::BranchAhead),
+
+        // Gone its own way, or a git that would not say how the two stand — which
+        // the human is asked about alike, and this press is the answer where it
+        // carries one about this branch at this tip.
+        stands => {
+            if !confirmed(moving, head, Some(&local)) {
+                return Err(TakenUp::BranchDiverged);
+            }
+
+            Some(Discarded {
+                tip: Some(local.clone()),
+                commits: (stands == Against::Diverged)
+                    .then(|| worktrees::ahead_of(repo, &upstream, head))
+                    .flatten(),
+            })
         }
-        _ => return Err(TakenUp::BranchDiverged),
-    }
+    };
 
-    if !worktrees::fast_forward(repo, head, &local, &origin) {
+    if !worktrees::move_onto(repo, head, &local, &origin) {
         tracing::error!(
             repo = %repo.display(),
             head,
+            from = local,
+            to = origin,
             "moving a pull request's head branch on to origin's failed",
         );
 
-        return Err(TakenUp::FastForwardFailed);
+        // A write the compare-and-set refused is a branch that moved between the
+        // reading and here, and the two callers answer that differently: catching
+        // a branch up says git would not in its own words, and giving one up goes
+        // back to being asked about, the tip the human agreed to no longer being
+        // the one the branch stands at.
+        return Err(match discarded {
+            Some(_) => TakenUp::BranchDiverged,
+            None => TakenUp::FastForwardFailed,
+        });
     }
 
-    Ok((standing(head, upstream), origin))
+    // Written down the moment it happens rather than left to the Timeline, which
+    // is only reached by a press that goes all the way through: a take-up refused
+    // further along leaves the move made, exactly as a branch caught up is left
+    // caught up, so the commit the branch stood at belongs in the log either way.
+    // It is in the branch's reflog from here on, which is what makes it findable.
+    if let Some(Discarded { tip: Some(tip), .. }) = &discarded {
+        tracing::info!(
+            repo = %repo.display(),
+            head,
+            discarded = tip,
+            onto = origin,
+            "a local branch that had gone its own way was given up with the human's say-so, so \
+             it stands where origin's does — its own tip is in the branch's reflog",
+        );
+    }
+
+    Ok((standing(head, upstream), origin, discarded))
+}
+
+/// How a local branch stands against origin's copy of it, where both resolve and
+/// the two are not the same commit.
+///
+/// One reading in one place because it is one question asked twice: [`diverging`]
+/// asks it before anything is closed, to know whether there is something to stop
+/// the press over, and [`settled`] asks it again when it is time to act. Read two
+/// ways they would be a press stopped over one thing and refused over another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Against {
+    /// Origin's tip holds the local branch's own in its history, so the local
+    /// branch is older and nothing on it is its alone.
+    Behind,
+
+    /// The local branch holds origin's, so it is origin that is older: those
+    /// commits are somebody's and nothing newer replaces them.
+    Ahead,
+
+    /// Each holds commits the other has not.
+    Diverged,
+
+    /// Git would not say. Read as divergence wherever anything turns on it, that
+    /// being the reading which never takes a branch it should not — and told
+    /// apart from it here for one reason: what can be *said* differs, a count of
+    /// what would go not being one of the things to be had.
+    Unsaid,
+}
+
+/// Which of the four `local` is, given origin's tip beside it.
+///
+/// Each side is asked as a commit against the other's name, which is how the
+/// question has always been asked here: whether origin's tip has this branch's
+/// own in its history is the whole of *behind*, and which of the other three a
+/// no is comes from asking the same question the other way round.
+fn against(repo: &Path, (local, upstream): (&str, &str), (origin, head): (&str, &str)) -> Against {
+    match worktrees::merged(repo, local, upstream) {
+        Some(true) => Against::Behind,
+        Some(false) => match worktrees::merged(repo, origin, head) {
+            Some(true) => Against::Ahead,
+            Some(false) => Against::Diverged,
+            None => Against::Unsaid,
+        },
+        None => Against::Unsaid,
+    }
+}
+
+/// Whether the head branch's local copy has gone its own way, read before
+/// anything is closed, switched or made.
+///
+/// [`settled`] asks the same question when it is time to act, and this asks it
+/// early for one reason: giving a branch up is the human's to say, and a press
+/// that stops to ask has to have changed nothing. Everything [`settled`] can say
+/// is said after the Conversations standing on the branch have been closed — a
+/// close is never undone — so divergence found there is divergence refused having
+/// made way. See [`TakenUp::WouldMove`], which is this stop, and
+/// [`TakenUp::BranchDiverged`], which is that refusal and is the backstop now.
+///
+/// **Read against origin as it stands this moment**, which is why the fetch moved
+/// in front of it: a stop names the tip the human is agreeing to give up, and
+/// naming one off remote-tracking refs a week old would be naming the wrong
+/// commit.
+///
+/// `None` is every other reading — no local branch, level, behind, ahead, no
+/// branch on origin at all — each of which is [`settled`]'s to answer as it
+/// always was.
+///
+/// **And who is standing on the branch is not asked here**, though [`settled`]
+/// asks it first: whatever a checkout holds, the branch holds the same commits,
+/// and by the time [`settled`] runs the checkouts in the way have been switched
+/// off it or closed. Reading divergence only over a free branch would be
+/// divergence found after all of that, which is the refusal this exists to stop.
+fn diverging(repo: &Path, head: &str) -> Option<TakenUp> {
+    let upstream = format!("origin/{head}");
+    let origin = worktrees::resolve(repo, &upstream)?;
+
+    if !worktrees::branch_taken(repo, head) {
+        return None;
+    }
+
+    let stop = |tip, commits| {
+        Some(TakenUp::WouldMove {
+            branch: head.to_owned(),
+            tip,
+            commits,
+        })
+    };
+
+    // A name `for-each-ref` lists and `rev-parse` will not resolve: there is no
+    // tip to name, so what the press is asking about is the name itself.
+    let Some(local) = worktrees::resolve(repo, head) else {
+        return stop(None, None);
+    };
+
+    if local == origin {
+        return None;
+    }
+
+    match against(repo, (&local, &upstream), (&origin, head)) {
+        Against::Behind | Against::Ahead => None,
+        Against::Diverged => stop(Some(local), worktrees::ahead_of(repo, &upstream, head)),
+        Against::Unsaid => stop(Some(local), None),
+    }
+}
+
+/// Whether this press says to give the local branch up, as the stop that asked
+/// named it.
+///
+/// Both halves of [`Moving`] matter. The branch, because a press carries whatever
+/// each press before it was stopped over and a confirmation is an answer to one
+/// question; and the tip, because of [`Confirming`]'s own doctrine — *what may be
+/// lost rather than what will be*. A branch standing somewhere else by now is
+/// holding something the human was never shown, so the press stops again naming
+/// where it stands now. `None` against `None` is the branch git would not
+/// resolve, where there is nothing to compare and the answer is about the name.
+fn confirmed(moving: Option<&Moving>, head: &str, tip: Option<&str>) -> bool {
+    moving.is_some_and(|moving| moving.branch == head && moving.tip.as_deref() == tip)
+}
+
+/// What a take-up gave up to put the branch where origin has it: the commit the
+/// local branch stood at, and how many commits of its own went with it.
+///
+/// What [`settled`] hands back where it moved a branch that had gone its own way,
+/// and what [`taken`] says on the Timeline. `None` from [`settled`] is every other
+/// way it arrives at a branch — one cut off origin's, one level with it, one
+/// merely behind — none of which gave anything up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Discarded {
+    /// Where it stood, which is what makes it findable afterwards: the move is a
+    /// ref write, so this commit is in the branch's reflog. `None` where there
+    /// was no tip to name — see [`Moving::tip`].
+    tip: Option<String>,
+
+    /// How many commits of its own went, or `None` where git would not say how
+    /// the two stood.
+    commits: Option<u32>,
 }
 
 /// The local head branch checked out where it stands, with origin's copy of it
@@ -5223,11 +5507,24 @@ fn standing(head: &str, upstream: String) -> Holds {
 /// them back then and the close may come hours later, somewhere the human is not
 /// looking: what is worth knowing is that it was done and the one command that
 /// undoes it.
+///
+/// **And the local branch this take-up gave up, where it gave one up.**
+/// `discarded` is [`settled`]'s account of a branch that had gone its own way and
+/// was moved on to origin's with the human's say-so — the commit it stood at and
+/// how many commits of its own went — and `None` is every take-up that moved
+/// nothing, which is nearly all of them. Said for the reason the switch is said:
+/// the human pressed one button and something of theirs moved, and the Timeline
+/// is where they read what. With the one command that finds the commits again,
+/// because the move is a ref write and nothing is gone: `git reflog <branch>`
+/// still holds the tip. Where git would not say how much of the branch was its
+/// own, or there was no tip to name at all, it says that instead of a number —
+/// the honest reading being part of what the human is being told.
 fn taken(
     taking: &Target,
     named: &str,
     made_way: Option<(&str, i64)>,
     (switched, to): (&[CheckedOut], &str),
+    discarded: Option<&Discarded>,
     narrowed: bool,
     stack: Option<String>,
 ) -> String {
@@ -5305,6 +5602,37 @@ fn taken(
         }
     };
 
+    // What went, where something did, and the one command that finds it again.
+    // Named by the branch rather than as *the branch*, because the sentence this
+    // follows may have been about a pull request's head.
+    let taken = match discarded {
+        Some(Discarded {
+            tip: Some(tip),
+            commits,
+        }) => {
+            let held = match commits {
+                Some(1) => " and held 1 commit origin's hasn't".to_owned(),
+                Some(commits) => format!(" and held {commits} commits origin's hasn't"),
+                None => ", and git wouldn't say what of it was its own".to_owned(),
+            };
+
+            format!(
+                "{taken} The local branch here had gone its own way, so it was moved on to \
+                 origin's. It stood at `{tip}`{held}. `git reflog {branch}` in the repo finds \
+                 what went.",
+                branch = taking.head(),
+                tip = short(tip),
+            )
+        }
+        Some(Discarded { tip: None, .. }) => format!(
+            "{taken} Git listed a local branch `{branch}` and wouldn't resolve it, so it was \
+             deleted and the branch was cut off origin's instead. Nothing can be said about \
+             what it held.",
+            branch = taking.head(),
+        ),
+        None => taken,
+    };
+
     let taken = match stack {
         Some(stack) => format!("{taken} {stack}"),
         None => taken,
@@ -5318,6 +5646,21 @@ fn taken(
         "{taken} The wrap-up waits only on the checks and on the pull request merging. No \
          review is read, and nothing said on the pull request is answered."
     )
+}
+
+/// A commit as a human reads one: the first eight characters of it.
+///
+/// Long enough to be the one commit in any repository a Conversation is on, and
+/// short enough to read on a phone, which is where the Timeline is read. The
+/// whole of it is in the log beside this — see [`settled`] — and `git reflog` is
+/// the route back either way, so nothing turns on the eight.
+fn short(commit: &str) -> &str {
+    let most = commit
+        .char_indices()
+        .nth(8)
+        .map_or(commit.len(), |(at, _)| at);
+
+    &commit[..most]
 }
 
 /// Stop a Conversation wherever it has got to: its session ended, its worktree

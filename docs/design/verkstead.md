@@ -1123,6 +1123,25 @@ ahead or diverged refused by name — stand, run at Start rather than from a
 press of their own. See
 [ADR-0020](../adr/0020-a-conversation-has-a-process.md).
 
+*Revised 2026-12-02, grilling takeup-diverged-branch*: a head branch whose local
+copy has **gone its own way** is no longer refused. Origin is the authority over
+everything the take-up settles and this repository's copy of the branch is a
+copy, so the way on is the copy going — and the press asks first, the way it
+already asks about a close that would discard uncommitted changes and about the
+human's own checkout standing on the branch. The stop names the branch, the
+commit it stands at and how many commits of its own would go; *Start anyway*
+moves the branch on to origin's tip as a compare-and-set and takes up, and the
+Timeline says what went. **Ahead stays refused**: discarding there would lose
+commits with nothing newer replacing them, and the way on is a push. Discarding
+unasked was rejected, a diverged branch being able to hold work written here and
+never pushed; so was confirming only where the local commits are not
+patch-equivalent to origin's, the confirm costing one press and never being
+wrong. The two readings that only look diverged — a git that would not say how
+the two stand, and a branch `for-each-ref` lists and `rev-parse` will not
+resolve — get the same stop and say they cannot be told apart from it. The
+refusal stays as the backstop for divergence found after the closes, which no
+confirmation covers.
+
 *Revised 2026-09-27, roadmap stage processes/05*: that went in, and the level,
 the list, the `gh` read behind it, the start that loaded a pull request and the
 *Wrap up* press on the draft's pane are all gone. So **Other actions** holds one

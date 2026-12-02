@@ -14,11 +14,12 @@
 //! sentence, and the sentence with the links. See [`takeUpRefusal`] and
 //! [`TakeUpRefusal`].
 //!
-//! And two of them are not refusals at all. `WouldDiscard` and `WouldSwitch` are
-//! the press stopping to ask — what a close would throw away, and which of the
-//! human's own checkouts would be moved off a branch the start needs — and the
+//! And three of them are not refusals at all. `WouldDiscard`, `WouldSwitch` and
+//! `WouldMove` are the press stopping to ask — what a close would throw away,
+//! which of the human's own checkouts would be moved off a branch the start
+//! needs, and a local branch that has gone its own way from origin's — and the
 //! start goes ahead on the press after it, which is why the press reads as going
-//! ahead while either is drawn. See [`goingAhead`] and [`confirming`].
+//! ahead while any of them is drawn. See [`goingAhead`] and [`confirming`].
 //!
 //! Which are the ones the create replay does *not* carry as a sentence. What answers
 //! it is a press rather than anything to go and fix, so it travels whole and the
@@ -45,6 +46,16 @@ import {
   otherAuthorHeld,
   profileRefusal,
 } from "./Timeline";
+
+/// A local branch that has gone its own way, as the server named it: the branch,
+/// the tip it stands at and how many commits of its own would go.
+///
+/// Read off the generated union rather than written out here, which is the rule
+/// everywhere in the viewer: the two languages declare one shape, so they cannot
+/// come to disagree about a field. Either of the last two being `null` is
+/// something the server could not tell, and each reads differently — see
+/// [`goneItsOwnWay`].
+type Diverged = Extract<TakenUp, { WouldMove: unknown }>["WouldMove"];
 
 /// Each way of being refused a take-up, in the words of what to go and do about
 /// it — for the conversation's own repo.
@@ -75,7 +86,7 @@ export const TAKE_UP_REFUSAL: Record<Extract<TakenUp, string>, string> = {
   BranchAhead:
     "The local branch of that name holds commits origin doesn't. Push them or take them off, and try again.",
   BranchDiverged:
-    "The local branch of that name and origin's have gone different ways. Reconcile them and try again.",
+    "The local branch of that name has gone its own way from origin's. Press Start again to be asked about discarding it.",
   FastForwardFailed:
     "Git wouldn't move the local branch on to origin's. The server log says why.",
   WorktreeRefused: "Git wouldn't make the worktree. The server log says why.",
@@ -122,6 +133,10 @@ export function takeUpRefusal(outcome: TakenUp): string {
       const { checkouts, to } = outcome.WouldSwitch;
 
       return `${standing(checkouts)} Press Start anyway to ${moving(checkouts, to)}.`;
+    }
+
+    if ("WouldMove" in outcome) {
+      return goneItsOwnWay(outcome.WouldMove);
     }
 
     if ("SwitchRefused" in outcome) {
@@ -211,6 +226,49 @@ function moving(checkouts: CheckedOut[], to: string): string {
   return `${each.join(", ")} and ${last}`;
 }
 
+/// What a stop over a diverged local branch says: what it holds that origin's
+/// hasn't, and what pressing again does with it.
+///
+/// Three readings, because what can be *said* differs and the human is deciding
+/// off it. A branch whose commits were counted says how many would go; one git
+/// would not say about says that it can't be told; and a name git lists and will
+/// not resolve has no tip at all, so pressing again deletes it rather than
+/// moving it.
+///
+/// Origin is not named as a commit in any of them. What the branch would stand
+/// at is origin's tip and the human knows which that is; what they're deciding
+/// about is the side that goes.
+function goneItsOwnWay({ branch, tip, commits }: Diverged): string {
+  if (tip === null) {
+    return `Git lists a local branch ${branch} and won't resolve it, so what it holds can't be told. Press Start anyway to delete it and cut the branch off origin's.`;
+  }
+
+  const held =
+    commits === null ?
+      "and Verkstead can't tell how it stands against origin's"
+    : `and holds ${commits === 1 ? "1 commit" : `${commits} commits`} origin's hasn't`;
+
+  return `The local branch ${branch} is at ${short(tip)}, ${held}. Press Start anyway to move it on to origin's and let what it holds go.`;
+}
+
+/// A commit as the stop names one: the first eight characters of it.
+///
+/// The whole of it is what travels, because the press that confirms is checked
+/// against it; eight is what reads on a phone, which is where this is read.
+function short(commit: string): string {
+  return commit.slice(0, 8);
+}
+
+/// The branch a press was stopped over, or `null` where it was not stopped over
+/// one.
+function wouldMove(outcome: TakenUp | null): Diverged | null {
+  return (
+      outcome !== null && typeof outcome === "object" && "WouldMove" in outcome
+    ) ?
+      outcome.WouldMove
+    : null;
+}
+
 /// The checkouts a press was stopped over, or `null` where it was not stopped
 /// over any.
 function wouldSwitch(
@@ -249,11 +307,19 @@ function wouldDiscard(outcome: TakenUp | null): Uncommitted[] | null {
 /// so. Every refusal answers `false` — there is nothing to press through, only
 /// something to go and fix.
 export function goingAhead(outcome: TakenUp | null): boolean {
-  return wouldDiscard(outcome) !== null || wouldSwitch(outcome) !== null;
+  return (
+    wouldDiscard(outcome) !== null ||
+    wouldSwitch(outcome) !== null ||
+    wouldMove(outcome) !== null
+  );
 }
 
 /// Nothing confirmed, which is the body of every first press.
-export const NOTHING_CONFIRMED: Confirming = { discarding: [], switching: [] };
+export const NOTHING_CONFIRMED: Confirming = {
+  discarding: [],
+  switching: [],
+  moving: null,
+};
 
 /// The body of the press after `outcome`: what it stopped over, confirmed, on top
 /// of whatever the press before it confirmed.
@@ -269,8 +335,9 @@ export function confirming(
 ): Confirming {
   const discard = wouldDiscard(outcome);
   const switching = wouldSwitch(outcome);
+  const moving = wouldMove(outcome);
 
-  if (discard === null && switching === null) {
+  if (discard === null && switching === null && moving === null) {
     return NOTHING_CONFIRMED;
   }
 
@@ -283,6 +350,13 @@ export function confirming(
       switching === null ?
         before.switching
       : switching.checkouts.map((one) => one.at),
+    // The branch and the tip it was named at, and nothing of the count: what the
+    // server checks the press against is where the branch stood when the human
+    // saw it.
+    moving:
+      moving === null ?
+        before.moving
+      : { branch: moving.branch, tip: moving.tip },
   };
 }
 
@@ -314,6 +388,8 @@ export function TakeUpRefusal(props: { outcome: TakenUp }): JSX.Element {
       ? props.outcome.SwitchRefused
       : null;
 
+  const diverged = (): Diverged | null => wouldMove(props.outcome);
+
   const plain = (): JSX.Element => (
     <Show when={stillAtWork()} fallback={takeUpRefusal(props.outcome)}>
       {(conversation) => (
@@ -333,14 +409,21 @@ export function TakeUpRefusal(props: { outcome: TakenUp }): JSX.Element {
         <Show
           when={wouldSwitch(props.outcome)}
           fallback={
-            <Show when={refusedSwitch()} fallback={plain()}>
-              {(refused) => (
-                <>
-                  Git wouldn't switch your checkout at{" "}
-                  <code>{refused().at}</code>, so nothing was started.
-                  <pre>{refused().said}</pre>
-                </>
-              )}
+            <Show
+              when={diverged()}
+              fallback={
+                <Show when={refusedSwitch()} fallback={plain()}>
+                  {(refused) => (
+                    <>
+                      Git wouldn't switch your checkout at{" "}
+                      <code>{refused().at}</code>, so nothing was started.
+                      <pre>{refused().said}</pre>
+                    </>
+                  )}
+                </Show>
+              }
+            >
+              {(gone) => <GoneItsOwnWay {...gone()} />}
             </Show>
           }
         >
@@ -363,6 +446,45 @@ export function TakeUpRefusal(props: { outcome: TakenUp }): JSX.Element {
           </For>{" "}
           {closingThem(uncommitted().length)} Press <strong>Start anyway</strong>{" "}
           to go ahead.
+        </>
+      )}
+    </Show>
+  );
+}
+
+/// A stop over a local branch that has gone its own way, with the branch and the
+/// tip in code: the sentence [`goneItsOwnWay`] says, drawn.
+///
+/// Nothing to link to, unlike the conversations a close would discard. The way
+/// out of this one is the press, and the branch is in the repo rather than
+/// anywhere the workbench can open.
+function GoneItsOwnWay(props: Diverged): JSX.Element {
+  const held = (): JSX.Element =>
+    props.commits === null ?
+      <>and Verkstead can't tell how it stands against origin's</>
+    : <>
+        and holds {props.commits === 1 ? "1 commit" : `${props.commits} commits`}{" "}
+        origin's hasn't
+      </>;
+
+  return (
+    <Show
+      when={props.tip}
+      fallback={
+        <>
+          Git lists a local branch <code>{props.branch}</code> and won't resolve
+          it, so what it holds can't be told. Press{" "}
+          <strong>Start anyway</strong> to delete it and cut the branch off
+          origin's.
+        </>
+      }
+    >
+      {(tip) => (
+        <>
+          The local branch <code>{props.branch}</code> is at{" "}
+          <code>{short(tip())}</code>, {held()}. Press{" "}
+          <strong>Start anyway</strong> to move it on to origin's and let what it
+          holds go.
         </>
       )}
     </Show>
