@@ -12097,6 +12097,90 @@ async fn a_take_up_refused_after_the_branch_was_given_up_puts_it_back() {
     nothing_taken_up(&app, id, &repo).await;
 }
 
+/// And a press stopped over the branch has closed nothing, which is the whole
+/// reason the divergence is read before the closes rather than left to `settled`.
+///
+/// The Conversation that had the pull request is Done and still holding its
+/// Worktree while the stop is drawn, and the press that answers the stop is what
+/// closes it. A close is the one thing here that is never undone, so a stop that
+/// had closed it first would be a question asked too late to be worth asking.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_stop_over_a_diverged_branch_closes_nothing() {
+    let (elsewhere, _dir, app, repo, upstream, repo_id) = workbench_reviewing().await;
+    head_on_origin(&upstream, "rate-limiting");
+    opened_on_github(&repo, 41, "rate-limiting");
+
+    let implementation = profile(&app, elsewhere.path(), "opus").await;
+    let review = profile(&app, elsewhere.path(), "haiku").await;
+
+    let holder =
+        ready_to_review_under(&app, repo_id, "Wrap #41 up.\n", &implementation, &review).await;
+    assert_eq!(press_take_up(&app, holder).await, TakenUp::TakenUp);
+    finished_with_it(&app, holder).await;
+
+    // A commit of its own in the Worktree it is still holding, and another on
+    // origin's copy: the two have gone different ways, and the local branch is
+    // standing in the holder's checkout while they do.
+    let standing = PathBuf::from(
+        opened(&app, holder)
+            .await
+            .worktree
+            .expect("a Done Conversation keeps its Worktree")
+            .path,
+    );
+    let gone = commit(&standing, "theirs.md");
+
+    git(&upstream, &["checkout", "rate-limiting"]);
+    commit(&upstream, "ours.md");
+    git(&upstream, &["checkout", "main"]);
+
+    let second = ready_to_review_under(
+        &app,
+        repo_id,
+        "Read the limiter again.\n#41\n",
+        &implementation,
+        &review,
+    )
+    .await;
+
+    assert_eq!(
+        press_take_up(&app, second).await,
+        TakenUp::WouldMove {
+            branch: "rate-limiting".to_owned(),
+            tip: Some(gone.clone()),
+            commits: Some(1),
+        },
+        "the stop is drawn over a branch a close is what frees",
+    );
+
+    let waiting = opened(&app, holder).await;
+
+    assert_eq!(
+        waiting.state,
+        Lifecycle::Done,
+        "and the holder is where it was: a stop is a press that closed nothing",
+    );
+    assert_eq!(
+        waiting.worktree.map(|one| PathBuf::from(one.path)),
+        Some(standing),
+        "still holding the Worktree the close would take away",
+    );
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/heads/rate-limiting"]).trim(),
+        gone,
+        "and the branch still stands where their commit left it",
+    );
+
+    assert_eq!(
+        press_take_up_moving(&app, second, "rate-limiting", Some(&gone)).await,
+        TakenUp::TakenUp,
+        "and the press that answers the stop is the one that closes it",
+    );
+    assert_eq!(opened(&app, holder).await.state, Lifecycle::Closed);
+    assert_eq!(opened(&app, second).await.state, Lifecycle::Wrapping);
+}
+
 /// And a pull request another Conversation is still at work on is refused naming
 /// that Conversation: there is one *open* Conversation per pull request, so the
 /// way on is the one that has it rather than a second wrap-up over the same
