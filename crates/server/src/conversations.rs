@@ -3866,6 +3866,7 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
         let own = state.github.as_author(conversation.repo.author.as_deref());
         let repo = conversation.repo.path.clone();
         let head = head.clone();
+        let moving = confirming.moving.clone();
 
         move || {
             if let worktrees::Fetched::Failed(said) = worktrees::fetch(&repo, &own.credential()) {
@@ -3878,7 +3879,7 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
                 return Some(TakenUp::FetchFailed);
             }
 
-            diverging(&repo, &head)
+            diverging(&repo, &head, moving.as_ref())
         }
     })
     .await?;
@@ -5363,12 +5364,20 @@ fn against(repo: &Path, (local, upstream): (&str, &str), (origin, head): (&str, 
 /// branch on origin at all — each of which is [`settled`]'s to answer as it
 /// always was.
 ///
+/// **And `None` for a press that says to go ahead with what it found**, which is
+/// what `moving` is read for: this stop would otherwise ask the same question
+/// over again for ever, a confirming press being one that reads exactly what the
+/// press before it did. Answered against the branch *and* the tip — see
+/// [`confirmed`] — so a branch that moved between the two presses is a stop all
+/// over again, naming where it stands now rather than quietly giving up commits
+/// the human never saw.
+///
 /// **And who is standing on the branch is not asked here**, though [`settled`]
 /// asks it first: whatever a checkout holds, the branch holds the same commits,
 /// and by the time [`settled`] runs the checkouts in the way have been switched
 /// off it or closed. Reading divergence only over a free branch would be
 /// divergence found after all of that, which is the refusal this exists to stop.
-fn diverging(repo: &Path, head: &str) -> Option<TakenUp> {
+fn diverging(repo: &Path, head: &str, moving: Option<&Moving>) -> Option<TakenUp> {
     let upstream = format!("origin/{head}");
     let origin = worktrees::resolve(repo, &upstream)?;
 
@@ -5376,8 +5385,8 @@ fn diverging(repo: &Path, head: &str) -> Option<TakenUp> {
         return None;
     }
 
-    let stop = |tip, commits| {
-        Some(TakenUp::WouldMove {
+    let stop = |tip: Option<String>, commits| {
+        (!confirmed(moving, head, tip.as_deref())).then(|| TakenUp::WouldMove {
             branch: head.to_owned(),
             tip,
             commits,
