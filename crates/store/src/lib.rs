@@ -833,11 +833,30 @@ pub async fn open_database(path: &Path) -> Result<SqlitePool> {
 /// through [`record_pull_request`] while the session that opened it was still
 /// writing its Capture, the promotion failed, and the Conversation was left
 /// implementing with the work on a pull request nothing knew about.
+///
+/// **And the opening runs on a task of its own, so a caller that stops waiting
+/// cannot stop it half-way.** sqlx's `begin_with` runs the `BEGIN IMMEDIATE`,
+/// counts the connection as inside a transaction, and only then awaits once more
+/// to check the statement took — and the [`sqlx::Transaction`] that rolls back on
+/// drop is made after that. A caller dropped in that gap, a press whose page went
+/// away or a `select!` that took the other arm, sends the connection back to the
+/// pool still inside the transaction and still holding the write lock. Nothing
+/// ever ends it: every other connection's write waits out the busy timeout and is
+/// refused with *database is locked*, and every write handed that connection is
+/// refused at once with *attempted to call begin_with at non-zero transaction
+/// depth*. That is how a server came to refuse Start work until it was
+/// restarted. On a task the opening always finishes, and a transaction nobody is
+/// waiting for any more is dropped there, which rolls it back.
 pub(crate) async fn writing(
     pool: &SqlitePool,
     doing: &'static str,
 ) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>> {
-    pool.begin_with("BEGIN IMMEDIATE").await.context(doing)
+    let pool = pool.clone();
+
+    tokio::spawn(async move { pool.begin_with("BEGIN IMMEDIATE").await })
+        .await
+        .context(doing)?
+        .context(doing)
 }
 
 /// Open a transaction that only reads, with `doing` as the words any failure
