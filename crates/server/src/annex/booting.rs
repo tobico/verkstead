@@ -305,8 +305,8 @@ impl Annexed {
     /// while it is. `None` where it is pinned to this release already or now,
     /// and otherwise the line for the Annex's row.
     ///
-    /// The rebuild's last lines go to the log, and the last of them to the
-    /// row: what `nix` says about a build that failed is at the end.
+    /// The rebuild's last lines go to the log, and the one of them that says
+    /// why to the row — see [`pinning::reason`], which is not the last of them.
     async fn repinned(&self) -> Option<String> {
         let system = flake::system(&crate::platform::hostname(), &self.binary);
 
@@ -341,8 +341,8 @@ impl Annexed {
     /// Annex's row where it was not. Whoever calls it says *updating* around
     /// it, for as long as it is theirs to say.
     ///
-    /// The rebuild's last lines go to the log, and the last of them to the
-    /// row: what `nix` says about a build that failed is at the end.
+    /// The rebuild's last lines go to the log, and the one of them that says
+    /// why to the row — see [`pinning::reason`], which is not the last of them.
     async fn rebuilt(&self, system: flake::System, how: Rebuild) -> Option<String> {
         let annex = self.annex.clone();
         let binary = self.binary.clone();
@@ -366,12 +366,20 @@ impl Annexed {
             }
             Err(why) => {
                 let why = format!("{why:#}");
-                tracing::warn!(%why, "this device's Annex could not be rebuilt, and runs what it ran");
 
-                let last = why.lines().rfind(|line| !line.trim().is_empty());
+                // Debug rather than Display: a failed rebuild's error is the
+                // last lines it printed, and a multi-line field would run on
+                // down the log as though the rest of it were events of their
+                // own. Escaped, the whole of what failed stays in the one
+                // field that says why.
+                tracing::warn!(
+                    why = ?why,
+                    "this device's Annex could not be rebuilt, and runs what it ran"
+                );
+
                 Some(sentence(
                     "The annex couldn't be updated",
-                    last.unwrap_or_default(),
+                    pinning::reason(&why),
                 ))
             }
         }

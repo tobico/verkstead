@@ -31,9 +31,11 @@ use anyhow::bail;
 use super::flake::{self, Binary, System};
 use super::{Backend, Inside};
 
-/// How many of a rebuild's last lines a failed one says — what `nix` says
-/// about a build that failed is at the end, and it is what anybody would look
-/// for.
+/// How many of a rebuild's last lines a failed one says — what went wrong is
+/// at the end of what it printed, and it is what anybody would look for.
+///
+/// Which of those lines is the reason is [`reason`]'s, and is not the last of
+/// them.
 pub const TAIL: usize = 12;
 
 /// What every `nix` here is run with, because the configuration that turns
@@ -149,6 +151,37 @@ pub fn rebuilt(annex: &dyn Backend, line: &mut dyn FnMut(&str)) -> anyhow::Resul
     }
 
     Ok(())
+}
+
+/// The one line of what a failed rebuild `said` that says why, which is the
+/// line the Annex's row carries.
+///
+/// **`nix` leads its diagnostic with `error:`** and puts the detail under it —
+/// the derivation that failed, the last lines of its log, each line indented
+/// beneath. So the reason is the last line that opens one, rather than the
+/// last line there is, which is detail.
+///
+/// **What `nixos-rebuild` refuses on its own account carries no prefix at
+/// all** and ends in boilerplate. Its own abort over a configuration path it
+/// will not activate runs nine lines and closes with *Please open an issue if
+/// this is the case.*, which says nothing and is what the row carried before
+/// this; the reason is its first line, a message leading with its headline
+/// being the way round both of these are written. So where there is no
+/// `error:` to be found the first line of what was kept is taken.
+///
+/// **Which is a guess, and the only one there is.** A rebuild that printed no
+/// `error:` has said nothing that tells its message apart from the progress
+/// `nix` printed above it, and [`TAIL`] lines of a chatty build may hold both
+/// — so the first of them is as likely to be a store path being copied as it
+/// is to be the headline. The whole of what was kept goes to the log either
+/// way, which is where a reason the row got wrong is read.
+pub fn reason(said: &str) -> &str {
+    let lines = || said.lines().map(str::trim).filter(|line| !line.is_empty());
+
+    lines()
+        .rfind(|line| line.starts_with("error:"))
+        .or_else(|| lines().next())
+        .unwrap_or_default()
 }
 
 /// The box pinned to `system`, running `binary`: written, relocked and
@@ -453,6 +486,69 @@ mod tests {
                 write("644", "/etc/nixos/flake.lock"),
             ]
         );
+    }
+
+    /// The lines `nixos-rebuild` aborts with over a configuration path it will
+    /// not activate, as it really prints them — `sys.exit(str(ex))`, so no
+    /// `error:` anywhere, the reason first and boilerplate last. The blank
+    /// lines it carries are dropped on the way into the tail.
+    const ABORTED: &str = "\
+        your NixOS configuration path seems to be missing essential files.\n\
+        To avoid corrupting your current NixOS installation, the activation will abort.\n\
+        This could be caused by Nix bug: https://github.com/NixOS/nix/issues/13367.\n\
+        This is the evaluated NixOS configuration path: /nix/store/i9x1h0y-source.\n\
+        Change the directory to somewhere else (e.g., `cd $HOME`) before trying again.\n\
+        If you think this is a mistake, you can set the environment variable\n\
+        NIXOS_REBUILD_I_UNDERSTAND_THE_CONSEQUENCES_PLEASE_BREAK_MY_SYSTEM to 1\n\
+        and re-run the command to continue.\n\
+        Please open an issue if this is the case.";
+
+    /// The reason a failed rebuild gives is `nix`'s own `error:`, and the
+    /// detail indented under it is not — a row carrying the last line would
+    /// carry a line of a build log.
+    #[test]
+    fn the_reason_is_nixs_error_rather_than_the_detail_under_it() {
+        let said = "\
+            building '/nix/store/abc-verkstead.drv'...\n\
+            error: builder for '/nix/store/abc-verkstead.drv' failed with exit code 1;\n\
+                   last 10 log lines:\n\
+                   > thread 'main' panicked at src/main.rs:1:1\n\
+                   > note: run with `RUST_BACKTRACE=1`";
+
+        assert_eq!(
+            reason(said),
+            "error: builder for '/nix/store/abc-verkstead.drv' failed with exit code 1;"
+        );
+    }
+
+    /// And where `nixos-rebuild` refused by itself there is no `error:` to
+    /// find, so the reason is the first line of what it said rather than the
+    /// boilerplate the abort closes with — which is the line the row carried
+    /// before [`reason`] was written.
+    #[test]
+    fn the_reason_of_an_abort_with_no_error_prefix_is_its_first_line() {
+        assert_eq!(
+            reason(ABORTED),
+            "your NixOS configuration path seems to be missing essential files."
+        );
+
+        let last = ABORTED.lines().next_back().unwrap();
+        assert_eq!(last, "Please open an issue if this is the case.");
+        assert_ne!(reason(ABORTED), last);
+
+        assert_eq!(reason(""), "", "nothing said is nothing to say about it");
+    }
+
+    /// **The guess it is.** Where the window holds `nix`'s progress above a
+    /// message that carries no `error:`, the first line of it is a line of
+    /// that progress and the row says so — see [`reason`]. The log keeps the
+    /// whole of what was said, which is where that is answered.
+    #[test]
+    fn a_message_with_no_error_prefix_under_progress_is_the_progress() {
+        let copying = "copying path '/nix/store/i9x1h0y-nixos-system-winvm-25.11' from 'https://cache.nixos.org'";
+        let said = format!("{copying}\n{ABORTED}");
+
+        assert_eq!(reason(&said), copying);
     }
 
     /// A relock that fails is its last line, and nothing is rebuilt.
