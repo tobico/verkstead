@@ -3786,6 +3786,10 @@ mod tests {
             inside("root", &["wslinfo", "--networking-mode"]),
         ];
         expected.extend(writes());
+
+        // The box asked where it stands, which every rebuild is preceded by —
+        // see `annex::pinning::stood`.
+        expected.push(inside("root", &["pwd", "-P"]));
         expected.push(inside(
             "root",
             &[

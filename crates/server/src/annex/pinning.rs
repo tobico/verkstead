@@ -121,6 +121,40 @@ pub fn relocked(annex: &dyn Backend, inputs: &[&str]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Where the box really stands, asked of it and logged before each rebuild.
+///
+/// **A rebuild cannot stand under `/nix/store`.** `nix` reads the directory it
+/// is run in, and a flake built from one there comes out as the store path of
+/// that directory rather than as what was built — NixOS/nix#13367 — which
+/// `nixos-rebuild` then refuses to activate, *your NixOS configuration path
+/// seems to be missing essential files*. The backend asks for somewhere of the
+/// box's own on every command inside, and this is the only thing that says it
+/// was given: a `--cd` the box did not honour, or a directory that is a link
+/// into the store, reads here as the directory it ended up in rather than days
+/// later as an abort nobody can place.
+///
+/// `-P` because it is the physical directory `nix` reads rather than the one
+/// the box was asked for, and at `info` because the log is what reads this —
+/// the rebuild's own lines are `debug`, and the default filter keeps neither
+/// those nor what a box standing in the wrong place would have said.
+///
+/// **A box that will not answer is not a rebuild to stop.** Nothing is known
+/// about the directory then, and that is what is said: the rebuild either
+/// works or says why on its own account, and a `pwd` is no part of either.
+fn stood(annex: &dyn Backend) {
+    let said = annex
+        .run(Inside::Root, &["pwd", "-P"])
+        .ok()
+        .filter(|ran| ran.status.success())
+        .map(|ran| String::from_utf8_lossy(&ran.stdout).trim().to_owned())
+        .filter(|said| !said.is_empty());
+
+    tracing::info!(
+        directory = said.as_deref().unwrap_or("unknown"),
+        "the directory the Annex's rebuild runs in, inside the box",
+    );
+}
+
 /// The last [`TAIL`] lines of `said` that are not empty, joined — the window a
 /// failed rebuild keeps as it streams, kept the same way for what is read all
 /// at once.
@@ -141,7 +175,12 @@ fn tail(said: &str) -> String {
 
 /// The box rebuilt onto what is in `/etc/nixos`, each line it prints handed to
 /// `line`, and the last [`TAIL`] of them the error where it failed.
+///
+/// The directory it runs in goes to the log first — see [`stood`], which is
+/// the whole of what says the one thing a rebuild turns on.
 pub fn rebuilt(annex: &dyn Backend, line: &mut dyn FnMut(&str)) -> anyhow::Result<()> {
+    stood(annex);
+
     let flake = format!("{}#{}", flake::NIXOS, flake::CONFIGURATION);
     let mut tail = std::collections::VecDeque::with_capacity(TAIL);
 
@@ -323,6 +362,12 @@ mod tests {
         inside("root", &argv)
     }
 
+    /// The box asked where it stands, which every rebuild is preceded by —
+    /// see [`super::stood`].
+    fn stood() -> Vec<String> {
+        inside("root", &["pwd", "-P"])
+    }
+
     fn rebuild() -> Vec<String> {
         inside(
             "root",
@@ -402,7 +447,7 @@ mod tests {
         wsl.answers(1, OLD_FLAKE, 0)
             .answers(2, OLD_CONFIGURATION, 0)
             .answers(3, OLD_LOCK, 0)
-            .answers(7, "building the system configuration...\nactivating\n", 0);
+            .answers(8, "building the system configuration...\nactivating\n", 0);
 
         let mut lines = Vec::new();
         repinned(
@@ -422,6 +467,7 @@ mod tests {
                 write("644", "/etc/nixos/flake.nix"),
                 write("644", "/etc/nixos/configuration.nix"),
                 relock(&["verkstead", "verkstead-binary"]),
+                stood(),
                 rebuild(),
             ]
         );
@@ -459,6 +505,7 @@ mod tests {
                     "verkstead",
                     "verkstead-binary"
                 ]),
+                stood(),
                 rebuild(),
             ]
         );
@@ -487,6 +534,7 @@ mod tests {
                 write("644", "/etc/nixos/configuration.nix"),
                 write("755", "/etc/nixos/verkstead"),
                 relock(&["verkstead"]),
+                stood(),
                 rebuild(),
             ]
         );
@@ -502,7 +550,7 @@ mod tests {
             .answers(2, OLD_CONFIGURATION, 0)
             .answers(3, OLD_LOCK, 0)
             .answers(
-                7,
+                8,
                 "building the system configuration...\n\
                  error: builder for '/nix/store/abc-verkstead.drv' failed with exit code 1\n",
                 1,
@@ -522,7 +570,7 @@ mod tests {
              error: builder for '/nix/store/abc-verkstead.drv' failed with exit code 1"
         );
         assert_eq!(
-            wsl.calls()[7..],
+            wsl.calls()[8..],
             [
                 write("644", "/etc/nixos/flake.nix"),
                 write("644", "/etc/nixos/configuration.nix"),
@@ -638,6 +686,30 @@ mod tests {
         let said = format!("{copying}\nKilled");
 
         assert_eq!(reason(&said), copying);
+    }
+
+    /// **A box that will not say where it stands is rebuilt anyway** — see
+    /// [`super::stood`]. Nothing is then known about the directory, which is
+    /// what the log says; the rebuild is what a re-pin turns on rather than
+    /// the `pwd` in front of it.
+    #[test]
+    fn a_box_that_will_not_say_where_it_stands_is_rebuilt_anyway() {
+        let (backend, wsl, _powershell) = stubbed();
+        wsl.answers(1, OLD_FLAKE, 0)
+            .answers(2, OLD_CONFIGURATION, 0)
+            .answers(3, OLD_LOCK, 0)
+            .complains(7, "pwd: couldn't find directory entry", 1)
+            .answers(8, "activating\n", 0);
+
+        repinned(
+            &backend,
+            &system(&Binary::Released),
+            &Binary::Released,
+            &mut |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(wsl.calls()[6..], [stood(), rebuild()]);
     }
 
     /// The window is [`TAIL`] lines wide, so a chatty `nix` keeps the end of
