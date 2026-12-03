@@ -100,6 +100,9 @@ pub fn put(annex: &dyn Backend, system: &System, binary: &Binary) -> anyhow::Res
 /// The lock moved for `inputs` and for nothing else: the Verkstead inputs at a
 /// re-pin — see [`flake::verksteads`] — and all but `nixos-wsl` at an Update —
 /// see [`flake::updated`].
+///
+/// One that fails is the last [`TAIL`] lines of its standard error, the way a
+/// failed [`rebuilt`] is — see [`tail`].
 pub fn relocked(annex: &dyn Backend, inputs: &[&str]) -> anyhow::Result<()> {
     let mut argv = vec![FLAKES, "nix", "flake", "update", "--flake", flake::NIXOS];
     argv.extend_from_slice(inputs);
@@ -107,15 +110,33 @@ pub fn relocked(annex: &dyn Backend, inputs: &[&str]) -> anyhow::Result<()> {
     let ran = annex.run(Inside::Root, &argv)?;
 
     if !ran.status.success() {
-        let said = String::from_utf8_lossy(&ran.stderr);
+        let said = tail(&String::from_utf8_lossy(&ran.stderr));
 
-        match said.lines().map(str::trim).rfind(|line| !line.is_empty()) {
-            Some(last) => bail!("{last}"),
-            None => bail!("nix flake update failed and said nothing."),
+        match said.is_empty() {
+            true => bail!("nix flake update failed and said nothing."),
+            false => bail!("{said}"),
         }
     }
 
     Ok(())
+}
+
+/// The last [`TAIL`] lines of `said` that are not empty, joined — the window a
+/// failed rebuild keeps as it streams, kept the same way for what is read all
+/// at once.
+///
+/// **Whole rather than reduced to one line here.** Which of them says why is
+/// [`reason`]'s, and taking the last line instead would both name the wrong
+/// one — a line of the detail `nix` indents under its `error:`, rather than
+/// the `error:` itself — and throw the rest away before the log could keep it.
+fn tail(said: &str) -> String {
+    let lines: Vec<&str> = said
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+
+    lines[lines.len().saturating_sub(TAIL)..].join("\n")
 }
 
 /// The box rebuilt onto what is in `/etc/nixos`, each line it prints handed to
@@ -619,7 +640,23 @@ mod tests {
         assert_eq!(reason(&said), copying);
     }
 
-    /// A relock that fails is its last line, and nothing is rebuilt.
+    /// The window is [`TAIL`] lines wide, so a chatty `nix` keeps the end of
+    /// what it said and not the start of it.
+    #[test]
+    fn the_window_keeps_the_last_tail_lines_and_no_more() {
+        let said: String = (1..=TAIL + 5).map(|n| format!("line {n}\n")).collect();
+        let kept = tail(&said);
+
+        assert_eq!(kept.lines().count(), TAIL);
+        assert_eq!(kept.lines().next().unwrap(), "line 6");
+        assert_eq!(
+            kept.lines().next_back().unwrap(),
+            format!("line {}", TAIL + 5)
+        );
+    }
+
+    /// A relock that fails having said nothing says so, and nothing is
+    /// rebuilt.
     #[test]
     fn a_failed_relock_rebuilds_nothing() {
         let (backend, wsl, _powershell) = stubbed();
@@ -639,6 +676,49 @@ mod tests {
         assert_eq!(
             format!("{failed:#}"),
             "nix flake update failed and said nothing."
+        );
+        assert!(!wsl.calls().contains(&rebuild()));
+    }
+
+    /// **A relock that fails carries the whole window**, so that [`reason`]
+    /// can find the line that says why and the log keeps the rest. Its last
+    /// line is a line of the detail `nix` indents under its `error:`, which is
+    /// what a re-pin dying here used to put on the Annex's row.
+    #[test]
+    fn a_failed_relock_carries_what_nix_said_rather_than_its_last_line() {
+        let said = "\
+            warning: updating lock file '/etc/nixos/flake.lock'\n\
+            error: unable to download 'https://api.github.com/repos/tobico/verkstead/tarball/v0.3.4'\n\
+            \n\
+            response body\n\
+            {\"message\":\"Not Found\"}";
+
+        let (backend, wsl, _powershell) = stubbed();
+        wsl.answers(1, OLD_FLAKE, 0)
+            .answers(2, OLD_CONFIGURATION, 0)
+            .answers(3, OLD_LOCK, 0)
+            .complains(6, said, 1);
+
+        let failed = repinned(
+            &backend,
+            &system(&Binary::Released),
+            &Binary::Released,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        let failed = format!("{failed:#}");
+
+        assert_eq!(
+            failed,
+            "warning: updating lock file '/etc/nixos/flake.lock'\n\
+             error: unable to download 'https://api.github.com/repos/tobico/verkstead/tarball/v0.3.4'\n\
+             response body\n\
+             {\"message\":\"Not Found\"}",
+            "the blank line dropped and every other line kept",
+        );
+        assert_eq!(
+            reason(&failed),
+            "unable to download 'https://api.github.com/repos/tobico/verkstead/tarball/v0.3.4'",
         );
         assert!(!wsl.calls().contains(&rebuild()));
     }

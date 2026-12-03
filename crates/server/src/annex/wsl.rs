@@ -820,8 +820,8 @@ pub(crate) mod tests {
 
     /// A program the backend is pointed at in place of `wsl.exe` or
     /// PowerShell, answering its calls in the order they come: the `n`th call
-    /// prints `out<n>` and exits with `code<n>`, and every call's arguments are
-    /// written down.
+    /// prints `out<n>`, prints `err<n>` on its standard error, and exits with
+    /// `code<n>`, and every call's arguments are written down.
     ///
     /// **A shell script on Unix and a batch file on Windows**, so the suite runs
     /// on both: it is a program run by name either way, which is what the
@@ -850,6 +850,7 @@ pub(crate) mod tests {
                      for a in \"$@\"; do printf '%s\\037' \"$a\"; done >> \"$here/calls\"\n\
                      printf '\\n' >> \"$here/calls\"\n\
                      cat \"$here/out$n\" 2>/dev/null\n\
+                     cat \"$here/err$n\" >&2 2>/dev/null\n\
                      exit \"$(cat \"$here/code$n\" 2>/dev/null || echo 0)\"\n",
                 );
                 program
@@ -868,6 +869,7 @@ pub(crate) mod tests {
                      >\"%~dp0count\" echo %n%\r\n\
                      >>\"%~dp0calls\" echo(%*\r\n\
                      if exist \"%~dp0out%n%\" type \"%~dp0out%n%\"\r\n\
+                     if exist \"%~dp0err%n%\" type \"%~dp0err%n%\" 1>&2\r\n\
                      set code=0\r\n\
                      if exist \"%~dp0code%n%\" set /p code=<\"%~dp0code%n%\"\r\n\
                      exit /b %code%\r\n",
@@ -882,6 +884,19 @@ pub(crate) mod tests {
         /// The `n`th call prints `out` and ends with `code`.
         pub(crate) fn answers(&self, n: usize, out: impl AsRef<[u8]>, code: i32) -> &Stub {
             std::fs::write(self.dir.path().join(format!("out{n}")), out).unwrap();
+            std::fs::write(self.dir.path().join(format!("code{n}")), code.to_string()).unwrap();
+            self
+        }
+
+        /// The `n`th call prints `said` **on its standard error** and ends
+        /// with `code`.
+        ///
+        /// Which is where `nix` says what went wrong, and so the only way a
+        /// suite puts a failure in front of anything that reads one: a
+        /// relock's own is read off that stream alone, so answering a relock
+        /// with [`Stub::answers`] is answering it with silence.
+        pub(crate) fn complains(&self, n: usize, said: impl AsRef<[u8]>, code: i32) -> &Stub {
+            std::fs::write(self.dir.path().join(format!("err{n}")), said).unwrap();
             std::fs::write(self.dir.path().join(format!("code{n}")), code.to_string()).unwrap();
             self
         }
