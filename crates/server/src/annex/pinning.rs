@@ -161,20 +161,23 @@ pub fn rebuilt(annex: &dyn Backend, line: &mut dyn FnMut(&str)) -> anyhow::Resul
 /// beneath. So the reason is the last line that opens one, rather than the
 /// last line there is, which is detail.
 ///
-/// **What `nixos-rebuild` refuses on its own account carries no prefix at
-/// all** and ends in boilerplate. Its own abort over a configuration path it
-/// will not activate runs nine lines and closes with *Please open an issue if
-/// this is the case.*, which says nothing and is what the row carried before
-/// this; the reason is its first line, a message leading with its headline
-/// being the way round both of these are written. So where there is no
-/// `error:` to be found the first line of what was kept is taken.
+/// **What `nixos-rebuild` refuses on its own account carries the prefix on its
+/// first line and on no other**, and ends in boilerplate. Its own abort over a
+/// configuration path it will not activate runs nine lines and closes with
+/// *Please open an issue if this is the case.*, which says nothing and is what
+/// the row carried before this — so the last `error:` is the first line, which
+/// is the reason, a message leading with its headline being the way round both
+/// of these are written. The prefix is `NixOSRebuildError`'s own `__str__`
+/// rather than anything the refusal raises; `ABORTED` in the suite is the whole
+/// of what it prints.
 ///
-/// **Which is a guess, and the only one there is.** A rebuild that printed no
-/// `error:` has said nothing that tells its message apart from the progress
-/// `nix` printed above it, and [`TAIL`] lines of a chatty build may hold both
-/// — so the first of them is as likely to be a store path being copied as it
-/// is to be the headline. The whole of what was kept goes to the log either
-/// way, which is where a reason the row got wrong is read.
+/// **Where there is no `error:` at all the first line of what was kept is
+/// taken, and that is a guess.** Nothing has been seen to fail that way, both
+/// of the above leading with one — but a rebuild killed before either spoke
+/// would, and then [`TAIL`] lines of a chatty build hold the progress and
+/// nothing else, so the first of them is as likely to be a store path being
+/// copied as it is to be a reason. The whole of what was kept goes to the log
+/// either way, which is where a reason the row got wrong is read.
 ///
 /// **`nix`'s own prefix and semicolon come off it.** The line reaches a card
 /// through the sentence `booting` draws the row from, which only puts a full
@@ -508,11 +511,18 @@ mod tests {
     }
 
     /// The lines `nixos-rebuild` aborts with over a configuration path it will
-    /// not activate, as it really prints them — `sys.exit(str(ex))`, so no
-    /// `error:` anywhere, the reason first and boilerplate last. The blank
-    /// lines it carries are dropped on the way into the tail.
+    /// not activate, as it really prints them: the reason first, carrying
+    /// `error:`, and eight lines of detail and boilerplate under it carrying
+    /// none. The blank lines it carries are dropped on the way into the tail.
+    ///
+    /// **The prefix is the exception's own.** `nixos-rebuild` ends at
+    /// `sys.exit(str(ex))`, which puts no prefix on anything — but the `str`
+    /// is `NixOSRebuildError.__str__`, which is `f"error: {self.message}"`,
+    /// and the message raised at the refusal carries none. So the first line
+    /// has it and no other line does, which is how the Keeper's log quoted
+    /// this abort when it was found.
     const ABORTED: &str = "\
-        your NixOS configuration path seems to be missing essential files.\n\
+        error: your NixOS configuration path seems to be missing essential files.\n\
         To avoid corrupting your current NixOS installation, the activation will abort.\n\
         This could be caused by Nix bug: https://github.com/NixOS/nix/issues/13367.\n\
         This is the evaluated NixOS configuration path: /nix/store/i9x1h0y-source.\n\
@@ -556,16 +566,22 @@ mod tests {
         assert_eq!(reason(said), "");
     }
 
-    /// And where `nixos-rebuild` refused by itself there is no `error:` to
-    /// find, so the reason is the first line of what it said rather than the
-    /// boilerplate the abort closes with — which is the line the row carried
-    /// before [`reason`] was written.
+    /// And the abort `nixos-rebuild` refuses on its own account is its first
+    /// line, which is the one line of the nine that carries `error:` — rather
+    /// than the boilerplate it closes with, which says nothing and is the line
+    /// the row carried before [`reason`] was written.
     #[test]
-    fn the_reason_of_an_abort_with_no_error_prefix_is_its_first_line() {
+    fn the_reason_of_an_abort_is_its_first_line_rather_than_its_boilerplate() {
         assert_eq!(
             reason(ABORTED),
             "your NixOS configuration path seems to be missing essential files."
         );
+
+        let prefixed: Vec<&str> = ABORTED
+            .lines()
+            .filter(|line| line.trim().starts_with("error:"))
+            .collect();
+        assert_eq!(prefixed.len(), 1, "one line carries it: {prefixed:?}");
 
         let last = ABORTED.lines().next_back().unwrap();
         assert_eq!(last, "Please open an issue if this is the case.");
@@ -574,14 +590,31 @@ mod tests {
         assert_eq!(reason(""), "", "nothing said is nothing to say about it");
     }
 
-    /// **The guess it is.** Where the window holds `nix`'s progress above a
-    /// message that carries no `error:`, the first line of it is a line of
-    /// that progress and the row says so — see [`reason`]. The log keeps the
-    /// whole of what was said, which is where that is answered.
+    /// **The abort is found under `nix`'s progress too**, the prefix being
+    /// what tells the two apart: the window holding a store path being copied
+    /// above the refusal still reads as the refusal.
     #[test]
-    fn a_message_with_no_error_prefix_under_progress_is_the_progress() {
+    fn an_abort_under_nixs_progress_is_still_the_abort() {
         let copying = "copying path '/nix/store/i9x1h0y-nixos-system-winvm-25.11' from 'https://cache.nixos.org'";
         let said = format!("{copying}\n{ABORTED}");
+
+        assert_eq!(
+            reason(&said),
+            "your NixOS configuration path seems to be missing essential files."
+        );
+    }
+
+    /// **The guess the fallback is.** Nothing has been seen to fail with no
+    /// `error:` in it at all — `nix` leads with one and so does
+    /// `nixos-rebuild`'s own refusal — but a rebuild killed before either
+    /// spoke would, and then the first line of the window is as likely to be a
+    /// store path being copied as it is to be a reason, and the row says so.
+    /// The log keeps the whole of what was said, which is where that is
+    /// answered. Written down rather than discovered later.
+    #[test]
+    fn a_failure_with_no_error_prefix_anywhere_is_read_as_its_first_line() {
+        let copying = "copying path '/nix/store/i9x1h0y-nixos-system-winvm-25.11' from 'https://cache.nixos.org'";
+        let said = format!("{copying}\nKilled");
 
         assert_eq!(reason(&said), copying);
     }
