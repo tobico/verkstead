@@ -153,8 +153,8 @@ pub fn rebuilt(annex: &dyn Backend, line: &mut dyn FnMut(&str)) -> anyhow::Resul
     Ok(())
 }
 
-/// The one line of what a failed rebuild `said` that says why, which is the
-/// line the Annex's row carries.
+/// What a failed rebuild `said`, reduced to the one line of it that says why:
+/// the words the Annex's row carries.
 ///
 /// **`nix` leads its diagnostic with `error:`** and puts the detail under it —
 /// the derivation that failed, the last lines of its log, each line indented
@@ -175,13 +175,32 @@ pub fn rebuilt(annex: &dyn Backend, line: &mut dyn FnMut(&str)) -> anyhow::Resul
 /// — so the first of them is as likely to be a store path being copied as it
 /// is to be the headline. The whole of what was kept goes to the log either
 /// way, which is where a reason the row got wrong is read.
+///
+/// **`nix`'s own prefix and semicolon come off it.** The line reaches a card
+/// through the sentence `booting` draws the row from, which only puts a full
+/// stop after it, and screen copy carries no *Error:* prefix — `docs/copy.md`,
+/// *Refusal and error*. A row reading *The annex couldn't be updated: error:
+/// your NixOS configuration path…* says it twice, and `nix` closes a build
+/// failure with a semicolon on top of that, which the full stop would double.
+/// Taken off here rather than there, because the row's words are what this
+/// says and the log keeps the line as it was printed either way.
+///
+/// A line that is nothing but the prefix comes off to nothing, and the row is
+/// then the first sentence alone — which is what `nix` writing one means, the
+/// message being the detail indented under it and in the log.
 pub fn reason(said: &str) -> &str {
     let lines = || said.lines().map(str::trim).filter(|line| !line.is_empty());
 
-    lines()
+    let line = lines()
         .rfind(|line| line.starts_with("error:"))
         .or_else(|| lines().next())
-        .unwrap_or_default()
+        .unwrap_or_default();
+
+    line.strip_prefix("error:")
+        .unwrap_or(line)
+        .trim_start()
+        .trim_end_matches(';')
+        .trim_end()
 }
 
 /// The box pinned to `system`, running `binary`: written, relocked and
@@ -505,7 +524,9 @@ mod tests {
 
     /// The reason a failed rebuild gives is `nix`'s own `error:`, and the
     /// detail indented under it is not — a row carrying the last line would
-    /// carry a line of a build log.
+    /// carry a line of a build log. The prefix itself comes off, and so does
+    /// the semicolon `nix` leads its log lines in with, the row putting a full
+    /// stop where that was.
     #[test]
     fn the_reason_is_nixs_error_rather_than_the_detail_under_it() {
         let said = "\
@@ -517,8 +538,22 @@ mod tests {
 
         assert_eq!(
             reason(said),
-            "error: builder for '/nix/store/abc-verkstead.drv' failed with exit code 1;"
+            "builder for '/nix/store/abc-verkstead.drv' failed with exit code 1"
         );
+    }
+
+    /// A line that is the prefix and nothing else leaves nothing to say, and
+    /// the row is then *The annex couldn't be updated.* alone — `nix` writing
+    /// one means the message is the detail indented under it, which is in the
+    /// log rather than on a card.
+    #[test]
+    fn a_reason_that_is_the_prefix_alone_is_nothing_to_say() {
+        let said = "\
+            error:\n\
+                   … while calling the 'head' function\n\
+                   at /etc/nixos/flake.nix:1:1";
+
+        assert_eq!(reason(said), "");
     }
 
     /// And where `nixos-rebuild` refused by itself there is no `error:` to
