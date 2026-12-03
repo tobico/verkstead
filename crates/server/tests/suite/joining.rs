@@ -2092,10 +2092,11 @@ async fn a_keeper_one_release_ahead_repins_its_annex_before_linking_it() {
         boxed.ran(),
         [
             format!("{flakes} nix flake update --flake /etc/nixos verkstead verkstead-binary"),
+            "pwd -P".to_owned(),
             format!("{flakes} nixos-rebuild switch --flake /etc/nixos#verkstead"),
             "addresses".to_owned(),
         ],
-        "relocked and rebuilt, and then linked"
+        "relocked, asked where it stands, rebuilt, and then linked"
     );
 
     let system = annex::flake::system(&platform::hostname(), &annex::flake::Binary::Released);
@@ -2163,7 +2164,9 @@ async fn a_failed_repin_leaves_its_line_on_the_row_and_the_old_release() {
         Some(LOCK)
     );
 
-    let line = "The annex couldn't be updated: error: builder for \
+    // `nix`'s own `error:` comes off on the way to the row, screen copy
+    // carrying no such prefix — see `annex::pinning::reason`.
+    let line = "The annex couldn't be updated: builder for \
                 '/nix/store/abc-verkstead.drv' failed with exit code 1.";
 
     let reading = annexed.reading(devices.annex_trouble());
@@ -2366,12 +2369,13 @@ async fn update_on_a_stopped_box_boots_and_updates_it_without_asking() {
     let flakes = "NIX_CONFIG=experimental-features = nix-command flakes";
     assert_eq!(boxed.booted.load(Ordering::SeqCst), 1, "booted first");
     assert_eq!(
-        boxed.ran()[..2],
+        boxed.ran()[..3],
         [
             format!(
                 "{flakes} nix flake update --flake /etc/nixos \
                  nixpkgs nixpkgs-unstable verkstead verkstead-binary"
             ),
+            "pwd -P".to_owned(),
             format!("{flakes} nixos-rebuild switch --flake /etc/nixos#verkstead"),
         ],
     );
@@ -2437,10 +2441,11 @@ async fn update_on_an_idle_annex_moves_every_input_but_nixos_wsl_and_links_it_ag
                 "{flakes} nix flake update --flake /etc/nixos \
                  nixpkgs nixpkgs-unstable verkstead verkstead-binary"
             ),
+            "pwd -P".to_owned(),
             format!("{flakes} nixos-rebuild switch --flake /etc/nixos#verkstead"),
             "addresses".to_owned(),
         ],
-        "relocked, rebuilt, and linked again"
+        "relocked, asked where it stands, rebuilt, and linked again"
     );
 
     let lock = boxed.nixos(annex::flake::LOCK_IN_THE_BOX).unwrap();
@@ -2508,7 +2513,8 @@ async fn a_failed_update_leaves_its_line_on_the_row_and_the_annex_answering() {
         "linked again after the rebuild that failed"
     );
 
-    let line = "The annex couldn't be updated: error: builder for \
+    // As above: the prefix comes off on the way to the row.
+    let line = "The annex couldn't be updated: builder for \
                 '/nix/store/abc-verkstead.drv' failed with exit code 1.";
 
     let reading = annexed.reading(devices.annex_trouble());

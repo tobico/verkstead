@@ -3893,8 +3893,11 @@ mod tests {
             .wsl
             .answers(1, utf16(NO_DISTROS), -1)
             .answers(3, "mirrored\n", 0)
+            // The ninth call: the list, the import, `wslinfo`, the four
+            // writes, and the box asked where it stands — see
+            // `annex::pinning::stood`.
             .answers(
-                8,
+                9,
                 "building the system configuration...\n\
                  error: builder for '/nix/store/abc-verkstead.drv' failed with exit code 1\n",
                 1,
@@ -3911,7 +3914,7 @@ mod tests {
             }
         );
         assert!(!stubbed.disk().join("made").exists());
-        assert_eq!(stubbed.wsl.calls().len(), 8, "nothing is handed over");
+        assert_eq!(stubbed.wsl.calls().len(), 9, "nothing is handed over");
     }
 
     /// The box made is booted and linked as the run's last step, once and
