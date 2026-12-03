@@ -772,6 +772,44 @@ flowchart LR
   - This drops today's blanket rw bind of all of `~/src`.
 - **Full network** inside the sandbox; filesystem is the boundary. Leave a
   seam for a proxy allowlist later.
+- **A memory ceiling per session on Linux, the second bound beside
+  the filesystem** (*settled 2026-12-03, grilling fix-oom;
+  [ADR-0032](../adr/0032-a-session-has-a-memory-ceiling.md)*). The filesystem
+  says what a session may reach and said nothing about what it may take, and an
+  **Annex** proved what that costs: a `bun test` inside one Conversation grew to
+  46 GB of a 47 GB box, the kernel OOM-killed it, systemd's default
+  `OOMPolicy=stop` ended `verkstead.service` over it, every other session went
+  with it, and the restart's own carry-on resumed the agent that ran the test so
+  it ran the test again, round after round of it before anybody looked.
+
+  So each Linux session is launched into a cgroup of its own, under the subtree
+  systemd delegates to the unit, with `memory.max` at the ceiling,
+  `memory.swap.max` at zero so nothing of a session reaches swap, and
+  `memory.oom.group` set so the kernel kills every process in the cgroup
+  together rather than whichever one was fattest; the session's `/tmp` tmpfs is
+  sized at the ceiling too, being the machine's memory under another name; and
+  the cgroup is torn down when the session ends, however it ends.
+  `OOMPolicy=continue` on the unit is the line behind it — a kill the ceiling
+  never covered is still no reason to end every other session. The ceiling is the
+  **device's** own figure rather than a work setting mirrored across the cluster,
+  a key in `config.yaml` read at every spawn with the module passing 8 GB as the
+  default, so a Keeper's generated flake may suit its Annex's RAM and a figure
+  changed from a phone applies to the next session.
+
+  **What the kernel did is read where the session is reaped**: `oom_kill` in that
+  cgroup's `memory.events`, before the cgroup goes, a process killed for memory
+  being otherwise indistinguishable from any other signal kill. Best effort — a
+  failed read or a cgroup already gone is *not a memory kill* rather than a reap
+  that failed. A **Memory Kill** is then carried on by the server itself rather
+  than left waiting for a press: a **Notice** on the Timeline, the harness's own
+  resume, and the one sentence that makes this the single amendment to
+  [ADR-0030](../adr/0030-a-cut-off-session-is-carried-on.md) — the carried
+  session is told it passed the ceiling, and what the ceiling was, so it narrows
+  the work instead of running the same thing again. Three consecutive kills on
+  one Conversation stop it for the human instead, as Verkstead's own brake with
+  the push that goes with one, and a session that ends without a kill resets the
+  count. The seatbelt and the Windows account renderings have no such cgroup and
+  no ceiling, so a session on either is never a memory kill.
 - **The packaged unit's hardening opens exactly as far as a sandbox needs**,
   established by starting one under the unit rather than reasoned about:
   `RestrictNamespaces` narrowed to an allow-list of the namespaces bwrap

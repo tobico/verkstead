@@ -20,7 +20,7 @@ carried session be told why it was killed.
 
 ## Tasks
 
-- [ ] 01: ADR-0032 and the vocabulary — [details](01-adr-and-vocabulary.md)
+- [x] 01: ADR-0032 and the vocabulary — [details](01-adr-and-vocabulary.md)
 - [ ] 02: A session is killed alone — [details](02-killed-alone.md) — on linux
 - [ ] 03: A memory kill is told from a crash — [details](03-detect-memory-kill.md) — on linux
 - [ ] 04: Carried on, and told why — [details](04-carried-on.md)

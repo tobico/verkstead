@@ -140,6 +140,11 @@ named is what was turned down.
   for a mechanical reason that is worth writing down — every harness takes the
   prompt as its first turn, so an empty note is a resumed agent sitting at its
   prompt until the stall sweep stops it.
+  *Amended by [ADR-0032](0032-a-session-has-a-memory-ceiling.md), **A session
+  has a memory ceiling**: a session the kernel killed for passing its ceiling is
+  told why, in one sentence naming the figure it passed, because what it is
+  mid-turn in is the thing that killed it. That is the one exception, and the
+  rest of this bullet holds for every other way a session is cut off.*
 
 - **And the Timeline says which of the two it was**, in a clause of the cut-off's
   own: the session that was resumed, or the reason it was not. Four of
