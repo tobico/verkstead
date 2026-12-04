@@ -60,10 +60,9 @@
 //! **And the terminal needs the latch, which is what the incident taught.** A
 //! banner is not only what a display draws *while* it waits: claude writes it
 //! into its own log as a line of the conversation, and draws every message of a
-//! conversation it resumes, that one among them — `--resume` as a Conversation
-//! is carried on, and `/resume` typed at it by the human. So the line a run
-//! stopped on lands back on the terminal and in the frame of a session whose
-//! window has come back, and the run stopped again on the first flush. The
+//! conversation it resumes, that one among them. So the line a run stopped on
+//! lands back on the terminal and in the frame of a session whose window has
+//! come back, and the run stopped again on the first flush. The
 //! sign-out's answer is no answer here — reading the phrase in the log alone,
 //! which is [`crate::signouts::ReadIn`] — because the line is nothing this
 //! reader finds in a log at all: claude writes it as a record of its own kind
@@ -75,6 +74,17 @@
 //! banner in any record with the session still printing lets it go, and a
 //! window really run out of after that is a new wait with a stop of its own.
 //! See [`Having`], [`draws_what_it_carries_on`] and [`Watch::raised`].
+//!
+//! **The resume this answers for is Verkstead's own `--resume` and no other.**
+//! The latch is raised off what the launch did — see [`Having`], which is read
+//! from the one fact that a conversation was carried on — so a `/resume` the
+//! human types at the Screen of a session Verkstead opened fresh is outside it:
+//! that session is having a conversation of its own as far as this reader knows,
+//! the latch is down, and the banner the redraw puts up stops the run as a fresh
+//! one. Which is worth knowing because it is a thing the human really does —
+//! ADR-0030's incident ends with them typing it to get their conversation back.
+//! Answering it means reading the terminal for the line they typed, which is a
+//! reader of its own rather than a wider latch, and nobody has wanted it yet.
 //!
 //! Nor is the Capture any of this: it is the record of what one session
 //! printed, and no stop is decided off it.
