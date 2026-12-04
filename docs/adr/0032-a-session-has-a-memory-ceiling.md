@@ -69,6 +69,15 @@ turned down.
   the moment, and nothing outside the cgroup is a candidate at all. The cgroup is
   torn down when the session ends, however it ends.
 
+  **And a Terminal is one of them, which is worth saying because it is the one
+  a human is watching.** A Terminal and a Profile's login are launches of the
+  same Sandbox, so each gets a cgroup and the same ceiling without anything here
+  being about them — and a `bun test` typed into a Terminal by hand is exactly
+  the thing the incident was made of. So a Terminal whose shell the kernel killed
+  says so on its own screen, in the two facts the human's Notice opens with: what
+  happened to it, and the figure it passed. A login says nothing, there being no
+  screen to say it on and nobody waiting on one.
+
   **`OOMPolicy=continue` on the unit alone was turned down**, and is kept as the
   second line below. It answers the second of the three things that went wrong and
   neither of the others: a session with no ceiling still grows against the whole

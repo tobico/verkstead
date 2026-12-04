@@ -795,7 +795,10 @@ flowchart LR
   `memory.oom.group` set so the kernel kills every process in the cgroup
   together rather than whichever one was fattest; the session's `/tmp` tmpfs is
   sized at the ceiling too, being the machine's memory under another name; and
-  the cgroup is torn down when the session ends, however it ends.
+  the cgroup is torn down when the session ends, however it ends. A **Terminal**
+  and a Profile's login are launches of the same Sandbox and so are bounded the
+  same, with the Terminal saying on its own screen what killed its shell — the
+  one of the three a human is watching as it happens.
   `OOMPolicy=continue` on the unit is the line behind it — a kill the ceiling
   never covered is still no reason to end every other session. The ceiling is the
   **device's** own figure rather than a work setting mirrored across the cluster:

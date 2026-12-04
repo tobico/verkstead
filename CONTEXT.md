@@ -1333,6 +1333,13 @@ device that has one. An absent key, an empty one and a figure nothing can read
 as a size are each the default rather than a refusal; the installation's own
 figure is the one half of the pair that refuses one it cannot read, a flag being
 said once by whoever set the machine up.
+**And a Terminal is bounded by it too**, a Terminal and a Profile's login being
+launches of the same **Sandbox**: each runs in a cgroup of its own under the same
+figure. A Terminal whose shell the kernel killed says so on its own screen — what
+happened to it and the figure it passed — because it is the one of the three a
+human is watching when it happens. Neither is a **Memory Kill**: nothing of a
+Conversation's run ended, so there is no **Notice**, no carry-on and nothing
+counted against the brake.
 **Linux alone.** A Mac's seatbelt and a Windows local account bound what a
 session reaches and not what it takes, so a session on either has no ceiling and
 is never a **Memory Kill**.
