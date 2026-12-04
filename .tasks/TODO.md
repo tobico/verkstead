@@ -22,7 +22,7 @@ carried session be told why it was killed.
 
 - [x] 01: ADR-0032 and the vocabulary — [details](01-adr-and-vocabulary.md)
 - [x] 02: A session is killed alone — [details](02-killed-alone.md) — on linux
-- [ ] 03: A memory kill is told from a crash — [details](03-detect-memory-kill.md) — on linux
+- [x] 03: A memory kill is told from a crash — [details](03-detect-memory-kill.md) — on linux
 - [ ] 04: Carried on, and told why — [details](04-carried-on.md)
 - [ ] 05: Three in a row stops for you — [details](05-three-in-a-row.md)
 - [ ] 06: The ceiling is configurable — [details](06-configurable-ceiling.md)

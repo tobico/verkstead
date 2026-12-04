@@ -61,7 +61,7 @@ async fn conversation(pool: &SqlitePool) -> i64 {
 async fn ran(pool: &SqlitePool, id: i64, session: &str, agent_type: AgentType) {
     let event = killed(pool, id, session, agent_type).await;
 
-    end_session(pool, event, Some(0), Duration::from_millis(400), true)
+    end_session(pool, event, Some(0), Duration::from_millis(400), true, None)
         .await
         .unwrap();
 }
@@ -443,6 +443,7 @@ async fn an_ending_fell_over_unless_the_session_exited_with_nothing_wrong() {
             code: Some(0),
             lived: Duration::from_millis(400),
             printed: true,
+            memory_killed: None,
         }
         .fell_over(),
         "a session that ran its turn out and exited zero — which is not the same \
@@ -454,6 +455,7 @@ async fn an_ending_fell_over_unless_the_session_exited_with_nothing_wrong() {
             code: Some(1),
             lived: Duration::from_millis(400),
             printed: true,
+            memory_killed: None,
         }
         .fell_over(),
         "a status the agent chose",
@@ -464,10 +466,103 @@ async fn an_ending_fell_over_unless_the_session_exited_with_nothing_wrong() {
             code: None,
             lived: Duration::from_millis(400),
             printed: false,
+            memory_killed: None,
         }
         .fell_over(),
         "and no status at all, which is a process something else killed or a \
          relay that could not reap one: no code to read, and no account of \
          itself either",
+    );
+}
+
+/// **And the row says whether the kernel killed the session for passing its
+/// Memory Ceiling**, which is the one thing about an ending that an exit status
+/// cannot say: a process killed for memory exits by signal with no code, and so
+/// does a process killed for anything else.
+///
+/// All three endings here, because the fact is only worth anything if it tells
+/// them apart — a clean exit, an ordinary crash with no code to read, and the
+/// memory kill, which from outside the cgroup looks exactly like that crash. The
+/// reading itself is the server's: see its `sandbox::ceiling::Ceiling::passed`,
+/// which asks the cgroup at the reap and hands what it says to `end_session`.
+#[tokio::test]
+async fn an_ending_says_whether_the_session_was_killed_for_passing_its_ceiling() {
+    let (_dir, pool) = fresh_pool().await;
+    let id = conversation(&pool).await;
+
+    ran(
+        &pool,
+        id,
+        "11111111-1111-4111-8111-111111111111",
+        AgentType::Claude,
+    )
+    .await;
+
+    assert_eq!(
+        the_last_ending(&pool, id)
+            .await
+            .unwrap()
+            .map(|ended| ended.memory_killed),
+        Some(None),
+        "a session that ran its turn out and exited zero was killed for nothing",
+    );
+
+    // An ordinary crash: something else killed the process, so there is no code
+    // to read — and its cgroup said nothing about an OOM kill.
+    let event = killed(
+        &pool,
+        id,
+        "22222222-2222-4222-8222-222222222222",
+        AgentType::Claude,
+    )
+    .await;
+
+    end_session(&pool, event, None, Duration::from_secs(12), true, None)
+        .await
+        .unwrap();
+
+    let ended = the_last_ending(&pool, id)
+        .await
+        .unwrap()
+        .expect("the session wrote down how it ended");
+
+    assert_eq!(
+        ended.memory_killed, None,
+        "a signal kill is not a memory kill unless the cgroup said it was",
+    );
+    assert!(
+        ended.fell_over(),
+        "which is a session that fell over all the same, the way it always was",
+    );
+
+    // And the memory kill, which has exactly that crash's exit status and is
+    // told from it by the ceiling it passed.
+    let event = killed(
+        &pool,
+        id,
+        "33333333-3333-4333-8333-333333333333",
+        AgentType::Claude,
+    )
+    .await;
+
+    end_session(
+        &pool,
+        event,
+        None,
+        Duration::from_secs(12),
+        true,
+        Some(8 * 1024 * 1024 * 1024),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        the_last_ending(&pool, id)
+            .await
+            .unwrap()
+            .map(|ended| ended.memory_killed),
+        Some(Some(8 * 1024 * 1024 * 1024)),
+        "the figure that was in force as well as the fact, because the sentence \
+         a carried session is told names the ceiling it passed",
     );
 }

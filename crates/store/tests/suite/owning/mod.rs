@@ -210,7 +210,7 @@ pub async fn printed(pool: &SqlitePool, id: i64, session: &str, said: &str) -> i
     .await
     .unwrap();
 
-    end_session(pool, event, Some(1), Duration::from_millis(400), true)
+    end_session(pool, event, Some(1), Duration::from_millis(400), true, None)
         .await
         .unwrap();
 

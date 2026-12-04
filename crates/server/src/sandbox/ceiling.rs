@@ -310,15 +310,44 @@ impl Ceiling {
     }
 
     /// And the figure in force, which is what the session carried on after a
-    /// Memory Kill is told it passed.
-    ///
-    /// Nothing but the suite reads it yet — what will is the one sentence that
-    /// carry-on sends (ADR-0032) — and it is allowed to be dead rather than left
-    /// out: the figure is half of what a ceiling *is*, and a ceiling that did not
-    /// hold its own number is one nobody could say anything about afterwards.
-    #[allow(dead_code)]
+    /// **Memory Kill** is told it passed.
     pub(crate) fn bytes(&self) -> u64 {
         self.bytes
+    }
+
+    /// The ceiling this session was killed for passing, and `None` where it was
+    /// not killed for passing one at all — which is the whole of what tells a
+    /// **Memory Kill** from every other way a session dies (ADR-0032).
+    ///
+    /// **Because an exit status cannot say it.** A process the kernel killed for
+    /// memory exits by signal with no code, and so does one somebody sent a
+    /// `SIGTERM` to and one that was killed for anything else: the status is the
+    /// same shape for all of them. What is different is the cgroup it was in —
+    /// `oom_kill` in its `memory.events` counts the processes of that cgroup any
+    /// OOM killer has killed — so the question is asked of the cgroup rather
+    /// than of the status.
+    ///
+    /// **Asked at the reap, and before this is let go of**, which is the one
+    /// moment both halves are true: the process has gone, so the count is final,
+    /// and the cgroup is still there to be read, because what holds it is held
+    /// for as long as the session runs — see [`super::Closing::ceiling`], which
+    /// is where the one caller reaches this.
+    ///
+    /// **And the figure comes back with it** rather than the answer being a bare
+    /// yes: the sentence a carried session is told names the ceiling it passed,
+    /// and the ceiling in force is a fact about *this* cgroup rather than about
+    /// whatever `config.yaml` says by the time anybody reads the record.
+    ///
+    /// **Best effort, and never in the way.** A read that fails and a cgroup
+    /// already gone both answer *no*: this is one fact about an ending rather
+    /// than the ending itself, and a reap held up over it would be the incident
+    /// again by a shorter route. It blocks as far as a read of `memory.events`
+    /// does, which is a few bytes out of the kernel's own memory and no I/O at
+    /// all.
+    pub(crate) fn passed(&self) -> Option<u64> {
+        let events = std::fs::read_to_string(self.dir.join("memory.events")).ok()?;
+
+        (counted(&events, "oom_kill")? > 0).then(|| self.bytes())
     }
 
     /// Everything in this cgroup killed, which is what empties one.
@@ -419,6 +448,29 @@ pub(crate) fn joining(
 
         Ok(())
     })
+}
+
+/// What `memory.events` says `key` stands at, or `None` where it says nothing
+/// about one.
+///
+/// A file of `name count` lines, one key to a line. The ones nobody asked about
+/// are skipped rather than read, because the file grows a key a kernel version
+/// at a time: a reader that counted fields or expected an order would be one
+/// that stopped working on an upgrade. And a count that is not a number is
+/// nothing said about that key either — see [`Ceiling::passed`], where nothing
+/// said is *no*.
+fn counted(events: &str, key: &str) -> Option<u64> {
+    for line in events.lines() {
+        let Some((named, count)) = line.split_once(' ') else {
+            continue;
+        };
+
+        if named == key {
+            return count.trim().parse().ok();
+        }
+    }
+
+    None
 }
 
 /// `contents` written to `path`, which has to be there already.
@@ -578,6 +630,7 @@ mod tests {
             "memory.max",
             "memory.swap.max",
             "memory.oom.group",
+            "memory.events",
         ] {
             std::fs::write(dir.join(file), "").expect("a file a cgroup directory holds");
         }
@@ -649,6 +702,172 @@ mod tests {
             !made.exists(),
             "a cgroup nothing holds any more is one nothing is in"
         );
+    }
+
+    /// What `memory.events` says about a cgroup nothing was ever killed in, as
+    /// the kernel writes it: every key on a line of its own, in an order
+    /// nothing here depends on.
+    const QUIET: &str = "\
+low 0
+high 0
+max 0
+oom 0
+oom_kill 0
+oom_group_kill 0
+";
+
+    /// And the same file after the kernel has killed the session in it for
+    /// passing the ceiling: `max` counts the times allocation was refused at
+    /// the ceiling, and the two kill counts are what came of it.
+    const KILLED: &str = "\
+low 0
+high 0
+max 118
+oom 1
+oom_kill 3
+oom_group_kill 1
+";
+
+    /// The one key [`Ceiling::passed`] asks about, found by its name rather
+    /// than by where it sits — the file grows a key a kernel version at a time.
+    #[test]
+    fn a_count_in_the_events_is_read_by_its_own_name() {
+        assert_eq!(counted(KILLED, "oom_kill"), Some(3));
+        assert_eq!(counted(KILLED, "oom_group_kill"), Some(1));
+        assert_eq!(counted(QUIET, "oom_kill"), Some(0));
+    }
+
+    /// And a key the file does not hold is nothing said rather than a zero, as
+    /// is a count that is not a number and a line with no count on it at all —
+    /// each of which is *not a memory kill* where it is read.
+    #[test]
+    fn a_key_the_events_do_not_hold_is_nothing_said() {
+        assert_eq!(counted(QUIET, "oom_group_kill_total"), None);
+        assert_eq!(counted("", "oom_kill"), None);
+        assert_eq!(counted("oom_kill\n", "oom_kill"), None);
+        assert_eq!(counted("oom_kill plenty\n", "oom_kill"), None);
+    }
+
+    /// A ceiling over a cgroup the kernel killed something in: the figure that
+    /// was in force comes back with the fact, because that is what the session
+    /// carried on after it is told.
+    #[test]
+    fn a_cgroup_the_kernel_killed_something_in_is_a_memory_kill() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let ceiling = Ceiling {
+            dir: dir.path().to_owned(),
+            bytes: DEFAULT,
+        };
+
+        std::fs::write(dir.path().join("memory.events"), KILLED).expect("the events");
+
+        assert_eq!(ceiling.passed(), Some(DEFAULT));
+    }
+
+    /// And a session that ended any other way is not one, however it ended: the
+    /// cgroup it ran in says nothing was killed in it, which is as true of a
+    /// clean exit as it is of a crash or a signal somebody else sent.
+    #[test]
+    fn a_cgroup_nothing_was_killed_in_is_not_a_memory_kill() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let ceiling = Ceiling {
+            dir: dir.path().to_owned(),
+            bytes: DEFAULT,
+        };
+
+        std::fs::write(dir.path().join("memory.events"), QUIET).expect("the events");
+
+        assert_eq!(ceiling.passed(), None);
+    }
+
+    /// And a read that cannot be made answers *no* rather than holding anything
+    /// up: a cgroup already gone, and a `memory.events` that is not there or
+    /// says nothing this understands. The reading is one fact about an ending
+    /// rather than the ending itself.
+    #[test]
+    fn a_reading_that_cannot_be_made_is_not_a_memory_kill() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let ceiling = Ceiling {
+            dir: dir.path().join("session-gone"),
+            bytes: DEFAULT,
+        };
+
+        assert_eq!(ceiling.passed(), None, "a cgroup that is not there");
+
+        std::fs::create_dir(ceiling.dir()).expect("the cgroup directory");
+
+        assert_eq!(ceiling.passed(), None, "and one with no events in it");
+
+        std::fs::write(ceiling.dir().join("memory.events"), "low 0\n").expect("the events");
+
+        assert_eq!(
+            ceiling.passed(),
+            None,
+            "and one whose events say nothing about an OOM kill",
+        );
+    }
+
+    /// And the one route the reap has to it: the cgroup travels on what the
+    /// launch left to see to, which holds it for exactly as long as the session
+    /// runs — so the reap asks *that* and is answered while the cgroup is still
+    /// there. See [`crate::sandbox::Closing::ceiling`], and the relay, which is
+    /// the one caller.
+    #[test]
+    fn the_reap_reaches_the_cgroup_through_what_holds_it() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let subtree = Subtree {
+            root: dir.path().to_owned(),
+        };
+        let made = dir.path().join("session-1");
+        as_the_kernel_leaves_one(&made);
+
+        let ceiling = subtree.opened("session-1", DEFAULT).expect("a ceiling");
+        std::fs::write(made.join("memory.events"), KILLED).expect("the events");
+
+        let closing = crate::sandbox::Closing::nothing().bounded_by(ceiling);
+
+        assert_eq!(
+            closing.ceiling().and_then(Ceiling::passed),
+            Some(DEFAULT),
+            "the ceiling the session passed, read off the cgroup the thing that \
+             tears it down is still holding",
+        );
+
+        assert!(
+            crate::sandbox::Closing::nothing().ceiling().is_none(),
+            "and nothing where the session ran under no ceiling at all, which is \
+             a Mac, a Windows box and a Linux whose unit delegates no subtree",
+        );
+
+        // As a kernel's own `rmdir` leaves one, so that the teardown this holds
+        // is the one call it would make rather than a fifth of a second of
+        // retries over a temporary directory with real files in it.
+        std::fs::remove_dir_all(&made).expect("the cgroup directory");
+    }
+
+    /// And the reading leaves the teardown exactly where it was: a cgroup is
+    /// read at the reap and removed when whatever holds it lets go, and asking
+    /// it the question is not a hold on it.
+    #[test]
+    fn asking_whether_it_was_a_memory_kill_leaves_the_cgroup_to_be_torn_down() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let made = dir.path().join("session-1");
+        std::fs::create_dir(&made).expect("the cgroup directory");
+        std::fs::write(made.join("memory.events"), KILLED).expect("the events");
+
+        let ceiling = Ceiling {
+            dir: made.clone(),
+            bytes: DEFAULT,
+        };
+
+        assert_eq!(ceiling.passed(), Some(DEFAULT));
+
+        // As the relay does it: the question at the reap, and the close after
+        // it — see `crate::sessions::relay`.
+        std::fs::remove_file(made.join("memory.events")).expect("as a kernel's own rmdir does");
+        drop(ceiling);
+
+        assert!(!made.exists(), "the cgroup goes however the session ended");
     }
 
     /// The join a session makes before it execs: the descriptor is opened out

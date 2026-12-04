@@ -228,6 +228,19 @@ impl Closing {
         self
     }
 
+    /// The cgroup this session ran under its **Memory Ceiling** in, for the one
+    /// thing that is read off it rather than held by it: whether the kernel
+    /// killed the session for passing the ceiling — see
+    /// [`super::ceiling::Ceiling::passed`].
+    ///
+    /// **Asked where the session is reaped**, which is before this is handed to
+    /// [`Closing::close`] and so before the cgroup is torn down. Nothing on a
+    /// machine with no ceiling to make, where no session is ever a **Memory
+    /// Kill**.
+    pub(crate) fn ceiling(&self) -> Option<&super::ceiling::Ceiling> {
+        self.ceiling.as_ref()
+    }
+
     /// The same, holding the root this launch shares — see the field.
     pub(crate) fn sharing(mut self, share: Share) -> Closing {
         self.share = Some(share);
