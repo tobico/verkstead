@@ -438,7 +438,13 @@ flowchart LR
   wrapping-fix*): the session that read the picks is the one that carried them
   out, so its ending cleanly is the whole of its report, a fresh `.tasks/`
   backlog on the branch is what sends spun-off work back to be built, and one
-  that dies is a stop with Resume meaning the review over from the start.
+  that dies is a stop. *Refined 2026-12-04, building resume-carry-ons*: that
+  stop's Resume **carries the dead session on** rather than meaning the review
+  over from the start — ADR-0030's reading, the session that read the branch and
+  made the findings being the one participant worth having back — with the
+  Question Set it was idling on left open across the stop and the fresh reading
+  kept as the fallback. Every way back in means it: the press, a restart's
+  startup pass, a login's own carry-on after a sign-out, and an arrival.
   Nothing is dispatched from what was picked. Commit feedback consolidates here:
   there are **no
   per-commit review states**; commits are viewable events, and the wrap-up

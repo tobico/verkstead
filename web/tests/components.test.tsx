@@ -449,7 +449,7 @@ describe("Update", () => {
   /// A rebuild that failed is the row's trouble line.
   it("draws a failed rebuild's line on the row", async () => {
     const line =
-      "The annex couldn't be updated: error: builder for '/nix/store/abc-verkstead.drv' failed with exit code 1.";
+      "The annex couldn't be updated: builder for '/nix/store/abc-verkstead.drv' failed with exit code 1.";
 
     pane(annex({ state: "Running", trouble: line }));
 

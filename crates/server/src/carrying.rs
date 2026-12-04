@@ -417,6 +417,54 @@ fn carrying_it_on(occasion: Occasion, harness: AgentType, session: &str) -> Stri
     )
 }
 
+/// And the one thing a fallback costs that the reasons above do not say: the
+/// **Answers** to a Question Set the gone session had already been given, which
+/// nothing now is going to read.
+///
+/// The Set was answered and the session that was to act on those answers is the
+/// one not being carried on, so what the human decided reaches nobody: the
+/// session that had their picks is gone, and whatever starts instead begins from
+/// the record, which holds the decisions and nothing about how far the doing had
+/// got. Said because they made those decisions and would otherwise watch the
+/// work start again over the top of them with the Timeline saying only that a
+/// resume could not be made.
+///
+/// **Beside [`instead`] rather than inside it**, because the two are different
+/// facts and only one of them is every fallback's: a Conversation carried on
+/// over a Set nobody had answered loses nothing here, the question still being
+/// the human's to answer. So this is written by the caller that knows the Set was
+/// answered, and the reason the resume could not be made is [`instead`]'s to say
+/// in the Notice beside it.
+///
+/// Written whether or not anybody is looking and never refused for, as every
+/// Notice in this module is: what starts is settled by the time this is called,
+/// and one that could not be written costs the telling rather than the work.
+pub(crate) async fn stranded(
+    pool: &SqlitePool,
+    nudges: &Nudges,
+    conversation_id: i64,
+    set_id: i64,
+) {
+    tracing::info!(
+        conversation_id,
+        set_id,
+        "the session that was to act on this Set's Answers is not being carried on, so \
+         nothing here has read them",
+    );
+
+    noted(pool, nudges, conversation_id, &nobody_read(set_id)).await;
+}
+
+/// The Notice [`stranded`] writes, whole — parted from the writing for
+/// [`carrying_it_on`]'s reason.
+fn nobody_read(set_id: i64) -> String {
+    format!(
+        "You answered question set {set_id}, and the session that was to act on your answers \
+         isn't being carried on, so nothing here has read them. What runs now starts from this \
+         timeline instead."
+    )
+}
+
 /// One sentence on the Conversation's Timeline, and the pages told it is there.
 ///
 /// [`crate::mirroring::memory`]'s own write beside the sync these are mostly

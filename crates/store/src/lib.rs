@@ -115,7 +115,7 @@ pub use companions::{
 };
 pub use continuations::{
     Continued, carrying_a_conversation, continue_on_arrival, sets_as_they_landed,
-    take_up_the_conversation, the_last_session,
+    take_up_the_conversation, the_last_session, the_last_session_asked,
 };
 pub use conversations::{
     AdoptedPullRequest, Base, Chosen, Closable, ClosableCompanion, Closing, Conversation,

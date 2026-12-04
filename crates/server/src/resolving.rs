@@ -160,13 +160,16 @@ pub(crate) async fn resolve(state: &AppState, conversation_id: i64) -> anyhow::R
          wrapping up again from no attempts spent",
     );
 
-    // As found rather than afresh, which is the whole of what makes this press
-    // different from a steer into Wrapping: the review is settled, so
-    // [`crate::review::run`] reads that and launches nothing.
+    // And the review is read off the record like everything else here, which is
+    // what makes this press different from a steer into Wrapping without any
+    // argument having to say so: a Conversation that reached Done had its branch
+    // read and the human read the review, so what [`crate::review::run`] finds
+    // is a review already settled and it launches nothing. A steer takes that
+    // settle away as it goes, which is the human saying read it again.
     //
     // Each of the watchers takes a registration of its own as it is spawned,
     // which is the handover this one is held across.
-    crate::wrapping::watching(state, conversation_id, crate::wrapping::Reviewing::AsFound);
+    crate::wrapping::watching(state, conversation_id);
     drop(driving);
 
     // The Timeline has the press and the move on it, and the sidebar row has a

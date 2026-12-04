@@ -1034,5 +1034,25 @@ adds no suspicion beyond the 1.x case.
   that is fine. **A backend with no phrase is skipped rather than matched
   against nothing**: the matcher compares the opening of a line against the
   phrase, so an empty one matches every line there is.
+  **And a carried-on claude session is watched with the latch already raised**
+  (*refined 2026-12-04, after a carried-on run was stopped at once by the
+  banner its resume drew*). The phrase is read in all
+  three records a session leaves for every backend, as it always was — but
+  claude writes its banner into its own log as a line of the conversation and
+  draws every message of one it resumes, that one among them, so the banner the
+  run stopped on lands back on the terminal and the frame of a session whose
+  window has come back, and the run stopped again on the first flush. The
+  sign-out's answer — reading the phrase in the log alone, which is what
+  [ADR-0022](0022-verkstead-runs-the-login.md) settled for claude's `/login`
+  line — is no answer here: claude writes this one as a record of its own kind
+  rather than as the failed turn's answer, and a record of that kind is read as
+  the backend's own bookkeeping, so the Transcript never carries it and reading
+  the phrase there alone would be reading it nowhere. So what the carry-on gets
+  is the latch the repaints are already held off by, raised from the start: the
+  redraw is the wait that has already been stopped on, the first look that finds
+  no banner in any record with the session still printing lets it go, and a
+  window really run out of after that is a new wait with a stop of its own. One
+  line per backend says which of them draws what it resumes, and only claude's
+  has been watched doing it.
 - **No account switching**, unchanged: an exhausted Profile is a wait on any
   backend, never a reason to spend a different one.

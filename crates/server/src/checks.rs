@@ -307,11 +307,11 @@ pub(crate) async fn afresh(state: AppState, conversation_id: i64) {
     // Conversation that came back with its checks watched and nobody reading its
     // branch would wait on a review that was never going to happen.
     //
-    // And its review from the start, which is the same forgetting as the
-    // attempts above: a review found already asking is what the press is an
-    // answer to, so it is read past rather than stopped over a second time. See
-    // [`crate::review::afresh`].
-    crate::wrapping::watching(&state, conversation_id, crate::wrapping::Reviewing::Afresh);
+    // And its review with it, which the watchers see to for themselves: a review
+    // found already asking is what the press is an answer to, so it is the
+    // session that asked carried on rather than a stop over it a second time.
+    // See [`crate::review::picked_up`].
+    crate::wrapping::watching(&state, conversation_id);
 }
 
 /// What one look at the checks decided.

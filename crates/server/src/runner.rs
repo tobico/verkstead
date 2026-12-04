@@ -2324,7 +2324,7 @@ pub(crate) async fn following_up(
         // And a launch that never happened settled nothing, so what was held
         // for it is made good here instead — the relaunched grilling's own last
         // step, and for its reason.
-        made_good(&state, conversation_id, &held).await;
+        made_good(&state, conversation_id, &held, None).await;
         return;
     };
 
@@ -2564,7 +2564,7 @@ async fn owed_a_pull_request(state: &AppState, conversation_id: i64) -> bool {
 /// A read that fails is read as *no*, which is the way round everything about
 /// this decision falls: the readings it guards are what a launch has always made,
 /// and a database that was briefly busy is no reason to stop making them.
-async fn carrying_on(state: &AppState, conversation_id: i64) -> bool {
+pub(crate) async fn carrying_on(state: &AppState, conversation_id: i64) -> bool {
     match store::carrying_a_conversation(&state.pool, conversation_id).await {
         Ok(carrying) => carrying,
 
@@ -2854,7 +2854,7 @@ pub(crate) async fn investigating(
     else {
         // And a launch that never happened settled nothing, so what was held
         // for it is made good here instead.
-        made_good(&state, conversation_id, &held).await;
+        made_good(&state, conversation_id, &held, None).await;
         return;
     };
 
@@ -3338,7 +3338,13 @@ async fn held_open(state: &AppState, conversation_id: i64, again: bool) -> Vec<i
 /// question standing in front of the human with nobody behind it.
 ///
 /// Locked the way [`left_open`] locks, that being what this is making good.
-async fn made_good(state: &AppState, conversation_id: i64, held: &[i64]) {
+///
+/// `stranded` is the other half of the same promise, and it is said rather than
+/// locked: a Set the human had already answered has nobody idling on it, so what
+/// a launch that never happened costs there is the Answers reaching no session at
+/// all. See [`crate::carrying::stranded`], and [`crate::sessions::Held`], where
+/// the launch makes the same promise good from its own end.
+async fn made_good(state: &AppState, conversation_id: i64, held: &[i64], stranded: Option<i64>) {
     for &set_id in held {
         tracing::info!(
             conversation_id,
@@ -3348,6 +3354,10 @@ async fn made_good(state: &AppState, conversation_id: i64, held: &[i64]) {
         );
 
         crate::review::closed(state, conversation_id, set_id).await;
+    }
+
+    if let Some(set_id) = stranded {
+        crate::carrying::stranded(&state.pool, &state.nudges, conversation_id, set_id).await;
     }
 }
 
@@ -3599,17 +3609,32 @@ pub(crate) enum Reviewed {
 /// `said` is what was written on those pull requests before this started, which
 /// the caller reads inside the Turn it is holding and records as addressed — so
 /// this session is the one that proposes about it, and nothing else is sent to.
+///
+/// `held` is the Question Set this wrap's review was idling on where that
+/// session is being carried on, held open for it rather than locked — see
+/// [`crate::review::picked_up`], and [`held_open`], which is the same reversal a
+/// relaunched round makes.
+///
+/// `stranded` is the same Set where the human has **already answered** it, which
+/// is nothing to hold and something to say: the session being carried on is the
+/// one thing that was ever going to read those Answers, so a resume that cannot
+/// be made is the human's decisions reaching nobody. Said by whichever end finds
+/// out — see [`crate::sessions::Held`], and [`made_good`].
 pub(crate) async fn review(
     state: &AppState,
     conversation_id: i64,
     on: Option<String>,
     said: Option<String>,
+    held: &[i64],
+    stranded: Option<i64>,
 ) -> Reviewed {
     proposing(
         state,
         conversation_id,
         Prompt::Reviewing { on, said },
         "review",
+        held,
+        stranded,
     )
     .await
 }
@@ -3620,12 +3645,18 @@ pub(crate) async fn review(
 /// human, and lands what they accepted — about a batch of comments rather than
 /// about the branch. `said` is that batch, which the caller reads and records as
 /// addressed inside the Turn it is holding.
+///
+/// Nothing is held for one: a batch session's proposal is closed as the stop
+/// over its gone session is raised, which is the batch half's own rule — see
+/// [`crate::responding`].
 pub(crate) async fn respond(state: &AppState, conversation_id: i64, said: &str) -> Reviewed {
     proposing(
         state,
         conversation_id,
         Prompt::Responding(said.to_owned()),
         "batch session",
+        &[],
+        None,
     )
     .await
 }
@@ -3660,15 +3691,27 @@ pub(crate) async fn respond(state: &AppState, conversation_id: i64, said: &str) 
 /// further question first: whether anything the human accepted was left
 /// unlanded. See [`crate::review`] and [`crate::responding`].
 ///
-/// `what` names the session in the log, which is the one place the two differ
-/// here.
+/// `what` names the session in the log, which is one of the two things the two
+/// differ over here.
+///
+/// `held` and `stranded` are the other: what the caller held open, and what it
+/// held off saying, for the resume this launch is about to try — which are the
+/// review's alone, see [`review`]. The launch settles both whichever way its own
+/// reading comes out, and a launch that never happened settles neither, which is
+/// what [`made_good`] is for.
 async fn proposing(
     state: &AppState,
     conversation_id: i64,
     inside: Prompt,
     what: &'static str,
+    held: &[i64],
+    stranded: Option<i64>,
 ) -> Reviewed {
-    let Some(mut session) = launch(state, conversation_id, inside).await else {
+    let Some(mut session) = launch_holding(state, conversation_id, inside, held, stranded).await
+    else {
+        // And a launch that never happened settled nothing, so what was held for
+        // it is made good here instead.
+        made_good(state, conversation_id, held, stranded).await;
         return Reviewed::Nothing;
     };
 
@@ -4647,7 +4690,7 @@ async fn launch_in_turn_holding(
         return None;
     }
 
-    launch_holding(state, conversation_id, inside, held).await
+    launch_holding(state, conversation_id, inside, held, None).await
 }
 
 /// The Pairing a session on `role` is launched under, of what the Conversation
@@ -4717,16 +4760,21 @@ fn under(
 /// be taken here: a wrap-up takes the Turn before it decides what to dispatch,
 /// and a lock taken twice by the one task is a task waiting on itself.
 async fn launch(state: &AppState, conversation_id: i64, inside: Prompt) -> Option<Session> {
-    launch_holding(state, conversation_id, inside, &[]).await
+    launch_holding(state, conversation_id, inside, &[], None).await
 }
 
-/// The same, with whatever Question Set a relaunch held open for the resume this
+/// The same, with whatever a relaunch held off settling for the resume this
 /// launch is about to try — see [`launch_in_turn_holding`], and [`held_open`].
+///
+/// `held` is the Question Sets left open rather than locked, and `stranded` a Set
+/// already answered whose Answers nothing will read where the resume comes out
+/// *no*. The launch settles both, which is what [`crate::sessions::Held`] is for.
 async fn launch_holding(
     state: &AppState,
     conversation_id: i64,
     inside: Prompt,
     held: &[i64],
+    stranded: Option<i64>,
 ) -> Option<Session> {
     let conversation = match store::load_conversation(&state.pool, conversation_id).await {
         Ok(Some(conversation)) => conversation,
@@ -4857,12 +4905,13 @@ async fn launch_holding(
             &pairing,
             &prompt,
             inside.retires_memos(),
-            // Whatever the caller held open for a resume it may not get, which
-            // is empty for every launch but the one that reverses the locking —
-            // see [`held_open`], and [`crate::sessions::Held`]. A launch handed
-            // none locks none, whatever else it finds open.
+            // Whatever the caller held off settling for a resume it may not
+            // get, which is nothing for every launch but the ones that reverse
+            // the locking — see [`held_open`], and [`crate::sessions::Held`]. A
+            // launch handed none settles none, whatever else it finds open.
             crate::sessions::Held {
                 sets: held,
+                stranded,
                 settlements: &state.settlements,
             },
         )
