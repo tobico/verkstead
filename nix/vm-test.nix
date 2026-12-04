@@ -79,6 +79,25 @@ let
   # subtree. Inside the unit it is `/sys/fs/cgroup` itself, that being what
   # `ProtectControlGroups = "private"` makes of it.
   unitCgroup = "/sys/fs/cgroup/system.slice/verkstead.service";
+
+  # And that same figure as a sentence says it, which is what the server writes
+  # into the Notice the human reads and into the note the carried session is
+  # primed with. Written down rather than derived, because it is what the test
+  # greps for at both ends: `ceiling::said` is where the rule lives, and this is
+  # what it prints for the figure above — binary multiples under decimal names,
+  # so 128 of 1024² reads `128 MB`.
+  ceilingSaid = "128 MB";
+
+  # Where the sessions of the memory subtest say what they were given, and stand
+  # still until the test has looked at them.
+  #
+  # Under the shared build cache, which is the one directory a session may write
+  # that this test can read from outside it: everything else a session has is
+  # either its own Worktree, which the server is free to move, or inside a mount
+  # namespace that goes with the session. The subtest makes it, and a session
+  # that does not find it is one of the Conversation pressed earlier rather than
+  # of this run — see `harness` below.
+  channel = "${cacheDir}/memory";
 in
 
 testers.runNixOSTest {
@@ -294,6 +313,130 @@ testers.runNixOSTest {
             --setenv SCCACHE_CACHE_SIZE 30G \
             ${report} "$worktree"
       '';
+
+      # A `claude` on the machine's own system profile, which is where a session
+      # looks for its harness (ADR-0011) — and the whole of what makes the memory
+      # subtest below a run of real *sessions* rather than a probe standing
+      # beside one. What it is there to ask is what no probe can be: whether the
+      # running server reads the kernel's account of the kill off the cgroup,
+      # says so on the Timeline, carries the Conversation on by itself, and pulls
+      # up at the third one in a row.
+      #
+      # It reads itself off the line `Agents::argv` composes for a Claude
+      # session — `claude --model <model> <prompt> --session-id|--resume <id>
+      # --dangerously-skip-permissions` — so the prompt is `$3`, which of the two
+      # resumes this is, is `$4`, and the session's own name is `$5`. See
+      # `crates/server/src/sessions.rs`.
+      #
+      # Its own tools are named by store path rather than looked for: a session's
+      # `PATH` is composed over the system profile and holds plenty, but what
+      # this runs has to be the same on a profile somebody has changed.
+      harness = pkgs.writeShellScriptBin "claude" ''
+        set -u
+
+        PATH=${pkgs.coreutils}/bin:${pkgs.gnugrep}/bin:$PATH
+        export PATH
+
+        # The two questions that are not a session: the login a press asks about
+        # before it starts anything, and the version the dependencies step
+        # reads. Answered first, because neither of them carries a prompt — and
+        # answered rather than refused, a Profile reading as signed out being a
+        # press that never gets as far as a session.
+        case "''${1-}" in
+        auth)
+            exit 0
+            ;;
+        --version)
+            printf '1.0.0 (Claude Code)\n'
+            exit 0
+            ;;
+        esac
+
+        # Claude's own record of this conversation, which is what a carry-on
+        # resumes: the server looks for it under the `projects/` entry named
+        # after the Worktree, and a resume with nothing there is Verkstead's own
+        # resume standing in for the harness's — which would be a carry-on
+        # proving the wrong half. The entry is named the way
+        # `sandbox::root::entry_named` names it, that being the rule claude
+        # itself follows.
+        entry=$(printf '%s' "$PWD" | tr -c 'a-zA-Z0-9' '-')
+        mkdir -p "$HOME/.claude/projects/$entry"
+        printf '%s\n' \
+            '{"type":"assistant","message":{"content":[{"type":"text","text":"Working."}]}}' \
+            >> "$HOME/.claude/projects/$entry/''${5-unnamed}.jsonl"
+
+        # Every session of this test but the memory subtest's, which is the
+        # grilling of the Conversation pressed further up: that press is made
+        # long before there is a ceiling anything could be killed at, so a
+        # session of it says a word and finishes. The directory is what the
+        # subtest makes to say that it has begun.
+        if [ ! -d ${channel} ]; then
+            printf 'nothing to find out here\r\n'
+            exit 0
+        fi
+
+        # And the session that has to still be there at the end, which is the
+        # whole of what *alone* comes to: it stands still in a cgroup of its own
+        # while another Conversation's sessions are killed three times over, and
+        # is running still when they have been. The file is the test's word that
+        # this is that session — placed before the press that starts it and taken
+        # away once it is standing, so however many sessions follow, exactly one
+        # has the role.
+        if [ -f ${channel}/beside ]; then
+            printf 'standing beside it\r\n'
+            : > ${channel}/at-beside
+            while [ ! -f ${channel}/go-beside ]; do sleep 0.05; done
+            printf 'let go\r\n'
+            exit 0
+        fi
+
+        # Which launch of the run this is, counted by the session rather than by
+        # the test: the gate below has to be named before the session is there
+        # to stand at it, and the only thing that knows a session has started is
+        # the session.
+        launch=$(cat ${channel}/launches 2>/dev/null || printf 0)
+        launch=$((launch + 1))
+        printf '%s' "$launch" > ${channel}/launches
+
+        say() {
+            printf 'verkstead-session %s.%s=%s\n' "$launch" "$1" "$2" \
+                >> ${channel}/report
+        }
+
+        # Which of the two resumes this launch is, and whether it was told what
+        # stopped the session before it. The prompt is grepped rather than kept:
+        # a whole prime is some thousands of words of skill, and what the
+        # assertion is about is one sentence of it.
+        case "''${4-}" in
+        --resume) say resumed yes ;;
+        *) say resumed no ;;
+        esac
+
+        if printf '%s' "''${3-}" | grep -q 'memory ceiling of ${ceilingSaid}'; then
+            say primed yes
+        else
+            say primed no
+        fi
+
+        printf 'session %s\r\n' "$launch"
+
+        # Standing still until the test has read the cgroup the server made for
+        # this session off the kernel, which is the one assertion that has to be
+        # made while the session is still alive to be in one.
+        : > ${channel}/at-"$launch"
+        while [ ! -f ${channel}/go-"$launch" ]; do sleep 0.05; done
+
+        # And the runaway, which says nothing about itself: what it is is its
+        # ending, and a word in this source would be a word in the Capture
+        # whichever way it went. Bounded at four times the ceiling, so a ceiling
+        # that did not land is a failed assertion rather than a dead VM — a
+        # session that comes back from this says so, and nothing else does.
+        ${pkgs.python3}/bin/python3 -c 'held = [bytearray(8 * 1024 * 1024) for _ in range(${
+          toString (runaway / (8 * 1024 * 1024))
+        })]'
+        say survived "$?"
+      '';
+
       # One process put inside a cgroup and then replaced by what it was asked
       # to run, which is the shape of a session's own placing: a process joins
       # its cgroup *before* it execs, so that everything it goes on to start is
@@ -484,6 +627,12 @@ testers.runNixOSTest {
         pkgs.gh
         pkgs.gh-stack
         pkgs.nodejs
+
+        # And a `claude` where a session looks for one, which is what lets the
+        # memory subtest be a run of real sessions under the real server — see
+        # `harness` above for what it does, and why it is on this profile rather
+        # than inside a sandbox the test builds.
+        harness
       ];
 
       # A sandbox under the packaged unit, run on demand rather than at boot.
@@ -1018,24 +1167,51 @@ testers.runNixOSTest {
         ).strip()
 
 
-    def save_author(name, email):
-        """Write the git author down the way the settings page writes it, and
-        the way the wizard's git step writes it on a machine nobody has set up
-        yet: `POST /api/ui/settings`, carrying the whole of `config.yaml`.
+    def opened(conversation):
+        """One Conversation as the workbench reads it: the Timeline, where every
+        Notice Verkstead wrote about it is, and the badge that says what it is
+        waiting on."""
+        return json.loads(
+            machine.succeed(
+                "curl -sf"
+                f" http://127.0.0.1:8422/api/ui/conversations/{conversation}"
+            )
+        )
 
-        Read first and then saved, because one request is the whole file: a
-        section left out of a save is a section emptied, so every part of it but
-        the author's goes back exactly as it was read a moment before. A value
-        nobody typed goes back empty rather than as the default it is being
-        shown as — which is what leaves the build cache's size the default the
-        sandbox probe reads further down — and the installation's own binds are
-        filtered out, being the unit's word rather than anything this file
-        holds. The Author's uuid and display name go back as read too: a `null`
-        uuid, on a machine with no Author yet, is the save that makes the first.
-        """
-        stood = json.loads(
+
+    def notices(conversation):
+        """Every Notice on that Timeline, oldest first — which is where a run
+        nobody was watching says what it decided."""
+        return [
+            event["Notice"]
+            for event in opened(conversation)["timeline"]
+            if "Notice" in event
+        ]
+
+
+    def settings():
+        """`config.yaml` as the settings page reads it."""
+        return json.loads(
             machine.succeed("curl -sf http://127.0.0.1:8422/api/ui/settings")
         )
+
+
+    def settings_saved(**changed):
+        """Save the whole of `config.yaml` back the way the settings page saves
+        it — `POST /api/ui/settings` — with `changed` laid over what it reads
+        first.
+
+        Read and then saved, because one request is the whole file: a section
+        left out of a save is a section emptied, so every part of it the caller
+        is not changing goes back exactly as it was read a moment before. A
+        value nobody typed goes back empty rather than as the default it is
+        being shown as — which is what leaves the build cache's size the default
+        the sandbox probe reads further down — and the installation's own binds
+        are filtered out, being the unit's word rather than anything this file
+        holds. The Author goes back as read too: a `null` uuid, on a machine
+        with no Author yet, is the save that makes the first.
+        """
+        stood = settings()
 
         def sized(language):
             """A language's size as a save says it: what somebody typed, and the
@@ -1047,73 +1223,104 @@ testers.runNixOSTest {
 
             return ""
 
-        saved = json.loads(
-            post(
-                "/api/ui/settings",
+        sending = {
+            "git_author": stood["git_author"],
+            "github_token": "Keep",
+            "languages": [
                 {
-                    "git_author": {
-                        "id": stood["git_author"]["id"],
-                        "display_name": stood["git_author"]["display_name"],
-                        "name": name,
-                        "email": email,
-                    },
-                    "github_token": "Keep",
-                    "languages": [
-                        {
-                            "name": language["name"],
-                            "enabled": language["enabled"],
-                            "size": sized(language),
-                        }
-                        for language in stood["languages"]
-                    ],
-                    "cleanup": {
-                        which: {
-                            "enabled": step["enabled"],
-                            "days": str(step["days"]) if step["days_configured"] else "",
-                        }
-                        for which, step in stood["cleanup"].items()
-                    },
-                    "at_once": {
-                        **{
-                            which: str(stood["at_once"][which])
-                            if stood["at_once"][f"{which}_configured"]
-                            else ""
-                            for which in ("roadmap_stages", "conversations")
-                        },
-                        # The tick those two stand under, where the read left it:
-                        # a switch has two answers and no empty state, so a save
-                        # that said nothing about it would untick it.
-                        "stages_side_by_side": stood["at_once"]["stages_side_by_side"],
-                    },
-                    "conflict_resolution": stood["conflict_resolution"],
-                    "share_on_done": stood["share_on_done"],
-                    "sandbox_binds": [
-                        f"{entry['repo']}={entry['path']}" if entry["repo"] else entry["path"]
-                        for entry in stood["paths"]["binds"]
-                        if entry["source"] == "Settings"
-                    ],
-                    # And the memory ceiling as the page would send it: what
-                    # somebody wrote, and the empty string for the device's own
-                    # default being shown — which is what leaves this machine at
-                    # the 8 GB the unit passes. `null` on a platform that bounds
-                    # what a session reaches and not what it takes, where the
-                    # page draws no field at all.
-                    "session_memory_ceiling": (
-                        stood["memory_ceiling"]["size"]
-                        if stood["memory_ceiling"]
-                        and stood["memory_ceiling"]["size_configured"]
-                        else ""
-                    ),
-                    "ignored_comments": "Keep",
-                    "mcp_servers": "Keep",
-                    "instructions": "Keep",
+                    "name": language["name"],
+                    "enabled": language["enabled"],
+                    "size": sized(language),
+                }
+                for language in stood["languages"]
+            ],
+            "cleanup": {
+                which: {
+                    "enabled": step["enabled"],
+                    "days": str(step["days"]) if step["days_configured"] else "",
+                }
+                for which, step in stood["cleanup"].items()
+            },
+            "at_once": {
+                **{
+                    which: str(stood["at_once"][which])
+                    if stood["at_once"][f"{which}_configured"]
+                    else ""
+                    for which in ("roadmap_stages", "conversations")
                 },
-            )
+                # The tick those two stand under, where the read left it: a
+                # switch has two answers and no empty state, so a save that said
+                # nothing about it would untick it.
+                "stages_side_by_side": stood["at_once"]["stages_side_by_side"],
+            },
+            "conflict_resolution": stood["conflict_resolution"],
+            "share_on_done": stood["share_on_done"],
+            "sandbox_binds": [
+                f"{entry['repo']}={entry['path']}" if entry["repo"] else entry["path"]
+                for entry in stood["paths"]["binds"]
+                if entry["source"] == "Settings"
+            ],
+            # And the memory ceiling as the page would send it: what somebody
+            # wrote, and the empty string for the device's own default being
+            # shown — which is what leaves this machine at the 8 GB the unit
+            # passes until the memory subtest writes a figure of its own. `null`
+            # on a platform that bounds what a session reaches and not what it
+            # takes, where the page draws no field at all.
+            "session_memory_ceiling": (
+                stood["memory_ceiling"]["size"]
+                if stood["memory_ceiling"] and stood["memory_ceiling"]["size_configured"]
+                else ""
+            ),
+            "ignored_comments": "Keep",
+            "mcp_servers": "Keep",
+            "instructions": "Keep",
+        }
+        sending.update(changed)
+
+        return json.loads(post("/api/ui/settings", sending))
+
+
+    def save_author(name, email):
+        """Write the git author down the way the settings page writes it, and
+        the way the wizard's git step writes it on a machine nobody has set up
+        yet.
+
+        Its own read of the page before the save's, for the uuid and the display
+        name: those two go back as they came, and a save that invented either
+        would be writing a second Author rather than filling this one in.
+        """
+        stood = settings()
+
+        saved = settings_saved(
+            git_author={
+                "id": stood["git_author"]["id"],
+                "display_name": stood["git_author"]["display_name"],
+                "name": name,
+                "email": email,
+            }
         )
 
         author = saved["settings"]["git_author"]
         assert (author["name"], author["email"]) == (name, email), (
             f"the author was saved as {saved['settings']['git_author']}"
+        )
+
+
+    def save_memory_ceiling(size):
+        """And the Memory Ceiling, written the way the Sandbox pane's field
+        writes it: the `config.yaml` key, read at every session spawn, so what a
+        save changes is the next session rather than the server.
+
+        Which is the whole reason the memory subtest can set one at all. The
+        unit passes this device's default and a unit is restarted to change it;
+        the key is the human's, and nothing here is restarted between the save
+        and the press that reads it.
+        """
+        saved = settings_saved(session_memory_ceiling=size)
+        ceiling = saved["settings"]["memory_ceiling"]
+
+        assert (ceiling["size"], ceiling["size_configured"]) == (size, True), (
+            f"the ceiling was saved as {ceiling}"
         )
 
 
@@ -1776,5 +1983,329 @@ testers.runNixOSTest {
         machine.succeed("systemctl is-active --quiet verkstead.service")
         machine.succeed("curl -sf http://127.0.0.1:8422/api/v1/health")
         machine.succeed("swapoff /swapfile")
+
+    with subtest("a session the kernel kills for memory is carried on, and the third stops the run"):
+        # The other half of ADR-0032, and the half the probe above cannot be
+        # asked about at all: what the *server* does when the kernel takes a
+        # session away. The crate tests stage the fact onto a session's ending
+        # row by hand, a dev shell being delegated no cgroup to make a real kill
+        # in — so this is the one place the whole of it runs, from the kernel's
+        # own count through the reap, the Notice, the carry-on and the brake.
+        #
+        # Real sessions under the real unit, and what they run is the `claude`
+        # on this machine's system profile — see `harness`. What they say they
+        # were given comes back through the shared build cache, that being the
+        # one directory a session may write that this test can read.
+        machine.succeed("install -d -o verkstead -g verkstead -m 0755 ${channel}")
+
+        # The ceiling, written where a human writes one: the `config.yaml` key,
+        # which is read at every session spawn. So this is in force for the
+        # presses below with nothing restarted — and the 8 GB the unit passes,
+        # asserted further up, is what it is being written over.
+        #
+        # In bytes, which is one of the figures that key takes, so that the
+        # number read back off `memory.max` below is the same number this
+        # names. What becomes of `8 GB`, `8G` and `8192M` is the grammar's own
+        # to answer and the crate tests'.
+        save_memory_ceiling("${toString ceiling}")
+
+        # Two Conversations, both of them an Investigate: one session with one
+        # job is the shortest run there is with a driver behind it, so it wants
+        # one Pairing rather than three and has no Question Set to answer before
+        # anything starts. Off a Repo registered further up.
+        repos = json.loads(machine.succeed("curl -sf http://127.0.0.1:8422/api/ui/repos"))
+        inside = next(row["id"] for row in repos if row["path"] == "/srv/repos/inside")
+
+
+        def an_investigation(question):
+            """A Conversation with one session to come, pressed: the Pairing, the
+            Process, the Brief and the start, and nothing else is wanted."""
+            started = json.loads(post("/api/ui/conversations", {"repo_id": inside}))
+            conversation = started["Started"]["id"]
+
+            chosen = post(
+                f"/api/ui/conversations/{conversation}/implementation-pairing",
+                {"profile_id": profile_id, "model": model},
+            )
+            assert chosen == '"Chosen"', f"the Pairing was answered {chosen}"
+
+            picked = post(
+                f"/api/ui/conversations/{conversation}/process",
+                {"process": "Investigate"},
+            )
+            assert picked == '"Picked"', f"the Process was answered {picked}"
+
+            post(
+                f"/api/ui/conversations/{conversation}/brief", {"markdown": question}
+            )
+
+            opening = post(f"/api/ui/conversations/{conversation}/grill", {})
+            assert opening == '"Started"', f"the press was answered {opening}"
+
+            return conversation
+
+
+        def live_cgroups():
+            """Every session cgroup under the unit's own that holds a process,
+            which is every session running on this box — read from outside the
+            unit, where `ProtectControlGroups` is not in the way."""
+            return [
+                found
+                for found in machine.succeed(
+                    "ls -d ${unitCgroup}/session-* 2>/dev/null || true"
+                ).split()
+                if machine.succeed(f"cat {found}/cgroup.procs").strip()
+            ]
+
+
+        # The session that has to still be there at the end, started first and
+        # left standing. *Alone* is a claim about everything a kill did not
+        # touch, and another Conversation's session running through all three of
+        # them is the whole of it — the probe above proves the same thing of two
+        # cgroups it made itself, and this proves it of two real sessions under
+        # the real server. The file is what tells this session from the run's,
+        # and it goes as soon as the session is standing.
+        machine.succeed("touch ${channel}/beside")
+        beside = an_investigation("Something else, which nobody is to interrupt.")
+        machine.wait_until_succeeds("test -e ${channel}/at-beside")
+        machine.succeed("rm -f ${channel}/beside")
+
+        standing_beside = live_cgroups()
+        assert len(standing_beside) == 1, (
+            f"expected the one session to be standing beside the run: {standing_beside}"
+        )
+
+        # And the Conversation whose sessions are the ones that run out.
+        investigation = an_investigation(
+            "What does a session do when it runs out of memory?"
+        )
+
+
+        def said_by_the_sessions():
+            """What the sessions of this run have reported, keyed by which launch
+            said it: `2.primed` is whether the second one was told why the first
+            one went."""
+            printed = machine.succeed("cat ${channel}/report 2>/dev/null || true")
+
+            return dict(
+                line.removeprefix("verkstead-session ").split("=", 1)
+                for line in printed.splitlines()
+                if line.startswith("verkstead-session ")
+            )
+
+
+        def standing(launch):
+            """Wait for launch `launch` to reach its gate, which is a session
+            running with nothing allocated yet."""
+            machine.wait_until_succeeds(f"test -e ${channel}/at-{launch}")
+
+
+        def let_go(launch):
+            """And let it have the memory, which is what kills it."""
+            machine.succeed(f"touch ${channel}/go-{launch}")
+
+
+        # The first session, standing still inside the cgroup the server made
+        # for it — which is the one moment the cgroup can be read, a session's
+        # own going with the session.
+        #
+        # **This is the assertion a hardening change would fail.** `Delegate`
+        # says the unit may write its own subtree and `ProtectControlGroups`
+        # can take that straight back; a server that could not write these three
+        # files runs every session with no ceiling and says so only in its log.
+        # So they are read back off the kernel here, on a real session's own
+        # cgroup, rather than inferred from the kill below.
+        standing(1)
+
+        live = [found for found in live_cgroups() if found not in standing_beside]
+        assert len(live) == 1, (
+            f"expected the runaway to be in a cgroup of its own: {live}"
+        )
+
+        cgroup = live[0]
+        assert machine.succeed(f"cat {cgroup}/memory.max").strip() == "${toString ceiling}", (
+            "the ceiling the key names is on the session's own cgroup, so the "
+            "delegated subtree really was writable under this unit's hardening"
+        )
+        assert machine.succeed(f"cat {cgroup}/memory.swap.max").strip() == "0", (
+            "and nothing of the session can reach swap"
+        )
+        assert machine.succeed(f"cat {cgroup}/memory.oom.group").strip() == "1", (
+            "and the kernel kills the cgroup as a whole rather than whichever "
+            "of its processes was fattest"
+        )
+
+        reported = said_by_the_sessions()
+        assert reported["1.resumed"] == "no", (
+            f"the first session of a run opens a conversation: {reported}"
+        )
+        assert reported["1.primed"] == "no", (
+            "and is told nothing about a ceiling, there being nothing yet to "
+            f"tell it: {reported}"
+        )
+
+        # And then it is let have the memory. From here nothing is pressed: the
+        # kill is not a restart and nobody is at this terminal, so what starts
+        # the session after it is the server reading the kernel's own count at
+        # the reap.
+        let_go(1)
+
+        # The second session, which is the carry-on (ADR-0030, amended by
+        # ADR-0032). Two things about it, and they are the whole of what the
+        # amendment is for: it is the harness's own conversation resumed rather
+        # than a fresh prime that could set the agent a different job, and it was
+        # told what stopped the one before it, naming the figure.
+        standing(2)
+
+        reported = said_by_the_sessions()
+        assert reported["2.resumed"] == "yes", (
+            "the harness is told to resume the conversation the kernel killed, "
+            f"rather than being opened on a fresh one: {reported}"
+        )
+        assert reported["2.primed"] == "yes", (
+            "and it is primed with the ceiling it passed, which is the one thing "
+            f"a carried session is told about why it stopped: {reported}"
+        )
+
+        # And the human is told in a Notice rather than a stop: nothing is
+        # waiting on them, the Conversation having already started again.
+        carried = [
+            notice["html"]
+            for notice in notices(investigation)
+            if "ran out of memory and the kernel ended it" in notice["html"]
+        ]
+        assert len(carried) == 1, f"the one kill, said once: {carried}"
+        assert "ceiling of ${ceilingSaid}" in carried[0], (
+            f"the figure it passed, as this device set it: {carried[0]!r}"
+        )
+        assert "nothing waiting on you" in carried[0], (
+            f"and that this is not a Conversation to come and look at: {carried[0]!r}"
+        )
+        assert opened(investigation)["blocked_on"] is None, (
+            "which is the whole of what makes it a Notice: a Conversation "
+            "carrying on is not one waiting on a press"
+        )
+
+        # The second kill, and the third session — the second carry-on, which is
+        # a fair second chance and the last one there is.
+        let_go(2)
+        standing(3)
+        let_go(3)
+
+        # And the brake. Three in an unbroken row is the evidence that the agent
+        # is not narrowing anything, and what is on the other side of carrying on
+        # again is an account spent overnight on one command.
+        machine.wait_until_succeeds(
+            "curl -sf"
+            f" http://127.0.0.1:8422/api/ui/conversations/{investigation}"
+            " | grep -q 'all ran out of memory'"
+        )
+
+        view = opened(investigation)
+        brake = next(
+            event["Notice"]
+            for event in view["timeline"]
+            if "Notice" in event and "all ran out of memory" in event["Notice"]["html"]
+        )
+
+        assert "The last 3 sessions all ran out of memory" in brake["html"], (
+            f"the stop says it kept happening, and how many times: {brake['html']!r}"
+        )
+        assert "ceiling of ${ceilingSaid}" in brake["html"], (
+            f"against what figure: {brake['html']!r}"
+        )
+        assert "Verkstead has stopped" in brake["html"], (
+            "and that Verkstead is what pulled up, which is the first thing "
+            f"somebody deciding what to do next needs: {brake['html']!r}"
+        )
+        assert view["blocked_on"] == brake["id"], (
+            "and the badge points at it, which is what makes this a Conversation "
+            "waiting on the human rather than one being carried on"
+        )
+        assert not view["stopped_by_hand"], (
+            "nobody pressed Stop: this is Verkstead's own decision"
+        )
+
+        carried_on = [
+            notice["html"]
+            for notice in notices(investigation)
+            if "Verkstead is carrying the conversation on" in notice["html"]
+        ]
+        assert len(carried_on) == 2, (
+            "with two carry-ons behind it and no third — the brake says the carrying "
+            f"on is what has stopped, which is not one of them: {carried_on}"
+        )
+
+        # And nothing was launched behind the stop, which is the loop itself
+        # being over: a fourth session would be at a gate by now.
+        machine.sleep(5)
+        machine.fail("test -e ${channel}/at-4")
+        assert machine.succeed("cat ${channel}/launches").strip() == "3", (
+            "three sessions, and the third of them is the last"
+        )
+
+        # The service through all three of them: never stopped over a kill
+        # inside it, which at systemd's own `OOMPolicy` default is what ended
+        # `verkstead.service` over one Conversation's `bun test`.
+        result = machine.succeed(
+            "systemctl show -p Result --value verkstead.service"
+        ).strip()
+        assert result == "success", f"the unit was stopped over the kills: {result}"
+        machine.succeed("systemctl is-active --quiet verkstead.service")
+        machine.succeed("curl -sf http://127.0.0.1:8422/api/v1/health")
+
+        # And *alone*, which is what the session standing beside the run was
+        # started for: it ran in a cgroup of its own through all three kills and
+        # is running in it still, its Conversation never stopped over somebody
+        # else's and never told a word about one. The three that were killed left
+        # nothing of their own behind.
+        still = live_cgroups()
+        assert still == standing_beside, (
+            "the cgroups of the three killed sessions are gone and the one "
+            f"beside them is exactly where it was: {still}"
+        )
+
+        untouched = opened(beside)
+        assert untouched["blocked_on"] is None, (
+            "the Conversation beside the run is not waiting on anything: nothing "
+            "of a kill in another cgroup reached it"
+        )
+        assert not [
+            notice
+            for notice in notices(beside)
+            if "ran out of memory" in notice["html"]
+        ], "and nothing of one was written on its Timeline either"
+
+        # Then it is let go, and waited for: the channel is taken away below, and
+        # a session still watching for its gate inside it would be one watching a
+        # path that is not there any more. Its cgroup emptying is what says it
+        # has gone — `cgroup.procs` reads empty, or the directory has been torn
+        # down with the session, and either answers the same thing.
+        machine.succeed("touch ${channel}/go-beside")
+        machine.wait_until_fails(f"grep -q . {standing_beside[0]}/cgroup.procs")
+
+        # And the last of the three things that went wrong: the way back in ran
+        # the same test again. A stop Verkstead decided on is one a restart does
+        # not pick up, so the server is restarted here and the Conversation has
+        # to be exactly where the brake left it.
+        #
+        # The channel goes first, so that a session which did start would say a
+        # word and finish rather than running away again — what is being read is
+        # whether one started at all, and a fourth Capture on this Timeline is
+        # what would say so.
+        machine.succeed("rm -rf ${channel}")
+        machine.succeed("systemctl restart verkstead.service")
+        machine.wait_until_succeeds("curl -sf http://127.0.0.1:8422/api/v1/health")
+        machine.sleep(5)
+
+        view = opened(investigation)
+        assert view["blocked_on"] == brake["id"], (
+            "the Conversation is still stopped on the brake's own Notice, which "
+            "is what keeps the restart loop from starting again"
+        )
+        assert len([event for event in view["timeline"] if "AgentOutput" in event]) == 3, (
+            "and the three sessions it ran are all of them: the one that was "
+            "killed, and the two it was carried on into"
+        )
   '';
 }

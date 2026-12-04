@@ -26,4 +26,4 @@ carried session be told why it was killed.
 - [x] 04: Carried on, and told why — [details](04-carried-on.md)
 - [x] 05: Three in a row stops for you — [details](05-three-in-a-row.md)
 - [x] 06: The ceiling is configurable — [details](06-configurable-ceiling.md)
-- [ ] 07: The VM test ties it together — [details](07-vm-test.md) — on linux
+- [x] 07: The VM test ties it together — [details](07-vm-test.md) — on linux
