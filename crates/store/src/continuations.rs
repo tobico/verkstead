@@ -95,6 +95,27 @@ pub struct Continued {
     ///
     /// `false` is an arrival, and every row read off the record's own sessions.
     pub cut_off: bool,
+
+    /// And the **Memory Ceiling** that session was killed for passing, in bytes,
+    /// where the kernel is what stopped it (ADR-0032).
+    ///
+    /// **The one occasion whose figure travels on the row**, because the one
+    /// thing it changes is a sentence the launch writes: the session carried on
+    /// is told what it passed, which is ADR-0032's amendment to
+    /// ADR-0030's silence about why a session stopped. The ceiling is read off
+    /// the killed session's own ending, where the reap wrote it — see
+    /// [`super::the_last_ending`] — and written here because the device's figure
+    /// may have been changed from a phone between the kill and the launch, and
+    /// because by the time the launch reads this the newest session on the
+    /// record is the carried one.
+    ///
+    /// A cut-off like any other beside that: it rides on [`Continued::cut_off`]
+    /// rather than instead of it, so a kill between two steps is read as between
+    /// two steps and nothing is written at all.
+    ///
+    /// `None` is every other ending, every other occasion, and every row written
+    /// before there was a ceiling.
+    pub memory_killed: Option<u64>,
 }
 
 /// The two tables: the conversation a launch continues, one at most per
@@ -161,6 +182,24 @@ pub(crate) async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             .execute(pool)
             .await
             .context("adding the column saying the session was cut off")?;
+    }
+
+    // And the ceiling a **Memory Kill** passed, where that is what cut the
+    // session off, so that the sentence the carried session is primed with can
+    // name it (ADR-0032). The same way again: a database from before there was
+    // a ceiling holds rows that were no memory kill, which is what a null says.
+    let there: Option<(String,)> =
+        sqlx::query_as("SELECT name FROM pragma_table_info('continued_sessions') WHERE name = ?")
+            .bind("memory_killed")
+            .fetch_optional(pool)
+            .await
+            .context("looking for the column naming the ceiling a cut-off session passed")?;
+
+    if there.is_none() {
+        sqlx::query("ALTER TABLE continued_sessions ADD COLUMN memory_killed INTEGER")
+            .execute(pool)
+            .await
+            .context("adding the column naming the ceiling a cut-off session passed")?;
     }
 
     // Keyed by the Conversation and the id the Set was asked under, because that
@@ -262,7 +301,10 @@ pub async fn sets_as_they_landed(
 /// An arrival's, an answer's that widened the sandbox, a *Keep it here*'s, and a
 /// session's that was cut off part way through its step — see
 /// [`Continued::widened_by`], [`Continued::kept_here_by`] and
-/// [`Continued::cut_off`], which say which.
+/// [`Continued::cut_off`], which say which. A cut-off the kernel made by killing
+/// the session for memory carries the ceiling it passed as well, that being the
+/// one occasion whose note says why the session before it ended — see
+/// [`Continued::memory_killed`].
 ///
 /// Written over whatever is there, the way an arriving row is: a Conversation
 /// that has come and gone and come back again is carrying on from the newest
@@ -275,12 +317,13 @@ pub async fn continue_on_arrival(
 ) -> Result<()> {
     sqlx::query(
         "INSERT INTO continued_sessions
-             (conversation_id, session_id, agent_type, widened_by, kept_here_by, cut_off)
-         VALUES (?, ?, ?, ?, ?, ?)
+             (conversation_id, session_id, agent_type, widened_by, kept_here_by, cut_off,
+              memory_killed)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(conversation_id) DO UPDATE
              SET session_id = excluded.session_id, agent_type = excluded.agent_type,
                  widened_by = excluded.widened_by, kept_here_by = excluded.kept_here_by,
-                 cut_off = excluded.cut_off",
+                 cut_off = excluded.cut_off, memory_killed = excluded.memory_killed",
     )
     .bind(conversation_id)
     .bind(&continued.session_id)
@@ -288,6 +331,11 @@ pub async fn continue_on_arrival(
     .bind(continued.widened_by)
     .bind(continued.kept_here_by)
     .bind(continued.cut_off)
+    .bind(
+        continued
+            .memory_killed
+            .map(|bytes| i64::try_from(bytes).unwrap_or(i64::MAX)),
+    )
     .execute(pool)
     .await
     .with_context(|| {
@@ -300,9 +348,17 @@ pub async fn continue_on_arrival(
 /// One row of `continued_sessions` as it comes back: the session and its harness,
 /// then the three columns that say which occasion left it standing — the Set that
 /// widened a sandbox, the Set that kept the work here, and whether the session was
-/// cut off. Every one of the three null is an arrival, which is what wrote the
-/// first of these rows and what a row from before any of the columns existed is.
-type Row = (String, String, Option<i64>, Option<i64>, Option<bool>);
+/// cut off — and the ceiling a cut-off that was a **Memory Kill** passed. Every
+/// one of the first three null is an arrival, which is what wrote the first of
+/// these rows and what a row from before any of the columns existed is.
+type Row = (
+    String,
+    String,
+    Option<i64>,
+    Option<i64>,
+    Option<bool>,
+    Option<i64>,
+);
 
 /// What the next launch for `conversation_id` carries on from, **spent in the
 /// same breath**.
@@ -322,7 +378,7 @@ pub async fn take_up_the_conversation(
 
     let row: Option<Row> = sqlx::query_as(
         "DELETE FROM continued_sessions WHERE conversation_id = ?
-         RETURNING session_id, agent_type, widened_by, kept_here_by, cut_off",
+         RETURNING session_id, agent_type, widened_by, kept_here_by, cut_off, memory_killed",
     )
     .bind(conversation_id)
     .fetch_optional(&mut *tx)
@@ -335,7 +391,8 @@ pub async fn take_up_the_conversation(
         .await
         .context("taking up a carried conversation")?;
 
-    let Some((session_id, agent_type, widened_by, kept_here_by, cut_off)) = row else {
+    let Some((session_id, agent_type, widened_by, kept_here_by, cut_off, memory_killed)) = row
+    else {
         return Ok(None);
     };
 
@@ -355,6 +412,7 @@ pub async fn take_up_the_conversation(
         // Null for every row written before the column was there, which is an
         // arrival — the same reading the two Set columns get from a null.
         cut_off: cut_off.unwrap_or(false),
+        memory_killed: memory_killed.map(i64::unsigned_abs),
     }))
 }
 
@@ -439,5 +497,6 @@ pub async fn the_last_session(
         widened_by: None,
         kept_here_by: None,
         cut_off: false,
+        memory_killed: None,
     }))
 }

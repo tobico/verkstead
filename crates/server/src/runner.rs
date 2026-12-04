@@ -1868,6 +1868,19 @@ async fn follow_inline(
         return;
     }
 
+    // And the kernel ended it for passing its Memory Ceiling, which is the one
+    // way of going wrong that is not a run to stop: the Notice is written and
+    // the Conversation is driven on by itself, there being somewhere obvious for
+    // a session that has just taken the box to go next. See
+    // [`crate::memory_kills`], and ADR-0032.
+    //
+    // Asked before the branch is read, as the guard above is: what a memory kill
+    // committed is beside the point, the launch about to happen reading the
+    // branch for itself.
+    if crate::memory_kills::carried_on(&state, conversation_id, event_id).await {
+        return;
+    }
+
     // Read after the session is over, which is after its relay has waited out the
     // final sweep of the branch: a session's last act is usually a commit, and it
     // lands a poll after the process that made it has gone.
@@ -2080,6 +2093,12 @@ pub(crate) async fn instructed(
             event_id,
             "the instruction session was stopped from outside, so nothing is asked about it",
         );
+        return;
+    }
+
+    // And a memory kill is carried on rather than stopped over — see
+    // [`crate::memory_kills`], and ADR-0032.
+    if crate::memory_kills::carried_on(&state, conversation_id, event_id).await {
         return;
     }
 
@@ -2357,6 +2376,13 @@ pub(crate) async fn following_up(
             event_id,
             "the follow-up session was stopped from outside, so nothing is said about it",
         );
+        return;
+    }
+
+    // And a memory kill is carried on rather than stopped over — see
+    // [`crate::memory_kills`], and ADR-0032. A round is a conversation, so what
+    // the carry-on picks up is the round the human was mid-sentence in.
+    if crate::memory_kills::carried_on(&state, conversation_id, event_id).await {
         return;
     }
 
@@ -2889,6 +2915,13 @@ pub(crate) async fn investigating(
             event_id,
             "the investigating session was stopped from outside, so nothing is said about it",
         );
+        return;
+    }
+
+    // And a memory kill is carried on rather than stopped over — see
+    // [`crate::memory_kills`], and ADR-0032. An investigation has the one job it
+    // was opened with whoever launches it, so the carry-on cannot change it.
+    if crate::memory_kills::carried_on(&state, conversation_id, event_id).await {
         return;
     }
 
@@ -3699,6 +3732,16 @@ async fn proposing(
         return Reviewed::Nothing;
     }
 
+    // And a memory kill is carried on rather than stopped over — see
+    // [`crate::memory_kills`], and ADR-0032. Nothing left for the caller to say
+    // either way, which is what [`Reviewed::Nothing`] is: the wrap-up's own
+    // watchers are what the carry-on starts again, a Wrapping Conversation
+    // having no cut-off to read and a Review whose session is gone reading the
+    // branch afresh (ADR-0030).
+    if crate::memory_kills::carried_on(state, conversation_id, event_id).await {
+        return Reviewed::Nothing;
+    }
+
     match ended.badly() {
         Some(how) => Reviewed::Stopped {
             how,
@@ -3895,6 +3938,20 @@ async fn see_out(
             step = ?step,
             "the run was stopped from outside, so the backlog stops here without asking",
         );
+        return None;
+    }
+
+    // And the kernel ended it for passing its Memory Ceiling, which is the one
+    // way of going wrong that is not a run to stop: the Notice is written and
+    // the Conversation is driven on by itself, so the step is taken up again by
+    // the session the kill cut off rather than waiting for a press. See
+    // [`crate::memory_kills`], and ADR-0032.
+    //
+    // `None` here as a stop is, the loop above this having nothing left to do:
+    // what starts the step again is the recompute the carry-on goes through, and
+    // a loop carrying straight on would launch a fresh session for the step
+    // instead of the one that was mid-turn in it.
+    if crate::memory_kills::carried_on(state, conversation_id, event_id).await {
         return None;
     }
 

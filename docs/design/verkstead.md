@@ -582,7 +582,14 @@ flowchart LR
   back in does it — the press, a login's own carry-on after a sign-out, a
   restart's startup pass, an arrival — and a conversation that finished its
   step still gets the recompute, there being no conversation to lose. See
-  [ADR-0030](../adr/0030-a-cut-off-session-is-carried-on.md). It is the first
+  [ADR-0030](../adr/0030-a-cut-off-session-is-carried-on.md). **And a fifth way
+  back in is nobody's press at all** (*refined 2026-12-04, building
+  fix-oom/04-carried-on*): a session the kernel killed for passing its memory
+  ceiling leaves no stop to be pressed, so the server writes the notice and
+  drives the next launch itself, off the fact it recorded at the reap — and
+  that carried session is the one told why it stopped, in a sentence naming the
+  figure it passed. Every driver that would otherwise stop the run asks first,
+  the decision being one wherever the work was being built. It is the first
   row of the conversation actions menu (*refined 2026-08-30, building
   status-button*),
   above the stops because it is the one go among them — so it is reached from

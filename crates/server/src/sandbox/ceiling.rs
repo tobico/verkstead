@@ -52,6 +52,39 @@ use std::path::{Path, PathBuf};
 /// where a machine says otherwise.
 pub(crate) const DEFAULT: u64 = 8 * 1024 * 1024 * 1024;
 
+/// The ceiling as a sentence names it: `8 GB`.
+///
+/// **Binary units under decimal names**, which is what every half of this
+/// already says: `memory.max` takes bytes, [`DEFAULT`] is eight of 1024³, and
+/// ADR-0032, `CONTEXT.md` and the module above all call that *8 GB*. The
+/// decimal reading a file's size is said in — see [`crate::skills::sized`] —
+/// would call the same figure 8.6 GB, which is a number nobody wrote about a
+/// ceiling somebody did.
+///
+/// Rounded to a tenth, with the tenth dropped where it is nothing, because what
+/// the number is for is a reader knowing what was passed rather than accounting.
+/// Said in one place because two readers say it — the human's **Notice** and the
+/// sentence the carried session is primed with — and a ceiling named two ways
+/// would read as two ceilings.
+pub(crate) fn said(bytes: u64) -> String {
+    for (unit, scale) in [
+        ("GB", 1024.0 * 1024.0 * 1024.0),
+        ("MB", 1024.0 * 1024.0),
+        ("kB", 1024.0),
+    ] {
+        if bytes as f64 >= scale {
+            let figure = format!("{:.1}", bytes as f64 / scale);
+
+            return format!("{} {unit}", figure.strip_suffix(".0").unwrap_or(&figure),);
+        }
+    }
+
+    match bytes {
+        1 => "1 byte".to_owned(),
+        bytes => format!("{bytes} bytes"),
+    }
+}
+
 /// The subgroup the server's own processes live in, under the delegated root.
 ///
 /// Named rather than left to systemd's `DelegateSubgroup=`, which would do the
@@ -727,6 +760,30 @@ oom 1
 oom_kill 3
 oom_group_kill 1
 ";
+
+    /// **The default is said the way everything written about it says it**, and
+    /// that is the whole of why [`said`] exists: the figure is binary and the
+    /// name is decimal, so eight of 1024³ reads as *8 GB* rather than as the
+    /// 8.6 GB a decimal scale would make of it.
+    #[test]
+    fn the_ceiling_is_said_the_way_it_is_written_down() {
+        assert_eq!(said(DEFAULT), "8 GB");
+        assert_eq!(said(20 * 1024 * 1024 * 1024), "20 GB");
+        assert_eq!(said(1024 * 1024 * 1024), "1 GB");
+    }
+
+    /// And a figure nobody rounded reads to a tenth, in whichever unit keeps it
+    /// to a few digits: the number is for a reader knowing what was passed
+    /// rather than for accounting.
+    #[test]
+    fn a_ceiling_nobody_rounded_is_said_to_a_tenth() {
+        assert_eq!(said(1_500_000_000), "1.4 GB");
+        assert_eq!(said(512 * 1024 * 1024), "512 MB");
+        assert_eq!(said(4_096), "4 kB");
+        assert_eq!(said(900), "900 bytes");
+        assert_eq!(said(1), "1 byte");
+        assert_eq!(said(0), "0 bytes");
+    }
 
     /// The one key [`Ceiling::passed`] asks about, found by its name rather
     /// than by where it sits — the file grows a key a kernel version at a time.

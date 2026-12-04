@@ -4330,7 +4330,14 @@ async fn carried_on(
         // and nothing was renumbered, so the id the agent asked under is the id
         // the Set has, and a note saying it twice would be inventing a change.
         crate::carrying::Occasion::CutOff => {
-            skills::cut_off(&idled_on_here(pool, conversation.id).await)
+            skills::cut_off(None, &idled_on_here(pool, conversation.id).await)
+        }
+
+        // And the one cut-off that is told what stopped it, with the ceiling
+        // the row carries: a session mid-turn in the thing that killed it is
+        // the one reader ADR-0030's silence is wrong for (ADR-0032).
+        crate::carrying::Occasion::RanOutOfMemory(bytes) => {
+            skills::cut_off(Some(bytes), &idled_on_here(pool, conversation.id).await)
         }
     };
 

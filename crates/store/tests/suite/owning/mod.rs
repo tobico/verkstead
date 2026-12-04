@@ -754,6 +754,7 @@ async fn written_straight_in(pool: &SqlitePool, id: i64, companion: i64, event: 
             widened_by: None,
             kept_here_by: None,
             cut_off: false,
+            memory_killed: None,
         },
     )
     .await

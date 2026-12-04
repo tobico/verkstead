@@ -134,6 +134,7 @@ async fn the_last_session_is_the_one_to_carry_on_from() {
             widened_by: None,
             kept_here_by: None,
             cut_off: false,
+            memory_killed: None,
         }),
         "the newest of them, rather than the first: an older one is a conversation \
          somebody had already left",
@@ -186,6 +187,7 @@ async fn taking_the_conversation_up_spends_it() {
         widened_by: None,
         kept_here_by: None,
         cut_off: false,
+        memory_killed: None,
     };
 
     continue_on_arrival(&pool, id, &continued).await.unwrap();
@@ -228,6 +230,7 @@ async fn asking_whether_there_is_a_conversation_to_carry_on_does_not_spend_it() 
         widened_by: None,
         kept_here_by: None,
         cut_off: false,
+        memory_killed: None,
     };
 
     continue_on_arrival(&pool, id, &continued).await.unwrap();
@@ -263,6 +266,7 @@ async fn a_conversation_carried_on_for_an_answer_names_its_set() {
         widened_by: Some(12),
         kept_here_by: None,
         cut_off: false,
+        memory_killed: None,
     };
 
     continue_on_arrival(&pool, id, &continued).await.unwrap();
@@ -287,6 +291,7 @@ async fn a_conversation_kept_here_names_its_set() {
         widened_by: None,
         kept_here_by: Some(14),
         cut_off: false,
+        memory_killed: None,
     };
 
     continue_on_arrival(&pool, id, &continued).await.unwrap();
@@ -313,6 +318,7 @@ async fn a_conversation_carried_on_after_a_cut_off_names_no_set() {
         widened_by: None,
         kept_here_by: None,
         cut_off: true,
+        memory_killed: None,
     };
 
     continue_on_arrival(&pool, id, &continued).await.unwrap();
@@ -321,6 +327,40 @@ async fn a_conversation_carried_on_after_a_cut_off_names_no_set() {
         take_up_the_conversation(&pool, id).await.unwrap(),
         Some(continued),
         "the cut-off comes back with the session it stopped, and no Set beside it",
+    );
+}
+
+/// **And a cut-off the kernel made carries the ceiling it passed**, which is the
+/// fifth occasion and the one whose note says why the session before it ended
+/// (ADR-0032, amending ADR-0030).
+///
+/// A cut-off with a figure beside it rather than an occasion of its own in the
+/// record: what the kill changes is one sentence the launch writes, so the flag
+/// still says the session was stopped part way through its step and the figure
+/// says what stopped it. Written here rather than read at the launch because by
+/// then the newest session of the Conversation is the carried one, and its own
+/// ending is unwritten.
+#[tokio::test]
+async fn a_conversation_carried_on_after_a_memory_kill_carries_the_ceiling() {
+    let (_dir, pool) = fresh_pool().await;
+    let id = conversation(&pool).await;
+
+    let continued = Continued {
+        session_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".to_owned(),
+        agent_type: AgentType::Claude,
+        widened_by: None,
+        kept_here_by: None,
+        cut_off: true,
+        memory_killed: Some(8 * 1024 * 1024 * 1024),
+    };
+
+    continue_on_arrival(&pool, id, &continued).await.unwrap();
+
+    assert_eq!(
+        take_up_the_conversation(&pool, id).await.unwrap(),
+        Some(continued),
+        "the figure that was in force comes back with the session it killed, and \
+         the cut-off beside it",
     );
 }
 
@@ -358,6 +398,7 @@ async fn coming_back_again_carries_on_from_the_newer_session() {
                 widened_by: None,
                 kept_here_by: None,
                 cut_off: false,
+                memory_killed: None,
             },
         )
         .await

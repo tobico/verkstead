@@ -188,6 +188,9 @@ pub mod matching;
 /// ever spoken to from here — see ADR-0021, where an unreachable server never
 /// holds a launch.
 mod mcp;
+/// The session the kernel ended for passing its **Memory Ceiling**, and the
+/// carry-on that answers one rather than a stop (ADR-0032).
+mod memory_kills;
 /// Leaving a Memo for the sessions after this one, from a building session
 /// alone (ADR-0023).
 mod memos;

@@ -1750,6 +1750,17 @@ pub(crate) fn kept(set_id: i64, title: Option<&str>) -> String {
 /// rather than that anybody stopped it, there being nothing here that knows
 /// which.
 ///
+/// **Except where `ceiling` names one**, which is the one exception there is and
+/// is ADR-0032's amendment to the rule above. A session the kernel killed for
+/// passing its **Memory Ceiling** is told so, with the figure it passed, because
+/// what it is mid-turn in is the thing that killed it: told, it narrows the work,
+/// runs it in parts or says it cannot be run here, and not told it runs the same
+/// thing again — which is what the restart loop the ceiling answers was made of.
+/// One sentence, beside the one above rather than instead of it: nothing else
+/// about the work changed, and the agent still needs to know it is the session it
+/// was. `None` is every other way a session is cut off, and every session on a
+/// Mac or a Windows box, where there is no ceiling to pass.
+///
 /// **`sets` is the one thing it does go on about**, where there are any: a
 /// blocking ask is a wait held open by a command running in the session's
 /// sandbox, and that command died with the process. So the agent comes back to a
@@ -1758,12 +1769,23 @@ pub(crate) fn kept(set_id: i64, title: Option<&str>) -> String {
 /// [`moved`]'s: nothing moved and nothing was renumbered, so there is one id per
 /// Set and it is the one the agent already has. Empty for a session that was
 /// idling on nothing, which is told nothing about Sets at all.
-pub(crate) fn cut_off(sets: &[i64]) -> String {
+pub(crate) fn cut_off(ceiling: Option<u64>, sets: &[i64]) -> String {
     let mut note = "The session that was running here stopped part way through its step, and \
                     this session is that one carried on rather than a new one. \
                     Nothing about the work has changed: the worktree, the branch and the \
                     sandbox are the ones you had. Carry on from where you were.\n"
         .to_owned();
+
+    if let Some(ceiling) = ceiling {
+        note.push_str(&format!(
+            "\nWhat stopped it was memory: the session passed this device's memory ceiling of \
+             {ceiling}, and the kernel ended it and everything it had started. The ceiling is \
+             the same for this session, so whatever you were running when it went is a thing \
+             to run differently — narrower, in parts, or not on this device at all — rather \
+             than again as it was.\n",
+            ceiling = crate::sandbox::ceiling::said(ceiling),
+        ));
+    }
 
     if sets.is_empty() {
         return note;
@@ -6537,7 +6559,7 @@ mod tests {
     /// which, so the sentence claims neither.
     #[test]
     fn the_cut_off_note_says_the_session_stopped_and_not_who_stopped_it() {
-        let note = cut_off(&[]);
+        let note = cut_off(None, &[]);
 
         assert!(
             note.contains("The session that was running here stopped part way through its step"),
@@ -6553,13 +6575,45 @@ mod tests {
             "and a session that was idling on nothing is told nothing about \
              Sets: {note:?}",
         );
+        assert!(
+            !note.contains("memory"),
+            "and a cut-off that was not a memory kill says nothing about one: {note:?}",
+        );
+    }
+
+    /// **And the one cut-off that is told why is the memory kill**, with the
+    /// ceiling it passed in the figure the device's own documents use (ADR-0032,
+    /// amending ADR-0030).
+    ///
+    /// The sentence sits beside the one above rather than instead of it: nothing
+    /// about the work changed, so the agent still needs to know it is the
+    /// session it was — and it needs to know that the thing it is mid-turn in is
+    /// what killed it, or it runs the same thing again.
+    #[test]
+    fn a_memory_kill_is_the_one_cut_off_whose_note_says_why() {
+        let note = cut_off(Some(8 * 1024 * 1024 * 1024), &[]);
+
+        assert!(
+            note.contains("The session that was running here stopped part way through its step"),
+            "it is still the cut-off's own note: {note:?}",
+        );
+        assert!(
+            note.contains("passed this device's memory ceiling of 8 GB"),
+            "with the ceiling named in the figure everything written about it \
+             uses: {note:?}",
+        );
+        assert!(
+            note.contains("rather than again as it was."),
+            "and what to do about it, which is the whole reason this one is \
+             told: {note:?}",
+        );
     }
 
     /// And the Sets it was idling on are named under the ids it asked them
     /// under, with the line that fetches the Answers the dead wait was holding.
     #[test]
     fn the_cut_off_note_names_the_sets_it_was_idling_on_once_each() {
-        let note = cut_off(&[7, 9]);
+        let note = cut_off(None, &[7, 9]);
 
         assert!(
             note.contains("Set 7 is still open: `verkstead answers 7`")
