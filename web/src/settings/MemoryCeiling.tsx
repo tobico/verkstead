@@ -175,11 +175,14 @@ export function MemoryCeiling(): JSX.Element {
 
             <form class={styles.ceiling} onSubmit={commit}>
               {/* The two things about this figure a human cannot read off it:
-                  what happens at it, and when a change takes effect. */}
+                  what happens at it, and when a change takes effect. Two
+                  sentences, which is what `docs/copy.md` allows an explanation
+                  beside a control — so what happens at the ceiling is one
+                  sentence rather than two. */}
               <Note>
-                A session that goes past this is ended, and nothing else on the
-                machine is. The conversation carries on, with a note saying what
-                happened. A change applies from the next session, and stops
+                A session that goes past this is ended, nothing else on the
+                machine is, and the conversation carries on with a note saying
+                what happened. A change applies from the next session, and stops
                 nothing.
               </Note>
 
