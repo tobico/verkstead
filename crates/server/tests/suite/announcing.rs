@@ -651,13 +651,29 @@ async fn a_member_that_answers_nothing_is_dimmed_and_owed_the_telling() {
     let held = being_asked(&b.workbench()).await;
     let mut page = Listening::open(&b.workbench()).await;
 
-    allow(&b.workbench(), &held[0].request).await;
-    b.tellings.told().await;
-
     // The press answered before the dimming happened, so an open page holds a
     // row that was live when it was read: it has to be told the list moved, or
     // the member that was off stays drawn as reachable until a reload.
-    while page.nudge().await != Nudge::Devices {}
+    //
+    // Read while the press is still going, as a page reads it, rather than
+    // waiting for it to finish first. This one press says Devices a dozen times
+    // over as its pieces land — the telling's own word at the end of it, and
+    // one from each mirror that read the member which is not there and could
+    // not — and a listener that read nothing until the press was over found the
+    // backlog run over and the stream ended, which is what tells a browser to
+    // read everything back and tells this test nothing. The same reading
+    // `tests/suite/unlinking.rs` makes of the press that takes a row away, for
+    // the same reason: notify-only is a stream of kinds rather than a sequence
+    // (ADR-0009), so what this page is owed is that the kind its section is
+    // drawn from arrives at all.
+    let pressed_on = b.workbench();
+    tokio::join!(
+        async { while page.nudge().await != Nudge::Devices {} },
+        async {
+            allow(&pressed_on, &held[0].request).await;
+            b.tellings.told().await;
+        },
+    );
 
     assert_eq!(
         b.cluster().await,
