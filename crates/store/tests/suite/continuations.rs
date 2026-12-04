@@ -24,8 +24,9 @@ use std::time::Duration;
 use sqlx::SqlitePool;
 use verkstead_store::{
     Account, AgentType, Continued, Ended, Pairing, ProfileFacts, carrying_a_conversation,
-    continue_on_arrival, create_profile, end_session, open_database, register_repo, start_capture,
-    start_conversation, take_up_the_conversation, the_last_ending, the_last_session,
+    continue_on_arrival, create_profile, end_session, memory_kills_in_a_row, open_database,
+    register_repo, start_capture, start_conversation, take_up_the_conversation, the_last_ending,
+    the_last_session,
 };
 
 /// The device every Conversation started here is ranked by, named the way a
@@ -605,5 +606,186 @@ async fn an_ending_says_whether_the_session_was_killed_for_passing_its_ceiling()
         Some(Some(8 * 1024 * 1024 * 1024)),
         "the figure that was in force as well as the fact, because the sentence \
          a carried session is told names the ceiling it passed",
+    );
+}
+
+/// A session of that Conversation **killed for passing its memory ceiling**:
+/// ended by the kernel, so it exits by signal with no code and its row names the
+/// figure it passed.
+///
+/// Answers with the Event it printed into, as its neighbours do.
+async fn ran_out(pool: &SqlitePool, id: i64, session: &str) -> i64 {
+    let event = killed(pool, id, session, AgentType::Claude).await;
+
+    end_session(
+        pool,
+        event,
+        None,
+        Duration::from_secs(94),
+        true,
+        Some(8 * 1024 * 1024 * 1024),
+    )
+    .await
+    .unwrap();
+
+    event
+}
+
+/// **The row of memory kills is counted back from the newest session**, which is
+/// what the brake is held against: two carry the Conversation on and the third
+/// stops it for the human (ADR-0032).
+///
+/// Counted back rather than up, because what the count has to read is *this
+/// Conversation is looping now*. A Conversation with a kill in its history and
+/// work done since is working, and a counter would have to remember to forget
+/// that.
+#[tokio::test]
+async fn the_memory_kills_in_a_row_are_counted_back_from_the_newest_session() {
+    let (_dir, pool) = fresh_pool().await;
+    let id = conversation(&pool).await;
+
+    assert_eq!(
+        memory_kills_in_a_row(&pool, id, 3).await.unwrap(),
+        0,
+        "a Conversation no session has ever run on is in no row of anything",
+    );
+
+    ran_out(&pool, id, "11111111-1111-4111-8111-111111111111").await;
+
+    assert_eq!(
+        memory_kills_in_a_row(&pool, id, 3).await.unwrap(),
+        1,
+        "the kill in hand is itself the first of the row, the relay having \
+         written its row as it reaped",
+    );
+
+    ran_out(&pool, id, "22222222-2222-4222-8222-222222222222").await;
+
+    assert_eq!(
+        memory_kills_in_a_row(&pool, id, 3).await.unwrap(),
+        2,
+        "two in a row, which is the second carry-on rather than the stop",
+    );
+
+    ran_out(&pool, id, "33333333-3333-4333-8333-333333333333").await;
+
+    assert_eq!(
+        memory_kills_in_a_row(&pool, id, 3).await.unwrap(),
+        3,
+        "and the third, which is where the brake comes on",
+    );
+}
+
+/// **And a session that ended any other way breaks the row**, which is the whole
+/// of what makes the count consecutive: an occasional kill scattered across a
+/// long Conversation never accumulates to a stop.
+///
+/// All three of the other endings, because each is a different shape of *not a
+/// memory kill* and the reading has to be the same for all of them: a clean
+/// exit, an ordinary signal kill with nothing in the cgroup to say why, and a
+/// session Verkstead ended itself, which leaves no ending row at all.
+#[tokio::test]
+async fn a_session_that_ended_any_other_way_breaks_the_row_of_kills() {
+    let (_dir, pool) = fresh_pool().await;
+    let id = conversation(&pool).await;
+
+    ran_out(&pool, id, "11111111-1111-4111-8111-111111111111").await;
+    ran_out(&pool, id, "22222222-2222-4222-8222-222222222222").await;
+
+    // A clean exit: the agent came back from being told what it did, narrowed
+    // the thing it was doing, and ran its turn out.
+    ran(
+        &pool,
+        id,
+        "33333333-3333-4333-8333-333333333333",
+        AgentType::Claude,
+    )
+    .await;
+
+    assert_eq!(
+        memory_kills_in_a_row(&pool, id, 3).await.unwrap(),
+        0,
+        "the two behind it are history rather than a row, so the next kill is a \
+         first one again",
+    );
+
+    ran_out(&pool, id, "44444444-4444-4444-8444-444444444444").await;
+
+    assert_eq!(
+        memory_kills_in_a_row(&pool, id, 3).await.unwrap(),
+        1,
+        "which is what keeps a Conversation that hits the ceiling once a day \
+         from stopping on the third day",
+    );
+
+    // An ordinary crash: something else killed the process, so there is no code
+    // to read and nothing in its cgroup said this was the memory.
+    let event = killed(
+        &pool,
+        id,
+        "55555555-5555-4555-8555-555555555555",
+        AgentType::Claude,
+    )
+    .await;
+
+    end_session(&pool, event, None, Duration::from_secs(12), true, None)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        memory_kills_in_a_row(&pool, id, 3).await.unwrap(),
+        0,
+        "a signal kill the cgroup said nothing about breaks the row too, the \
+         two endings being told apart by the figure and nothing else",
+    );
+
+    ran_out(&pool, id, "66666666-6666-4666-8666-666666666666").await;
+
+    // And a session Verkstead ended itself, which writes no ending row at all:
+    // its step had landed, or the human pressed something, and neither is a
+    // session that ran out of memory.
+    killed(
+        &pool,
+        id,
+        "77777777-7777-4777-8777-777777777777",
+        AgentType::Claude,
+    )
+    .await;
+
+    assert_eq!(
+        memory_kills_in_a_row(&pool, id, 3).await.unwrap(),
+        0,
+        "a session with no ending row is one Verkstead ended, which is work \
+         between the kills rather than another of them",
+    );
+}
+
+/// And the count never looks further back than it was asked to, which is what
+/// keeps it one small read on a Conversation with hundreds of sessions behind
+/// it: the answer at the horizon is *at least this many*, and what the brake
+/// does with a longer row is what it does with that one.
+#[tokio::test]
+async fn the_count_stops_at_the_horizon_it_was_given() {
+    let (_dir, pool) = fresh_pool().await;
+    let id = conversation(&pool).await;
+
+    for session in [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+        "44444444-4444-4444-8444-444444444444",
+    ] {
+        ran_out(&pool, id, session).await;
+    }
+
+    assert_eq!(
+        memory_kills_in_a_row(&pool, id, 3).await.unwrap(),
+        3,
+        "four kills in a row answered as the three the question went back to",
+    );
+    assert_eq!(
+        memory_kills_in_a_row(&pool, id, 1).await.unwrap(),
+        1,
+        "and the newest session alone where that is the whole of the question",
     );
 }

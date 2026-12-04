@@ -30,7 +30,8 @@
 //! reap and puts it on the row — see [`Ended::memory_killed`], and the server's
 //! `sandbox::ceiling`. What acts on it is the carry-on rather than a stop's
 //! Notice: a **Memory Kill** is driven on by the server itself, and three in a
-//! row are what stop a Conversation for the human (ADR-0032).
+//! row are what stop a Conversation for the human instead — see
+//! [`memory_kills_in_a_row`], which is how the row of them is read (ADR-0032).
 //!
 //! **Beside the Event rather than threaded through the stop.** Every caller
 //! that writes a stop already says which Event the last session was printing
@@ -343,4 +344,59 @@ pub async fn the_last_ending(pool: &SqlitePool, conversation_id: i64) -> Result<
         printed: printed.unwrap_or(false),
         memory_killed: memory_killed.map(i64::unsigned_abs),
     }))
+}
+
+/// How many of the Conversation's **newest** sessions, counting back from the
+/// last of them, the kernel killed for passing their **Memory Ceiling** — never
+/// looking further back than `most`.
+///
+/// What this is for is the brake: a memory kill carries the Conversation on by
+/// itself, and three in an unbroken row stop it for the human instead
+/// (ADR-0032). So the question is *how long is the run of kills that ends at the
+/// newest session*, and the first session counting back that is not one is where
+/// the answer stops.
+///
+/// **A session with no ending row breaks the run**, which is the one reading
+/// worth saying outright. No row is Verkstead having ended the session itself —
+/// its step had landed, or the human pressed something — see [`the_last_ending`],
+/// and a session Verkstead ended on purpose is not one that ran out of memory.
+/// Nor is a clean exit, nor an ordinary crash: the run is kills and nothing else.
+///
+/// **`most` rather than the whole Conversation**, because the caller's question
+/// never goes further back than its own threshold and a Conversation may have
+/// hundreds of sessions behind it. Three rows is the whole of the read, and an
+/// answer of `most` means *at least this many*.
+pub async fn memory_kills_in_a_row(
+    pool: &SqlitePool,
+    conversation_id: i64,
+    most: usize,
+) -> Result<usize> {
+    // Left, for the reason [`the_last_ending`]'s is: a session with no ending
+    // row is still one of the Conversation's sessions, and an inner join would
+    // read straight past it to the kill before it — which is the one mistake
+    // that would turn an occasional kill into a stop.
+    let found: Vec<(Option<i64>,)> = sqlx::query_as(
+        "SELECT s.memory_killed
+         FROM session_agents a
+         JOIN timeline_events e ON e.id = a.event_id
+         LEFT JOIN session_endings s ON s.event_id = a.event_id
+         WHERE e.conversation_id = ?
+         ORDER BY a.event_id DESC
+         LIMIT ?",
+    )
+    .bind(conversation_id)
+    .bind(i64::try_from(most).unwrap_or(i64::MAX))
+    .fetch_all(pool)
+    .await
+    .with_context(|| {
+        format!(
+            "counting how many sessions of Conversation {conversation_id} in a row were killed \
+             for passing their memory ceiling"
+        )
+    })?;
+
+    Ok(found
+        .iter()
+        .take_while(|(memory_killed,)| memory_killed.is_some())
+        .count())
 }

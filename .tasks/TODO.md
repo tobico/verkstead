@@ -24,6 +24,6 @@ carried session be told why it was killed.
 - [x] 02: A session is killed alone — [details](02-killed-alone.md) — on linux
 - [x] 03: A memory kill is told from a crash — [details](03-detect-memory-kill.md) — on linux
 - [x] 04: Carried on, and told why — [details](04-carried-on.md)
-- [ ] 05: Three in a row stops for you — [details](05-three-in-a-row.md)
+- [x] 05: Three in a row stops for you — [details](05-three-in-a-row.md)
 - [ ] 06: The ceiling is configurable — [details](06-configurable-ceiling.md)
 - [ ] 07: The VM test ties it together — [details](07-vm-test.md) — on linux
