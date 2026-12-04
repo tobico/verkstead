@@ -23,6 +23,19 @@
 //! `PATH` it is handed is the system's — with `/bin` and `/usr/bin` after it,
 //! where WSL's own `wslinfo` is put.
 //!
+//! **And in a directory of the box's own.** `wsl.exe` otherwise translates the
+//! working directory the Keeper happens to be standing in and starts the
+//! command there, which `nix` reads: a `path:` flake built where `realpath .`
+//! is under `/nix/store` comes out as the store path of that directory rather
+//! than as what was built — [NixOS/nix#13367][13367] — and `nixos-rebuild`
+//! then refuses to activate it, *your NixOS configuration path seems to be
+//! missing essential files*. Both of the Annex's own `nix` calls name
+//! `/etc/nixos` as an absolute path and neither wants a directory of the
+//! Keeper's, so `--cd` is on every command inside and `/tmp` is where they
+//! all run. A Keeper standing anywhere at all rebuilds the same way.
+//!
+//! [13367]: https://github.com/NixOS/nix/issues/13367
+//!
 //! **Telling a restart owed from virtualization that is off** is the delicate
 //! part, because `wsl.exe` says the same thing for both. So where it does not
 //! answer, three facts are read off Windows through PowerShell: whether a
@@ -81,6 +94,20 @@ const INSIDE_PATH: &str = "PATH=/run/wrappers/bin:/run/current-system/sw/bin:/bi
 
 /// The program that puts it there, which every NixOS has at this path.
 const INSIDE_ENV: &str = "/run/current-system/sw/bin/env";
+
+/// The directory a command inside the distro is run in — see the module's
+/// docs.
+///
+/// `/tmp` rather than the box's root, because `nixos-rebuild` builds with
+/// `nix build` and passes `--no-link` only when it was told to say nothing of
+/// the build: every rebuild leaves a `result` symlink in the directory it ran
+/// in, and that is litter wherever it is not `/tmp`. Every box has one, no
+/// box has it under `/nix/store` — which is the directory a rebuild cannot
+/// stand in — and what is left there goes on the next boot.
+///
+/// A path beginning with `/` is the Linux path `wsl --cd` takes as it stands;
+/// anything else it would read as a Windows path.
+const INSIDE_CWD: &str = "/tmp";
 
 /// The NixOS module's service user.
 const SERVICE_USER: &str = "verkstead";
@@ -197,7 +224,8 @@ impl Wsl {
         Ok(())
     }
 
-    /// The arguments that run `argv` inside the distro as `who`.
+    /// The arguments that run `argv` inside the distro as `who`, in the box's
+    /// own `/tmp` — see the module's docs.
     fn inside<'a>(who: Inside, argv: &[&'a str]) -> Vec<&'a str> {
         let user = match who {
             Inside::Root => "root",
@@ -205,6 +233,8 @@ impl Wsl {
         };
 
         let mut arguments = vec![
+            "--cd",
+            INSIDE_CWD,
             "-d",
             BOX_NAME,
             "-u",
@@ -790,8 +820,8 @@ pub(crate) mod tests {
 
     /// A program the backend is pointed at in place of `wsl.exe` or
     /// PowerShell, answering its calls in the order they come: the `n`th call
-    /// prints `out<n>` and exits with `code<n>`, and every call's arguments are
-    /// written down.
+    /// prints `out<n>`, prints `err<n>` on its standard error, and exits with
+    /// `code<n>`, and every call's arguments are written down.
     ///
     /// **A shell script on Unix and a batch file on Windows**, so the suite runs
     /// on both: it is a program run by name either way, which is what the
@@ -820,6 +850,7 @@ pub(crate) mod tests {
                      for a in \"$@\"; do printf '%s\\037' \"$a\"; done >> \"$here/calls\"\n\
                      printf '\\n' >> \"$here/calls\"\n\
                      cat \"$here/out$n\" 2>/dev/null\n\
+                     cat \"$here/err$n\" >&2 2>/dev/null\n\
                      exit \"$(cat \"$here/code$n\" 2>/dev/null || echo 0)\"\n",
                 );
                 program
@@ -838,6 +869,7 @@ pub(crate) mod tests {
                      >\"%~dp0count\" echo %n%\r\n\
                      >>\"%~dp0calls\" echo(%*\r\n\
                      if exist \"%~dp0out%n%\" type \"%~dp0out%n%\"\r\n\
+                     if exist \"%~dp0err%n%\" type \"%~dp0err%n%\" 1>&2\r\n\
                      set code=0\r\n\
                      if exist \"%~dp0code%n%\" set /p code=<\"%~dp0code%n%\"\r\n\
                      exit /b %code%\r\n",
@@ -852,6 +884,19 @@ pub(crate) mod tests {
         /// The `n`th call prints `out` and ends with `code`.
         pub(crate) fn answers(&self, n: usize, out: impl AsRef<[u8]>, code: i32) -> &Stub {
             std::fs::write(self.dir.path().join(format!("out{n}")), out).unwrap();
+            std::fs::write(self.dir.path().join(format!("code{n}")), code.to_string()).unwrap();
+            self
+        }
+
+        /// The `n`th call prints `said` **on its standard error** and ends
+        /// with `code`.
+        ///
+        /// Which is where `nix` says what went wrong, and so the only way a
+        /// suite puts a failure in front of anything that reads one: a
+        /// relock's own is read off that stream alone, so answering a relock
+        /// with [`Stub::answers`] is answering it with silence.
+        pub(crate) fn complains(&self, n: usize, said: impl AsRef<[u8]>, code: i32) -> &Stub {
+            std::fs::write(self.dir.path().join(format!("err{n}")), said).unwrap();
             std::fs::write(self.dir.path().join(format!("code{n}")), code.to_string()).unwrap();
             self
         }
@@ -942,6 +987,8 @@ pub(crate) mod tests {
     /// The arguments a command inside is run with, after the user.
     pub(crate) fn inside(user: &str, argv: &[&str]) -> Vec<String> {
         let mut arguments = vec![
+            "--cd",
+            "/tmp",
             "-d",
             "Verkstead",
             "-u",
@@ -1463,6 +1510,37 @@ pub(crate) mod tests {
         assert_eq!(
             wsl.calls(),
             vec![inside("root", &["id"]), inside("verkstead", &["id"])]
+        );
+    }
+
+    /// **A command inside runs in the box's own `/tmp`**, whatever directory the
+    /// Keeper is standing in. `wsl.exe` would otherwise translate the Keeper's
+    /// own and start the command there, and `nix` cannot build the box's flake
+    /// from a directory under `/nix/store` — see the module's docs.
+    ///
+    /// Spelled out rather than read off [`inside`], which is the same list and
+    /// would only agree with itself.
+    #[test]
+    fn a_command_inside_runs_in_the_boxs_tmp() {
+        let (backend, wsl, _powershell) = stubbed();
+        wsl.answers(1, "/tmp\n", 0);
+
+        backend.run(Inside::Root, &["pwd"]).unwrap();
+
+        assert_eq!(
+            wsl.calls(),
+            vec![strings(&[
+                "--cd",
+                "/tmp",
+                "-d",
+                "Verkstead",
+                "-u",
+                "root",
+                "--exec",
+                "/run/current-system/sw/bin/env",
+                "PATH=/run/wrappers/bin:/run/current-system/sw/bin:/bin:/usr/bin",
+                "pwd",
+            ])]
         );
     }
 
