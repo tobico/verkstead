@@ -387,6 +387,10 @@ impl Agents {
             &self.skills,
             self.verkstead.as_ref()?,
             &self.settings.secrets(),
+            // And the settings, for the one thing a login reads out of them: the
+            // ceiling it is bounded at — see [`Sandbox::for_login`]. Read at this
+            // moment the way a session's is.
+            &self.settings.config(),
         )?;
 
         let mut argv = match &self.agent {

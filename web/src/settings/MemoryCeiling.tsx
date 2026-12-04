@@ -1,0 +1,234 @@
+//! The memory ceiling — the **Memory Ceiling** part of the settings page's
+//! Sandbox section: how much memory one session may take before the kernel ends
+//! it (ADR-0032).
+//!
+//! **A part of the Sandbox section rather than a section of its own.** A sandbox
+//! says what a session may *reach*, and this is the second bound beside it:
+//! memory is the one thing a session exhausts without reaching anything at all.
+//! So it reads as one more fact about what a session runs inside, under the
+//! build caches and the binds — see `Sandbox.tsx`, which holds the three.
+//!
+//! **This device's figure rather than the cluster's.** What a session may take
+//! is a fact about the machine it is taken from, so what is typed here is
+//! written to this device's own `config.yaml` and nothing is mirrored anywhere:
+//! the same part on another device of the cluster is that device's own number.
+//! The field follows the server until somebody touches it, and the default
+//! stands in the placeholder rather than in the box, because a figure nobody
+//! chose should not look like a choice.
+//!
+//! **Drawn only where there is a ceiling to draw.** A Mac's seatbelt and a
+//! Windows local account bound what a session reaches and not what it takes, so
+//! the server's reading is `memory_ceiling: null` on both and this part draws
+//! nothing at all — the way the Desktop section draws nothing outside the app.
+//!
+//! The one refusal here is the page's own: a figure nothing can read as a size
+//! is turned down rather than sent, the way the Scheduling pane turns down a
+//! limit below one. And a figure a hand-edit wrote into the file that is not a
+//! size is said under the field, with what sessions are bounded at meanwhile,
+//! because that is the one state the field alone cannot show.
+
+import { useMutation, useQueryClient } from "@tanstack/solid-query";
+import {
+  Match,
+  Show,
+  Switch as Choose,
+  createSignal,
+  type JSX,
+} from "solid-js";
+
+import { saveSettings } from "../api/client";
+import type {
+  MemoryCeilingView,
+  SettingsEdit,
+  SettingsSaved,
+  SettingsView,
+} from "../api/types";
+import { Empty, ErrorLine, Note } from "../notices";
+import {
+  heldAtOnce,
+  heldAuthor,
+  heldCleanup,
+  heldLanguages,
+  heldPaths,
+} from "./held";
+import { useSettings } from "./PathEditor";
+import styles from "./MemoryCeiling.module.css";
+
+/// What the part is called, in the one place its heading reads it.
+const TITLE = "Memory Ceiling";
+
+/// The grammar a figure is read by, which is the server's own — see
+/// `crate::sandbox::ceiling::read`: a number, optionally a space, and a unit of
+/// `k`, `M`, `G` or `T` with an optional `i` and an optional `B` after it. A
+/// number with no unit is bytes.
+///
+/// Said here as well as there because this is the refusal the human meets: a
+/// figure the server would fall back over is one that silently did nothing, and
+/// a page that sent it would have written a typo into `config.yaml` and drawn
+/// the default beside it.
+const FIGURE = /^\d+(?:\.\d+)?\s*(?:[KMGT]i?B?)?$/i;
+
+/// What is wrong with what is in the box, or `null` where there is nothing
+/// wrong with it.
+///
+/// `null` for the empty box too: clearing it is how the device's own default is
+/// asked for back, and there is nothing to refuse in that.
+export function refused(typed: string): string | null {
+  const said = typed.trim();
+
+  if (said === "" || (FIGURE.test(said) && Number.parseFloat(said) > 0)) {
+    return null;
+  }
+
+  return "That isn't a size. Use a figure like 8G or 20 GB, or leave it empty for the default.";
+}
+
+/// The part as the Sandbox pane draws it: the heading, the line saying what the
+/// ceiling does, the field, and its press.
+export function MemoryCeiling(): JSX.Element {
+  const queries = useQueryClient();
+  const settings = useSettings();
+
+  // What has been typed, or `null` while nothing has — the field follows the
+  // server until somebody touches it, as the build cache's size does.
+  const [typed, setTyped] = createSignal<string | null>(null);
+
+  const told = (): SettingsView | undefined => settings.data;
+  const ceiling = (): MemoryCeilingView | undefined =>
+    told()?.memory_ceiling ?? undefined;
+
+  /// What the box holds: what was typed, else the figure somebody wrote, else
+  /// nothing at all — the default being drawn as the placeholder underneath.
+  const held = () => {
+    const standing = ceiling();
+
+    return typed() ?? (standing?.size_configured ? standing.size : "");
+  };
+
+  const trouble = () => refused(held());
+
+  /// What a save from this part carries: the figure as the box holds it, and
+  /// everything else in `config.yaml` as it stands.
+  ///
+  /// One request writes the whole file, so a part that left a value out would be
+  /// a part that emptied it — see `held.ts`, which is where the rest of it comes
+  /// from.
+  const beside = (session_memory_ceiling: string): SettingsEdit => ({
+    git_author: heldAuthor(told()),
+    // Untouched. This part has no business with the credentials, and a blank
+    // token field read as *clear this* is exactly what `Keep` is here to stop.
+    github_token: "Keep",
+    ...heldLanguages(told()),
+    cleanup: heldCleanup(told()),
+    at_once: heldAtOnce(told()),
+    conflict_resolution: told()?.conflict_resolution ?? "Merge",
+    share_on_done: told()?.share_on_done ?? false,
+    ...heldPaths(told()),
+    session_memory_ceiling,
+    // And the text every session is given, left where it is: it is one record
+    // for the whole cluster, and a part that sent the text it last read could
+    // write it back over a newer one saved on another device.
+    instructions: "Keep",
+    // And the ignore rules and the declared servers as actions rather than
+    // values, for the reason every other part sends them that way: a part that
+    // spoke for them could have its own save refused over something somebody
+    // hand-edited into the file weeks ago.
+    ignored_comments: "Keep",
+    mcp_servers: "Keep",
+  });
+
+  const save = useMutation(() => ({
+    mutationFn: (figure: string) => saveSettings(beside(figure)),
+    onSuccess: (saved: SettingsSaved) => {
+      queries.setQueryData(["settings"], saved.settings);
+
+      // And the box back on what the file holds, so nothing is left in it
+      // claiming to have been saved.
+      setTyped(null);
+    },
+  }));
+
+  const commit = (ev: SubmitEvent) => {
+    ev.preventDefault();
+
+    if (trouble() !== null) {
+      return;
+    }
+
+    save.mutate(held().trim());
+  };
+
+  return (
+    <Choose>
+      <Match when={settings.isPending}>
+        <Empty>Reading the settings…</Empty>
+      </Match>
+      <Match when={settings.isError}>
+        <ErrorLine>
+          The settings couldn't be read. {settings.error?.message}
+        </ErrorLine>
+      </Match>
+      <Match when={ceiling()}>
+        {(standing) => (
+          <section>
+            <h3 class={styles.heading}>{TITLE}</h3>
+
+            <form class={styles.ceiling} onSubmit={commit}>
+              {/* The two things about this figure a human cannot read off it:
+                  what happens at it, and when a change takes effect. */}
+              <Note>
+                A session that goes past this is ended, and nothing else on the
+                machine is. The conversation carries on, with a note saying what
+                happened. A change applies from the next session, and stops
+                nothing.
+              </Note>
+
+              <label for="session-memory-ceiling">
+                How much one session may take
+              </label>
+
+              <div class={styles.field}>
+                <input
+                  id="session-memory-ceiling"
+                  type="text"
+                  autocapitalize="off"
+                  autocorrect="off"
+                  spellcheck={false}
+                  // The default, so an empty box reads as the figure nobody has
+                  // chosen rather than as no ceiling at all.
+                  placeholder={standing().default_size}
+                  value={held()}
+                  disabled={save.isPending}
+                  onInput={(ev) => setTyped(ev.currentTarget.value)}
+                />
+                <button type="submit" disabled={save.isPending}>
+                  Save
+                </button>
+              </div>
+
+              <Show when={trouble()}>
+                {(why) => <ErrorLine class={styles.failure}>{why()}</ErrorLine>}
+              </Show>
+
+              {/* A figure a hand-edit wrote that is not a size: kept as written,
+                  and sessions bounded at the default meanwhile. */}
+              <Show when={standing().size_unread}>
+                <p class={styles.warning}>
+                  The figure in <code>config.yaml</code>,{" "}
+                  <code>{standing().size}</code>, isn't a size, so sessions are
+                  bounded at {standing().default_size}.
+                </p>
+              </Show>
+
+              <Show when={save.isError}>
+                <ErrorLine class={styles.failure}>
+                  The settings couldn't be saved. {save.error?.message}
+                </ErrorLine>
+              </Show>
+            </form>
+          </section>
+        )}
+      </Match>
+    </Choose>
+  );
+}

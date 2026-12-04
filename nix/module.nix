@@ -334,6 +334,39 @@ in
       '';
     };
 
+    sessionMemoryCeiling = lib.mkOption {
+      type = lib.types.str;
+      default = "8G";
+      example = "20G";
+      description = ''
+        How much memory one session may take before the kernel ends it: this
+        machine's memory ceiling, passed as `--session-memory-ceiling`
+        (ADR-0032).
+
+        A number of bytes, or a figure with `k`, `M`, `G` or `T` after it — `8G`,
+        `8 GB`, `8192M`. Each session is launched into a cgroup of its own with
+        this written on it as `memory.max`, with swap denied and the kernel told
+        to kill every process in that cgroup together, and its `/tmp` is sized at
+        the same figure. So a session that passes it dies whole and alone, and
+        the server, every other session and the machine carry on.
+
+        8 GB is big enough for the builds a coding agent really runs and small
+        enough that several of them together do not trouble a 47 GB box. Set it
+        to suit this machine's RAM: a host generating the flake for its Annex
+        passes that box's own figure here, the ceiling being a fact about the
+        machine rather than about the work.
+
+        This is the default rather than the figure. `session_memory_ceiling` in
+        `config.yaml` is what the human sets over it from the workbench settings,
+        read at every session spawn so a change applies to the next session
+        without this service being restarted.
+
+        A figure that is not a size refuses startup rather than falling back,
+        which is the failure to have: a unit that quietly bounded every session
+        at 8 GB over a typo is one that nothing on the machine says so.
+      '';
+    };
+
     updateCheck = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -487,6 +520,8 @@ in
             stateDir
             "--build-cache-dir"
             cacheDir
+            "--session-memory-ceiling"
+            cfg.sessionMemoryCeiling
           ]
           # `paths` is not passed to anything: it is the unit's namespace and
           # the server is never told it exists. One flag per bind rather than

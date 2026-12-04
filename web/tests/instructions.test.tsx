@@ -91,6 +91,9 @@ const REST = {
   conflict_resolution: TOLD.conflict_resolution,
   share_on_done: TOLD.share_on_done,
   sandbox_binds: ["/var/cache/verkstead-node", "/var/cache/verkstead-cargo"],
+  // And the ceiling one session is bounded at, which every save carries: one
+  // request writes the whole file, so a figure left out would be one cleared.
+  session_memory_ceiling: "20G",
 };
 
 afterEach(() => {

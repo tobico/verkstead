@@ -49,6 +49,7 @@ import { Empty } from "../notices";
 import {
   heldAtOnce,
   heldAuthor,
+  heldCeiling,
   heldCleanup,
   heldLanguages,
   heldPaths,
@@ -136,6 +137,8 @@ export function useWritingPaths() {
         at_once: heldAtOnce(standing),
         conflict_resolution: standing?.conflict_resolution ?? "Merge",
         share_on_done: standing?.share_on_done ?? false,
+        // And the ceiling one session is bounded at — see [`heldCeiling`].
+        session_memory_ceiling: heldCeiling(standing),
         // And the text every session is given, left where it is: it is one
         // record for the whole cluster, and a form that sent the text it last
         // read could write it back over a newer one — see [`InstructionsEdit`].

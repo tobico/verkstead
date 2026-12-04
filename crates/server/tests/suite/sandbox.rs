@@ -1415,6 +1415,65 @@ async fn the_worktree_the_git_directory_and_the_handoff_directory_are_what_can_b
     );
 }
 
+/// The session's `/tmp` is sized at the **Memory Ceiling**, and the ceiling is
+/// the figure this device's `config.yaml` names — read as the session is
+/// launched, so a figure changed from a phone is in force for the next session
+/// with nothing restarted (ADR-0032).
+///
+/// Measured inside, off the mount the kernel actually made, rather than off the
+/// flag the rendering wrote: a tmpfs is the machine's memory under another name,
+/// and what this has to prove is that the figure reached the filesystem.
+#[tokio::test]
+async fn a_sessions_tmp_is_sized_at_the_ceiling_the_file_names() {
+    let fixture = grilling().await;
+
+    // Nobody has said: the device's own default, which is 8 GB where the
+    // installation passed nothing — see `sandbox::ceiling::DEFAULT`.
+    assert_eq!(
+        tmp_size(&fixture.sandbox(vec![])),
+        Some("size=8388608k".to_owned()),
+    );
+
+    // And the same server, a figure later. The file is read at the spawn, so
+    // this is the next session rather than the next server.
+    fixture.configure("session_memory_ceiling: 64M\n");
+
+    assert_eq!(
+        tmp_size(&fixture.sandbox(vec![])),
+        Some("size=65536k".to_owned()),
+        "the next session is bounded at the figure the human just typed"
+    );
+
+    // And a figure nothing can read is nobody having said, which is the default
+    // again rather than a session that will not start.
+    fixture.configure("session_memory_ceiling: lots\n");
+
+    assert_eq!(
+        tmp_size(&fixture.sandbox(vec![])),
+        Some("size=8388608k".to_owned()),
+    );
+}
+
+/// How big the kernel made `/tmp` inside, as `/proc/self/mounts` names it: the
+/// `size=` option of the tmpfs mounted there.
+///
+/// `None` where `/tmp` is a filesystem with no size on it, which is a sandbox
+/// that was never given a ceiling — and on a machine where it was given one,
+/// what the kernel wrote down rather than what the rendering asked for.
+fn tmp_size(sandbox: &Sandbox) -> Option<String> {
+    let reported = probe(
+        sandbox,
+        r#"
+        say tmp "$(awk '$2 == "/tmp" { print $4 }' /proc/self/mounts)"
+        "#,
+    );
+
+    reported
+        .get("tmp")?
+        .split(',')
+        .find(|option| option.starts_with("size="))
+        .map(str::to_owned)
+}
 /// The handoff directory is a bind and not part of the tmpfs `/tmp` is
 /// otherwise made of — which is the whole of what makes it useful: a document
 /// written in there has to be one Verkstead can read once the session is gone.
@@ -1871,6 +1930,7 @@ async fn a_logins_sandbox_is_given_no_author_and_no_token() {
         &fixture.skills,
         &fixture.verkstead,
         &fixture.settings.secrets(),
+        &fixture.settings.config(),
     )
     .expect("a Profile's login has a sandbox to run in");
 

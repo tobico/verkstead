@@ -376,6 +376,8 @@ describe("what the press saves", () => {
         "/var/cache/verkstead-node",
         "/var/cache/verkstead-cargo",
       ],
+      // And the ceiling one session is bounded at, likewise — see [`heldCeiling`].
+      session_memory_ceiling: "20G",
       // And the text every session is given, likewise: what is sent is what the
       // file holds afterwards, so a save that left it out would clear it.
       instructions: "Keep",

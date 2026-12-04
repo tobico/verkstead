@@ -847,6 +847,36 @@ pub struct Config {
     #[arg(long, env = "VERKSTEAD_BUILD_CACHE_DIR", value_name = "DIR")]
     pub build_cache_dir: Option<PathBuf>,
 
+    /// How much memory one session of this device may take before the kernel
+    /// ends it: this machine's **Memory Ceiling**, 8 GB where nothing says
+    /// otherwise (ADR-0032).
+    ///
+    /// A number of bytes, or a figure with `k`, `M`, `G` or `T` after it — `8G`,
+    /// `8 GB`, `8192M`. Each Linux session is launched into a cgroup of its own
+    /// with this written on it, so a session that passes it is killed alone and
+    /// the server, every other session and the machine carry on. Linux only:
+    /// a Mac's seatbelt and a Windows local account bound what a session reaches
+    /// and not what it takes, and nothing of this reaches either.
+    ///
+    /// This is the *default* rather than the figure. The packaged NixOS module
+    /// passes 8 GB here and the flake a Keeper generates for its Annex may pass
+    /// a figure suited to that box's RAM; `session_memory_ceiling` in
+    /// `config.yaml` is what a human sets over it from the workbench, read at
+    /// every session spawn so a change applies to the next session without a
+    /// restart.
+    ///
+    /// A figure that is not a size refuses startup rather than falling back,
+    /// which is where this parts company with the settings key: a flag is the
+    /// installer's word, said once, and a server that quietly bounded every
+    /// session at 8 GB over a typo in a unit is one that nothing says so on.
+    #[arg(
+        long,
+        env = "VERKSTEAD_SESSION_MEMORY_CEILING",
+        value_name = "SIZE",
+        value_parser = sandbox::ceiling::typed,
+    )]
+    pub session_memory_ceiling: Option<u64>,
+
     /// Don't ask GitHub whether a newer Verkstead has been released, and so
     /// never show the Update Notice. The check is one unauthenticated request
     /// a day and installs nothing, but anything that reaches the internet at
@@ -2643,6 +2673,13 @@ pub async fn run(config: Config, started_by: StartedBy) -> Result<()> {
     // delegates none says so once in the log and runs its sessions with no
     // ceiling — see [`sandbox::ceiling::held`], and ADR-0032.
     sandbox::ceiling::held();
+
+    // And this device's own default for the figure written on each of them, which
+    // the packaged module passes and which a Keeper's generated flake may set to
+    // suit its Annex's RAM. Held for the run because what said it is the unit:
+    // `session_memory_ceiling` in `config.yaml` is what a human sets over it, and
+    // that is read at every spawn — see [`sandbox::ceiling::in_force`].
+    sandbox::ceiling::installing(config.session_memory_ceiling);
 
     listener
         .set_nonblocking(true)

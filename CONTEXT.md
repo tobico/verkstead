@@ -1326,6 +1326,13 @@ passes as the default and a **Keeper**'s generated flake may set for its
 cluster: what a session may take is a fact about the machine it is taken from,
 and one number would be wrong on every other device. Changed from a phone, it
 applies to the next session and leaves whatever is running alone.
+**Set in the settings page's Sandbox section**, as the third part of it beside
+the build caches and the **Sandbox Configuration** binds — those two say what a
+session may reach and this says what it may take — and drawn there only on a
+device that has one. An absent key, an empty one and a figure nothing can read
+as a size are each the default rather than a refusal; the installation's own
+figure is the one half of the pair that refuses one it cannot read, a flag being
+said once by whoever set the machine up.
 **Linux alone.** A Mac's seatbelt and a Windows local account bound what a
 session reaches and not what it takes, so a session on either has no ceiling and
 is never a **Memory Kill**.

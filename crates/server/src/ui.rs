@@ -46,14 +46,14 @@ use verkstead_render::{
     FileMade, FileMaking, FileReading, FileRenamed, FileRenaming, FileRootsView, FileStatusView,
     FileWrite, FileWritten, FolderListing, GrillingStarted, HeaderEdit, IgnoreRule,
     IgnoredCommentsEdit, InstallPress, InstructionsEdit, LanguageCleared, LanguageEdit,
-    LanguageView, Lifecycle, Locked, McpHeader, McpServer, McpServerEdit, McpServersEdit, Merging,
-    MissedOut, NewAdoption, NewAnnex, NewCompanion, NewConversation, NewJoin, NewRank,
-    OpenTerminal, PairingView, Parked, PendingSteerView, Permitting, Picking, Process,
-    ProcessChoice, ProcessPicked, ProfileChoice, ProfileEdit, ProfileEntry, PushKey, Registration,
-    RemoteBanner, RemoteView, RepoChoice, RepoEntry, RepoSwitched, Resolved, Resumed, RoleChoice,
-    RuleField, RuleRefused, Running, RunningOn, ServeEdit, ServePress, ServerAttached, ServerField,
-    ServerRefused, ServerRemoved, SetReading, SetView, SettingsEdit, SettingsSaved, SettingsView,
-    ShareCommented, SharePublished, SharedCommit, SharedConversation, ShowArchived,
+    LanguageView, Lifecycle, Locked, McpHeader, McpServer, McpServerEdit, McpServersEdit,
+    MemoryCeilingView, Merging, MissedOut, NewAdoption, NewAnnex, NewCompanion, NewConversation,
+    NewJoin, NewRank, OpenTerminal, PairingView, Parked, PendingSteerView, Permitting, Picking,
+    Process, ProcessChoice, ProcessPicked, ProfileChoice, ProfileEdit, ProfileEntry, PushKey,
+    Registration, RemoteBanner, RemoteView, RepoChoice, RepoEntry, RepoSwitched, Resolved, Resumed,
+    RoleChoice, RuleField, RuleRefused, Running, RunningOn, ServeEdit, ServePress, ServerAttached,
+    ServerField, ServerRefused, ServerRemoved, SetReading, SetView, SettingsEdit, SettingsSaved,
+    SettingsView, ShareCommented, SharePublished, SharedCommit, SharedConversation, ShowArchived,
     ShowingArchived, SizeRefused, Standing, SteerCancelled, SteerForm, SteerOpened,
     SteerPairingView, SteerSaved, SteerSubmission, StoreView, Submitted, Subscribed, Subscription,
     TakenUp, TargetNamed, TargetRecorded, TerminalOpened, TimelineEvent, TokenEdit, TokenSaved,
@@ -7187,6 +7187,13 @@ async fn save_settings(
                 // word, they are not in this file, and nothing here could rewrite
                 // them if they were.
                 edit.sandbox_binds,
+                // And how much memory one session may take before the kernel ends it, as
+                // the field was left: an empty one is this device's own default asked for
+                // back, and so is a figure that is not a size. A page on a platform that
+                // bounds what a session reaches and not what it takes draws no field and
+                // sends an empty one, which takes a key out of a file where it reached no
+                // session anyway — see [`crate::settings::Config::session_memory_ceiling`].
+                Some(edit.session_memory_ceiling),
                 // And the rules, decided above: either what was already written down
                 // or the whole list the page sent, in the order it sent it.
                 rules,
@@ -7606,6 +7613,39 @@ fn stored(resolution: ConflictResolution) -> store::ConflictResolution {
     }
 }
 
+/// How much memory one session of this device may take before the kernel ends
+/// it, as the Sandbox pane draws and sets it — or `None` on a platform that
+/// bounds what a session reaches and not what it takes (ADR-0032).
+///
+/// The figure as `config.yaml` holds it where somebody wrote one, and the
+/// device's own default otherwise, with the flag beside it saying which of the
+/// two this is: a value nobody chose is drawn as a placeholder rather than as a
+/// choice, the way a language's size and the Cleanup's durations are.
+///
+/// The default is spelled by [`crate::sandbox::ceiling::said`], which is what
+/// the human's **Notice** and the sentence a carried session is primed with
+/// spell a ceiling with — so a ceiling named on this page and one named on the
+/// Timeline read alike, and the figure in the placeholder is one somebody can
+/// type straight back into the box.
+fn memory_ceiling(
+    platform: crate::platform::Platform,
+    config: &crate::settings::Config,
+) -> Option<MemoryCeilingView> {
+    let bytes = crate::sandbox::ceiling::in_force(platform, config)?;
+    let written = config.session_memory_ceiling_written();
+
+    Some(MemoryCeilingView {
+        size: written
+            .map(str::to_owned)
+            .unwrap_or_else(|| crate::sandbox::ceiling::said(bytes)),
+        size_configured: written.is_some(),
+        default_size: crate::sandbox::ceiling::said(crate::sandbox::ceiling::installed()),
+        // Written down and not a size, which only a hand-edit can manage: the
+        // default is in force, and the page says so under the field rather than
+        // redrawing the typo as the default.
+        size_unread: written.is_some() && config.session_memory_ceiling().is_none(),
+    })
+}
 /// How the settings stand, read off the files — and, beside them, `taking`: how
 /// many of the server's places are held this moment, which is the one thing here
 /// no file says.
@@ -7710,6 +7750,13 @@ fn as_told(
         // the file again rather than off the `config` above, because that is
         // where the whole of this one question is answered.
         paths: crate::paths::told(binds, settings),
+
+        // And how much memory one session may take before the kernel ends it,
+        // which is the Sandbox section's own field — and `null` on a platform that
+        // bounds what a session reaches and not what it takes. This machine's own
+        // platform rather than a value passed in: the page is this device's page,
+        // and the ceiling is this device's figure. See [`memory_ceiling`].
+        memory_ceiling: memory_ceiling(crate::platform::Platform::HERE, &config),
 
         // And whether Smart App Control is on, which is the Sandbox section's
         // standing line: the machine rather than a setting, read off the
@@ -9199,6 +9246,63 @@ pub(crate) fn refused(status: StatusCode, error: ApiError) -> HttpResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The memory ceiling as the Sandbox pane is handed it: the figure
+    /// somebody wrote in the box, the device's own default in the placeholder,
+    /// and the flag between them saying which of the two a save puts back
+    /// (ADR-0032).
+    #[test]
+    fn the_ceiling_the_pane_draws_is_the_figure_over_the_default() {
+        let said_nothing = crate::settings::Config::read("").unwrap();
+        let said_20g = crate::settings::Config::read("session_memory_ceiling: 20G\n").unwrap();
+
+        let default = crate::sandbox::ceiling::said(crate::sandbox::ceiling::installed());
+
+        let nobodys = memory_ceiling(crate::platform::Platform::Linux, &said_nothing)
+            .expect("a Linux session is bounded");
+
+        assert_eq!(nobodys.size, default, "the default, as a word to draw");
+        assert!(!nobodys.size_configured, "and nobody chose it");
+        assert_eq!(nobodys.default_size, default);
+        assert!(!nobodys.size_unread);
+
+        let somebodys =
+            memory_ceiling(crate::platform::Platform::Linux, &said_20g).expect("a figure");
+
+        assert_eq!(somebodys.size, "20G", "exactly as it was written");
+        assert!(somebodys.size_configured);
+        assert_eq!(
+            somebodys.default_size, default,
+            "with the default beside it"
+        );
+        assert!(!somebodys.size_unread);
+    }
+
+    /// And a figure a hand-edit wrote that is not a size comes back as written,
+    /// flagged: the pane says what is in force under the field rather than
+    /// redrawing somebody's typo as the default.
+    #[test]
+    fn a_ceiling_that_is_not_a_size_comes_back_as_written_and_flagged() {
+        let config = crate::settings::Config::read("session_memory_ceiling: lots\n").unwrap();
+
+        let drawn = memory_ceiling(crate::platform::Platform::Linux, &config)
+            .expect("a Linux session is bounded whatever the file says");
+
+        assert_eq!(drawn.size, "lots");
+        assert!(drawn.size_configured);
+        assert!(drawn.size_unread, "and nothing of it is in force");
+    }
+
+    /// And neither of the other two platforms has a ceiling to draw: a
+    /// seatbelt and a Windows local account bound what a session reaches and
+    /// not what it takes, so the pane draws no field at all.
+    #[test]
+    fn a_platform_that_bounds_no_memory_draws_no_ceiling() {
+        let config = crate::settings::Config::read("session_memory_ceiling: 20G\n").unwrap();
+
+        assert!(memory_ceiling(crate::platform::Platform::MacOs, &config).is_none());
+        assert!(memory_ceiling(crate::platform::Platform::Windows, &config).is_none());
+    }
 
     /// A name a quoted ASCII string cannot hold goes over both ways: the two
     /// characters stood in for in the old form, and the name itself in the other.

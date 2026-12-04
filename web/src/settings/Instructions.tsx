@@ -47,7 +47,14 @@ import type { SettingsSaved, SettingsView } from "../api/types";
 import { useReading } from "../freshness";
 import { Empty, ErrorLine, Note } from "../notices";
 import { PaneHead } from "../workbench/PaneHead";
-import { heldAtOnce, heldAuthor, heldCleanup, heldLanguages, heldPaths } from "./held";
+import {
+  heldAtOnce,
+  heldAuthor,
+  heldCeiling,
+  heldCleanup,
+  heldLanguages,
+  heldPaths,
+} from "./held";
 import styles from "./Instructions.module.css";
 import { SettingsCard } from "./SettingsCard";
 
@@ -151,6 +158,8 @@ export function InstructionsPane(props: {
         share_on_done: told()?.share_on_done ?? false,
         // And the paths as they stand — see [`heldPaths`].
         ...heldPaths(told()),
+        // And the ceiling one session is bounded at — see [`heldCeiling`].
+        session_memory_ceiling: heldCeiling(told()),
         // And the ignore rules left exactly where they are. Alone among the
         // settings they travel as an action rather than a value: this form has
         // nothing to say about them, and one that spoke for them could have its

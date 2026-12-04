@@ -798,10 +798,16 @@ flowchart LR
   the cgroup is torn down when the session ends, however it ends.
   `OOMPolicy=continue` on the unit is the line behind it — a kill the ceiling
   never covered is still no reason to end every other session. The ceiling is the
-  **device's** own figure rather than a work setting mirrored across the cluster,
-  a key in `config.yaml` read at every spawn with the module passing 8 GB as the
-  default, so a Keeper's generated flake may suit its Annex's RAM and a figure
-  changed from a phone applies to the next session.
+  **device's** own figure rather than a work setting mirrored across the cluster:
+  `session_memory_ceiling` in `config.yaml`, read at every spawn, over the default
+  the installation passed — `--session-memory-ceiling SIZE`,
+  `VERKSTEAD_SESSION_MEMORY_CEILING`, which the packaged module passes as 8 GB and
+  a Keeper's generated flake may set to suit its Annex's RAM. The key is the
+  **Memory Ceiling** part of the settings page's Sandbox section, so a figure
+  changed from a phone applies to the next session and leaves whatever is running
+  alone; absent, empty or unreadable is the default rather than a refusal to
+  start, and the flag is the one half of the pair that refuses a figure it cannot
+  read.
 
   **What the kernel did is read where the session is reaped**: `oom_kill` in that
   cgroup's `memory.events`, before the cgroup goes, a process killed for memory
@@ -1490,7 +1496,7 @@ Timeline events:
   settings-redesign*). Everything on it that used to open a modal is a card in
   the middle pane and a details pane beside it: everything git is told as one
   git card, each Agent Profile, the Repos as one card — **Sandbox**, at
-  `/settings/sandbox` directly below the git card, whose pane holds two parts
+  `/settings/sandbox` directly below the git card, whose pane holds three parts
   under a heading each (*revised 2026-10-12, building compose-page-ui-fixes*:
   the two were sections of their own, **Language support** at
   `/settings/languages` and **Sandbox binds** at `/settings/sandbox-binds`, and
@@ -1518,7 +1524,13 @@ Timeline events:
   one **Sandbox binds** subsection and a paragraph about what each entry widens
   — that subsection is the section now, at `/settings/sandbox-binds`, its one
   line says what the section configures, and what it counts and adds is a
-  *path*; the old slug is no such page rather than a redirect), and
+  *path*; the old slug is no such page rather than a redirect), and **Memory
+  Ceiling**, the third, which is the one field that bounds what a session may
+  *take* rather than what it may reach: the figure in force, the device's own
+  default in its placeholder, and a line under it where a hand-edit wrote
+  something that is not a size (*added 2026-12-04, building fix-oom*; drawn only
+  where the platform has a ceiling, so a Mac and a Windows box show the two parts
+  above it and nothing else). And
   **Instructions**, whose card says whether a text is configured and whose pane
   holds the box that rewrites it, at `/settings/instructions` directly below
   the Sandbox (*added 2026-09-18, building built-roots/03-instructions-text*).

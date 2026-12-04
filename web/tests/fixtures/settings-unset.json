@@ -225,6 +225,12 @@
     }
   ],
   "mcp_servers": [],
+  "memory_ceiling": {
+    "default_size": "8 GB",
+    "size": "8 GB",
+    "size_configured": false,
+    "size_unread": false
+  },
   "paths": {
     "binds": []
   },

@@ -4286,6 +4286,24 @@ pub struct Sandbox {
     /// the next session and a running one keeps what it started with.
     build_cache: Option<build_cache::Shared>,
 
+    /// The **Memory Ceiling** a session of this sandbox runs under, or `None`
+    /// where this platform bounds what a session reaches and not what it takes
+    /// (ADR-0032).
+    ///
+    /// **A figure rather than a cgroup**, which is why it is here beside the
+    /// description rather than inside [`ceiling`]: it is read twice at a launch
+    /// — once as the size of the session's `/tmp`, which is part of what the
+    /// session may reach, and once as `memory.max` on the cgroup it is placed in
+    /// — and two readings of it would be two answers to one question.
+    ///
+    /// Decided as the sandbox is built rather than held from startup, for the
+    /// reason the build cache above is: the figure is a key in `config.yaml`,
+    /// the file is read at every spawn, so a ceiling changed in the workbench
+    /// applies to the next session and a running one keeps what it started
+    /// with. See [`ceiling::in_force`], which is where the file and the
+    /// device's own default are put together.
+    ceiling: Option<u64>,
+
     /// The harness on this machine that lends an OpenCode account's login into
     /// a root of its own and takes it back as the session ends — see
     /// [`Sandbox::lending_through`] and [`crate::opencode`]. `None` is every
@@ -4593,6 +4611,12 @@ impl Sandbox {
             // — see [`sccache_inside`], which is read off the same executable
             // the `PATH` above leads with.
             build_cache: cache.shared(config, homes.platform(), verkstead.bin()),
+            // And the figure this session is bounded at, where this platform
+            // bounds what one takes at all: what `config.yaml` says, and the
+            // device's own default where it says nothing — see
+            // [`ceiling::in_force`]. Read here for the reason the build cache
+            // above is read here: it is the file, read afresh at this moment.
+            ceiling: ceiling::in_force(homes.platform(), config),
             platform: homes.platform(),
             conversation: Some(conversation.id),
             data_dir: homes.data.clone(),
@@ -4638,6 +4662,11 @@ impl Sandbox {
     /// Conversation to keep it under — and taken back when the login ends: see
     /// [`login_taken_back`].
     ///
+    /// **And bounded the way a session is**, off the same `config.yaml` key read
+    /// at this same moment: a login is a harness run in a sandbox, and what the
+    /// device says one of those may take is the one figure there is — which is the
+    /// whole of what `config` is here for.
+    ///
     /// `None` wherever the directory cannot be made or the account cannot be
     /// joined, for [`Sandbox::for_conversation`]'s reasons.
     pub fn for_login(
@@ -4646,6 +4675,7 @@ impl Sandbox {
         skills: &Skills,
         verkstead: &Executable,
         secrets: &Secrets,
+        config: &Config,
     ) -> Option<Sandbox> {
         let home = homes.for_login(&profile.id);
         let place = home.place();
@@ -4707,6 +4737,10 @@ impl Sandbox {
             binds: Vec::new(),
             shell: None,
             build_cache: None,
+            // Bounded the way a session is, off the same key: a login is a harness
+            // run in a sandbox of its own, and the one figure the device has for
+            // what one of those may take is this — see [`ceiling::in_force`].
+            ceiling: ceiling::in_force(homes.platform(), config),
             platform: homes.platform(),
             conversation: Some(login_boundary(&profile.id)),
             data_dir: homes.data.clone(),
@@ -4932,10 +4966,10 @@ impl Sandbox {
         // boundary below, where a session that cannot be bounded is a session
         // that does not start. Said in the log naming the Conversation, which
         // is the one thing the subtree cannot say for itself.
-        if self.platform == Platform::Linux
+        if let Some(bytes) = self.ceiling()
             && let Some(subtree) = ceiling::held()
         {
-            match subtree.opening(ceiling::DEFAULT) {
+            match subtree.opening(bytes) {
                 Ok(opened) => {
                     rendering.under_a_ceiling(opened.dir());
                     closing = closing.bounded_by(opened);
@@ -5135,19 +5169,10 @@ impl Sandbox {
         })
     }
 
-    /// The **Memory Ceiling** a session of this sandbox runs under, or `None`
-    /// where this platform bounds what a session reaches and not what it takes.
-    ///
-    /// **A figure rather than a cgroup**, which is why it is here beside the
-    /// description rather than inside [`ceiling`]: it is read twice at a launch
-    /// — once as the size of the session's `/tmp`, which is part of what the
-    /// session may reach, and once as `memory.max` on the cgroup it is placed in
-    /// — and two readings of it would be two answers to one question.
-    ///
-    /// The default and nothing else for now; `config.yaml` is where a machine
-    /// says otherwise, read at every spawn the way the build cache's size is.
+    /// The **Memory Ceiling** a session of this sandbox runs under — see the
+    /// field, which is where the whole of it is.
     fn ceiling(&self) -> Option<u64> {
-        (self.platform == Platform::Linux).then_some(ceiling::DEFAULT)
+        self.ceiling
     }
 
     /// And what that mechanism is given: everything a session may reach, said

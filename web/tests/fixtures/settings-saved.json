@@ -285,6 +285,12 @@
         "url": "https://mcp.example.com/tickets"
       }
     ],
+    "memory_ceiling": {
+      "default_size": "8 GB",
+      "size": "20G",
+      "size_configured": true,
+      "size_unread": false
+    },
     "paths": {
       "binds": [
         {

@@ -43,6 +43,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::platform::Platform;
+use crate::settings::Config;
+
 /// The ceiling where nobody has said otherwise: 8 GB.
 ///
 /// Big enough for the builds a coding agent really runs and small enough that
@@ -83,6 +86,120 @@ pub(crate) fn said(bytes: u64) -> String {
         1 => "1 byte".to_owned(),
         bytes => format!("{bytes} bytes"),
     }
+}
+
+/// The figure the installation passed, or [`DEFAULT`] where it passed none.
+///
+/// **The device's default rather than the ceiling in force** — see [`in_force`],
+/// which is what lays `config.yaml` over this. A packaged install passes 8 GB
+/// from the module, and the flake a Keeper generates for its Annex passes a
+/// figure suited to that box's RAM; a dev shell and a hand-written unit pass
+/// nothing and get the same 8 GB.
+///
+/// **Read once, at the first ask, and held for the rest of the run**, the way
+/// [`held`] is and for a plainer reason: it is the one thing on this page that a
+/// human cannot change without restarting the server, because what said it is
+/// the unit. Which is also why a second [`installing`] is ignored rather than
+/// taken — a suite that starts several servers in one process is still one
+/// device.
+pub(crate) fn installed() -> u64 {
+    INSTALLED.get().copied().unwrap_or(DEFAULT)
+}
+
+/// Hold what the installation passed as this device's default, where it passed
+/// one — said once as the server comes up, beside [`held`].
+///
+/// `None` is an installation that said nothing, which leaves [`DEFAULT`]
+/// standing: there is nothing to hold, and holding the default would be
+/// indistinguishable from it anyway.
+pub(crate) fn installing(bytes: Option<u64>) {
+    if let Some(bytes) = bytes {
+        let _ = INSTALLED.set(bytes);
+    }
+}
+
+/// Where [`installed`] keeps it.
+static INSTALLED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// The ceiling one session is launched under: what `config.yaml` says where it
+/// says a figure, this device's own default where it does not, and `None` on a
+/// platform that bounds what a session *reaches* and not what it takes.
+///
+/// **Read at every spawn**, which is the whole of what makes the key worth
+/// having: the file is read as each session starts — see [`crate::settings`] —
+/// so a figure changed from a phone is in force for the next session with
+/// nothing restarted, and whatever is running keeps what it started with.
+///
+/// Read twice at one launch — once as the size of the session's `/tmp` and once
+/// as `memory.max` on the cgroup it is placed in — so it is read into the
+/// description once and both halves work off that: see
+/// [`crate::sandbox::Sandbox::ceiling`].
+pub(crate) fn in_force(platform: Platform, config: &Config) -> Option<u64> {
+    (platform == Platform::Linux).then(|| config.session_memory_ceiling().unwrap_or_else(installed))
+}
+
+/// The figure a human wrote, in bytes — or `None` where what they wrote is not
+/// one.
+///
+/// **One grammar for the two places a ceiling is written**: the key in
+/// `config.yaml` and the field on the settings page. A number, optionally a
+/// space, and a unit of `k`, `M`, `G` or `T` with an optional `i` and an
+/// optional `B` after it, case ignored — so `8G`, `8 GB`, `8 GiB`, `8192M` and
+/// `8.5G` are each a ceiling, and the figure [`said`] prints is one somebody can
+/// type straight back in. A number with no unit at all is bytes, which is what
+/// `memory.max` itself takes.
+///
+/// Binary multiples under decimal names, for [`said`]'s reason: `8 GB` here is
+/// the 8 of 1024³ that ADR-0032 and the module both call 8 GB.
+///
+/// `None` for everything else, and for a figure of nothing: what `0` asks for is
+/// a session that cannot allocate a byte, which is not a state worth
+/// configuring. A ceiling nothing can read is read as a ceiling nobody set — see
+/// [`in_force`] — the way every other unreadable value in that file is.
+pub(crate) fn read(spelled: &str) -> Option<u64> {
+    let spelled = spelled.trim();
+    let digits = spelled
+        .find(|letter: char| !letter.is_ascii_digit() && letter != '.')
+        .unwrap_or(spelled.len());
+
+    let (figure, unit) = spelled.split_at(digits);
+    let figure: f64 = figure.parse().ok()?;
+
+    let scale = match unit
+        .trim()
+        .trim_end_matches(['b', 'B'])
+        .trim_end_matches(['i', 'I'])
+    {
+        "" => 1.0,
+        "k" | "K" => 1024.0,
+        "m" | "M" => 1024.0 * 1024.0,
+        "g" | "G" => 1024.0 * 1024.0 * 1024.0,
+        "t" | "T" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+
+    let bytes = figure * scale;
+
+    (bytes >= 1.0 && bytes < u64::MAX as f64).then_some(bytes as u64)
+}
+
+/// And the same reading as the installation's own flag takes it, which refuses
+/// rather than falling back — see [`crate::Config::session_memory_ceiling`].
+///
+/// **The one place a ceiling nobody can read is an error.** A key in
+/// `config.yaml` is the human's, changed from a phone, and a save that refused
+/// every session its start over a typo would be the worse failure; a flag is the
+/// installer's word, said once, and a server that quietly bounded every session
+/// at 8 GB because the unit's figure was spelled wrong is a server nothing on it
+/// says so. The same rule the installation's own binds are read by — see
+/// [`crate::sandbox::SandboxConfig::resolve`].
+pub fn typed(spelled: &str) -> Result<u64, String> {
+    read(spelled).ok_or_else(|| {
+        format!(
+            "{spelled} is not a size: a memory ceiling is a number of bytes, or a figure with k, \
+             M, G or T after it — 8G, 8 GB and 8192M are each eight gigabytes"
+        )
+    })
 }
 
 /// The subgroup the server's own processes live in, under the delegated root.
@@ -783,6 +900,143 @@ oom_group_kill 1
         assert_eq!(said(900), "900 bytes");
         assert_eq!(said(1), "1 byte");
         assert_eq!(said(0), "0 bytes");
+    }
+
+    /// And what [`said`] prints is a figure somebody can type straight back in,
+    /// which is what makes the field and the Notice one spelling rather than
+    /// two.
+    #[test]
+    fn every_way_of_writing_a_ceiling_down_reads_as_the_same_figure() {
+        for spelled in ["8G", "8g", "8 GB", "8 gb", "8GiB", "8192M", " 8G "] {
+            assert_eq!(read(spelled), Some(DEFAULT), "{spelled:?}");
+        }
+
+        assert_eq!(read(&said(DEFAULT)), Some(DEFAULT));
+        assert_eq!(read("20G"), Some(20 * 1024 * 1024 * 1024));
+        assert_eq!(read("8.5G"), Some(8_589_934_592 + 536_870_912));
+        assert_eq!(read("512M"), Some(512 * 1024 * 1024));
+        assert_eq!(read("4k"), Some(4096));
+        assert_eq!(read("1T"), Some(1024 * 1024 * 1024 * 1024));
+
+        // And a bare number is bytes, which is what `memory.max` itself takes.
+        assert_eq!(read("4096"), Some(4096));
+    }
+
+    /// And a figure nothing can read is nobody having said, which is the
+    /// device's own default — the way every unreadable value in `config.yaml`
+    /// is read. A ceiling of nothing is one of them: what `0` asks for is a
+    /// session that cannot allocate a byte.
+    #[test]
+    fn a_ceiling_that_is_not_a_size_is_nobody_having_said() {
+        for spelled in [
+            "",
+            " ",
+            "lots",
+            "8X",
+            "G",
+            "-1G",
+            "0",
+            "0G",
+            "eight gigabytes",
+        ] {
+            assert_eq!(read(spelled), None, "{spelled:?}");
+        }
+    }
+
+    /// And the installation's own flag refuses what the key falls back over,
+    /// which is the one place the two part company: a flag is said once by an
+    /// installer, and a server that quietly bounded every session at the default
+    /// over a typo in a unit is one that nothing on it says so.
+    #[test]
+    fn the_installations_own_figure_is_refused_rather_than_fallen_back_over() {
+        assert_eq!(typed("8G"), Ok(DEFAULT));
+
+        let refused = typed("lots").expect_err("a flag that is not a size is refused");
+
+        assert!(
+            refused.contains("lots") && refused.contains("8G"),
+            "the refusal names what was passed and what one looks like: {refused:?}",
+        );
+    }
+
+    /// The ceiling one session is launched under: the file where the file says a
+    /// figure, and this device's own default where it says nothing.
+    ///
+    /// Read at every spawn rather than held, which is what the key is for — see
+    /// [`in_force`].
+    #[test]
+    fn the_ceiling_in_force_is_the_files_figure_over_the_devices_default() {
+        let said_nothing = Config::read("").expect("an empty file configures nothing");
+        let said_20g =
+            Config::read("session_memory_ceiling: 20G\n").expect("a figure somebody wrote");
+
+        assert_eq!(
+            in_force(Platform::Linux, &said_nothing),
+            Some(installed()),
+            "a file that says nothing is this device's own default",
+        );
+        assert_eq!(
+            in_force(Platform::Linux, &said_20g),
+            Some(20 * 1024 * 1024 * 1024),
+            "and a file that says a figure is that figure",
+        );
+    }
+
+    /// And the ways of saying nothing in that file are all the default again: an
+    /// absent key, a key written empty, and a figure nothing can read.
+    #[test]
+    fn a_key_written_badly_is_the_devices_default_rather_than_a_refusal() {
+        for text in [
+            "",
+            "session_memory_ceiling:\n",
+            "session_memory_ceiling: \"\"\n",
+            "session_memory_ceiling: lots\n",
+            "session_memory_ceiling: 0\n",
+        ] {
+            let config = Config::read(text).expect("nothing in that file is ever an error");
+
+            assert_eq!(
+                in_force(Platform::Linux, &config),
+                Some(installed()),
+                "{text:?}",
+            );
+        }
+    }
+
+    /// And neither of the other two platforms has a ceiling at all: a seatbelt
+    /// and a Windows local account bound what a session *reaches* and not what
+    /// it takes, so a session on either is never a Memory Kill — whatever the
+    /// file on that machine happens to say.
+    #[test]
+    fn a_platform_that_bounds_what_a_session_reaches_has_no_ceiling() {
+        let said_20g =
+            Config::read("session_memory_ceiling: 20G\n").expect("a figure somebody wrote");
+
+        assert_eq!(in_force(Platform::MacOs, &said_20g), None);
+        assert_eq!(in_force(Platform::Windows, &said_20g), None);
+    }
+
+    /// And the figure the installation passed is this device's default, held for
+    /// the run because what said it is the unit — with a second one ignored,
+    /// one device having one figure.
+    ///
+    /// **The one test in here that moves what [`installed`] answers**, which is
+    /// why every assertion above about a default asks [`installed`] rather than
+    /// naming [`DEFAULT`]: the holder is the process's, and a test that pinned
+    /// the constant would be a test that depended on running first.
+    #[test]
+    fn the_installations_figure_is_held_as_this_devices_default() {
+        installing(Some(20 * 1024 * 1024 * 1024));
+
+        assert_eq!(installed(), 20 * 1024 * 1024 * 1024);
+
+        installing(Some(512 * 1024 * 1024));
+
+        assert_eq!(
+            installed(),
+            20 * 1024 * 1024 * 1024,
+            "a second installation is ignored rather than taken",
+        );
     }
 
     /// The one key [`Ceiling::passed`] asks about, found by its name rather

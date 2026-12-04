@@ -1092,6 +1092,18 @@ testers.runNixOSTest {
                         for entry in stood["paths"]["binds"]
                         if entry["source"] == "Settings"
                     ],
+                    # And the memory ceiling as the page would send it: what
+                    # somebody wrote, and the empty string for the device's own
+                    # default being shown — which is what leaves this machine at
+                    # the 8 GB the unit passes. `null` on a platform that bounds
+                    # what a session reaches and not what it takes, where the
+                    # page draws no field at all.
+                    "session_memory_ceiling": (
+                        stood["memory_ceiling"]["size"]
+                        if stood["memory_ceiling"]
+                        and stood["memory_ceiling"]["size_configured"]
+                        else ""
+                    ),
                     "ignored_comments": "Keep",
                     "mcp_servers": "Keep",
                     "instructions": "Keep",
@@ -1636,6 +1648,18 @@ testers.runNixOSTest {
             "systemctl show -p OOMPolicy --value verkstead.service"
         ).strip() == "continue", (
             "a kernel OOM kill inside this unit must not stop the unit"
+        )
+
+        # And the figure the unit passes as this device's default, read off the
+        # unit for the reason the policy above is: the module's own default is
+        # 8 GB, and a device with nothing in its `config.yaml` is bounded there.
+        # `session_memory_ceiling` in that file is what a human sets over it, and
+        # that is read at every session spawn rather than from the unit.
+        assert "--session-memory-ceiling 8G" in machine.succeed(
+            "systemctl cat verkstead.service"
+        ), (
+            "the packaged unit passes 8 GB as this device's default ceiling, so a "
+            "device nobody has configured bounds a session there"
         )
 
     with subtest("a session that passes its memory ceiling dies alone"):

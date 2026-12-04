@@ -1,0 +1,92 @@
+/* The Memory Ceiling — the third part of the Sandbox pane, see
+   `MemoryCeiling.tsx`. The part's heading is drawn the way the Sandbox binds
+   part's is, and the field and its press stand in the row the Scheduling
+   pane's limits stand in: the value is a figure, so a box the width of the
+   pane would say it was expecting prose. Written out here rather than borrowed
+   across modules, because a class handed between two of them is a rule whose
+   margin wins by whichever the bundler wrote first. */
+
+.heading {
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+}
+
+.ceiling {
+  margin-top: 0.85rem;
+}
+
+.ceiling > label {
+  display: block;
+  margin: 1.25rem 0 0.35rem;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
+.field {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.field input {
+  width: 7rem;
+  font: inherit;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 0.4rem;
+  padding: 0.5rem 0.6rem;
+}
+
+.field button {
+  padding: 0.5rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--paper);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+
+.field button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.field input:disabled {
+  cursor: not-allowed;
+}
+
+.field input:focus-visible {
+  border-color: var(--accent);
+}
+
+@media (hover: hover) {
+  .field input:not(:disabled):hover {
+    border-color: var(--ink-soft);
+  }
+
+  .field button:not(:disabled):hover {
+    background: var(--accent-deep);
+    border-color: var(--accent-deep);
+  }
+}
+
+/* A figure a hand-edit wrote into `config.yaml` that is not a size: drawn as
+   the warning it is, the same shape the unreadable-entry line in the Build
+   caches part wears. */
+.warning {
+  margin: 0.5rem 0 0;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--edge);
+  border-inline-start: 3px solid var(--stopped);
+  border-radius: 0.6rem;
+  font-size: 0.9rem;
+}
+
+.failure {
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+}
