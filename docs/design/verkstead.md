@@ -820,7 +820,17 @@ flowchart LR
   filter is inherited by everything inside, and `claude` is node, which aborts
   where it cannot make what it wrote executable. `PrivateUsers`, an empty
   `CapabilityBoundingSet` and `ProtectProc` look like blockers and are not, so
-  they stay. (*settled 2026-08-20, building stage 02*)
+  they stay. (*settled 2026-08-20, building stage 02*) *Refined 2026-12-03,
+  building fix-oom/02-killed-alone*: one more opens, and it is the first here
+  that a sandbox never asked for. `ProtectControlGroups` goes from `true` to
+  `private`, because the memory ceiling above wants a cgroup subtree the server
+  can write and `true` remounts the whole of `/sys/fs/cgroup` read-only over the
+  delegation — a server that cannot so much as `mkdir` in the subtree it was
+  handed, and a session with no ceiling at all. `private` gives up none of the
+  protection: the unit is put in a cgroup namespace whose root *is* its own
+  cgroup, and the rest of the machine's control groups are not there to be seen
+  rather than merely read-only. It is also where the server *finds* its subtree
+  — at `/sys/fs/cgroup` itself.
 - **Question delivery:** the sandbox gets a conversation-scoped server base
   URL injected, so the bundled askance-lineage CLI attributes every set
   explicitly — no inference from project/branch. The variable is

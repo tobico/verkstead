@@ -200,7 +200,7 @@ pub(crate) fn entries(surface: &Surface, profile: Option<&Path>) -> Vec<Entry> {
             // because something of the Conversation is still running in it,
             // which is granted the same way for being the same directory —
             // see [`super::sharing`].
-            Access::Empty(path) | Access::Temporary(path) | Access::Kept(path) => {
+            Access::Empty(path) | Access::Temporary { path, .. } | Access::Kept(path) => {
                 entries.push(granted(path, Reach::ReadWrite));
             }
 
@@ -524,7 +524,10 @@ mod tests {
         let root = under(home, ".claude");
 
         surface.made(Access::Empty(home.to_owned()));
-        surface.made(Access::Temporary(home.join("Temp")));
+        surface.made(Access::Temporary {
+            path: home.join("Temp"),
+            size: None,
+        });
         surface.made(Access::ProcessTable);
         surface.made(Access::Devices);
         surface.made(Access::Built(root.clone()));

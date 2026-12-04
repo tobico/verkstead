@@ -63,8 +63,21 @@ pub(crate) enum Access {
     /// random, the terminal it is on.
     Devices,
 
-    /// Somewhere to put a temporary file, holding nothing of the host's.
-    Temporary(PathBuf),
+    /// Somewhere to put a temporary file, holding nothing of the host's — and
+    /// how big it may get, where there is a figure and a mechanism that takes
+    /// one.
+    ///
+    /// **The size is what keeps a `/tmp` out of the Memory Ceiling's blind
+    /// spot.** It is a filesystem in memory, so what is written to it is the
+    /// machine's memory under another name, and an unsized one is the same
+    /// runaway by a path no ceiling would have seen (ADR-0032). The figure is
+    /// the ceiling's own rather than one of its own: two numbers to hold in mind
+    /// where one does the job, and the question either answers is the same one.
+    ///
+    /// `None` is a filesystem as big as the mechanism makes one by itself,
+    /// which is what the Compile Server's own gets — it is bounded by no
+    /// ceiling, so there is no figure for this to be.
+    Temporary { path: PathBuf, size: Option<u64> },
 
     /// A directory that is really there and really empty, which is what a
     /// session's HOME is before the account lands in it — and what each half

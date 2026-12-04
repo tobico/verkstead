@@ -1193,7 +1193,12 @@ fn compile_server(
     // read out of — see [`crate::sandbox::path`].
     let searches = sandbox::path(Platform::HERE, &ours);
 
-    let mut surface = sandbox::on_the_machine(Platform::HERE, home.clone());
+    // And no figure on the `/tmp` in it, unlike a session's: the Compile Server
+    // runs under no Memory Ceiling — it serves every Conversation and belongs
+    // to none, so there is no session's figure for its filesystem to be the
+    // size of, and `OOMPolicy=continue` on the unit is what makes a kill here
+    // one that nothing else goes down with (ADR-0032).
+    let mut surface = sandbox::on_the_machine(Platform::HERE, home.clone(), None);
 
     surface.made(Access::Empty(home.clone()));
 

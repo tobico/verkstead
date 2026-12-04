@@ -130,6 +130,10 @@ pub struct Closing {
     /// was lent: the harness to run, the root's own home it was lent into, and
     /// the account's home it goes back to — see [`Closing::lending`].
     lending: Option<(PathBuf, PathBuf, PathBuf)>,
+
+    /// And the cgroup this session ran under its **Memory Ceiling** in, held for
+    /// as long as it runs — see [`Closing::bounded_by`].
+    ceiling: Option<super::ceiling::Ceiling>,
 }
 
 impl Closing {
@@ -149,6 +153,7 @@ impl Closing {
             behind: None,
             compiles: None,
             lending: None,
+            ceiling: None,
         }
     }
 
@@ -166,6 +171,7 @@ impl Closing {
             behind: None,
             compiles: None,
             lending: None,
+            ceiling: None,
         }
     }
 
@@ -201,6 +207,23 @@ impl Closing {
     /// is nothing to give back.
     pub(crate) fn lending(mut self, program: PathBuf, root: PathBuf, account: PathBuf) -> Closing {
         self.lending = Some((program, root, account));
+
+        self
+    }
+
+    /// The same, holding the cgroup this session runs under its **Memory
+    /// Ceiling** in (ADR-0032).
+    ///
+    /// **Held rather than seen to**, like the entries and the Compile Server's
+    /// hold above — and held here because this is the one value whose life is
+    /// exactly the session's. A cgroup is torn down when nothing holds it any
+    /// more, so letting go of it once the process has gone is the whole of what
+    /// *the cgroup is torn down when the session ends, however it ends* comes
+    /// to: a close, a dropped close, and a task that panicked all let go of it
+    /// the same way. See [`super::ceiling::Ceiling`], whose `Drop` is the
+    /// teardown.
+    pub(crate) fn bounded_by(mut self, ceiling: super::ceiling::Ceiling) -> Closing {
+        self.ceiling = Some(ceiling);
 
         self
     }

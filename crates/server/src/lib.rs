@@ -2631,6 +2631,16 @@ pub async fn run(config: Config, started_by: StartedBy) -> Result<()> {
     // held.
     sandbox::hold_session_path(&settings);
 
+    // And the cgroup subtree a session's Memory Ceiling is written in, found and
+    // arranged here for a sharper reason than *held for the run*: arranging it
+    // moves this process into a subgroup of its own, and a child spawned before
+    // the move is one left sitting in a subtree root that nothing can then
+    // enable a controller in. So it happens before the Compile Server, before a
+    // session and before anything else this process starts. A machine that
+    // delegates none says so once in the log and runs its sessions with no
+    // ceiling — see [`sandbox::ceiling::held`], and ADR-0032.
+    sandbox::ceiling::held();
+
     listener
         .set_nonblocking(true)
         .context("putting the listening socket into the mode the runtime reads it in")?;

@@ -536,6 +536,30 @@ in
         Restart = "always";
         RestartSec = "5s";
 
+        # What the server needs to be able to bound a session's memory: a cgroup
+        # subtree of its own to make a child in, and the memory controller inside
+        # it (ADR-0032). The server makes one child cgroup per session and writes
+        # `memory.max`, `memory.swap.max` and `memory.oom.group` into it, which it
+        # cannot do in a subtree systemd is still managing.
+        #
+        # `memory` rather than `yes`, which would delegate every controller this
+        # unit could have: memory is the one the server writes, and a controller
+        # delegated for nothing to do with it is reach nobody asked for.
+        Delegate = "memory";
+
+        # And the line behind the ceiling: a kernel OOM kill anywhere in this unit
+        # never stops the unit. systemd's own default here is `stop`, and `stop` is
+        # the whole of the second thing that went wrong in the incident ADR-0032
+        # answers — one session's `bun test` was OOM-killed and systemd ended
+        # `verkstead.service` over it, taking the server, every other session and
+        # the Annex's reason to be up with it.
+        #
+        # The ceiling above is what should make such a kill one session's business.
+        # This is what makes a kill the ceiling never covered survivable too: the
+        # server's own process, the Compile Server, a session whose cgroup write
+        # did not land.
+        OOMPolicy = "continue";
+
         # Hardening. Three things it must not break: SQLite in WAL mode, which
         # creates `-wal` and `-shm` beside the database and so needs a
         # read-write directory rather than just a writable file; outbound
@@ -559,7 +583,31 @@ in
         PrivateTmp = true;
         PrivateUsers = true;
         ProtectClock = true;
-        ProtectControlGroups = true;
+        # `private` rather than `true`, and this is the one relaxation here that
+        # a sandbox did not ask for: `Delegate` above hands the server a cgroup
+        # subtree and `ProtectControlGroups = true` remounts the whole of
+        # `/sys/fs/cgroup` read-only over the top of it, so the delegation
+        # arrives and is unusable: measured under this exact hardening, a unit
+        # at `true` could not so much as `mkdir` in the subtree it had been
+        # handed, and a session would then run with no ceiling at all.
+        #
+        # What would catch it being put back is the memory subtest in
+        # nix/vm-test.nix, which reads the real service's own subtree and asks
+        # whether the server managed to arrange it.
+        #
+        # What `private` gives up is nothing of the protection: the unit is put
+        # in a cgroup namespace whose root *is* its own cgroup, mounted
+        # read-write, and the rest of the machine's control groups are not
+        # there to be seen rather than merely read-only. Which is also why the
+        # server finds its delegated subtree at `/sys/fs/cgroup` itself — see
+        # `crates/server/src/sandbox/ceiling.rs`, which composes the cgroup2
+        # mount point with what `/proc/self/cgroup` says and so reads the same
+        # either way.
+        #
+        # systemd 256 and later. An older one takes the word and fails the unit,
+        # which is the failure to have: a unit that quietly started without it
+        # is one whose sessions have no ceiling.
+        ProtectControlGroups = "private";
         # `tmpfs` rather than `true`: both leave the home directories empty, and
         # only this one composes with the `BindPaths` below. systemd.exec(5) says
         # it outright — a bind mount cannot be nested under `/home` with

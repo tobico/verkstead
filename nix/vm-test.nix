@@ -51,6 +51,34 @@ let
   # test uploads it and the probe opens it, and two spellings would be a probe
   # reporting `absent` about a file that was really there.
   attached = "wireframe.png";
+
+  # The ceiling the memory half of this test uses, and the cgroup a session is
+  # the one thing the two halves of that subtest have to agree about: the probe
+  # writes this figure and the test script reads it back off the kernel.
+  #
+  # 128 MB rather than the 8 GB a real session gets. What is being asked is
+  # whether the kernel kills a cgroup that passes its ceiling and nothing
+  # outside it, which is the same question at either figure — and a VM asked at
+  # the real one would need nine gigabytes of a CI runner to answer it.
+  ceiling = 128 * 1024 * 1024;
+
+  # And what the runaway may take at the very most, which is what keeps a
+  # ceiling that did not land a failed assertion rather than a dead VM: four
+  # times the ceiling, and a quarter of the memory the machine below is given.
+  runaway = 4 * ceiling;
+
+  # And the swap the machine is given while that runs, which is what makes
+  # `memory.swap.max` worth asserting rather than merely reading back. More than
+  # the runaway wants past its ceiling — so a session that could reach swap
+  # would push its pages out and *finish*, and the kill below is therefore the
+  # kernel refusing it swap rather than the machine simply not having any.
+  swap = runaway;
+
+  # Where the service's own cgroup is, seen from outside the unit — which is
+  # where the test script reads what the running server did with its delegated
+  # subtree. Inside the unit it is `/sys/fs/cgroup` itself, that being what
+  # `ProtectControlGroups = "private"` makes of it.
+  unitCgroup = "/sys/fs/cgroup/system.slice/verkstead.service";
 in
 
 testers.runNixOSTest {
@@ -59,6 +87,7 @@ testers.runNixOSTest {
   nodes.machine =
     {
       config,
+      lib,
       pkgs,
       ...
     }:
@@ -265,6 +294,110 @@ testers.runNixOSTest {
             --setenv SCCACHE_CACHE_SIZE 30G \
             ${report} "$worktree"
       '';
+      # One process put inside a cgroup and then replaced by what it was asked
+      # to run, which is the shape of a session's own placing: a process joins
+      # its cgroup *before* it execs, so that everything it goes on to start is
+      # in there with it — see `crates/server/src/sandbox/ceiling.rs`, where the
+      # server does the same between its fork and its exec.
+      placed = pkgs.writeShellScript "verkstead-placed" ''
+        set -eu
+        cgroup=$1
+        shift
+        echo $$ > "$cgroup/cgroup.procs"
+        exec "$@"
+      '';
+
+      # And the memory half of the probe: a session's cgroup made the way the
+      # server makes one, a runaway inside it, and a second session beside it
+      # that has to still be running afterwards.
+      #
+      # The subtree is found exactly as the server finds it — the cgroup2 mount
+      # point composed with what `/proc/self/cgroup` says — so that a hardening
+      # setting which takes the delegation away fails here rather than in a
+      # session on the Annex.
+      ceilingProbe = pkgs.writeShellScript "verkstead-ceiling-probe" ''
+                set -u
+
+                # The tools this reads with, put on the path rather than left to
+                # be found: what the unit's own `path` holds is what the *server*
+                # needs — bwrap, gh, sccache — and this probe runs under the unit
+                # rather than inside a sandbox, so it has no system profile to
+                # reach for. Unlike the sandbox probe above, whose `PATH` is the
+                # one a session is given.
+                PATH=${pkgs.coreutils}/bin:${pkgs.gnused}/bin:${pkgs.gawk}/bin:$PATH
+                export PATH
+
+                say() { printf 'verkstead-ceiling %s=%s\n' "$1" "$2"; }
+
+                mount=$(awk '$0 ~ / - cgroup2 / { print $5; exit }' /proc/self/mountinfo)
+                if [ -z "$mount" ]; then say mount none; exit 1; fi
+                own=$(sed -n 's/^0:://p' /proc/self/cgroup)
+                dir="$mount$own"
+                dir=''${dir%/}
+                [ -d "$dir" ] || dir=$mount
+                say mount "$mount"
+                say own "$own"
+
+                # Arranged the way the server arranges its own: this process out of the
+                # root, so that the root holds no process, and then `memory` offered to
+                # the root's children. A cgroup may hold processes or offer a controller
+                # to its children and never both.
+                if mkdir -p "$dir/server" \
+                    && echo $$ > "$dir/server/cgroup.procs" \
+                    && echo +memory > "$dir/cgroup.subtree_control"; then
+                    say arranged yes
+                else
+                    say arranged no
+                    exit 1
+                fi
+
+                open() {
+                    mkdir -p "$dir/$1" \
+                        && echo 0 > "$dir/$1/memory.swap.max" \
+                        && echo ${toString ceiling} > "$dir/$1/memory.max" \
+                        && echo 1 > "$dir/$1/memory.oom.group"
+                }
+
+                open session-0 && say opened yes || say opened no
+                open session-1 && say beside yes || say beside no
+
+                # Read back rather than echoed: an unaccepted write is an error, so what
+                # is in these files is the kernel's own word for what this cgroup may do.
+                say swap "$(cat "$dir/session-0/memory.swap.max")"
+                say max "$(cat "$dir/session-0/memory.max")"
+                say group "$(cat "$dir/session-0/memory.oom.group")"
+
+                # The second session, started first so that it is running while the
+                # first one dies.
+                ${placed} "$dir/session-1" ${pkgs.coreutils}/bin/sleep 300 &
+                beside=$!
+
+                # The runaway, which says nothing at all: what it is is its exit
+                # status, and the shell prints the whole command line of a child
+                # the kernel killed — so a word in this source would be a word
+                # in the journal whichever way it went.
+                ${placed} "$dir/session-0" ${pkgs.python3}/bin/python3 -c '
+        held = []
+        while sum(len(block) for block in held) < ${toString runaway}:
+            held.append(bytearray(8 * 1024 * 1024))
+        '
+                say runaway "$?"
+                say events "$(tr '\n' ' ' < "$dir/session-0/memory.events")"
+
+                # What *alone* comes to: the session beside it, and this process — which
+                # is standing in for the server — both still running.
+                kill -0 "$beside" 2>/dev/null && say beside-alive yes || say beside-alive no
+                say server-alive yes
+
+                # And the teardown, which is a `rmdir` of a cgroup with nothing in it.
+                echo 1 > "$dir/session-0/cgroup.kill" 2>/dev/null
+                rmdir "$dir/session-0" && say torndown yes || say torndown no
+                [ -d "$dir/session-1" ] && say beside-kept yes || say beside-kept no
+
+                kill "$beside" 2>/dev/null
+                echo 1 > "$dir/session-1/cgroup.kill" 2>/dev/null
+                rmdir "$dir/session-1" 2>/dev/null
+      '';
     in
     {
       imports = [ module ];
@@ -372,6 +505,46 @@ testers.runNixOSTest {
           Restart = "no";
         };
       };
+
+      # And a session's Memory Ceiling under the same unit, the same way
+      # (ADR-0032). What no in-process test can ask is whether the packaged unit
+      # really hands the server a cgroup subtree it can write — `Delegate` says
+      # one thing and the hardening's `ProtectControlGroups` can take it
+      # straight back — and whether a cgroup that passes its ceiling is killed
+      # without the unit going with it.
+      #
+      # The hardening is not copied here either: it is `verkstead.service`'s,
+      # read off the module's own output, so a setting that took the delegation
+      # away would fail this.
+      systemd.services.verkstead-ceiling-probe = {
+        description = "A session's memory ceiling under Verkstead's own unit";
+
+        path = config.systemd.services.verkstead.path;
+
+        serviceConfig = config.systemd.services.verkstead.serviceConfig // {
+          ExecStart = "${ceilingProbe}";
+          Type = "oneshot";
+          Restart = "no";
+        };
+      };
+
+      # Room for the runaway above and the server beside it. The default a test
+      # VM gets is a gigabyte, which a ceiling that failed to land would fill.
+      virtualisation.memorySize = 2048;
+
+      # And room on the disk for the swap the memory subtest turns on, which the
+      # default — a root image sized to the closure — has not got.
+      virtualisation.diskSize = 3072;
+
+      # And the one thing the test harness does that this subtest cannot live
+      # with: NixOS's test instrumentation sets `vm.panic_on_oom = 2`, so that a
+      # VM which runs out of memory stops with a kernel panic rather than
+      # limping. At `2` that covers a *cgroup's* own out-of-memory as well as the
+      # machine's — so the kill this subtest is about would take the VM down,
+      # and a test for a session dying alone would be a test that killed
+      # everything. Off here, where an out-of-memory is the subject rather than
+      # a symptom of something gone wrong.
+      boot.kernel.sysctl."vm.panic_on_oom" = lib.mkForce 0;
 
       # The fixtures, in the system closure rather than written from the test
       # script, so the YAML stays YAML and is not two layers of escaping deep.
@@ -1421,5 +1594,163 @@ testers.runNixOSTest {
             "`claude` is node, and node aborts where it cannot make what it wrote "
             "executable"
         )
+
+    with subtest("the running service was delegated a cgroup subtree it can write"):
+        # The first half of a Memory Ceiling, and the half only the real service
+        # can answer (ADR-0032): the module says `Delegate = "memory"` and the
+        # hardening beside it says `ProtectControlGroups`, and the wrong spelling
+        # of the second takes the first straight back — `true` remounts the whole
+        # of `/sys/fs/cgroup` read-only over the delegation, which is a server
+        # that cannot so much as `mkdir` in the subtree it was handed.
+        #
+        # So what is read here is what the *running server* did with it, from
+        # outside the unit: the subgroup it moved itself into, and `memory`
+        # offered to the subtree's children. Neither is there unless every write
+        # landed.
+        machine.succeed("test -d ${unitCgroup}/server")
+        assert "memory" in machine.succeed(
+            "cat ${unitCgroup}/cgroup.subtree_control"
+        ), (
+            "the server offers `memory` to its subtree's children, which is what "
+            "puts a `memory.max` in a session's own cgroup for it to write"
+        )
+
+        # And the server's own process really in that subgroup, which is what
+        # leaves the subtree's root free to offer a controller at all: a cgroup
+        # may hold processes or offer one to its children, never both.
+        main = machine.succeed(
+            "systemctl show -p MainPID --value verkstead.service"
+        ).strip()
+        assert main in machine.succeed(
+            "cat ${unitCgroup}/server/cgroup.procs"
+        ).split(), (
+            f"the server's own process ({main}) moves out of the subtree's root "
+            "as the server comes up, before it has spawned anything that would be "
+            "left behind in it"
+        )
+
+        # And the policy behind the ceiling, read off the unit rather than off
+        # the module: systemd's own default here is `stop`, and `stop` is what
+        # ended `verkstead.service` over one session's `bun test`.
+        assert machine.succeed(
+            "systemctl show -p OOMPolicy --value verkstead.service"
+        ).strip() == "continue", (
+            "a kernel OOM kill inside this unit must not stop the unit"
+        )
+
+    with subtest("a session that passes its memory ceiling dies alone"):
+        # Swap, turned on here rather than configured into the machine, because
+        # this subtest is the only thing on the box that has any use for it — and
+        # because it is what makes `memory.swap.max` worth asserting rather than
+        # merely reading back.
+        #
+        # There is more of it than the runaway wants past its ceiling, which is
+        # the whole point of the figure: a session that could reach swap would
+        # push its pages out and *finish*, so the kill below is the kernel
+        # refusing this cgroup swap rather than the machine simply not having
+        # any. It is also the half of the incident the Annex's journal has
+        # nothing to say about — where no kill came in time, the VM thrashed its
+        # swap and stopped answering, and by then nothing was being written down.
+        machine.succeed("fallocate -l ${toString swap} /swapfile")
+        machine.succeed("chmod 0600 /swapfile")
+        machine.succeed("mkswap /swapfile")
+        machine.succeed("swapon /swapfile")
+        free = int(
+            machine.succeed("awk '/^SwapFree:/ { print $2 }' /proc/meminfo").strip()
+        )
+        assert free * 1024 > ${toString (runaway - ceiling)}, (
+            f"the machine has {free} kB of swap free, which has to be more than "
+            "the runaway wants past its ceiling for its death to say anything"
+        )
+
+        # Started with `systemctl start`, which waits for a `oneshot` to finish —
+        # and not `succeed`, because what this is about is a unit that has had
+        # something of it OOM-killed. `OOMPolicy` is what decides whether that is
+        # a unit that failed, and the assertion on it is below rather than in the
+        # exit status of this line.
+        machine.execute("systemctl start verkstead-ceiling-probe.service")
+
+        printed = machine.succeed(
+            "journalctl -u verkstead-ceiling-probe.service --no-pager -o cat"
+        )
+        bounded = dict(
+            line.removeprefix("verkstead-ceiling ").split("=", 1)
+            for line in printed.splitlines()
+            if line.startswith("verkstead-ceiling ")
+        )
+        assert bounded, f"the ceiling probe reported nothing:\n{printed}"
+
+        # The subtree, under the unit's own hardening: writable, and arranged the
+        # way the server arranges one.
+        assert bounded["arranged"] == "yes", (
+            "the delegated subtree is writable under this unit's hardening: "
+            f"{printed}"
+        )
+        assert bounded["opened"] == "yes" and bounded["beside"] == "yes", (
+            f"two session cgroups opened under it: {printed}"
+        )
+
+        # The three keys, read back off the kernel rather than echoed: an
+        # unaccepted write is an error, so what is in these files is the kernel's
+        # own word for what this cgroup may do.
+        assert bounded["max"] == "${toString ceiling}", (
+            f"the ceiling is written on the session's own cgroup: {bounded['max']}"
+        )
+        assert bounded["swap"] == "0", (
+            "nothing of a session ever reaches swap, whatever the machine has: "
+            f"{bounded['swap']}"
+        )
+        assert bounded["group"] == "1", (
+            "the kernel kills every process in the cgroup together rather than "
+            f"whichever of them was fattest: {bounded['group']}"
+        )
+
+        # The kill itself, which is the whole of what the runaway's exit status
+        # says: 137 is SIGKILL, what the kernel's own out-of-memory killer sends,
+        # and a `0` here would be a runaway that ran four times past its ceiling,
+        # with the swap above to spare, and was never stopped.
+        assert bounded["runaway"] == "137", (
+            "a session that allocates past its ceiling is killed: it exited "
+            f"{bounded['runaway']}"
+        )
+
+        # And whose kill it was, which is the one thing the exit status cannot
+        # say: `oom_group_kill` is the kernel reporting that it killed this cgroup
+        # as a whole. It is also what tells a Memory Kill from every other way a
+        # session dies by signal.
+        events = dict(zip(*[iter(bounded["events"].split())] * 2))
+        assert int(events["oom_kill"]) >= 1 and int(events["oom_group_kill"]) >= 1, (
+            f"the kernel's own account of the kill: {bounded['events']}"
+        )
+
+        # *Alone*, which is the whole of the point: the second session beside it
+        # and the process standing in for the server both carried on, and the
+        # unit was not stopped over the kill.
+        assert bounded["beside-alive"] == "yes", (
+            "a second session running at the same time keeps running"
+        )
+        assert bounded["server-alive"] == "yes"
+        assert bounded["beside-kept"] == "yes", (
+            "and its cgroup is left exactly where it was"
+        )
+        result = machine.succeed(
+            "systemctl show -p Result --value verkstead-ceiling-probe.service"
+        ).strip()
+        assert result == "success", (
+            "the unit is not stopped over a kill inside it — which at systemd's "
+            f"own `OOMPolicy` default reads `oom-kill` instead: {result}"
+        )
+
+        # And the cgroup goes when the session does.
+        assert bounded["torndown"] == "yes", (
+            "a session's cgroup is removed when the session ends"
+        )
+
+        # The real service, through all of it: still running, and still
+        # answering. Which is what the incident this answers did not leave
+        # standing.
+        machine.succeed("systemctl is-active --quiet verkstead.service")
+        machine.succeed("curl -sf http://127.0.0.1:8422/api/v1/health")
+        machine.succeed("swapoff /swapfile")
   '';
 }

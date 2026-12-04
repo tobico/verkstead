@@ -1,0 +1,687 @@
+//! The **Memory Ceiling**: how much memory one session may take before the
+//! kernel ends it, and the Linux Sandbox's second bound beside the filesystem
+//! (ADR-0032).
+//!
+//! **A Sandbox bounds what a session may reach and said nothing about what it
+//! may take.** An Annex proved what that costs: one Conversation's `bun test`
+//! grew to 46 GB of a 47 GB box, the kernel OOM-killed it, and systemd's default
+//! `OOMPolicy=stop` ended the whole unit over it — so one session's runaway took
+//! the server, every other session and the machine with it, and the restart's own
+//! carry-on resumed the agent that had run the test so it ran the test again.
+//!
+//! **So a session is launched into a cgroup of its own**, under the subtree
+//! systemd delegates to the unit, with three things written into it before
+//! anything is placed there: `memory.max` at the ceiling, `memory.swap.max` at
+//! zero so nothing of a session ever reaches swap, and `memory.oom.group` so the
+//! kernel kills every process in the cgroup together. That last one is what makes
+//! *killed alone* true in both directions — the whole session dies rather than
+//! whichever child was fattest at the moment, and nothing outside the cgroup is a
+//! candidate at all.
+//!
+//! **The server moves itself out of the subtree's root first**, which is the one
+//! thing here that is not about a session. A cgroup may hold processes or enable
+//! controllers for its children, never both, so the delegated root cannot carry
+//! the server's own process *and* be the parent of a cgroup with `memory.max` on
+//! it. [`SERVER`] is where the server goes, said once as the server comes up and
+//! before anything has been spawned to be left behind by the move.
+//!
+//! **Done by hand rather than through the bus.** A `systemd-run --scope` per
+//! launch is the same cgroup with a dependency on the bus in front of it, and a
+//! session's launch is a path where a bus that is not answering has to mean
+//! something; a delegated subtree is a directory the server writes with the same
+//! calls it uses for everything else under the Data Directory (ADR-0032).
+//!
+//! **Nothing here refuses a session.** A machine with no cgroup2, a unit with no
+//! delegation, a dev shell: each is a session that runs with no ceiling, said
+//! once in the log, rather than a session that does not run. What a Sandbox
+//! refuses over is the *boundary* — a session outside one reaches the machine —
+//! and a session with no ceiling reaches nothing it would not have reached
+//! anyway. It is also every session on a Mac and on Windows, where there is no
+//! such cgroup to make: see [`crate::sandbox::seatbelt`] and
+//! [`crate::sandbox::granting`], neither of which has anything of this.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The ceiling where nobody has said otherwise: 8 GB.
+///
+/// Big enough for the builds a coding agent really runs and small enough that
+/// six of them together do not trouble a 47 GB Annex. A figure of the *device's*
+/// own rather than a work setting mirrored across the cluster — what a session
+/// may take is a fact about the machine it is taken from — and `config.yaml` is
+/// where a machine says otherwise.
+pub(crate) const DEFAULT: u64 = 8 * 1024 * 1024 * 1024;
+
+/// The subgroup the server's own processes live in, under the delegated root.
+///
+/// Named rather than left to systemd's `DelegateSubgroup=`, which would do the
+/// same thing one systemd version later and only for a unit spelled that way: an
+/// Annex's flake, a hand-written unit and a `systemd-run` all delegate, and the
+/// server arranges its own subtree the same under each of them.
+const SERVER: &str = "server";
+
+/// The subtree this process may make a session's cgroup in.
+#[derive(Debug)]
+pub(crate) struct Subtree {
+    /// The delegated root: the directory a session's cgroup is made inside, and
+    /// the one whose `cgroup.subtree_control` says `memory`.
+    root: PathBuf,
+}
+
+/// One session's cgroup, under the ceiling it was made with.
+///
+/// Held by what the launch leaves to see to — see [`super::Closing`] — so that
+/// the cgroup lives exactly as long as the session does, and is torn down when
+/// the session ends however it ends.
+#[derive(Debug)]
+pub struct Ceiling {
+    /// The cgroup directory itself. What a session is placed in — see
+    /// [`joining`] — and what the kill is read off at the reap.
+    dir: PathBuf,
+
+    /// And the figure that was in force, which is what the session that follows
+    /// a Memory Kill is told.
+    bytes: u64,
+}
+
+/// The subtree this server was delegated, or `None` on a machine or a unit that
+/// delegates none.
+///
+/// **Read once, at the first ask, and held for the rest of the run** — the way
+/// [`super::started_with`] is, and for a sharper reason: the ask *moves this
+/// process* into [`SERVER`], and a second move would be a second answer to a
+/// question that has already been settled. So the first ask is the one that
+/// arranges the subtree and every one after it reads what that arranged.
+///
+/// **Asked as the server comes up**, before the Compile Server or a session has
+/// been spawned — see [`crate::run`]. The move takes this process and not its
+/// children, so a child spawned into the root before the move is one left sitting
+/// in it, and a root with a process in it is a root nothing can enable a
+/// controller in.
+///
+/// Blocks: a couple of reads under `/proc` and two writes under the cgroup
+/// hierarchy.
+pub fn held() -> Option<&'static Subtree> {
+    static HELD: std::sync::OnceLock<Option<Subtree>> = std::sync::OnceLock::new();
+
+    HELD.get_or_init(arranged).as_ref()
+}
+
+/// The subtree, arranged: found, moved out of, and told to offer `memory` to its
+/// children — see [`held`], the one thing that calls this.
+fn arranged() -> Option<Subtree> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+
+    let root = own_cgroup()?;
+
+    match arranging(&root) {
+        Ok(()) => {
+            tracing::debug!(
+                subtree = %root.display(),
+                "this server was delegated a cgroup subtree, so each session it starts runs \
+                 under a memory ceiling of its own"
+            );
+
+            Some(Subtree { root })
+        }
+        Err(error) => {
+            tracing::warn!(
+                error = ?error,
+                subtree = %root.display(),
+                "this server's own cgroup subtree could not be arranged to hold a session's \
+                 memory ceiling, so sessions on this machine run with none — a unit with no \
+                 `Delegate=memory` is the ordinary reason, and a dev shell is another"
+            );
+
+            None
+        }
+    }
+}
+
+/// A `mkdir` and the two writes [`arranged`] is made of, the first of them being
+/// the move.
+fn arranging(root: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(root.join(SERVER))?;
+
+    // This process, and every thread of it, into the subgroup — so that the root
+    // holds no process and the write below is one the kernel will take. Already
+    // there is no reason to do it again, which a repeated write would not be
+    // anyway: a pid written to the cgroup it is already in is accepted and moves
+    // nothing.
+    into_existing(
+        &root.join(SERVER).join("cgroup.procs"),
+        &format!("{}\n", std::process::id()),
+    )?;
+
+    // And `memory` offered to the children of the root, which is what puts a
+    // `memory.max` in a session's cgroup for the server to write.
+    into_existing(&root.join("cgroup.subtree_control"), "+memory\n")
+}
+
+/// This process's own cgroup as a directory, or `None` where there is no cgroup2
+/// hierarchy or nothing says which cgroup this is.
+///
+/// **The mount point composed with what `/proc/self/cgroup` says**, which is the
+/// one reading that answers on both shapes of unit. Under
+/// `ProtectControlGroups = "private"` the server is in a cgroup namespace whose
+/// root is its own cgroup: the path reads `/`, the mount point *is* the delegated
+/// root, and composing the two lands on it. Without the namespace the path is the
+/// unit's own — `/system.slice/verkstead.service` — and composing the two lands
+/// on it again.
+fn own_cgroup() -> Option<PathBuf> {
+    let mount = mounted(&std::fs::read_to_string("/proc/self/mountinfo").ok()?)?;
+    let under = named(&std::fs::read_to_string("/proc/self/cgroup").ok()?)?;
+
+    let dir = mount.join(under);
+
+    dir.is_dir().then_some(dir)
+}
+
+/// Where cgroup2 is mounted, out of the contents of `/proc/self/mountinfo`.
+///
+/// A line there is `id parent major:minor root mount-point options... - type
+/// source super-options`, and what is wanted is the mount point of the one whose
+/// type is `cgroup2`. The fields before the `-` are fixed in number and the
+/// optional ones after them are not, so the type is found by walking from the
+/// separator rather than by counting from the start.
+///
+/// `None` on a machine with no cgroup2 at all, which is cgroup v1 and a kernel
+/// nothing here has anything to say to.
+fn mounted(mountinfo: &str) -> Option<PathBuf> {
+    for line in mountinfo.lines() {
+        let mut fields = line.split(' ');
+
+        // A line too short to hold one is a line this is not about, rather than
+        // the end of the search: what is being looked for may be the line after
+        // it.
+        let Some(point) = fields.clone().nth(4) else {
+            continue;
+        };
+
+        if fields.any(|field| field == "-") && fields.next() == Some("cgroup2") {
+            return Some(PathBuf::from(unescaped(point)));
+        }
+    }
+
+    None
+}
+
+/// And which cgroup this process is in, out of the contents of
+/// `/proc/self/cgroup`.
+///
+/// One line on a cgroup2 machine, `0::<path>`, whose path is absolute — and what
+/// it is joined to is a mount point, so the leading slash comes off: joining an
+/// absolute path replaces the mount point rather than going under it.
+fn named(cgroup: &str) -> Option<String> {
+    cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .map(|path| path.trim().trim_start_matches('/').to_owned())
+}
+
+/// A mount point as mountinfo writes it: a space, a tab, a newline or a
+/// backslash in a path is there as its octal escape.
+///
+/// Said because a Data Directory with a space in it is somebody's, and a mount
+/// point read a character short is a cgroup directory that is not there.
+fn unescaped(point: &str) -> String {
+    let mut said = String::with_capacity(point.len());
+    let mut left = point;
+
+    while let Some(at) = left.find('\\') {
+        said.push_str(&left[..at]);
+
+        match left
+            .get(at + 1..at + 4)
+            .and_then(|octal| u8::from_str_radix(octal, 8).ok())
+        {
+            Some(byte) => {
+                said.push(char::from(byte));
+                left = &left[at + 4..];
+            }
+            None => {
+                said.push('\\');
+                left = &left[at + 1..];
+            }
+        }
+    }
+
+    said.push_str(left);
+
+    said
+}
+
+impl Subtree {
+    /// A cgroup for the session about to start, under a ceiling of `bytes`.
+    ///
+    /// The name is this subtree's own to invent, which is why no caller passes
+    /// one: it is counted from the server's start, so two sessions of one
+    /// Conversation running at once are two cgroups rather than one they share.
+    /// Which Conversation a cgroup belongs to is said in the log beside it
+    /// instead — a Conversation key is negative for a login, and a directory
+    /// named `session--12` is a directory nobody reads twice.
+    pub(crate) fn opening(&self, bytes: u64) -> io::Result<Ceiling> {
+        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+        let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+        self.opened(&format!("session-{count}"), bytes)
+    }
+
+    /// A cgroup of this subtree's, named `name`, under a ceiling of `bytes`.
+    ///
+    /// The three keys are written here, before the session is placed in it and so
+    /// before a byte of the session has been allocated: a ceiling written
+    /// afterwards is one a runaway can start before.
+    ///
+    /// **A cgroup that is already there is emptied of whatever is in it and
+    /// used.** The names are a counter's, so the only way to meet one is a server
+    /// that came up into a subtree a previous server left behind — and what is
+    /// left in such a cgroup is a process of a server that has gone.
+    ///
+    /// Blocks: a `mkdir` and four small writes.
+    pub(crate) fn opened(&self, name: &str, bytes: u64) -> io::Result<Ceiling> {
+        let dir = self.root.join(name);
+
+        std::fs::create_dir_all(&dir)?;
+
+        let ceiling = Ceiling { dir, bytes };
+
+        ceiling.emptied();
+
+        // Swap first, so that there is no moment at which a ceiling is in force
+        // and swap is the way past it. The group kill last, it being the only one
+        // of the three that is about what happens *at* the ceiling.
+        into_existing(&ceiling.dir.join("memory.swap.max"), "0\n")?;
+        into_existing(&ceiling.dir.join("memory.max"), &format!("{bytes}\n"))?;
+        into_existing(&ceiling.dir.join("memory.oom.group"), "1\n")?;
+
+        Ok(ceiling)
+    }
+}
+
+impl Ceiling {
+    /// The cgroup a session is placed in — see [`joining`], which is what places
+    /// it there.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// And the figure in force, which is what the session carried on after a
+    /// Memory Kill is told it passed.
+    ///
+    /// Nothing but the suite reads it yet — what will is the one sentence that
+    /// carry-on sends (ADR-0032) — and it is allowed to be dead rather than left
+    /// out: the figure is half of what a ceiling *is*, and a ceiling that did not
+    /// hold its own number is one nobody could say anything about afterwards.
+    #[allow(dead_code)]
+    pub(crate) fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    /// Everything in this cgroup killed, which is what empties one.
+    ///
+    /// `cgroup.kill` rather than a walk of `cgroup.procs` and a signal each: one
+    /// write kills every process in the cgroup and its descendants, with nothing
+    /// in between for a process to fork into. A kernel without it (before 5.14),
+    /// or a cgroup already gone, is a write that fails and is not worth saying
+    /// anything about — a session's processes are gone by the time this is reached
+    /// anyway, this being what makes *however it ends* true rather than what
+    /// ordinarily ends anything.
+    fn emptied(&self) {
+        let _ = into_existing(&self.dir.join("cgroup.kill"), "1\n");
+    }
+}
+
+/// The cgroup goes with the session, however the session ended.
+///
+/// **A `Drop` rather than a call at the reap**, because *however it ends* has to
+/// include the ways nobody wrote down: a relay that panicked, a task dropped at
+/// shutdown, a launch given up on between the cgroup being made and the process
+/// being started. What holds one is [`super::Closing`], which is held for exactly
+/// as long as the session runs.
+///
+/// Emptied before it is removed, and removed on a short retry while the answer
+/// is *busy*: a cgroup is removable once no process is in it, and the moment a
+/// session's processes are killed is a little before the moment they are reaped
+/// out of it. Every other answer is taken at the first ask — a cgroup already
+/// gone is nothing to do, and anything else is nothing waiting will mend.
+impl Drop for Ceiling {
+    fn drop(&mut self) {
+        self.emptied();
+
+        for _ in 0..20 {
+            match std::fs::remove_dir(&self.dir) {
+                Ok(()) => return,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+                Err(error) if error.kind() == io::ErrorKind::ResourceBusy => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        error = ?error,
+                        cgroup = %self.dir.display(),
+                        "a session's own cgroup could not be removed once the session had \
+                         ended, so it is left behind under this server's subtree"
+                    );
+
+                    return;
+                }
+            }
+        }
+
+        tracing::warn!(
+            cgroup = %self.dir.display(),
+            "a session's own cgroup still held a process a fifth of a second after the session \
+             ended, so it is left behind under this server's subtree"
+        );
+    }
+}
+
+/// `dir` joined between a fork and an exec: the file is opened out here, where
+/// allocating and failing are both allowed, and what is left for the child is one
+/// `write`.
+///
+/// **Before the exec rather than after the spawn**, which is the whole of why
+/// this is a closure and not a call. What the server starts is `bwrap`, which
+/// forks before it is anything else; a pid written from out here lands on
+/// whichever of those the server was handed, and the session itself would be in
+/// the cgroup or not depending on how far the wrapper had got. A process that
+/// joins before it execs takes everything it goes on to fork in with it.
+///
+/// **And nothing in the closure allocates or locks**, which is the whole of what
+/// is allowed between a fork and an exec: the descriptor is already open and the
+/// pid is written into a buffer on the stack.
+///
+/// The one thing in this module that is a Unix's alone — a `pre_exec` is a fork
+/// the other platform does not have — where everything else here is arithmetic
+/// over `/proc` and a directory.
+#[cfg(unix)]
+pub(crate) fn joining(
+    dir: &Path,
+) -> io::Result<impl FnMut() -> io::Result<()> + Send + Sync + 'static> {
+    use std::os::fd::AsFd;
+
+    let procs = std::fs::OpenOptions::new()
+        .write(true)
+        .open(dir.join("cgroup.procs"))?;
+
+    Ok(move || {
+        let mut digits = [0u8; 20];
+        let said = decimal(
+            u32::try_from(rustix::process::getpid().as_raw_nonzero().get()).unwrap_or_default(),
+            &mut digits,
+        );
+
+        rustix::io::write(procs.as_fd(), said)?;
+
+        Ok(())
+    })
+}
+
+/// `contents` written to `path`, which has to be there already.
+///
+/// **Every file this module writes is the kernel's own.** A cgroup directory
+/// holds what the controllers put in it and nothing anybody may add, so a
+/// create is never the right answer — and a `memory.max` that is not there is
+/// worth failing on rather than making, that being how a subtree whose parent
+/// never offered the controller says so.
+///
+/// It is also the one call made just before a `rmdir`: a `cgroup.kill` of this
+/// module's own making would be an entry that stopped the directory being
+/// empty, which is a cgroup that could not be torn down.
+fn into_existing(path: &Path, contents: &str) -> io::Result<()> {
+    use std::io::Write;
+
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .write_all(contents.as_bytes())
+}
+
+/// `value` as decimal digits in `into`, and the slice of it they filled.
+///
+/// By hand because the one caller is a closure that runs between a fork and an
+/// exec, where formatting — which allocates — is not allowed. Written from the
+/// right, a digit at a time.
+fn decimal(mut value: u32, into: &mut [u8; 20]) -> &[u8] {
+    let mut at = into.len();
+
+    loop {
+        at -= 1;
+        into[at] = b'0' + u8::try_from(value % 10).unwrap_or_default();
+        value /= 10;
+
+        if value == 0 || at == 0 {
+            break;
+        }
+    }
+
+    &into[at..]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The one line a cgroup2 machine's `/proc/self/cgroup` holds, and the path
+    /// out of it without the leading slash — because what it is joined to is a
+    /// mount point, and an absolute path joined to one replaces it.
+    #[test]
+    fn the_cgroup_this_process_is_in_is_read_off_the_v2_line() {
+        assert_eq!(
+            named("0::/system.slice/verkstead.service\n").as_deref(),
+            Some("system.slice/verkstead.service"),
+        );
+    }
+
+    /// And a unit in a cgroup namespace of its own, which is what
+    /// `ProtectControlGroups = "private"` makes: the path is the root, so what it
+    /// composes with the mount point to is the mount point.
+    #[test]
+    fn a_namespaced_unit_reads_its_own_cgroup_as_the_root() {
+        assert_eq!(named("0::/\n").as_deref(), Some(""));
+        assert_eq!(
+            Path::new("/sys/fs/cgroup").join(""),
+            Path::new("/sys/fs/cgroup"),
+            "so composing it with the mount point lands on the mount point, \
+             which under that namespace is the delegated root itself",
+        );
+    }
+
+    /// A cgroup v1 machine says `11:memory:/...` and nothing with a `0::` on it,
+    /// which is a machine with no ceiling to offer rather than a line to
+    /// misread.
+    #[test]
+    fn a_cgroup_v1_machine_names_no_v2_cgroup() {
+        assert_eq!(named("11:memory:/user.slice\n4:cpu:/user.slice\n"), None);
+    }
+
+    /// The mount point is found by the type after the separator rather than by
+    /// counting fields, because the optional fields before it are not fixed in
+    /// number — the second line here has one and the first has none.
+    #[test]
+    fn the_cgroup2_mount_point_is_found_by_its_type() {
+        let mountinfo = "\
+25 30 0:22 / /proc rw,nosuid - proc proc rw
+31 30 0:26 / /sys/fs/cgroup rw,nosuid shared:9 - cgroup2 cgroup2 rw,nsdelegate
+";
+
+        assert_eq!(
+            mounted(mountinfo).as_deref(),
+            Some(Path::new("/sys/fs/cgroup")),
+        );
+    }
+
+    /// And a machine with no cgroup2 mounted answers nothing, rather than the
+    /// first mount point it saw.
+    #[test]
+    fn a_machine_with_no_cgroup2_has_no_mount_point() {
+        assert_eq!(
+            mounted("25 30 0:22 / /proc rw,nosuid - proc proc rw\n"),
+            None
+        );
+    }
+
+    /// A mount point with a space in it is escaped in mountinfo, and a path read
+    /// a character short is a cgroup directory that is not there.
+    #[test]
+    fn an_escaped_mount_point_is_read_back_whole() {
+        assert_eq!(unescaped(r"/sys/fs/cgroup"), "/sys/fs/cgroup");
+        assert_eq!(unescaped(r"/mnt/a\040dir/cgroup"), "/mnt/a dir/cgroup");
+        assert_eq!(unescaped(r"/mnt/a\011tab"), "/mnt/a\ttab");
+        assert_eq!(
+            unescaped(r"/mnt/back\134slash"),
+            "/mnt/back\\slash",
+            "a backslash is escaped as one too",
+        );
+        assert_eq!(
+            unescaped(r"/mnt/not\escaped"),
+            r"/mnt/not\escaped",
+            "and what is not an escape is left exactly as it was",
+        );
+    }
+
+    /// The pid a process writes into `cgroup.procs` between a fork and an exec,
+    /// rendered without allocating — see [`decimal`].
+    #[test]
+    fn a_pid_is_written_as_its_decimal_digits() {
+        let mut digits = [0u8; 20];
+
+        assert_eq!(decimal(27602, &mut digits), b"27602");
+        assert_eq!(decimal(0, &mut digits), b"0");
+        assert_eq!(decimal(1, &mut digits), b"1");
+        assert_eq!(decimal(u32::MAX, &mut digits), b"4294967295");
+    }
+
+    /// What a session's cgroup is opened with: the ceiling, swap denied outright,
+    /// and the kernel told to kill the cgroup together.
+    ///
+    /// Asked of a directory rather than of a real hierarchy, which is what makes
+    /// it a question the suite can ask on any machine: every one of these is a
+    /// file written by name, and what a kernel does with them is the VM test's to
+    /// ask — see `nix/vm-test.nix`.
+    /// A cgroup directory as a kernel leaves one: the files the controllers put
+    /// in it, empty, there to be written rather than created — see
+    /// [`into_existing`], which is why a test has to put them there.
+    ///
+    /// Made *before* the cgroup is opened, which `create_dir_all` takes in its
+    /// stride, so that the writes have somewhere to land.
+    fn as_the_kernel_leaves_one(dir: &Path) {
+        std::fs::create_dir_all(dir).expect("the cgroup directory");
+
+        for file in [
+            "cgroup.procs",
+            "cgroup.kill",
+            "memory.max",
+            "memory.swap.max",
+            "memory.oom.group",
+        ] {
+            std::fs::write(dir.join(file), "").expect("a file a cgroup directory holds");
+        }
+    }
+
+    #[test]
+    fn a_sessions_cgroup_is_opened_under_the_ceiling_with_swap_denied() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let subtree = Subtree {
+            root: dir.path().to_owned(),
+        };
+        as_the_kernel_leaves_one(&dir.path().join("session-1"));
+
+        let ceiling = subtree.opened("session-1", DEFAULT).expect("a ceiling");
+
+        assert_eq!(ceiling.dir(), dir.path().join("session-1"));
+        assert_eq!(ceiling.bytes(), DEFAULT);
+        assert_eq!(
+            std::fs::read_to_string(ceiling.dir().join("memory.max")).unwrap(),
+            format!("{DEFAULT}\n"),
+        );
+        assert_eq!(
+            std::fs::read_to_string(ceiling.dir().join("memory.swap.max")).unwrap(),
+            "0\n",
+            "nothing of a session ever reaches swap",
+        );
+        assert_eq!(
+            std::fs::read_to_string(ceiling.dir().join("memory.oom.group")).unwrap(),
+            "1\n",
+            "the kernel kills the whole session rather than whichever child was fattest",
+        );
+    }
+
+    /// And a cgroup with no `memory.max` in it is refused rather than made to
+    /// have one: that is how a subtree whose parent never offered the memory
+    /// controller says so, and a session is better off with a ceiling that was
+    /// reported missing than with a directory that looks like one.
+    #[test]
+    fn a_cgroup_the_memory_controller_never_reached_refuses_the_ceiling() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let subtree = Subtree {
+            root: dir.path().to_owned(),
+        };
+
+        assert!(subtree.opened("session-1", DEFAULT).is_err());
+    }
+
+    /// And the cgroup goes when the thing holding it does, however that happened
+    /// — which is what [`Drop`] is for.
+    ///
+    /// An empty directory rather than [`as_the_kernel_leaves_one`], because the
+    /// removal is a `rmdir`: the control files a real cgroup holds are no
+    /// entries of its directory and a kernel removes one with all of them in
+    /// it, where a temporary directory with real files in it is a directory that
+    /// is not empty. So this is what a cgroup looks like to the one call the
+    /// teardown makes.
+    #[test]
+    fn a_sessions_cgroup_is_removed_when_what_held_it_is_dropped() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let made = dir.path().join("session-1");
+        std::fs::create_dir(&made).expect("the cgroup directory");
+
+        drop(Ceiling {
+            dir: made.clone(),
+            bytes: DEFAULT,
+        });
+
+        assert!(
+            !made.exists(),
+            "a cgroup nothing holds any more is one nothing is in"
+        );
+    }
+
+    /// The join a session makes before it execs: the descriptor is opened out
+    /// here and what the child does is write its own pid into it.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_joins_its_cgroup_by_writing_its_own_pid() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let subtree = Subtree {
+            root: dir.path().to_owned(),
+        };
+
+        as_the_kernel_leaves_one(&dir.path().join("session-1"));
+
+        let ceiling = subtree.opened("session-1", DEFAULT).expect("a ceiling");
+        let mut join = joining(ceiling.dir()).expect("the descriptor opened before the fork");
+        join().expect("the write a child makes between the fork and the exec");
+
+        assert_eq!(
+            std::fs::read_to_string(ceiling.dir().join("cgroup.procs")).unwrap(),
+            std::process::id().to_string(),
+            "the pid of whoever ran the closure, which is the process about to exec",
+        );
+    }
+
+    /// And a cgroup that is not there is a join that fails out here, where
+    /// failing is allowed — rather than between a fork and an exec, where it is
+    /// a session started outside its own ceiling with nothing saying so.
+    #[cfg(unix)]
+    #[test]
+    fn a_join_of_a_cgroup_that_is_not_there_fails_before_the_fork() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+
+        assert!(joining(&dir.path().join("session-gone")).is_err());
+    }
+}
