@@ -2747,6 +2747,18 @@ enum Pickers {
     /// Every role under a Pairing of its own.
     UnderEveryPairing,
 
+    /// The review under the **implementation** Pairing, which is what the
+    /// review's own fallback comes to where its picker was never answered, and
+    /// the ordinary shape of a Conversation whose human picked one account for
+    /// the work. See `runner::under`.
+    ///
+    /// Which matters to anything about carrying a conversation on across roles:
+    /// a Profile is an account and an account is a home, so the review and the
+    /// sessions a wrap-up dispatches look for claude's log in the one directory
+    /// here, where [`Pickers::UnderEveryPairing`] gives each role a home of its
+    /// own and so hides every crossing between them.
+    ReviewUnderTheImplementation,
+
     /// The human picked *No review*, so the wrap-up runs none.
     Unreviewed,
 
@@ -3047,6 +3059,9 @@ async fn grilling_on(
 
     match pickers {
         Pickers::UnderEveryPairing => {}
+        Pickers::ReviewUnderTheImplementation => {
+            bench.review_on_the_implementation_account(id).await;
+        }
         Pickers::Unreviewed => bench.unreviewed(id).await,
         Pickers::GrillingOnCodex => bench.grilling_on_codex(id).await,
         Pickers::EverythingOnCodex => bench.everything_on_codex(id).await,
@@ -3201,6 +3216,38 @@ impl Bench {
     /// is no round for a grilling to open and no picker drawn for one.
     async fn the_two_a_wrap_up_runs_under(&self, id: i64) {
         self.paired(id, &["implementation", "review"]).await;
+    }
+
+    /// And the review re-picked onto the **implementation** Profile, which is
+    /// what the review's own fallback comes to and the ordinary shape of a
+    /// Conversation whose human picked one account for the work — see
+    /// [`Pickers::ReviewUnderTheImplementation`], and `runner::under`.
+    ///
+    /// Re-picked rather than left unanswered because
+    /// [`Bench::under_every_pairing`] has already run by the time this does, and
+    /// the two come to the same thing: the review and everything a wrap-up
+    /// dispatches run under one account, which is one home.
+    async fn review_on_the_implementation_account(&self, id: i64) {
+        let profiles: Vec<verkstead_render::ProfileEntry> =
+            get(&self.app, "/api/ui/profiles").await;
+        let implementation = profiles
+            .into_iter()
+            .find(|profile| profile.name.as_deref() == Some("implementation"))
+            .expect("the fixture saved a Profile per role before this re-picks one")
+            .id;
+
+        let chosen: verkstead_render::ProfileChosen = post(
+            &self.app,
+            &format!("/api/ui/conversations/{id}/review-pairing"),
+            &serde_json::json!({
+                "pairing": {
+                    "profile_id": implementation,
+                    "model": "claude-implementation-5",
+                }
+            }),
+        )
+        .await;
+        assert_eq!(chosen, verkstead_render::ProfileChosen::Chosen);
     }
 
     /// And the one an **Investigate** settles, which is the whole of what its
@@ -10622,6 +10669,13 @@ esac
 /// [`a_comment_said_while_a_review_was_stopped_survives_its_carry_on`]. Every
 /// other test on this fixture is given a `gh` that says nothing was ever said,
 /// so none of them ever dispatches one.
+///
+/// **And every session here writes claude's log, not only the review's**, which
+/// is what a real claude does and what makes a carry-on from the wrong session
+/// something a test can see at all: a fix session with no log falls back for want
+/// of a record, which looks from outside exactly like the reading that refuses to
+/// carry it on. See
+/// [`a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued`].
 fn a_backlog_then_a_review_carried_on(
     reviews: &Path,
     dispatched: &Path,
@@ -10643,6 +10697,7 @@ case "$3" in
         ;;
     *addressing/SKILL.md*|*responding/SKILL.md*)
         printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {dispatched}
+        printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Having a go at the check."}}]}}}}' > "$log"
         printf 'having a go at it\n'
         printf 'a fix\n' >> fixes.md
         git add -A
@@ -12849,6 +12904,147 @@ async fn a_comment_said_while_a_review_was_stopped_survives_its_carry_on() {
     assert!(
         told.contains("Rename the window field."),
         "and it carries the comment the carried-on review did not swallow: {told}",
+    );
+}
+
+/// **And a review is never carried on from a session that was not the review**,
+/// however recently that session ran.
+///
+/// What a cut-off row names is the Conversation's newest session, whatever it was
+/// sent for, nothing on the record saying what any session was dispatched for.
+/// The review reads that inside a Turn it may have queued for, and the Worktree
+/// stands free between a way back in and the queue landing — so a fix session
+/// dispatched at a red check in that window is the newest session with no part in
+/// the review at all. Carried on as the review, it would be handed a note naming
+/// questions it never asked, and its own clean end would settle a review of a
+/// branch nobody had read.
+///
+/// So the reading asks whether the newest session is the one that put the
+/// findings up, and reads the branch afresh where it is not.
+///
+/// **Two things have to be true of the fixture for this to be the guard being
+/// asked** rather than the fallback being taken for want of a record, and
+/// without either of them it passes whatever the server does. Every session here
+/// writes claude's log, so there really is a conversation to carry on from the
+/// wrong one. And the review runs under the **implementation** Pairing, the
+/// review picker being left unanswered — a Profile is an account and an account
+/// is a home, so a role of its own would put the fix session's log somewhere the
+/// review's launch never looks, and the crossing this is about could not happen.
+/// See [`Pickers::ReviewUnderTheImplementation`].
+///
+/// The window itself is the one [`Pace::reviewing`] holds open, which is what
+/// that span is for: nothing can land in it on purpose.
+#[tokio::test]
+async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+    let dropped = spill.path().join("dropped");
+
+    // Long enough that the checks watcher gets the Worktree and dispatches a fix
+    // session before the review has asked the record anything.
+    let dawdling = Pace {
+        reviewing: paced(Duration::from_millis(900)),
+        ..*BRISKLY
+    };
+
+    // Writes claude's log so there is a conversation to carry on, and falls over
+    // on its ask the first time it runs. The second time — the fresh reading this
+    // is about — it holds, `dropped` being there already.
+    let review = format!(
+        "        {READING_THE_BRANCH}\n        \
+         printf 'reading the branch\\n'\n        \
+         if [ -e {dropped} ]; then printf 'reading it again\\n'; sleep 300; fi\n        \
+         while [ ! -e {dropped} ]; do sleep 0.1; done\n        \
+         printf 'gh: the connection dropped\\n'\n        \
+         exit 1",
+        dropped = quoted(&dropped),
+    );
+
+    let fixture = grilling_however_started(
+        spill,
+        &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
+        &gh_about(RED, "", ""),
+        dawdling,
+        &[],
+        NOTHING_ATTACHED,
+        Pickers::ReviewUnderTheImplementation,
+        Origin::None,
+        Seeded::Nothing,
+        None,
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+    until_asking(&fixture, &reviews).await;
+
+    let set = fixture.ask(REVIEW).await;
+
+    // The session that put the findings up goes, and the run stops over it.
+    std::fs::write(&dropped, "").unwrap();
+
+    let _stopped = fixture.stopped().await;
+
+    // And the press lets the checks watcher into the Worktree first: its
+    // attempts are forgotten, the suite is still red, and the review is still
+    // waiting out the window above when the fix session is dispatched.
+    //
+    // Pressed until it is taken, because the suite is red here and the checks
+    // watcher goes on polling across the stop: a press that lands inside a poll
+    // finds the Conversation driven and starts nothing, which is the press a
+    // human would simply make again.
+    let deadline = Instant::now() + *PATIENCE;
+
+    loop {
+        match fixture.resume().await {
+            Resumed::Resumed => break,
+            Resumed::AlreadyDriven => {
+                assert!(
+                    Instant::now() < deadline,
+                    "the press was never taken: something drove this Conversation \
+                     for the whole of the wait",
+                );
+
+                pause(Duration::from_millis(25)).await;
+            }
+            refused => panic!("the press was refused: {refused:?}"),
+        }
+    }
+
+    until_written(&dispatched).await;
+
+    // So the newest session on the record is that fix session, and the branch is
+    // read afresh rather than its conversation picked up as the review's.
+    let told = until_written_by(&reviews, 2).await;
+
+    assert_eq!(
+        prompts(&told).len(),
+        2,
+        "the branch was read a second time rather than a stranger's conversation \
+         carried on: {told}",
+    );
+
+    let view = fixture.view().await;
+
+    assert!(
+        !notices(&view)
+            .iter()
+            .any(|notice| notice.contains("carries it on")),
+        "and nothing says a conversation was carried on here: {:?}",
+        notices(&view),
+    );
+
+    let standing = sets(&view)
+        .into_iter()
+        .find(|asked| asked.set_id == set)
+        .expect("the Set the gone review asked is on the Timeline")
+        .standing
+        .clone();
+
+    assert!(
+        matches!(standing, verkstead_render::Standing::LockedUnanswered(_)),
+        "with its questions closed as they are on every other way the resume \
+         cannot be made: {standing:?}",
     );
 }
 

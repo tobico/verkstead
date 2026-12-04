@@ -103,7 +103,21 @@ named is what was turned down.
   settles when its session ends cleanly or sends the Conversation back to build
   what it split out — and that proposal is also the only evidence there is that a
   review session ran at all, so a review that went before it had asked anything
-  is read as a branch nobody has read. **And the Set it was idling on stays open
+  is read as a branch nobody has read. **And read off the session that asked it
+  still being the newest on the record** (*refined 2026-12-04, after a review
+  that could have been carried on from a check's fix session*), which is the same
+  reading's other half rather than a second question of its own: the proposal
+  says a review session ran, and this says the conversation the record would
+  carry on is that session's. What a cut-off row names is the Conversation's
+  newest session whatever it was sent for, nothing recording a role, and the
+  review reads this inside a Turn it may have queued hours for — so a fix session
+  dispatched at a red check in the window between a way back in and that queue
+  landing is the newest session with no part in the review, and carried on as the
+  review it would settle one over a branch nobody read. Compared by the session's
+  name rather than by the order of the Events, so that a conversation already
+  carried on once still answers yes: a resumed session prints into a Capture of
+  its own, newer than the Set, and that Capture carries the name of the session
+  it resumed. **And the Set it was idling on stays open
   across the stop**, answerable from a phone while the run waits, which is the
   second and third occasions' reversal rather than a rule of the review's.
   Closing it at the stop was turned down for the reason it was ever done: it was

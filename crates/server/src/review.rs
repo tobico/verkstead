@@ -264,6 +264,13 @@ async fn skipped(state: &AppState, conversation_id: i64) {
 /// so a review that went before it had asked anything is read as a branch nobody
 /// has read, and the fresh reading is what it gets.
 ///
+/// **And the session that asked it has to still be the newest on the record**,
+/// which is the other half of the same reading and not a second question: the
+/// proposal says a review session ran, and this says the conversation the record
+/// would carry on is that session's rather than somebody else's. Nothing records
+/// a session's role, so the two have to be asked together — see
+/// [`standing_to_be_carried_on`], which is where the whole of it is written up.
+///
 /// **Written in front of the launch, because the launch is what spends it.** The
 /// wrap-up's watchers may launch nothing whatever — a review already settled, a
 /// Conversation that has stopped wrapping up — and a row nothing spends is one
@@ -295,16 +302,13 @@ async fn skipped(state: &AppState, conversation_id: i64) {
 /// and says on the Timeline which way that was. See [`crate::sessions::Held`],
 /// and [`crate::carrying`].
 async fn picked_up(state: &AppState, conversation_id: i64, set_id: i64) -> Vec<i64> {
-    crate::resume::cut_off_at_the_launch(state, conversation_id, crate::runner::Again::AWayBackIn)
-        .await;
-
     // Whether the Set is still the human's to answer, which is what parts a
     // review cut off on its own ask from one cut off while it was acting on the
     // answers. Only the first has anything to hold: an answered Set has nobody
     // waiting on it, and the session carried on over one has its Answers.
     let standing = unanswered(state, set_id).await;
 
-    if !crate::runner::carrying_on(state, conversation_id).await {
+    if !standing_to_be_carried_on(state, conversation_id, set_id).await {
         if standing {
             closed(state, conversation_id, set_id).await;
         }
@@ -323,6 +327,71 @@ async fn picked_up(state: &AppState, conversation_id: i64, set_id: i64) -> Vec<i
     match standing {
         true => vec![set_id],
         false => Vec::new(),
+    }
+}
+
+/// Whether there is a conversation standing to be carried on here **and it is
+/// this review's**, which is the whole of what [`picked_up`] has to be sure of
+/// before it hands the launch a resume to make.
+///
+/// **A row already standing is one of the other three occasions'** — an arrival,
+/// an answer that widened the sandbox, a *Keep it here* — written with the
+/// session that was really mid-turn and the occasion to say it under. It is not
+/// this reading's to second-guess, and walking away from one would be worse than
+/// second-guessing it: a row nothing spends is one the next session of the work
+/// takes up and is told to resume a conversation that had nothing to do with it.
+/// So it stands, and what follows is asked only where this reading is the one
+/// that would write the row.
+///
+/// **And what it asks is whether the newest session is the one that asked.** The
+/// row a cut-off writes names the Conversation's newest session, whatever it was
+/// sent for, nothing recording a session's role — see
+/// [`store::the_last_session`]. This reading has waited on the Turn to get here,
+/// and the Worktree stands free between a way back in and that wait landing: a
+/// fix session dispatched at a red check inside that window is the newest session
+/// with no part in this review at all, [`crate::checks`] taking the Turn with a
+/// try rather than queueing for it. Carried on as the review, such a session is
+/// handed a note naming questions it never asked, and its own clean end settles a
+/// review of a branch nobody read. So the row goes in only where nothing has run
+/// since the findings went up, and where something has, the fresh reading this
+/// sits in front of is what the review falls back to — the Set closed with it, as
+/// on every other way the resume cannot be made. See
+/// [`store::the_last_session_asked`].
+async fn standing_to_be_carried_on(state: &AppState, conversation_id: i64, set_id: i64) -> bool {
+    if crate::runner::carrying_on(state, conversation_id).await {
+        return true;
+    }
+
+    if !asked_by_the_last_session(state, conversation_id, set_id).await {
+        tracing::info!(
+            conversation_id,
+            set_id,
+            "a session has run since this wrap's findings went up, so the newest conversation \
+             on the record is not the review's to carry on and the branch is read afresh",
+        );
+
+        return false;
+    }
+
+    crate::resume::cut_off_at_the_launch(state, conversation_id, crate::runner::Again::AWayBackIn)
+        .await;
+
+    crate::runner::carrying_on(state, conversation_id).await
+}
+
+/// Whether the newest session on the record is the one that put `set_id` up.
+///
+/// A read that fails reads as *no*, which sends the review to its fresh reading:
+/// what a *yes* allows is a conversation carried on as this review, and a store
+/// that will not say whose conversation it is is no grounds for carrying one on.
+/// The same way round the rest of this module reads one that will not answer.
+async fn asked_by_the_last_session(state: &AppState, conversation_id: i64, set_id: i64) -> bool {
+    match store::the_last_session_asked(&state.pool, conversation_id, set_id).await {
+        Ok(asked) => asked,
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id, set_id, "reading whether the newest session is the one that put this wrap's findings up failed, so the branch is read afresh");
+            false
+        }
     }
 }
 
