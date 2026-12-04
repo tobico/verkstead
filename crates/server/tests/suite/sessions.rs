@@ -18031,6 +18031,381 @@ async fn a_task_cut_off_part_way_through_is_carried_on_when_the_run_starts_again
     );
 }
 
+/// Write the fact the reap would have read off a session's own cgroup onto its
+/// ending row, which is where every reader of a **Memory Kill** looks.
+///
+/// **The kill itself cannot be staged** — see [`a_task_that_runs_out_at`], where
+/// the reason is. `INSERT OR IGNORE`, so the relay's own row a moment later is
+/// the second telling of one ending rather than a second ending: see the store's
+/// `end_session`.
+async fn ran_out_of_memory(database: &Path, event: i64) {
+    let pool = open_database(database).await.unwrap();
+
+    verkstead_store::end_session(
+        &pool,
+        event,
+        None,
+        Duration::from_secs(94),
+        true,
+        Some(8 * 1024 * 1024 * 1024),
+    )
+    .await
+    .unwrap();
+
+    pool.close().await;
+}
+
+/// The stub a **Memory Kill** is staged on: a task session that writes what it
+/// is building, waits at `gate`, and then goes without finishing the step.
+///
+/// **The kill itself cannot be staged.** What makes an ending a memory kill is
+/// `oom_kill` in the cgroup the session ran in, and a suite that runs in a dev
+/// shell is delegated no cgroup subtree to make one in — so the fact the relay
+/// would read off that cgroup is written onto the session's ending row by hand
+/// while the session still stands at the gate, which is where every reader of it
+/// looks. The proof under a real kill is `nix/vm-test.nix`'s, against the
+/// packaged unit.
+///
+/// A session that exits rather than one force-stopped, because the two part on
+/// exactly the thing under test: Verkstead ending a session on purpose is no
+/// session going wrong, and this is a session that went wrong in the one way
+/// that is not a run to stop.
+///
+/// The resume arm prints what it was primed with through a `grep` of its own
+/// rather than the note whole: a prompt printed into a terminal is wrapped at
+/// that terminal's width, and what the assertion is about is a sentence rather
+/// than where the wrap fell.
+fn a_task_that_runs_out_at(gate: &Path) -> String {
+    format!(
+        r#"
+entry=$(printf '%s' "$PWD" | tr -c 'a-zA-Z0-9' '-')
+mkdir -p "$HOME/.claude/projects/$entry"
+record="$HOME/.claude/projects/$entry/$4.jsonl"
+case "$3" in
+--resume)
+    printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Running it in parts."}}]}}}}' >> "$record"
+    printf 'carried on\r\n'
+    printf 'ceiling=%s\r\n' "$(printf '%s' "$2" | grep -c 'memory ceiling of 8 GB')"
+    sleep 300
+    ;;
+*)
+    printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Working."}}]}}}}' > "$record"
+    case "$1" in
+    claude-grilling-5)
+        printf '# What we settled\n\nA counter per key.\n' > /tmp/verkstead/handoff.md
+        : > /tmp/verkstead/done
+        printf 'breaking down\r\n'
+        mkdir -p .tasks
+        printf '# Rate limiting\n\n## Tasks\n\n' > .tasks/TODO.md
+        printf -- '- [ ] 01: count the requests\n' >> .tasks/TODO.md
+        printf '# 01. Count the requests\n' > .tasks/01-count.md
+        git add .tasks
+        git commit --quiet -m 'chore: plan rate-limiting tasks'
+        : > /tmp/verkstead/done
+        printf 'the backlog has landed\r\n'
+        sleep 300
+        ;;
+    *)
+        printf 'working 01-count\r\n'
+        printf 'a limiter\n' >> limiter.md
+        while [ ! -f {gate} ]; do sleep 0.05; done
+        exit 1
+        ;;
+    esac
+    ;;
+esac
+"#,
+        gate = quoted(gate),
+    )
+}
+
+/// **A session killed for passing its memory ceiling carries the Conversation on
+/// by itself**, rather than stopping the run and waiting for a press (ADR-0032).
+///
+/// The incident this answers was three failures at once, and this is the third
+/// of them: the restart's own carry-on picked the agent up mid-turn with no idea
+/// what had happened to it, and it ran the same test again. So the carried
+/// session is told, in one sentence naming the figure it passed — which is the
+/// one place ADR-0032 amends ADR-0030's silence about why a session stopped, the
+/// agent being mid-turn in the thing that killed it.
+///
+/// And the human is told in a **Notice** rather than a stop. A stop carries the
+/// marks, waits for a press and reaches a phone; a session that has just taken
+/// the box has somewhere obvious to go next, and the thing worth waking somebody
+/// for is the Conversation that keeps doing it — which is the count's, not this.
+#[tokio::test]
+async fn a_session_killed_for_its_memory_is_carried_on_rather_than_stopping_the_run() {
+    let spill = tempfile::tempdir().unwrap();
+    let gate = spill.path().join("gone");
+    let fixture = grilling_spilling(spill, &a_task_that_runs_out_at(&gate), PULL_REQUEST).await;
+
+    fixture
+        .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
+        .await;
+
+    let set = fixture.ask(PROPOSING).await;
+    assert_eq!(fixture.pick(set, "task-list").await, Submitted::Accepted);
+
+    // The task session, standing at the gate with what it was building still in
+    // the Worktree: a step half-built, which is what makes this a cut-off.
+    let working = fixture.attachable(2).await;
+    fixture.printed(working, "working 01-count").await;
+
+    // Subscribed before the kill, so that a push sent over one would be here to
+    // read. Nothing is waiting on the human, so nothing should reach a device.
+    let (service, taken) = push_service().await;
+    fixture.subscribe(&Device::new(&service, "phone")).await;
+
+    ran_out_of_memory(&fixture.database, working).await;
+
+    std::fs::write(&gate, "").unwrap();
+
+    let carried = fixture
+        .until(|view| {
+            outputs(view)
+                .get(2)
+                .filter(|output| output.lines > 1)
+                .map(|output| output.id)
+        })
+        .await;
+
+    let said = fixture.capture(carried).await.replace("\r\n", "\n");
+
+    assert!(
+        said.contains("carried on"),
+        "the harness was told to resume the session the kernel killed, rather than \
+         a fresh one being primed for the task: {said:?}",
+    );
+    assert!(
+        said.contains("ceiling=1"),
+        "and it was primed with the ceiling it passed, which is the one thing a \
+         carried session is told about why it stopped: {said:?}",
+    );
+
+    let notices = notices(&fixture.view().await);
+
+    assert!(
+        notices.iter().any(|notice| notice
+            .contains("A session ran out of memory and the kernel ended it.")
+            && notice.contains("ceiling of 8 GB")
+            && notice.contains("carrying the conversation on")),
+        "the human is told what happened and that nothing is waiting on \
+         them: {notices:?}",
+    );
+
+    let pool = open_database(&fixture.database).await.unwrap();
+    let stopped = verkstead_store::stopped(&pool, fixture.id).await.unwrap();
+    pool.close().await;
+
+    assert!(
+        stopped.is_none(),
+        "and the run has not stopped, a memory kill being the one way of going \
+         wrong that carries on: {stopped:?}",
+    );
+
+    assert!(
+        taken.lock().unwrap().is_empty(),
+        "so nothing reached a phone either, there being nothing anybody is being \
+         asked",
+    );
+}
+
+/// The same stub, for the session that **keeps** running out: the task arm waits
+/// at `gate` with `0` after it, and every session carried on after a kill counts
+/// itself in `counter`, says which carry-on it is, and waits at `gate` with that
+/// number after it.
+///
+/// A gate per session rather than one for all of them, because what each round
+/// of this needs is a session standing still while its ending row is written and
+/// going only once it has been. One gate would let the second session through on
+/// the file the first was released by.
+///
+/// The counter is the session's own doing rather than the test's: the stub is the
+/// only thing that knows a session has started, and a number read and written
+/// from inside it is one the test can name a gate after before the session is
+/// there to want it.
+fn a_task_that_keeps_running_out_at(counter: &Path, gate: &Path) -> String {
+    format!(
+        r#"
+entry=$(printf '%s' "$PWD" | tr -c 'a-zA-Z0-9' '-')
+mkdir -p "$HOME/.claude/projects/$entry"
+record="$HOME/.claude/projects/$entry/$4.jsonl"
+case "$3" in
+--resume)
+    printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Running it again."}}]}}}}' >> "$record"
+    carried=$(cat {counter} 2>/dev/null || printf 0)
+    carried=$((carried + 1))
+    printf '%s' "$carried" > {counter}
+    printf 'carried on %s\r\n' "$carried"
+    printf 'ceiling=%s\r\n' "$(printf '%s' "$2" | grep -c 'memory ceiling of 8 GB')"
+    while [ ! -f {gate}"$carried" ]; do sleep 0.05; done
+    exit 1
+    ;;
+*)
+    printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Working."}}]}}}}' > "$record"
+    case "$1" in
+    claude-grilling-5)
+        printf '# What we settled\n\nA counter per key.\n' > /tmp/verkstead/handoff.md
+        : > /tmp/verkstead/done
+        printf 'breaking down\r\n'
+        mkdir -p .tasks
+        printf '# Rate limiting\n\n## Tasks\n\n' > .tasks/TODO.md
+        printf -- '- [ ] 01: count the requests\n' >> .tasks/TODO.md
+        printf '# 01. Count the requests\n' > .tasks/01-count.md
+        git add .tasks
+        git commit --quiet -m 'chore: plan rate-limiting tasks'
+        : > /tmp/verkstead/done
+        printf 'the backlog has landed\r\n'
+        sleep 300
+        ;;
+    *)
+        printf 'working 01-count\r\n'
+        printf 'a limiter\n' >> limiter.md
+        while [ ! -f {gate}0 ]; do sleep 0.05; done
+        exit 1
+        ;;
+    esac
+    ;;
+esac
+"#,
+        counter = quoted(counter),
+        gate = quoted(gate),
+    )
+}
+
+/// **The third session killed for its memory in a row stops the Conversation for
+/// the human**, rather than being carried on a third time (ADR-0032).
+///
+/// The carry-on beside this one is what keeps a session that took the box from
+/// stopping a run nobody needs to look at. This is the other end of it: an
+/// auto-continue with nothing at the end of it is the same restart loop quieter,
+/// because an agent sure of its command runs it again every time it is asked. So
+/// two carry on and the third pulls up.
+///
+/// Three things make it the brake rather than a louder Notice, and all three are
+/// asked here. It is **Verkstead's own decision**, which is what keeps the next
+/// server up from taking the Conversation on unasked. It **reaches a phone**,
+/// because by now there is something only the human can decide. And the stop
+/// **says it kept happening**, so the first thing they read is not one bad
+/// session.
+#[tokio::test]
+async fn a_session_killed_for_its_memory_a_third_time_in_a_row_stops_the_run() {
+    let spill = tempfile::tempdir().unwrap();
+    let counter = spill.path().join("carried");
+    let gate = spill.path().join("gone");
+    let fixture = grilling_spilling(
+        spill,
+        &a_task_that_keeps_running_out_at(&counter, &gate),
+        PULL_REQUEST,
+    )
+    .await;
+
+    fixture
+        .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
+        .await;
+
+    let set = fixture.ask(PROPOSING).await;
+    assert_eq!(fixture.pick(set, "task-list").await, Submitted::Accepted);
+
+    // Subscribed before the first kill, so that a push sent over any of the
+    // three would be here to read. Only the third should send one.
+    let (service, taken) = push_service().await;
+    let phone = Device::new(&service, "phone");
+    fixture.subscribe(&phone).await;
+
+    // The first kill: the task session, standing at the gate with the step half
+    // built, which is the shape the carry-on is for.
+    let working = fixture.attachable(2).await;
+    fixture.printed(working, "working 01-count").await;
+    ran_out_of_memory(&fixture.database, working).await;
+    std::fs::write(format!("{}0", gate.display()), "").unwrap();
+
+    // The second: the session the first kill was carried on into, which runs the
+    // same thing again and goes the same way.
+    let again = fixture.attachable(3).await;
+    fixture.printed(again, "carried on 1").await;
+    ran_out_of_memory(&fixture.database, again).await;
+    std::fs::write(format!("{}1", gate.display()), "").unwrap();
+
+    // And the third, which is the one that stops.
+    let third = fixture.attachable(4).await;
+    fixture.printed(third, "carried on 2").await;
+    ran_out_of_memory(&fixture.database, third).await;
+    std::fs::write(format!("{}2", gate.display()), "").unwrap();
+
+    // The brake's own Notice rather than the newest one, the two carry-ons
+    // before it being Notices too.
+    let stopped = fixture
+        .until(|view| {
+            said(view)
+                .into_iter()
+                .find(|notice| notice.html.contains("all ran out of memory"))
+                .cloned()
+        })
+        .await;
+
+    let said = &stopped.html;
+
+    assert!(
+        said.contains("The last 3 sessions all ran out of memory")
+            && said.contains("ceiling of 8 GB")
+            && said.contains("Verkstead has stopped"),
+        "the stop says it kept happening, against what figure, and who pulled \
+         up: {said:?}",
+    );
+    assert!(
+        said.contains("<strong>Implementing the work</strong> stopped."),
+        "and it opens on what ought to have been happening, the way every other \
+         stop does: {said:?}",
+    );
+    assert_eq!(
+        fixture.view().await.blocked_on,
+        Some(stopped.id),
+        "and the badge points at it, which is what makes this a Conversation \
+         waiting on the human",
+    );
+
+    assert_eq!(
+        fixture.chosen().await,
+        Decision::Verkstead,
+        "Verkstead pulled the brake, which is what keeps a restart from taking \
+         this Conversation on unasked",
+    );
+
+    let pushed = pushes(&taken, 1).await;
+    let told = phone.read(&pushed[0]);
+
+    assert_eq!(
+        told["title"],
+        format!(
+            "Implementing the work stopped on {}.",
+            fixture.view().await.branch
+        ),
+        "and the human is told, with the branch on the lock screen",
+    );
+
+    let notices = notices(&fixture.view().await);
+
+    assert_eq!(
+        notices
+            .iter()
+            .filter(|notice| notice.contains("Verkstead is carrying the conversation on"))
+            .count(),
+        2,
+        "with two carry-ons behind it and no third: {notices:?}",
+    );
+
+    pause(Duration::from_secs(2)).await;
+
+    assert_eq!(
+        outputs(&fixture.view().await).len(),
+        4,
+        "and nothing was launched behind the stop: the grilling, the task, and \
+         the two it was carried on into",
+    );
+    assert_eq!(taken.lock().unwrap().len(), 1, "on the one push");
+}
+
 /// **And a run that stopped cleanly between two tasks stays Verkstead's own
 /// Resume**: the task it was on is committed, so what is next is a fresh session
 /// for the next task whatever anybody decides.

@@ -110,6 +110,9 @@ const REST = {
   },
   conflict_resolution: TOLD.conflict_resolution,
   share_on_done: TOLD.share_on_done,
+  // And the ceiling one session is bounded at, for that reason again — see
+  // [`heldCeiling`].
+  session_memory_ceiling: "20G",
   // And the text every session is given, likewise: what is sent is what the
   // file holds afterwards, so a save that left it out would clear it.
   instructions: "Keep",

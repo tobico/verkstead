@@ -167,6 +167,7 @@ use crate::nudge::Nudges;
 use crate::peer::Caller;
 use crate::peer::workbench::OverTheLink;
 use crate::platform::Platform;
+use crate::sandbox::ceiling::Ceiling;
 use crate::sandbox::{Closing, outliving};
 use crate::screen::Live;
 use crate::sessions::CHUNK;
@@ -1734,6 +1735,41 @@ async fn follow(
     // having gone.
     screen.printed(&reading.finish());
 
+    // And why it went, where the kernel is what ended it. A terminal runs under
+    // the same **Memory Ceiling** a session does — a cgroup of its own, the
+    // ceiling written on it, and the whole of it killed together — so a
+    // `bun test` typed in here is ended at the figure the Sandbox pane names, and
+    // a tab that simply went would be the one place a human was watching and was
+    // told nothing (ADR-0032).
+    //
+    // **Before the register lets go of this terminal**, which is the whole of
+    // what makes it a line anybody reads: a Screen off the register feeds
+    // nobody, and every watcher hears its channel close the moment
+    // [`Terminals::forget`] below runs. Both halves of the reading are true
+    // here — the kernel writes the count as it kills, so it is final from the
+    // moment the far end of the terminal closed, and the cgroup is still there
+    // because `afterwards` holds it until the close further down.
+    //
+    // **And not for a terminal that was hung up**, which is this one ending
+    // because somebody asked it to: a tab going when it was closed needs nothing
+    // said about it. The same rule a session's ending is read under — see
+    // [`crate::sessions::relay`], which asks its own cgroup nothing about a
+    // session Verkstead ended itself.
+    if !hung_up && let Some(bytes) = afterwards.ceiling().and_then(Ceiling::passed) {
+        tracing::warn!(
+            conversation_id,
+            number,
+            bytes,
+            "a terminal's shell was killed by the kernel for passing its memory ceiling"
+        );
+
+        // Straight onto the Screen rather than through `reading`: that is there
+        // to carry a character across two chunks of the shell's own bytes, and
+        // this is Verkstead's own sentence rather than anything the shell
+        // printed.
+        screen.printed(&ran_out_of_memory(bytes));
+    }
+
     // Off the register before it is reaped, so that a page reading the list back
     // reads a terminal that has ended — and so that every watcher hears the
     // channel close rather than waiting on a Screen nothing will feed again.
@@ -1779,6 +1815,31 @@ async fn follow(
     // rather than left to the end of the function so that what it promises is
     // plain: the shell has been reaped by the time it goes.
     drop(over);
+}
+
+/// What a terminal whose shell the kernel killed for passing its **Memory
+/// Ceiling** says on its own Screen (ADR-0032).
+///
+/// Two facts and no more, the way the **Notice** about a session has three: what
+/// happened to the shell, and the figure it passed. What to do about it is not
+/// said, and deliberately — narrowing the command, running it on another device
+/// and raising this one's figure are all open, and a line that picked one of them
+/// would be guessing at a decision nobody asked it to make. There is nothing
+/// waiting on anybody either way: a terminal is the human's own hand rather than
+/// a run of Verkstead's, so there is no carry-on to promise and no count against
+/// the Conversation.
+///
+/// On lines of its own, because what is above it is wherever the shell's last
+/// byte left the cursor — and `\r\n` rather than `\n`, a terminal being what
+/// reads this.
+///
+/// Parted from the writing so that what the human reads can be read by a test.
+fn ran_out_of_memory(bytes: u64) -> String {
+    format!(
+        "\r\n\r\nThis terminal ran out of memory and the kernel ended it. It passed this \
+         device's memory ceiling of {ceiling}.\r\n",
+        ceiling = crate::sandbox::ceiling::said(bytes),
+    )
 }
 
 /// Hang the shell up: the signal a terminal being taken away sends, and the one
@@ -2217,6 +2278,45 @@ mod tests {
         drop(opening);
 
         assert_eq!(terminals.running(), 0);
+    }
+
+    /// **What a terminal killed for passing the ceiling says on its own
+    /// Screen**: what happened to the shell, and the figure it passed
+    /// (ADR-0032).
+    ///
+    /// A terminal is bounded the way a session is, and it is the one place a
+    /// human is watching when it happens — so this is the sentence that keeps a
+    /// tab from simply going. It is screen copy, held to `docs/copy.md` the way
+    /// the Notice about a session is: no em-dash, the vocabulary lowercase, and
+    /// none of the words a kill is told from.
+    #[test]
+    fn a_terminal_killed_for_its_memory_says_so_and_names_the_figure() {
+        let said = ran_out_of_memory(8 * 1024 * 1024 * 1024);
+
+        assert!(
+            said.contains("This terminal ran out of memory and the kernel ended it."),
+            "what happened to the shell: {said:?}",
+        );
+        assert!(
+            said.contains("memory ceiling of 8 GB"),
+            "and the figure it passed, in the figure everything written about the \
+             ceiling uses: {said:?}",
+        );
+        assert!(
+            said.starts_with("\r\n\r\n") && said.ends_with("\r\n"),
+            "on lines of its own, wherever the shell's last byte left the cursor, \
+             and in the line endings a terminal reads: {said:?}",
+        );
+        assert!(!said.contains('—'), "no em-dash on a screen: {said:?}");
+        assert!(
+            !said.contains("OOM") && !said.contains("crash") && !said.contains("Memory"),
+            "and none of the words this one is told from, with the vocabulary \
+             lowercase there being nothing on a screen to point at: {said:?}",
+        );
+
+        // And the device's own figure rather than the default, the ceiling
+        // travelling from the cgroup the shell ran in.
+        assert!(ran_out_of_memory(512 * 1024 * 1024).contains("ceiling of 512 MB"));
     }
 
     /// A retyped Preview's shell is sent back to the root where it stands

@@ -57,6 +57,7 @@ use crate::nudge::Nudges;
 use crate::platform::Platform;
 use crate::runner::Pace;
 use crate::sandbox::account;
+use crate::sandbox::ceiling::Ceiling;
 use crate::sandbox::outliving;
 use crate::sandbox::{self, Executable, Homes, Reachable, Sandbox, SandboxConfig, under_dev_shell};
 use crate::screen::Live;
@@ -386,6 +387,10 @@ impl Agents {
             &self.skills,
             self.verkstead.as_ref()?,
             &self.settings.secrets(),
+            // And the settings, for the one thing a login reads out of them: the
+            // ceiling it is bounded at — see [`Sandbox::for_login`]. Read at this
+            // moment the way a session's is.
+            &self.settings.config(),
         )?;
 
         let mut argv = match &self.agent {
@@ -3767,6 +3772,14 @@ impl Sessions {
                         Watches { limits, signouts },
                         reporting,
                         stopping,
+                        // And the cgroup this session ran under its Memory
+                        // Ceiling in, borrowed for the one question that is
+                        // asked of it: whether the kernel killed the session
+                        // for passing the ceiling. Lent rather than handed
+                        // over, because what owns it is what tears it down —
+                        // see [`crate::sandbox::Closing::ceiling`], and the
+                        // close below, which is where the cgroup goes.
+                        afterwards.ceiling(),
                     )
                     .await;
 
@@ -4358,7 +4371,14 @@ async fn carried_on(
         // and nothing was renumbered, so the id the agent asked under is the id
         // the Set has, and a note saying it twice would be inventing a change.
         crate::carrying::Occasion::CutOff => {
-            skills::cut_off(&idled_on_here(pool, conversation.id).await)
+            skills::cut_off(None, &idled_on_here(pool, conversation.id).await)
+        }
+
+        // And the one cut-off that is told what stopped it, with the ceiling
+        // the row carries: a session mid-turn in the thing that killed it is
+        // the one reader ADR-0030's silence is wrong for (ADR-0032).
+        crate::carrying::Occasion::RanOutOfMemory(bytes) => {
+            skills::cut_off(Some(bytes), &idled_on_here(pool, conversation.id).await)
         }
     };
 
@@ -4612,6 +4632,7 @@ async fn relay(
     mut watches: Watches,
     mut reporting: Option<crate::escapes::Watch>,
     mut stopping: oneshot::Receiver<()>,
+    bounded: Option<&Ceiling>,
 ) -> Ended {
     // The Event alone here: what this loop says for itself it says in the log,
     // and everything it writes down is written by [`flush`] and [`summarise`],
@@ -4852,11 +4873,22 @@ async fn relay(
     // bytes and nothing else: [`Idle`] is told about what came off the terminal
     // and never about [`verkstead_says`].
     //
+    // **And whether it was a Memory Kill**, which is the one of the four that
+    // cannot be read off the process at all: a session the kernel killed for
+    // memory exits by signal with no code, and so does one killed for anything
+    // else. What tells them apart is a count in the cgroup the session ran in —
+    // see [`Ceiling::passed`] — and that cgroup goes the moment the close below
+    // lets go of it, so this is the one place the question can be asked.
+    // Nothing acts on it here: a Memory Kill is carried on by the server itself,
+    // off this row (ADR-0032).
+    //
     // Not for a session Verkstead ended itself, which is the one ending that is
     // not a session going wrong: its step had landed, or the human pressed
-    // something, and how it exited is no part of either.
+    // something, and how it exited is no part of either — whatever its cgroup
+    // says, a session that was stopped on purpose was not killed for what it
+    // took.
     //
-    // A store that will not take it costs the three facts rather than anything
+    // A store that will not take it costs the four facts rather than anything
     // else: what is happening here is a session ending, and the ending stands
     // whatever this row says.
     if !ended.on_purpose() {
@@ -4865,8 +4897,25 @@ async fn relay(
             .ok()
             .and_then(std::process::ExitStatus::code);
 
-        if let Err(error) =
-            store::end_session(pool, event_id, code, lived, idle.said_anything()).await
+        let memory_killed = bounded.and_then(Ceiling::passed);
+
+        if let Some(bytes) = memory_killed {
+            tracing::warn!(
+                event_id,
+                bytes,
+                "a session was killed by the kernel for passing its memory ceiling"
+            );
+        }
+
+        if let Err(error) = store::end_session(
+            pool,
+            event_id,
+            code,
+            lived,
+            idle.said_anything(),
+            memory_killed,
+        )
+        .await
         {
             tracing::error!(error = ?error, event_id, "recording how a session ended failed");
         }

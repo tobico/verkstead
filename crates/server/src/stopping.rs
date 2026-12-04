@@ -982,6 +982,7 @@ mod tests {
                 code: Some(1),
                 lived: Duration::from_millis(400),
                 printed: false,
+                memory_killed: None,
             }),
         );
 
@@ -1023,6 +1024,7 @@ mod tests {
                 code: Some(1),
                 lived: Duration::from_millis(400),
                 printed: false,
+                memory_killed: None,
             }),
         );
 
@@ -1051,6 +1053,7 @@ mod tests {
                 code: Some(1),
                 lived: Duration::from_secs(90),
                 printed: true,
+                memory_killed: None,
             }),
         );
 
@@ -1070,6 +1073,7 @@ mod tests {
                 code: None,
                 lived: Duration::from_secs(95),
                 printed: false,
+                memory_killed: None,
             }),
             "It was killed after 95.0 s, having printed nothing.",
         );

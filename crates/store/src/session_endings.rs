@@ -1,10 +1,12 @@
-//! How each session ended: what its process exited with, how long it lived, and
-//! whether it ever printed a byte — by the Timeline Event that session printed
-//! into.
+//! How each session ended: what its process exited with, how long it lived,
+//! whether it ever printed a byte, and whether the kernel killed it for passing
+//! its **Memory Ceiling** — by the Timeline Event that session printed into.
 //!
-//! Three facts the relay has in hand at the moment it reaps a child and nothing
-//! else ever has again — the process is gone, and a restarted server has no
-//! sessions at all. They are written down here because of where they are read:
+//! Four facts the relay has in hand at the moment it reaps a child and nothing
+//! else ever has again — the process is gone, a restarted server has no sessions
+//! at all, and the cgroup the fourth of them is read off goes with the session.
+//!
+//! The first three are written down here because of where they are read:
 //! a stop's Notice draws its evidence from what the session *said*, and a
 //! session that said nothing leaves the human a block that reads *It said
 //! nothing at all* — true, and pointing nowhere. An instant exit named as an
@@ -19,6 +21,17 @@
 //! nothing leaves a Capture that is not empty and evidence that is not its own.
 //! The relay is the one thing that ever knows the difference, because it is what
 //! reads the session's own bytes, and this is where it says so.
+//!
+//! **And the fourth is written down here because nothing else can read it
+//! afterwards at all.** A session the kernel killed for memory exits by signal
+//! with no code, which is the shape of every other signal kill as well; what
+//! tells them apart is a count in the cgroup that session ran in, and that
+//! cgroup is torn down the moment the session ends. So the relay reads it at the
+//! reap and puts it on the row — see [`Ended::memory_killed`], and the server's
+//! `sandbox::ceiling`. What acts on it is the carry-on rather than a stop's
+//! Notice: a **Memory Kill** is driven on by the server itself, and three in a
+//! row are what stop a Conversation for the human instead — see
+//! [`memory_kills_in_a_row`], which is how the row of them is read (ADR-0032).
 //!
 //! **Beside the Event rather than threaded through the stop.** Every caller
 //! that writes a stop already says which Event the last session was printing
@@ -57,6 +70,17 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use sqlx::SqlitePool;
 
+/// One ending's row as a **left** join reads it: the code, how long it lived in
+/// milliseconds, whether it printed a byte, and the ceiling a **Memory Kill**
+/// passed.
+///
+/// Every one of them optional, which is the join rather than the columns: two of
+/// these are nullable and two are not, and a session with no ending row at all
+/// answers nothing for any of them. See [`the_last_ending`], the one read that
+/// wants it that way — and where `lived_ms`, the column that cannot be null, is
+/// what says there was a row to read.
+type Row = (Option<i64>, Option<i64>, Option<bool>, Option<i64>);
+
 /// How one session ended, as the relay that reaped it saw.
 ///
 /// `Ended` rather than `Ending`, which is what everything else here calls an
@@ -89,6 +113,26 @@ pub struct Ended {
     /// nothing has nothing in its Capture worth showing the human however full
     /// that Capture looks.
     pub printed: bool,
+
+    /// And the **Memory Ceiling** the kernel killed it for passing, in bytes,
+    /// where that is what ended it — which is what makes this ending a **Memory
+    /// Kill** rather than one of the crashes beside it.
+    ///
+    /// `None` is every other ending: a clean exit, a status the harness chose,
+    /// a process something else killed, a relay that could not reap one at all,
+    /// and every session on a machine with no ceiling to pass. An exit status
+    /// cannot tell the one from the others — a process killed for memory exits
+    /// by signal with no code, which is the shape of every other signal kill as
+    /// well — so what is written here is read off the cgroup the session ran in,
+    /// at the reap and before that cgroup goes. See the server's
+    /// `sandbox::ceiling::Ceiling::passed`.
+    ///
+    /// **The figure as well as the fact**, because the two are read in the same
+    /// breath and only one of them can be had afterwards: the ceiling a session
+    /// passed is a fact about the cgroup it ran in, and the device's own figure
+    /// may have been changed from a phone between that session and whoever
+    /// reads this.
+    pub memory_killed: Option<u64>,
 }
 
 impl Ended {
@@ -123,15 +167,36 @@ impl Ended {
 pub(crate) async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS session_endings (
-             event_id INTEGER PRIMARY KEY REFERENCES timeline_events(id),
-             code     INTEGER,
-             lived_ms INTEGER NOT NULL,
-             printed  INTEGER NOT NULL
+             event_id      INTEGER PRIMARY KEY REFERENCES timeline_events(id),
+             code          INTEGER,
+             lived_ms      INTEGER NOT NULL,
+             printed       INTEGER NOT NULL,
+             memory_killed INTEGER
          ) STRICT",
     )
     .execute(pool)
     .await
     .context("creating the session_endings table")?;
+
+    // And the ceiling a **Memory Kill** passed, through `ALTER TABLE` as well as
+    // in the statement above, so that a database made this morning and one made
+    // before there was a ceiling at all end up the same shape. A session
+    // recorded before this column existed is one nothing knows that about,
+    // which reads as *not a memory kill* — and every session before the ceiling
+    // was one.
+    let there: Option<(String,)> =
+        sqlx::query_as("SELECT name FROM pragma_table_info('session_endings') WHERE name = ?")
+            .bind("memory_killed")
+            .fetch_optional(pool)
+            .await
+            .context("looking for the column naming the ceiling a memory kill passed")?;
+
+    if there.is_none() {
+        sqlx::query("ALTER TABLE session_endings ADD COLUMN memory_killed INTEGER")
+            .execute(pool)
+            .await
+            .context("adding the column naming the ceiling a memory kill passed")?;
+    }
 
     Ok(())
 }
@@ -152,15 +217,18 @@ pub async fn end_session(
     code: Option<i32>,
     lived: Duration,
     printed: bool,
+    memory_killed: Option<u64>,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT OR IGNORE INTO session_endings (event_id, code, lived_ms, printed) \
-         VALUES (?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO session_endings \
+             (event_id, code, lived_ms, printed, memory_killed) \
+         VALUES (?, ?, ?, ?, ?)",
     )
     .bind(event_id)
     .bind(code.map(i64::from))
     .bind(i64::try_from(lived.as_millis()).unwrap_or(i64::MAX))
     .bind(printed)
+    .bind(memory_killed.map(|bytes| i64::try_from(bytes).unwrap_or(i64::MAX)))
     .execute(pool)
     .await
     .with_context(|| format!("recording how the session of Event {event_id} ended"))?;
@@ -179,8 +247,8 @@ pub async fn session_ending(
     conversation_id: i64,
     event_id: i64,
 ) -> Result<Option<Ended>> {
-    let found: Option<(Option<i64>, i64, bool)> = sqlx::query_as(
-        "SELECT s.code, s.lived_ms, s.printed
+    let found: Option<(Option<i64>, i64, bool, Option<i64>)> = sqlx::query_as(
+        "SELECT s.code, s.lived_ms, s.printed, s.memory_killed
          FROM session_endings s
          JOIN timeline_events e ON e.id = s.event_id
          WHERE s.event_id = ? AND e.conversation_id = ?",
@@ -191,10 +259,11 @@ pub async fn session_ending(
     .await
     .with_context(|| format!("reading how the session of Event {event_id} ended"))?;
 
-    Ok(found.map(|(code, lived_ms, printed)| Ended {
+    Ok(found.map(|(code, lived_ms, printed, memory_killed)| Ended {
         code,
         lived: Duration::from_millis(lived_ms.unsigned_abs()),
         printed,
+        memory_killed: memory_killed.map(i64::unsigned_abs),
     }))
 }
 
@@ -247,8 +316,8 @@ pub async fn the_last_ending(pool: &SqlitePool, conversation_id: i64) -> Result<
     // Left, so that the newest session is still the newest where nothing was
     // written down about how it ended: an inner join would answer with the one
     // before it, which is a session whose ending says nothing about this one.
-    let found: Option<(Option<i64>, Option<i64>, Option<bool>)> = sqlx::query_as(
-        "SELECT s.code, s.lived_ms, s.printed
+    let found: Option<Row> = sqlx::query_as(
+        "SELECT s.code, s.lived_ms, s.printed, s.memory_killed
          FROM session_agents a
          JOIN timeline_events e ON e.id = a.event_id
          LEFT JOIN session_endings s ON s.event_id = a.event_id
@@ -265,7 +334,7 @@ pub async fn the_last_ending(pool: &SqlitePool, conversation_id: i64) -> Result<
 
     // `lived_ms` is the column that cannot be null, so it is what says there was
     // a row to read at all.
-    let Some((code, Some(lived_ms), printed)) = found else {
+    let Some((code, Some(lived_ms), printed, memory_killed)) = found else {
         return Ok(None);
     };
 
@@ -273,5 +342,61 @@ pub async fn the_last_ending(pool: &SqlitePool, conversation_id: i64) -> Result<
         code,
         lived: Duration::from_millis(lived_ms.unsigned_abs()),
         printed: printed.unwrap_or(false),
+        memory_killed: memory_killed.map(i64::unsigned_abs),
     }))
+}
+
+/// How many of the Conversation's **newest** sessions, counting back from the
+/// last of them, the kernel killed for passing their **Memory Ceiling** — never
+/// looking further back than `most`.
+///
+/// What this is for is the brake: a memory kill carries the Conversation on by
+/// itself, and three in an unbroken row stop it for the human instead
+/// (ADR-0032). So the question is *how long is the run of kills that ends at the
+/// newest session*, and the first session counting back that is not one is where
+/// the answer stops.
+///
+/// **A session with no ending row breaks the run**, which is the one reading
+/// worth saying outright. No row is Verkstead having ended the session itself —
+/// its step had landed, or the human pressed something — see [`the_last_ending`],
+/// and a session Verkstead ended on purpose is not one that ran out of memory.
+/// Nor is a clean exit, nor an ordinary crash: the run is kills and nothing else.
+///
+/// **`most` rather than the whole Conversation**, because the caller's question
+/// never goes further back than its own threshold and a Conversation may have
+/// hundreds of sessions behind it. Three rows is the whole of the read, and an
+/// answer of `most` means *at least this many*.
+pub async fn memory_kills_in_a_row(
+    pool: &SqlitePool,
+    conversation_id: i64,
+    most: usize,
+) -> Result<usize> {
+    // Left, for the reason [`the_last_ending`]'s is: a session with no ending
+    // row is still one of the Conversation's sessions, and an inner join would
+    // read straight past it to the kill before it — which is the one mistake
+    // that would turn an occasional kill into a stop.
+    let found: Vec<(Option<i64>,)> = sqlx::query_as(
+        "SELECT s.memory_killed
+         FROM session_agents a
+         JOIN timeline_events e ON e.id = a.event_id
+         LEFT JOIN session_endings s ON s.event_id = a.event_id
+         WHERE e.conversation_id = ?
+         ORDER BY a.event_id DESC
+         LIMIT ?",
+    )
+    .bind(conversation_id)
+    .bind(i64::try_from(most).unwrap_or(i64::MAX))
+    .fetch_all(pool)
+    .await
+    .with_context(|| {
+        format!(
+            "counting how many sessions of Conversation {conversation_id} in a row were killed \
+             for passing their memory ceiling"
+        )
+    })?;
+
+    Ok(found
+        .iter()
+        .take_while(|(memory_killed,)| memory_killed.is_some())
+        .count())
 }

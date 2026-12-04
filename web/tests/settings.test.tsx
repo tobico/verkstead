@@ -105,6 +105,11 @@ const PATHS = {
   sandbox_binds: ["/var/cache/verkstead-node", "/var/cache/verkstead-cargo"],
 };
 
+/// And the memory ceiling as a save puts it back: the figure the fixture holds,
+/// because every section's save carries it — one request writes the whole of
+/// `config.yaml`, so a figure left out would be a figure cleared.
+const CEILING = { session_memory_ceiling: "20G" };
+
 /// And the languages as a save puts them back: the two keys the page writes,
 /// per language the read listed — the installer's own beside the ones Verkstead
 /// ships, with a size the language pane draws no field for sent along like any
@@ -561,6 +566,7 @@ describe("saving", () => {
         conflict_resolution: TOLD.conflict_resolution,
         share_on_done: TOLD.share_on_done,
         ...PATHS,
+        ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
         // file holds afterwards, so a save that left it out would clear it.
         instructions: "Keep",
@@ -826,6 +832,7 @@ describe("replacing and clearing the token", () => {
         share_on_done: TOLD.share_on_done,
         paths: TOLD.paths,
         app_control: TOLD.app_control,
+        memory_ceiling: TOLD.memory_ceiling,
         ignored_comments: TOLD.ignored_comments,
         running: TOLD.running,
         mcp_servers: TOLD.mcp_servers,
@@ -857,6 +864,7 @@ describe("replacing and clearing the token", () => {
         conflict_resolution: TOLD.conflict_resolution,
         share_on_done: TOLD.share_on_done,
         ...PATHS,
+        ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
         // file holds afterwards, so a save that left it out would clear it.
         instructions: "Keep",
@@ -1267,6 +1275,7 @@ describe("sharing on Done", () => {
         at_once: AT_ONCE,
         conflict_resolution: TOLD.conflict_resolution,
         ...PATHS,
+        ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
         // file holds afterwards, so a save that left it out would clear it.
         instructions: "Keep",
@@ -1386,6 +1395,7 @@ describe("how a conflict is resolved", () => {
         cleanup: CLEANUP,
         at_once: AT_ONCE,
         ...PATHS,
+        ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
         // file holds afterwards, so a save that left it out would clear it.
         instructions: "Keep",

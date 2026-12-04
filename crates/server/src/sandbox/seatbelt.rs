@@ -182,7 +182,13 @@ fn policy(surface: &Surface) -> String {
             // where a tmpfs and a policy part company: what a session writes
             // there is visible to whoever else is on the machine, and what they
             // left there is visible to it.
-            Access::Temporary(path) => policy.push_str(&reaching(path, Reach::ReadWrite)),
+            //
+            // And a size a description names is no part of it, for that same
+            // reason: there is no filesystem of the session's own here for one
+            // to be about.
+            Access::Temporary { path, .. } => {
+                policy.push_str(&reaching(path, Reach::ReadWrite));
+            }
 
             Access::Devices => policy.push_str(DEVICES),
 

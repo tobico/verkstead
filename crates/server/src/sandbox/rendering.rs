@@ -73,6 +73,17 @@ pub struct Rendering {
     /// And the image whose launcher verb makes the console it comes up on,
     /// where it comes up on one at all — see [`Rendering::launched_by`].
     launched_by: Option<PathBuf>,
+
+    /// And the cgroup it joins before it is exec'd, where it runs under a
+    /// **Memory Ceiling** — see [`Rendering::under_a_ceiling`].
+    ///
+    /// `None` on a machine with no such cgroup, which is every Mac, every
+    /// Windows machine and every Linux whose unit delegates no subtree — see
+    /// [`super::ceiling::held`]. A path rather than the cgroup itself, for the
+    /// reason the account above is a name: a rendering is a description, and
+    /// what *holds* the cgroup for as long as the session runs is what is
+    /// handed back beside it — see [`super::Closing`].
+    under: Option<PathBuf>,
 }
 
 impl Rendering {
@@ -85,6 +96,7 @@ impl Rendering {
             chdir: None,
             as_account: None,
             launched_by: None,
+            under: None,
         }
     }
 
@@ -156,6 +168,26 @@ impl Rendering {
         self
     }
 
+    /// And the cgroup it joins **before it execs**, which is the whole of what
+    /// a **Memory Ceiling** comes to for one process (ADR-0032).
+    ///
+    /// **Before, rather than after the spawn**, and that is the reason it is
+    /// said here at all rather than done by whoever started the process. What a
+    /// Linux rendering runs is `bwrap`, which forks before it is anything else:
+    /// a pid written from outside lands on whichever of those the server was
+    /// handed, and whether the session itself ended up inside the ceiling would
+    /// depend on how far the wrapper had got. A process that joins between its
+    /// own fork and its exec takes everything it goes on to start in with it.
+    ///
+    /// Said on every platform and answered on one, like the account above: a
+    /// description is portable, and whether this machine has a cgroup to name
+    /// is [`super::ceiling::held`]'s to say.
+    pub fn under_a_ceiling(&mut self, cgroup: impl Into<PathBuf>) -> &mut Rendering {
+        self.under = Some(cgroup.into());
+
+        self
+    }
+
     /// What runs.
     pub fn program(&self) -> &OsStr {
         &self.program
@@ -189,6 +221,12 @@ impl Rendering {
     /// [`Rendering::launched_by`].
     pub fn launcher(&self) -> Option<&Path> {
         self.launched_by.as_deref()
+    }
+
+    /// The cgroup it joins before it execs, and nothing where this machine has
+    /// no ceiling to put it under — see [`Rendering::under_a_ceiling`].
+    pub fn ceiling(&self) -> Option<&Path> {
+        self.under.as_deref()
     }
 
     /// What a start of this that failed with `error` is said as: the program,
@@ -272,6 +310,26 @@ impl TryFrom<&Rendering> for Command {
 
         if let Some(chdir) = rendering.chdir() {
             command.current_dir(chdir);
+        }
+
+        // And the cgroup the process joins before it execs, where the
+        // description names one — see [`Rendering::under_a_ceiling`]. Here as
+        // well as in the arm that puts a session on a terminal, because a
+        // ceiling a conversion dropped would be a session running outside one
+        // with nothing saying so, which is the same thing the account above is
+        // refused for.
+        #[cfg(unix)]
+        if let Some(cgroup) = rendering.ceiling() {
+            use std::os::unix::process::CommandExt;
+
+            let join = super::ceiling::joining(cgroup)?;
+
+            // Safety: the closure writes a pid to a descriptor opened before
+            // the fork, which is one syscall and nothing else — the whole of
+            // what is allowed in here. See [`super::ceiling::joining`].
+            unsafe {
+                command.pre_exec(join);
+            }
         }
 
         Ok(command)

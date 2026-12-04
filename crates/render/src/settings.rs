@@ -199,6 +199,15 @@ pub struct SettingsView {
     /// [`crate::AppControl`].
     pub app_control: Option<crate::onboarding::AppControl>,
 
+    /// And how much memory one session of this device may take before the
+    /// kernel ends it, where this platform bounds what a session takes at all.
+    ///
+    /// `null` is a Mac and a Windows box: a seatbelt and a local account bound
+    /// what a session *reaches* and not what it takes, so there is no ceiling
+    /// to draw and the Sandbox pane draws no field for one — see
+    /// [`MemoryCeilingView`].
+    pub memory_ceiling: Option<MemoryCeilingView>,
+
     /// And the comments nobody wants addressed, in the order they were written
     /// down — empty on a Verkstead that has been told to ignore nothing, which
     /// is the ordinary condition rather than a setting half made.
@@ -712,6 +721,47 @@ pub struct AtOnceView {
     pub places_taken: usize,
 }
 
+/// How much memory one session of this device may take before the kernel ends
+/// it: the **Memory Ceiling**, as the Sandbox pane draws and sets it (ADR-0032).
+///
+/// **The device's own figure rather than a work setting mirrored across the
+/// cluster.** What a session may take is a fact about the machine it is taken
+/// from, so this is read off that machine's `config.yaml` and written back to
+/// it, and the figure on another device of the cluster is that device's.
+///
+/// The three fields are the shape a size wears everywhere on this page — see
+/// [`LanguageView::size`], which is the build cache's: what is written down,
+/// whether somebody wrote it, and the default to draw as a placeholder where
+/// nobody did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub struct MemoryCeilingView {
+    /// The figure as `config.yaml` holds it, or the device's own default where
+    /// nobody has written one. Always a value, so the field always has a word
+    /// to draw.
+    ///
+    /// **As written, even where it is not a size** — which only a hand-edit of
+    /// that file can make it, and which `size_unread` below then says. It is
+    /// what a save puts back, and a page that quietly redrew a typo as the
+    /// default would take it away without saying so.
+    pub size: String,
+
+    /// Whether that figure is one somebody wrote, rather than the default being
+    /// shown. What says which of the two a save is putting back.
+    pub size_configured: bool,
+
+    /// And the default itself: what a session is bounded at where nobody has
+    /// said, which the packaged module passes and which is 8 GB where nothing
+    /// did. What the field draws as its placeholder — a value nobody chose
+    /// should not look like a choice.
+    pub default_size: String,
+
+    /// Whether what is written down is not a size at all, so the default is in
+    /// force instead. A hand-edit is the only way to get here, the page
+    /// refusing a figure it cannot read rather than sending it.
+    pub size_unread: bool,
+}
+
 /// And how much Verkstead is to run at once, as the human has just set it.
 ///
 /// Strings because that is what a form holds, and an empty one is *nothing
@@ -1011,6 +1061,23 @@ pub struct SettingsEdit {
     /// unit's word rather than this page's, and a save leaves them exactly
     /// where they are — see [`PathSource`].
     pub sandbox_binds: Vec<String>,
+
+    /// And how much memory one session of this device may take before the
+    /// kernel ends it, as the field was left — a value for the reason the
+    /// binds above are one.
+    ///
+    /// A string because that is what a form holds, and an empty one is *nothing
+    /// configured* rather than a ceiling of nothing: clearing the field is how
+    /// the human asks for the device's own default back. A figure that is not a
+    /// size never arrives — the page refuses one rather than sending it, the way
+    /// it refuses a limit below one — and a save carrying one anyway configures
+    /// nothing, which is that default again.
+    ///
+    /// **Sent by every section, as every value here is**, and empty from a page
+    /// that drew no field: a Mac and a Windows box bound what a session reaches
+    /// and not what it takes, so there is no ceiling there to draw and the key a
+    /// save clears is one that reached no session on that machine anyway.
+    pub session_memory_ceiling: String,
 
     /// And what is to become of the ignore rules, which is an action rather
     /// than a value — the one other field here that is.

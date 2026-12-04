@@ -212,7 +212,7 @@ fn realise(surface: &Surface) -> Vec<(PathBuf, PathBuf)> {
             // directory inside that profile rather than one the machine shares
             // — made rather than emptied, the profile above it having been
             // emptied a moment ago.
-            Access::Temporary(path) => std::fs::create_dir_all(path),
+            Access::Temporary { path, .. } => std::fs::create_dir_all(path),
 
             // A directory is a junction and a file is a hard link, and only the
             // second of those is a thing a session can stop sharing with the

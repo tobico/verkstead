@@ -1,12 +1,20 @@
 //! What a session runs inside, beyond its own worktree: the build caches it is
-//! handed and the paths bound into its sandbox. One section of the settings
-//! page, `/settings/sandbox`, with the two as parts of one pane.
+//! handed, the paths bound into its sandbox, and how much memory one may take.
+//! One section of the settings page, `/settings/sandbox`, with the three as
+//! parts of one pane.
 //!
-//! **One section rather than two**, because they are one question — what the
+//! **One section rather than three**, because they are one question — what the
 //! sandbox a session starts in holds — and the page reads better as a short list
 //! of places than as one entry per kind of directory. The parts keep everything
 //! they had, each saving itself as it did: see [`BuildCaches`] in
-//! `Languages.tsx` and [`SandboxBinds`] in `SandboxBinds.tsx`.
+//! `Languages.tsx`, [`SandboxBinds`] in `SandboxBinds.tsx` and
+//! [`MemoryCeiling`] in `MemoryCeiling.tsx`.
+//!
+//! **And the third of them is the bound beside the other two rather than one
+//! more of them** (ADR-0032). The first two say what a session may *reach*; the
+//! ceiling says what it may take, memory being the one thing a session exhausts
+//! without reaching anything at all. It draws nothing on a Mac or a Windows box,
+//! whose sandboxes bound the first and not the second.
 //!
 //! The card's line says what is waiting on the human in either part first — an
 //! unreadable entry, no sccache, a bind the server cannot see — and otherwise
@@ -28,6 +36,7 @@ import { APP_CONTROL } from "../appControl";
 import { Empty, ErrorLine } from "../notices";
 import { PaneHead } from "../workbench/PaneHead";
 import { BuildCaches, cacheWarnings, cachesOn } from "./Languages";
+import { MemoryCeiling } from "./MemoryCeiling";
 import { useSettings } from "./PathEditor";
 import { SandboxBinds, unseen } from "./SandboxBinds";
 import { SettingsCard } from "./SettingsCard";
@@ -165,6 +174,14 @@ export function SandboxPane(props: {
 
         <BuildCaches />
         <SandboxBinds />
+
+        {/* And the second bound beside the filesystem, under the two parts that
+            say what a session may reach: how much memory one may take before
+            the kernel ends it — see [`MemoryCeiling`] in `MemoryCeiling.tsx`.
+            Last because it is the one part a Mac and a Windows box draw
+            nothing of, so the order the other two read in is the order they
+            always read in. */}
+        <MemoryCeiling />
       </div>
     </>
   );

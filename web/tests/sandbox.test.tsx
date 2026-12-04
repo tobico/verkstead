@@ -385,11 +385,12 @@ describe("the card", () => {
 });
 
 describe("the pane", () => {
-  /// One head for the section, titled as its card is, and under it the two
+  /// One head for the section, titled as its card is, and under it the three
   /// parts in the order the card's line reads them — each under a heading of
   /// its own, which is how somebody tells where the caches stop and the binds
-  /// begin.
-  it("heads the pane Sandbox, over the build caches and then the binds", async () => {
+  /// begin. The ceiling last, it being the bound beside what the other two say
+  /// rather than one more of them.
+  it("heads the pane Sandbox, over the caches, the binds and the ceiling", async () => {
     theSettings(TOLD);
     const { container } = mountPane();
 
@@ -401,7 +402,7 @@ describe("the pane", () => {
     ).toEqual(["Sandbox"]);
     expect(
       [...container.querySelectorAll("h3")].map((part) => part.textContent),
-    ).toEqual(["Build Caches", "Sandbox Binds"]);
+    ).toEqual(["Build Caches", "Sandbox Binds", "Memory Ceiling"]);
   });
 
   /// The way back is to the settings, which is the pane this one was entered

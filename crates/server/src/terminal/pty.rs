@@ -110,6 +110,13 @@ impl Terminal {
         // already in place: file descriptor 0 is this terminal, and both calls
         // are a syscall and nothing else, which is the whole of what is allowed
         // in here.
+        //
+        // After whatever the conversion above registered, which is the join
+        // that puts this session inside its own **Memory Ceiling** — closures
+        // registered this way run in the order they were added, so the session
+        // is in its cgroup before it takes a session of its own and long before
+        // it is anything that could allocate. See
+        // [`crate::sandbox::ceiling::joining`].
         unsafe {
             command.pre_exec(|| {
                 rustix::process::setsid()?;

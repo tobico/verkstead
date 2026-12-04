@@ -136,6 +136,18 @@ pub(crate) enum Resuming {
     /// in what it counts: the run goes on rather than having another go.
     Widened,
 
+    /// Or the kernel killed the session for passing its **Memory Ceiling**, and
+    /// the server is driving the Conversation on by itself (ADR-0032).
+    ///
+    /// A restart in what it counts and an ending's landing in what it touches,
+    /// for the same reasons as each: nobody pressed anything, so a half-written
+    /// steer is still the human's and a fix attempt spent before the kill is one
+    /// the run really has spent. And nothing of a stop, because there is none —
+    /// what a memory kill writes is a **Notice** saying the Conversation is
+    /// being carried on, the thing worth waking somebody for being the
+    /// Conversation that keeps doing it rather than the one that did it once.
+    RanOutOfMemory,
+
     /// Or a login on the Profile whose account had signed out (ADR-0022): the
     /// stop it unblocks is taken away and the work started again.
     ///
@@ -598,17 +610,19 @@ async fn recompute(
                 // the spawn.
                 //
                 // **The review's cut-off is read here as everywhere else**, and
-                // these three are the ways in nobody pressed: a review the
-                // process took away, one whose account signed out, and one left
-                // mid-flight on the device the work came from. Each of them is
-                // that session carried on rather than a stop over it as if
-                // nobody were coming back — the reading being the watchers' own,
-                // which is why nothing here says anything about it. See
+                // these four are the ways in nobody pressed: a review the
+                // process took away, one whose account signed out, one left
+                // mid-flight on the device the work came from, and one the
+                // kernel killed for memory. Each of them is that session
+                // carried on rather than a stop over it as if nobody were
+                // coming back — the reading being the watchers' own, which is
+                // why nothing here says anything about it. See
                 // [`crate::review::picked_up`], and ADR-0030.
                 Resuming::Restarted
                 | Resuming::Arrived
                 | Resuming::LoggedIn
-                | Resuming::Widened => {
+                | Resuming::Widened
+                | Resuming::RanOutOfMemory => {
                     crate::wrapping::watching(state, conversation_id);
                     drop(driving);
                 }
@@ -980,9 +994,25 @@ async fn cut_off(state: &AppState, conversation_id: i64, mid_turn: MidTurn) {
         }
     }
 
+    // And whether the kernel is what cut it off, which is the one of these
+    // occasions that carries anything besides the flag: the **Memory Ceiling**
+    // the session passed, so that the note the launch primes it with can name it
+    // (ADR-0032). See [`memory_killed`], and [`crate::memory_kills`], which is
+    // what drives the launch this writes for.
+    let memory_killed = memory_killed(state, conversation_id).await;
+
+    // And the clause the Timeline says this under, which is that figure's other
+    // reader: a kill where the kernel is what cut the session off, and the
+    // ordinary cut-off where it is not. Read through
+    // [`crate::carrying::Occasion::cut_off`] rather than decided here, so that
+    // the row written below and the sentence written instead of it cannot
+    // disagree about what happened.
+    let occasion = crate::carrying::Occasion::cut_off(memory_killed);
+
     let continued = match store::the_last_session(&state.pool, conversation_id).await {
         Ok(Some(continued)) => store::Continued {
             cut_off: true,
+            memory_killed,
             ..continued
         },
 
@@ -995,7 +1025,7 @@ async fn cut_off(state: &AppState, conversation_id: i64, mid_turn: MidTurn) {
                 &state.pool,
                 &state.nudges,
                 conversation_id,
-                crate::carrying::Occasion::CutOff,
+                occasion,
                 &crate::carrying::Instead::NoSession,
             )
             .await;
@@ -1019,6 +1049,36 @@ async fn cut_off(state: &AppState, conversation_id: i64, mid_turn: MidTurn) {
 
         Err(error) => {
             tracing::error!(error = ?error, conversation_id, "recording the conversation a cut-off session is carried on from failed, so the session started for it will be re-primed instead");
+        }
+    }
+}
+
+/// The **Memory Ceiling** the session that stopped here was killed for passing,
+/// where the kernel is what cut it off (ADR-0032).
+///
+/// **Read in the recompute rather than at the launch**, which is the whole
+/// reason the figure travels on the row at all: by the time a launch reads what
+/// it is carrying on, the newest session of this Conversation is the carried one
+/// and its own ending is unwritten. Here the killed session is still the newest,
+/// and the row the reap wrote is already there — the same reading a follow-up's
+/// cut-off makes of the same table, one column along. See
+/// [`store::the_last_ending`].
+///
+/// **And read whoever is starting the work again**, rather than only where
+/// [`crate::memory_kills`] drove the launch. A kill that happened is a fact about
+/// the session being carried on, so a press the next morning carries it on with
+/// the same sentence — the agent is picking up the same turn either way.
+///
+/// `None` is every other ending and every device with no ceiling, and a read
+/// that fails is one too: the figure is a sentence in the note rather than the
+/// carry-on itself, and a cut-off that could not name it is still a cut-off.
+async fn memory_killed(state: &AppState, conversation_id: i64) -> Option<u64> {
+    match store::the_last_ending(&state.pool, conversation_id).await {
+        Ok(ending) => ending.and_then(|ended| ended.memory_killed),
+
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id, "reading whether the session being carried on was killed for passing its memory ceiling failed, so the note it is carried on with says nothing about one");
+            None
         }
     }
 }
@@ -1388,6 +1448,96 @@ pub(crate) async fn widened(state: AppState, conversation_id: i64, set_id: i64, 
     }
 }
 
+/// And carry the work on where the kernel killed the session for passing its
+/// **Memory Ceiling** (ADR-0032).
+///
+/// **The one way back in that nobody asked for.** A kill is not a restart, not a
+/// press and not an answer: the server read the fact off the cgroup as it reaped
+/// the session, wrote the **Notice** saying so, and drives the next launch
+/// itself — see [`crate::memory_kills`], which is the one caller and where the
+/// decision is made. What a memory kill must not become is a **Stopped**
+/// Conversation waiting for a press, a session that has just been told it took
+/// 46 GB having somewhere obvious to go next.
+///
+/// [`widened`]'s shape, and for its reasons. The recompute is the press's, a
+/// Conversation in Implementing needing the same thing whoever put it there; a
+/// refusal is written down rather than handed back, because there is nobody
+/// holding a request open for this and the Conversation it leaves is one nothing
+/// is driving.
+///
+/// **The registration is taken here rather than handed in**, which is the one
+/// place this parts from [`widened`] and from [`landed`]. The driver whose
+/// session was killed is still holding its own across this call and lets go as
+/// it returns — the register counts rather than flags, so a second one over the
+/// top of it is the handover without a gap in it, and asking
+/// [`crate::drivers::Drivers::driven`] would only read the driver that is on its
+/// way out.
+///
+/// **And what the launch turns out to be is not this decision.** A session cut
+/// off part way through its step is carried on by the harness's own resume, and
+/// the reading that says so is [`cut_off`]'s, which this recompute passes
+/// through like every other way back in — with the ceiling it passed written on
+/// the row for the note to name. Where the kill landed between two steps there
+/// is no conversation anybody is losing, and what starts is Verkstead's own
+/// Resume, exactly as it would be for any other session that went wrong.
+///
+/// **Boxed, which is a fact about the compiler rather than about the work**, and
+/// [`landed`]'s reason exactly: the recompute spawns the drivers, and a driver
+/// whose session was killed reaches back here — `recompute` → a driver →
+/// [`crate::memory_kills::carried_on`] → this → `recompute` is a cycle of `async
+/// fn`s, and whether a future is `Send` is worked out from what it awaits. A
+/// cycle of anonymous types gives that no place to start, so one edge of it is
+/// given a name instead.
+pub(crate) fn ran_out_of_memory(
+    state: &AppState,
+    conversation_id: i64,
+) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+    Box::pin(async move {
+        let Some(conversation) = store::load_conversation(&state.pool, conversation_id)
+            .await
+            .ok()
+            .flatten()
+        else {
+            tracing::error!(
+                conversation_id,
+                "a Conversation whose session ran out of memory could not be read, so nothing \
+                 was started for it",
+            );
+            return;
+        };
+
+        let resumed = match driven(conversation.state) {
+            true => {
+                recompute(
+                    state,
+                    &conversation,
+                    state.drivers.driving(conversation_id),
+                    Resuming::RanOutOfMemory,
+                )
+                .await
+            }
+            false => Ok(Resumed::NotDriven),
+        };
+
+        match resumed {
+            Ok(Resumed::Resumed) => {}
+            Ok(refusal) => {
+                refused(
+                    state,
+                    conversation_id,
+                    conversation.state,
+                    refusal,
+                    "when the session that ran out of memory was carried on",
+                )
+                .await;
+            }
+            Err(error) => {
+                tracing::error!(error = ?error, conversation_id, "carrying a Conversation on after its session ran out of memory failed");
+            }
+        }
+    })
+}
+
 /// Stop a Conversation nothing could be started for, with the refusal as its
 /// Notice.
 ///
@@ -1554,7 +1704,11 @@ async fn starting(
     resuming: Resuming,
 ) -> anyhow::Result<()> {
     match resuming {
-        Resuming::Landed | Resuming::Widened => Ok(()),
+        // And a memory kill does neither: nobody pressed anything, and there is
+        // no stop over the Conversation to take away — the kill wrote a Notice
+        // and carried on. A stop standing over one is somebody's decision, so
+        // clearing it here would be Verkstead overruling them.
+        Resuming::Landed | Resuming::Widened | Resuming::RanOutOfMemory => Ok(()),
         Resuming::Restarted | Resuming::Arrived | Resuming::LoggedIn => {
             clear(state, conversation_id).await
         }

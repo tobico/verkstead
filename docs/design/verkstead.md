@@ -588,7 +588,14 @@ flowchart LR
   back in does it — the press, a login's own carry-on after a sign-out, a
   restart's startup pass, an arrival — and a conversation that finished its
   step still gets the recompute, there being no conversation to lose. See
-  [ADR-0030](../adr/0030-a-cut-off-session-is-carried-on.md). It is the first
+  [ADR-0030](../adr/0030-a-cut-off-session-is-carried-on.md). **And a fifth way
+  back in is nobody's press at all** (*refined 2026-12-04, building
+  fix-oom/04-carried-on*): a session the kernel killed for passing its memory
+  ceiling leaves no stop to be pressed, so the server writes the notice and
+  drives the next launch itself, off the fact it recorded at the reap — and
+  that carried session is the one told why it stopped, in a sentence naming the
+  figure it passed. Every driver that would otherwise stop the run asks first,
+  the decision being one wherever the work was being built. It is the first
   row of the conversation actions menu (*refined 2026-08-30, building
   status-button*),
   above the stops because it is the one go among them — so it is reached from
@@ -778,6 +785,53 @@ flowchart LR
   - This drops today's blanket rw bind of all of `~/src`.
 - **Full network** inside the sandbox; filesystem is the boundary. Leave a
   seam for a proxy allowlist later.
+- **A memory ceiling per session on Linux, the second bound beside
+  the filesystem** (*settled 2026-12-03, grilling fix-oom;
+  [ADR-0032](../adr/0032-a-session-has-a-memory-ceiling.md)*). The filesystem
+  says what a session may reach and said nothing about what it may take, and an
+  **Annex** proved what that costs: a `bun test` inside one Conversation grew to
+  46 GB of a 47 GB box, the kernel OOM-killed it, systemd's default
+  `OOMPolicy=stop` ended `verkstead.service` over it, every other session went
+  with it, and the restart's own carry-on resumed the agent that ran the test so
+  it ran the test again, round after round of it before anybody looked.
+
+  So each Linux session is launched into a cgroup of its own, under the subtree
+  systemd delegates to the unit, with `memory.max` at the ceiling,
+  `memory.swap.max` at zero so nothing of a session reaches swap, and
+  `memory.oom.group` set so the kernel kills every process in the cgroup
+  together rather than whichever one was fattest; the session's `/tmp` tmpfs is
+  sized at the ceiling too, being the machine's memory under another name; and
+  the cgroup is torn down when the session ends, however it ends. A **Terminal**
+  and a Profile's login are launches of the same Sandbox and so are bounded the
+  same, with the Terminal saying on its own screen what killed its shell — the
+  one of the three a human is watching as it happens.
+  `OOMPolicy=continue` on the unit is the line behind it — a kill the ceiling
+  never covered is still no reason to end every other session. The ceiling is the
+  **device's** own figure rather than a work setting mirrored across the cluster:
+  `session_memory_ceiling` in `config.yaml`, read at every spawn, over the default
+  the installation passed — `--session-memory-ceiling SIZE`,
+  `VERKSTEAD_SESSION_MEMORY_CEILING`, which the packaged module passes as 8 GB and
+  a Keeper's generated flake may set to suit its Annex's RAM. The key is the
+  **Memory Ceiling** part of the settings page's Sandbox section, so a figure
+  changed from a phone applies to the next session and leaves whatever is running
+  alone; absent, empty or unreadable is the default rather than a refusal to
+  start, and the flag is the one half of the pair that refuses a figure it cannot
+  read.
+
+  **What the kernel did is read where the session is reaped**: `oom_kill` in that
+  cgroup's `memory.events`, before the cgroup goes, a process killed for memory
+  being otherwise indistinguishable from any other signal kill. Best effort — a
+  failed read or a cgroup already gone is *not a memory kill* rather than a reap
+  that failed. A **Memory Kill** is then carried on by the server itself rather
+  than left waiting for a press: a **Notice** on the Timeline, the harness's own
+  resume, and the one sentence that makes this the single amendment to
+  [ADR-0030](../adr/0030-a-cut-off-session-is-carried-on.md) — the carried
+  session is told it passed the ceiling, and what the ceiling was, so it narrows
+  the work instead of running the same thing again. Three consecutive kills on
+  one Conversation stop it for the human instead, as Verkstead's own brake with
+  the push that goes with one, and a session that ends without a kill resets the
+  count. The seatbelt and the Windows account renderings have no such cgroup and
+  no ceiling, so a session on either is never a memory kill.
 - **The packaged unit's hardening opens exactly as far as a sandbox needs**,
   established by starting one under the unit rather than reasoned about:
   `RestrictNamespaces` narrowed to an allow-list of the namespaces bwrap
@@ -788,7 +842,17 @@ flowchart LR
   filter is inherited by everything inside, and `claude` is node, which aborts
   where it cannot make what it wrote executable. `PrivateUsers`, an empty
   `CapabilityBoundingSet` and `ProtectProc` look like blockers and are not, so
-  they stay. (*settled 2026-08-20, building stage 02*)
+  they stay. (*settled 2026-08-20, building stage 02*) *Refined 2026-12-03,
+  building fix-oom/02-killed-alone*: one more opens, and it is the first here
+  that a sandbox never asked for. `ProtectControlGroups` goes from `true` to
+  `private`, because the memory ceiling above wants a cgroup subtree the server
+  can write and `true` remounts the whole of `/sys/fs/cgroup` read-only over the
+  delegation — a server that cannot so much as `mkdir` in the subtree it was
+  handed, and a session with no ceiling at all. `private` gives up none of the
+  protection: the unit is put in a cgroup namespace whose root *is* its own
+  cgroup, and the rest of the machine's control groups are not there to be seen
+  rather than merely read-only. It is also where the server *finds* its subtree
+  — at `/sys/fs/cgroup` itself.
 - **Question delivery:** the sandbox gets a conversation-scoped server base
   URL injected, so the bundled askance-lineage CLI attributes every set
   explicitly — no inference from project/branch. The variable is
@@ -1441,7 +1505,7 @@ Timeline events:
   settings-redesign*). Everything on it that used to open a modal is a card in
   the middle pane and a details pane beside it: everything git is told as one
   git card, each Agent Profile, the Repos as one card — **Sandbox**, at
-  `/settings/sandbox` directly below the git card, whose pane holds two parts
+  `/settings/sandbox` directly below the git card, whose pane holds three parts
   under a heading each (*revised 2026-10-12, building compose-page-ui-fixes*:
   the two were sections of their own, **Language support** at
   `/settings/languages` and **Sandbox binds** at `/settings/sandbox-binds`, and
@@ -1469,7 +1533,13 @@ Timeline events:
   one **Sandbox binds** subsection and a paragraph about what each entry widens
   — that subsection is the section now, at `/settings/sandbox-binds`, its one
   line says what the section configures, and what it counts and adds is a
-  *path*; the old slug is no such page rather than a redirect), and
+  *path*; the old slug is no such page rather than a redirect), and **Memory
+  Ceiling**, the third, which is the one field that bounds what a session may
+  *take* rather than what it may reach: the figure in force, the device's own
+  default in its placeholder, and a line under it where a hand-edit wrote
+  something that is not a size (*added 2026-12-04, building fix-oom*; drawn only
+  where the platform has a ceiling, so a Mac and a Windows box show the two parts
+  above it and nothing else). And
   **Instructions**, whose card says whether a text is configured and whose pane
   holds the box that rewrites it, at `/settings/instructions` directly below
   the Sandbox (*added 2026-09-18, building built-roots/03-instructions-text*).

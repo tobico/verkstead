@@ -1248,6 +1248,7 @@ async fn adding_a_second_author_keeps_a_repo_that_recorded_none_as_the_first() {
             "conflict_resolution": "Merge",
             "share_on_done": false,
             "sandbox_binds": [],
+            "session_memory_ceiling": "",
             "ignored_comments": "Keep",
             "mcp_servers": "Keep",
             "instructions": "Keep",

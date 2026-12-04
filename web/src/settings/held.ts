@@ -61,6 +61,8 @@ export function heldConfig(told: SettingsView | undefined) {
     // And the binds the settings hold, again for that reason — a list a form
     // left out would be a list it emptied. See [`heldPaths`].
     ...heldPaths(told),
+    // And the ceiling one session is bounded at — see [`heldCeiling`].
+    session_memory_ceiling: heldCeiling(told),
     // And the text every session is given, left where it is: it is one record
     // for the whole cluster, and a form that sent the text it last read could
     // write it back over a newer one saved on another device — see
@@ -135,6 +137,23 @@ export function heldAtOnce(told: SettingsView | undefined): AtOnceEdit {
       : "",
     stages_side_by_side: told?.at_once.stages_side_by_side ?? false,
   };
+}
+
+/// And the memory ceiling as it stands, ready to be sent by a section that is
+/// not about it.
+///
+/// A figure nobody wrote goes back as the empty string rather than as the
+/// default it is being shown as — see [`heldCleanup`], which says the same about
+/// a duration: the figure that comes back is always there, and a section that
+/// echoed it would be writing a choice into `config.yaml` on behalf of somebody
+/// who never made one.
+///
+/// Empty where this platform bounds what a session *reaches* and not what it
+/// takes, and empty where the read has not landed: there is no field on either
+/// page, and the key a save then clears is one that reached no session on that
+/// machine anyway.
+export function heldCeiling(told: SettingsView | undefined): string {
+  return told?.memory_ceiling?.size_configured ? told.memory_ceiling.size : "";
 }
 
 /// The binds as they stand, ready to be spread into a save.

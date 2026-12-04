@@ -334,6 +334,39 @@ in
       '';
     };
 
+    sessionMemoryCeiling = lib.mkOption {
+      type = lib.types.str;
+      default = "8G";
+      example = "20G";
+      description = ''
+        How much memory one session may take before the kernel ends it: this
+        machine's memory ceiling, passed as `--session-memory-ceiling`
+        (ADR-0032).
+
+        A number of bytes, or a figure with `k`, `M`, `G` or `T` after it — `8G`,
+        `8 GB`, `8192M`. Each session is launched into a cgroup of its own with
+        this written on it as `memory.max`, with swap denied and the kernel told
+        to kill every process in that cgroup together, and its `/tmp` is sized at
+        the same figure. So a session that passes it dies whole and alone, and
+        the server, every other session and the machine carry on.
+
+        8 GB is big enough for the builds a coding agent really runs and small
+        enough that several of them together do not trouble a 47 GB box. Set it
+        to suit this machine's RAM: a host generating the flake for its Annex
+        passes that box's own figure here, the ceiling being a fact about the
+        machine rather than about the work.
+
+        This is the default rather than the figure. `session_memory_ceiling` in
+        `config.yaml` is what the human sets over it from the workbench settings,
+        read at every session spawn so a change applies to the next session
+        without this service being restarted.
+
+        A figure that is not a size refuses startup rather than falling back,
+        which is the failure to have: a unit that quietly bounded every session
+        at 8 GB over a typo is one that nothing on the machine says so.
+      '';
+    };
+
     updateCheck = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -487,6 +520,8 @@ in
             stateDir
             "--build-cache-dir"
             cacheDir
+            "--session-memory-ceiling"
+            cfg.sessionMemoryCeiling
           ]
           # `paths` is not passed to anything: it is the unit's namespace and
           # the server is never told it exists. One flag per bind rather than
@@ -536,6 +571,30 @@ in
         Restart = "always";
         RestartSec = "5s";
 
+        # What the server needs to be able to bound a session's memory: a cgroup
+        # subtree of its own to make a child in, and the memory controller inside
+        # it (ADR-0032). The server makes one child cgroup per session and writes
+        # `memory.max`, `memory.swap.max` and `memory.oom.group` into it, which it
+        # cannot do in a subtree systemd is still managing.
+        #
+        # `memory` rather than `yes`, which would delegate every controller this
+        # unit could have: memory is the one the server writes, and a controller
+        # delegated for nothing to do with it is reach nobody asked for.
+        Delegate = "memory";
+
+        # And the line behind the ceiling: a kernel OOM kill anywhere in this unit
+        # never stops the unit. systemd's own default here is `stop`, and `stop` is
+        # the whole of the second thing that went wrong in the incident ADR-0032
+        # answers — one session's `bun test` was OOM-killed and systemd ended
+        # `verkstead.service` over it, taking the server, every other session and
+        # the Annex's reason to be up with it.
+        #
+        # The ceiling above is what should make such a kill one session's business.
+        # This is what makes a kill the ceiling never covered survivable too: the
+        # server's own process, the Compile Server, a session whose cgroup write
+        # did not land.
+        OOMPolicy = "continue";
+
         # Hardening. Three things it must not break: SQLite in WAL mode, which
         # creates `-wal` and `-shm` beside the database and so needs a
         # read-write directory rather than just a writable file; outbound
@@ -559,7 +618,31 @@ in
         PrivateTmp = true;
         PrivateUsers = true;
         ProtectClock = true;
-        ProtectControlGroups = true;
+        # `private` rather than `true`, and this is the one relaxation here that
+        # a sandbox did not ask for: `Delegate` above hands the server a cgroup
+        # subtree and `ProtectControlGroups = true` remounts the whole of
+        # `/sys/fs/cgroup` read-only over the top of it, so the delegation
+        # arrives and is unusable: measured under this exact hardening, a unit
+        # at `true` could not so much as `mkdir` in the subtree it had been
+        # handed, and a session would then run with no ceiling at all.
+        #
+        # What would catch it being put back is the memory subtest in
+        # nix/vm-test.nix, which reads the real service's own subtree and asks
+        # whether the server managed to arrange it.
+        #
+        # What `private` gives up is nothing of the protection: the unit is put
+        # in a cgroup namespace whose root *is* its own cgroup, mounted
+        # read-write, and the rest of the machine's control groups are not
+        # there to be seen rather than merely read-only. Which is also why the
+        # server finds its delegated subtree at `/sys/fs/cgroup` itself — see
+        # `crates/server/src/sandbox/ceiling.rs`, which composes the cgroup2
+        # mount point with what `/proc/self/cgroup` says and so reads the same
+        # either way.
+        #
+        # systemd 256 and later. An older one takes the word and fails the unit,
+        # which is the failure to have: a unit that quietly started without it
+        # is one whose sessions have no ceiling.
+        ProtectControlGroups = "private";
         # `tmpfs` rather than `true`: both leave the home directories empty, and
         # only this one composes with the `BindPaths` below. systemd.exec(5) says
         # it outright — a bind mount cannot be nested under `/home` with

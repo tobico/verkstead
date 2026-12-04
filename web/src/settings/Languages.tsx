@@ -181,6 +181,7 @@ import { Empty, ErrorLine } from "../notices";
 import {
   heldAtOnce,
   heldAuthor,
+  heldCeiling,
   heldCleanup,
   heldLanguages,
   heldPaths,
@@ -676,6 +677,8 @@ export function BuildCaches(): JSX.Element {
         // says what the file holds afterwards, so a list left out is a list
         // emptied — see [`heldPaths`].
         ...heldPaths(told()),
+        // And the ceiling one session is bounded at — see [`heldCeiling`].
+        session_memory_ceiling: heldCeiling(told()),
         // And the text every session is given, left where it is: it is one
         // record for the whole cluster, and a form that sent the text it last
         // read could write it back over a newer one — see [`InstructionsEdit`].

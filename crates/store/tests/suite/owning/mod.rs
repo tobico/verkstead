@@ -210,7 +210,7 @@ pub async fn printed(pool: &SqlitePool, id: i64, session: &str, said: &str) -> i
     .await
     .unwrap();
 
-    end_session(pool, event, Some(1), Duration::from_millis(400), true)
+    end_session(pool, event, Some(1), Duration::from_millis(400), true, None)
         .await
         .unwrap();
 
@@ -754,6 +754,7 @@ async fn written_straight_in(pool: &SqlitePool, id: i64, companion: i64, event: 
             widened_by: None,
             kept_here_by: None,
             cut_off: false,
+            memory_killed: None,
         },
     )
     .await

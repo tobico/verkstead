@@ -1111,6 +1111,14 @@ back. What it costs is the window between the resume and the session moving past
 its own past, where a window really run out of lands as the ordinary stall it
 would have been anyway — and the alternative was reading the banner in a record
 that never holds it, which is a run never stopped for a window at all.
+**And a session killed for passing its Memory Ceiling is the fifth**
+(ADR-0032). A **Memory Kill** is carried on by the server itself rather than by
+a press, the kill being nobody's decision and the Conversation having nowhere
+else to go — and it is the one carry-on whose note says why the session before
+it ended, naming the ceiling it passed. That is ADR-0032's amendment to the
+rule above, and the only one: a session mid-turn in the thing that killed it is
+the one reader for whom being told nothing is worse than being told. See
+**Memory Kill** for what a third kill in a row does instead.
 _Avoid_: resumed session (that is ambiguous with Verkstead's **Resume**),
 rehydrate, replay, continuation
 
@@ -1291,6 +1299,10 @@ code-integrity policy, said in three places: the onboarding wizard's machine
 step, the settings page's Sandbox section, and — enforcing only — what primes a
 Windows session, so an agent is told rather than discovering the block by eye.
 Turning it off is the human's one-way decision in Windows Security.
+**And on Linux what a session may take is bounded as well as what it may
+reach**, which is the **Memory Ceiling**: the filesystem is the boundary of
+this, and memory is the one thing a session exhausts without reaching anything
+at all, so that bound stands beside this one rather than inside it.
 _Avoid_: container, jail, isolation, environment
 
 **Sandbox Configuration**:
@@ -1312,6 +1324,77 @@ is reported on the page as one the server cannot see, and does nothing until the
 installer widens the unit. The **Build Cache** is not one of these and is not
 configured here.
 _Avoid_: sandbox settings, mounts, extra paths
+
+**Memory Ceiling**:
+How much memory one session may take before the kernel ends it, and the Linux
+**Sandbox**'s second bound beside the filesystem
+([ADR-0032](docs/adr/0032-a-session-has-a-memory-ceiling.md)). Each Linux
+session is launched into a cgroup of its own, under the subtree systemd
+delegates to the unit, with the ceiling written on it, swap denied outright, and
+the kernel told to kill every process in that cgroup together rather than
+picking whichever of them was fattest — so a session that passes the ceiling
+dies whole, and the server, every other session and the machine carry on. The
+session's `/tmp` is sized at the ceiling for the same reason, a tmpfs being the
+machine's memory under another name. The cgroup is torn down when the session
+ends, however it ends. And `OOMPolicy=continue` on the unit is the line behind
+it: a kill the ceiling never covered is still no reason to end every other
+session, which is what systemd's own default would do.
+**The device's own figure, read at every session spawn.** A key in
+`config.yaml`, 8 GB where nobody has said otherwise, which the packaged module
+passes as the default and a **Keeper**'s generated flake may set for its
+**Annex** to suit that box's RAM. Not a work setting mirrored across the
+cluster: what a session may take is a fact about the machine it is taken from,
+and one number would be wrong on every other device. Changed from a phone, it
+applies to the next session and leaves whatever is running alone.
+**Set in the settings page's Sandbox section**, as the third part of it beside
+the build caches and the **Sandbox Configuration** binds — those two say what a
+session may reach and this says what it may take — and drawn there only on a
+device that has one. An absent key, an empty one and a figure nothing can read
+as a size are each the default rather than a refusal; the installation's own
+figure is the one half of the pair that refuses one it cannot read, a flag being
+said once by whoever set the machine up.
+**And a Terminal is bounded by it too**, a Terminal and a Profile's login being
+launches of the same **Sandbox**: each runs in a cgroup of its own under the same
+figure. A Terminal whose shell the kernel killed says so on its own screen — what
+happened to it and the figure it passed — because it is the one of the three a
+human is watching when it happens. Neither is a **Memory Kill**: nothing of a
+Conversation's run ended, so there is no **Notice**, no carry-on and nothing
+counted against the brake.
+**Linux alone.** A Mac's seatbelt and a Windows local account bound what a
+session reaches and not what it takes, so a session on either has no ceiling and
+is never a **Memory Kill**.
+_Avoid_: quota, cap, OOM, out of memory, throttle; *limit* (that is the
+scheduler's word for how many run at once); and *memory* on its own, which is an
+**Agent Profile**'s switch and a **Memory sync**'s subject rather than this
+
+**Memory Kill**:
+A session the kernel ended for passing its **Memory Ceiling**. Told from every
+other way a session dies by `oom_kill` in its cgroup's `memory.events`, read
+where the session is reaped and before the cgroup goes — a process killed for
+memory exits by signal with no code, which is every other signal kill as well.
+The reading is best effort: a read that fails, or a cgroup already gone, says
+*no* rather than holding the reap up, it being one fact about an ending rather
+than the ending itself.
+**It carries the Conversation on by itself rather than waiting for a press**
+(ADR-0032). A **Notice** says a session ran out of memory and was carried on,
+the harness's own resume takes that session up the way a **Carried
+Conversation** is taken up anywhere else, and nothing reaches a phone, there
+being nothing anybody is being asked. **And this carried session is told why**,
+which is the one place ADR-0032 amends
+[ADR-0030](docs/adr/0030-a-cut-off-session-is-carried-on.md): one sentence
+naming the ceiling it passed, beside the sentence a carry-on already sends.
+Every other carry-on is told nothing about why it stopped, and this one is told
+because what it is mid-turn in is the thing that killed it — told, it narrows
+the work or says it cannot be done here; not told, it runs the same thing again,
+which is what the loop this answers was made of.
+**And three in a row stop the Conversation for the human instead.** Consecutive
+kills are counted against the Conversation: the first two carry on, and the
+third is **Stopped** with **Verkstead** as who stopped it, so it carries the
+full marks, reaches a phone, and is left standing by the next server up. A
+session that ends without one resets the count, a Conversation that hits the
+ceiling now and then being one that is working rather than one that is looping.
+_Avoid_: OOM kill, out-of-memory error, crash (**Stopped**'s list has that word
+for this reason), killed session
 
 **Instructions**:
 One text, set on the settings page, that every session is given whatever
@@ -5625,6 +5708,13 @@ replaced** (ADR-0030). Nothing about the stop itself changes. What changes is
 what the press after it starts: where the session it stopped had not finished
 its step, that session is resumed with the harness's own resume rather than a
 fresh one being primed from this Timeline. See **Carried Conversation**.
+
+**And a session killed for passing its Memory Ceiling does not stop the
+Conversation at all**, until the third in a row does (ADR-0032). A **Memory
+Kill** is a Notice and a carry-on the server drives itself, so there is nothing
+there to wait for a press; three consecutive kills are a stop like any other,
+pulled by **Verkstead** below, because a Conversation that keeps running out of
+memory is one only the human can decide anything about. See **Memory Kill**.
 
 Who stopped it is recorded, and two things follow from it. **Verkstead** is the
 brake it pulled — a session that fell over, checks that would not go green, work

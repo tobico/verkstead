@@ -126,6 +126,22 @@ mod closing;
 mod rendering;
 mod surface;
 
+// And the Linux Sandbox's second bound, beside the three ends above: how much
+// memory a session may take before the kernel ends it (ADR-0032). Not a
+// rendering and not part of the description — a ceiling is a cgroup the server
+// makes beside the process rather than anything said to `bwrap` — so it is here
+// rather than inside [`bwrap`], and it is what [`Sandbox::launched`] opens one
+// of per session.
+//
+// Built everywhere and read on one platform, for the reason [`granting`] is
+// built everywhere: what a ceiling *is* — the figure, the files it is written
+// to, the subtree it is found under — is arithmetic over `/proc` and a
+// directory, which the suite can ask on any machine, and [`ceiling::held`]
+// answers *no subtree* on anything that is not Linux. The one call in it that
+// is a Unix's alone is the join a session makes between its fork and its exec,
+// and that one is `cfg`-ed inside.
+pub(crate) mod ceiling;
+
 // And what a session is given of its account: a `.claude`, a `.codex`, a `.grok`
 // or OpenCode's two directories of Verkstead's own, built out of an allowlist —
 // see [`root`].
@@ -617,6 +633,12 @@ fn separator(platform: Platform) -> &'static str {
 /// `TEMP`, which points inside the session's own profile — so that one is said
 /// with the rest of the profile rather than here. See [`temporary_inside`].
 ///
+/// **And `temporary` is how big that filesystem may get**, which is the one
+/// thing here a caller decides rather than the machine. A session's `/tmp` is
+/// sized at its Memory Ceiling, a filesystem in memory being the machine's
+/// memory under another name (ADR-0032); the compile server's is under no
+/// ceiling and so names no figure. See [`Access::Temporary`].
+///
 /// **And on Linux a handful of entries under `/etc` are bound wherever they
 /// lead** — the [`FOLLOWED`] ones: the resolver, the certificate store, the
 /// files a user's name is read out of, the hosts file and the name-service
@@ -639,7 +661,11 @@ fn separator(platform: Platform) -> &'static str {
 /// which says why the hop in the middle is the one that matters. A name the
 /// session's kernel resolves through the same links then lands in the same
 /// place inside as out.
-pub(crate) fn on_the_machine(platform: Platform, chdir: PathBuf) -> Surface {
+pub(crate) fn on_the_machine(
+    platform: Platform,
+    chdir: PathBuf,
+    temporary: Option<u64>,
+) -> Surface {
     let mut surface = Surface::starting_in(chdir);
 
     for path in SYSTEM.iter().map(Path::new).filter(|path| path.exists()) {
@@ -656,7 +682,10 @@ pub(crate) fn on_the_machine(platform: Platform, chdir: PathBuf) -> Surface {
 
     match platform {
         Platform::Linux | Platform::MacOs => {
-            surface.made(Access::Temporary(PathBuf::from(TMP)));
+            surface.made(Access::Temporary {
+                path: PathBuf::from(TMP),
+                size: temporary,
+            });
         }
         Platform::Windows => {}
     }
@@ -2589,7 +2618,13 @@ pub(crate) fn windows_profile(home: &Path) -> [Access; 3] {
     [
         Access::Empty(roaming),
         Access::Empty(local),
-        Access::Temporary(temporary_inside(home)),
+        // And no figure on it: what this platform makes of a temporary
+        // directory is a directory on a disk, which is nothing a size in
+        // memory would be about — see [`Access::Temporary`].
+        Access::Temporary {
+            path: temporary_inside(home),
+            size: None,
+        },
     ]
 }
 
@@ -4251,6 +4286,24 @@ pub struct Sandbox {
     /// the next session and a running one keeps what it started with.
     build_cache: Option<build_cache::Shared>,
 
+    /// The **Memory Ceiling** a session of this sandbox runs under, or `None`
+    /// where this platform bounds what a session reaches and not what it takes
+    /// (ADR-0032).
+    ///
+    /// **A figure rather than a cgroup**, which is why it is here beside the
+    /// description rather than inside [`ceiling`]: it is read twice at a launch
+    /// — once as the size of the session's `/tmp`, which is part of what the
+    /// session may reach, and once as `memory.max` on the cgroup it is placed in
+    /// — and two readings of it would be two answers to one question.
+    ///
+    /// Decided as the sandbox is built rather than held from startup, for the
+    /// reason the build cache above is: the figure is a key in `config.yaml`,
+    /// the file is read at every spawn, so a ceiling changed in the workbench
+    /// applies to the next session and a running one keeps what it started
+    /// with. See [`ceiling::in_force`], which is where the file and the
+    /// device's own default are put together.
+    ceiling: Option<u64>,
+
     /// The harness on this machine that lends an OpenCode account's login into
     /// a root of its own and takes it back as the session ends — see
     /// [`Sandbox::lending_through`] and [`crate::opencode`]. `None` is every
@@ -4558,6 +4611,12 @@ impl Sandbox {
             // — see [`sccache_inside`], which is read off the same executable
             // the `PATH` above leads with.
             build_cache: cache.shared(config, homes.platform(), verkstead.bin()),
+            // And the figure this session is bounded at, where this platform
+            // bounds what one takes at all: what `config.yaml` says, and the
+            // device's own default where it says nothing — see
+            // [`ceiling::in_force`]. Read here for the reason the build cache
+            // above is read here: it is the file, read afresh at this moment.
+            ceiling: ceiling::in_force(homes.platform(), config),
             platform: homes.platform(),
             conversation: Some(conversation.id),
             data_dir: homes.data.clone(),
@@ -4603,6 +4662,11 @@ impl Sandbox {
     /// Conversation to keep it under — and taken back when the login ends: see
     /// [`login_taken_back`].
     ///
+    /// **And bounded the way a session is**, off the same `config.yaml` key read
+    /// at this same moment: a login is a harness run in a sandbox, and what the
+    /// device says one of those may take is the one figure there is — which is the
+    /// whole of what `config` is here for.
+    ///
     /// `None` wherever the directory cannot be made or the account cannot be
     /// joined, for [`Sandbox::for_conversation`]'s reasons.
     pub fn for_login(
@@ -4611,6 +4675,7 @@ impl Sandbox {
         skills: &Skills,
         verkstead: &Executable,
         secrets: &Secrets,
+        config: &Config,
     ) -> Option<Sandbox> {
         let home = homes.for_login(&profile.id);
         let place = home.place();
@@ -4672,6 +4737,10 @@ impl Sandbox {
             binds: Vec::new(),
             shell: None,
             build_cache: None,
+            // Bounded the way a session is, off the same key: a login is a harness
+            // run in a sandbox of its own, and the one figure the device has for
+            // what one of those may take is this — see [`ceiling::in_force`].
+            ceiling: ceiling::in_force(homes.platform(), config),
             platform: homes.platform(),
             conversation: Some(login_boundary(&profile.id)),
             data_dir: homes.data.clone(),
@@ -4880,6 +4949,41 @@ impl Sandbox {
             );
         }
 
+        // And the cgroup this session runs under its Memory Ceiling in, where
+        // the machine has a subtree to make one in — see [`ceiling`].
+        //
+        // **After the rendering and before the process.** The three keys are
+        // written into a cgroup that is still empty, so there is no moment at
+        // which something of the session is inside an unbounded one; and the
+        // rendering carries the directory rather than the pid being written
+        // from out here, so the session joins between its own fork and its exec
+        // — see [`Rendering::under_a_ceiling`].
+        //
+        // **A ceiling that could not be made does not refuse the session.** It
+        // is a bound on what a session may *take* rather than on what it may
+        // reach, so a session without one reaches nothing it would not have
+        // reached anyway — which is the whole of the difference from the
+        // boundary below, where a session that cannot be bounded is a session
+        // that does not start. Said in the log naming the Conversation, which
+        // is the one thing the subtree cannot say for itself.
+        if let Some(bytes) = self.ceiling()
+            && let Some(subtree) = ceiling::held()
+        {
+            match subtree.opening(bytes) {
+                Ok(opened) => {
+                    rendering.under_a_ceiling(opened.dir());
+                    closing = closing.bounded_by(opened);
+                }
+                Err(error) => tracing::error!(
+                    error = ?error,
+                    conversation_id = self.conversation,
+                    "a cgroup for this session to run under a memory ceiling in could not be \
+                     made, so it runs with none and a runaway inside it grows against the \
+                     whole machine"
+                ),
+            }
+        }
+
         // And an OpenCode session's login, which is no file and so is lent
         // rather than joined: into the root the rendering has just built, and
         // back out of it as the session ends — see [`Sandbox::lent_a_login`].
@@ -5065,6 +5169,12 @@ impl Sandbox {
         })
     }
 
+    /// The **Memory Ceiling** a session of this sandbox runs under — see the
+    /// field, which is where the whole of it is.
+    fn ceiling(&self) -> Option<u64> {
+        self.ceiling
+    }
+
     /// And what that mechanism is given: everything a session may reach, said
     /// once.
     ///
@@ -5083,7 +5193,14 @@ impl Sandbox {
         // The floor every sandbox of Verkstead's stands on — see
         // [`on_the_machine`], which is where the compile server outside every
         // session gets the same one.
-        let mut surface = on_the_machine(self.platform, self.worktree.clone());
+        //
+        // With the ceiling as the size of the `/tmp` in it, which is the one
+        // thing a session's floor and the compile server's differ in: a session
+        // runs under a Memory Ceiling and its `/tmp` is memory, so an unsized
+        // one would be the same runaway by a path the ceiling does not see
+        // (ADR-0032). A platform with no ceiling says no figure, which is what
+        // [`Sandbox::ceiling`] answers there.
+        let mut surface = on_the_machine(self.platform, self.worktree.clone(), self.ceiling());
 
         // HOME before anything that goes inside it: the directory has to be
         // there for the account to land in, and everything else about it stays
@@ -7921,7 +8038,7 @@ mod tests {
         let made: Vec<&Path> = profile
             .iter()
             .map(|access| match access {
-                Access::Empty(path) | Access::Temporary(path) => path.as_path(),
+                Access::Empty(path) | Access::Temporary { path, .. } => path.as_path(),
                 other => panic!("a profile is directories and nothing else, not {other:?}"),
             })
             .collect();

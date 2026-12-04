@@ -130,6 +130,10 @@ pub struct Closing {
     /// was lent: the harness to run, the root's own home it was lent into, and
     /// the account's home it goes back to — see [`Closing::lending`].
     lending: Option<(PathBuf, PathBuf, PathBuf)>,
+
+    /// And the cgroup this session ran under its **Memory Ceiling** in, held for
+    /// as long as it runs — see [`Closing::bounded_by`].
+    ceiling: Option<super::ceiling::Ceiling>,
 }
 
 impl Closing {
@@ -149,6 +153,7 @@ impl Closing {
             behind: None,
             compiles: None,
             lending: None,
+            ceiling: None,
         }
     }
 
@@ -166,6 +171,7 @@ impl Closing {
             behind: None,
             compiles: None,
             lending: None,
+            ceiling: None,
         }
     }
 
@@ -203,6 +209,36 @@ impl Closing {
         self.lending = Some((program, root, account));
 
         self
+    }
+
+    /// The same, holding the cgroup this session runs under its **Memory
+    /// Ceiling** in (ADR-0032).
+    ///
+    /// **Held rather than seen to**, like the entries and the Compile Server's
+    /// hold above — and held here because this is the one value whose life is
+    /// exactly the session's. A cgroup is torn down when nothing holds it any
+    /// more, so letting go of it once the process has gone is the whole of what
+    /// *the cgroup is torn down when the session ends, however it ends* comes
+    /// to: a close, a dropped close, and a task that panicked all let go of it
+    /// the same way. See [`super::ceiling::Ceiling`], whose `Drop` is the
+    /// teardown.
+    pub(crate) fn bounded_by(mut self, ceiling: super::ceiling::Ceiling) -> Closing {
+        self.ceiling = Some(ceiling);
+
+        self
+    }
+
+    /// The cgroup this session ran under its **Memory Ceiling** in, for the one
+    /// thing that is read off it rather than held by it: whether the kernel
+    /// killed the session for passing the ceiling — see
+    /// [`super::ceiling::Ceiling::passed`].
+    ///
+    /// **Asked where the session is reaped**, which is before this is handed to
+    /// [`Closing::close`] and so before the cgroup is torn down. Nothing on a
+    /// machine with no ceiling to make, where no session is ever a **Memory
+    /// Kill**.
+    pub(crate) fn ceiling(&self) -> Option<&super::ceiling::Ceiling> {
+        self.ceiling.as_ref()
     }
 
     /// The same, holding the root this launch shares — see the field.

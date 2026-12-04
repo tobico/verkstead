@@ -66,7 +66,18 @@ pub(crate) fn command(surface: &Surface) -> Rendering {
             Access::Devices => {
                 bwrap.arg("--dev").arg("/dev");
             }
-            Access::Temporary(path) => {
+            // And a size on it where the description names one, which is every
+            // session's `/tmp` — see [`Access::Temporary`], and
+            // [`super::ceiling`] for what the figure is. `--size` applies to
+            // the next `--tmpfs` and nothing else, so it goes immediately
+            // before the one it is about; a description naming no figure says
+            // neither flag's worth of it and gets the filesystem bwrap would
+            // have made by itself.
+            Access::Temporary { path, size } => {
+                if let Some(size) = size {
+                    bwrap.arg("--size").arg(size.to_string());
+                }
+
                 bwrap.arg("--tmpfs").arg(path);
             }
             Access::Empty(path) => {

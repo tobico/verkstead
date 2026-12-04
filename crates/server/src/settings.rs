@@ -48,6 +48,7 @@
 //!   stages_side_by_side: false
 //! conflict_resolution: merge
 //! share_on_done: false
+//! session_memory_ceiling: 8G
 //! sandbox_binds:
 //!   - /var/cache/verkstead-node
 //!   - verkstead=/var/cache/verkstead-cargo
@@ -163,6 +164,17 @@
 //! merged in rather than its branch rebased and force-pushed. One Repo may say
 //! otherwise — that override is a fact about the Repo and lives in the store
 //! beside it, not here.
+//!
+//! `session_memory_ceiling` is written that way as well, and it is the one key
+//! here that is **this device alone's**: how much memory one session may take
+//! before the kernel ends it (ADR-0032). An absent key, an absent file, an empty
+//! value and a figure nothing can read as a size all mean the device's own
+//! default, which the packaged module passes and which is 8 GB where nothing did.
+//! Read at the moment a session spawns, the way the build cache's size is, so a
+//! figure changed from a phone applies to the next session and leaves whatever is
+//! running alone. Not replicated, unlike the work settings: what a session may
+//! take is a fact about the machine it is taken from, and one number would be
+//! wrong on every other device of a cluster.
 //!
 //! And `share_on_done` is written that way and defaults the other way about:
 //! the three ways of saying nothing all mean **off**. The other defaults here
@@ -1494,6 +1506,27 @@ pub struct Config {
     )]
     sandbox_binds: Vec<String>,
 
+    /// And how much memory one session may take before the kernel ends it: the
+    /// **Memory Ceiling**, as a figure somebody wrote — `8G`, `20 GB`, `8192M`
+    /// (ADR-0032).
+    ///
+    /// **This device's own key, and the one setting here that is never
+    /// replicated**: what a session may take is a fact about the machine it is
+    /// taken from, and a cluster whose Mac mini and whose 47 GB Annex shared one
+    /// number would have it wrong on both. A **Keeper** writing an Annex's flake
+    /// passes that box's own figure as the module's default instead.
+    ///
+    /// Read at the moment a session spawns, the way the build cache's size
+    /// beside it is, so a figure changed from a phone is in force for the next
+    /// session with nothing restarted. And read the way everything in this file
+    /// is read: an absent key, an absent file, an empty value and a figure
+    /// nothing can make a size of all mean the device's own default, which the
+    /// packaged module passes and which is 8 GB where nothing did — see
+    /// [`Config::session_memory_ceiling`], and
+    /// [`crate::sandbox::ceiling::read`] for the grammar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_memory_ceiling: Option<String>,
+
     /// And the directories a session's `PATH` is composed with **ahead of the
     /// server's own entries**: where Verkstead has installed something, so that
     /// a harness it put in `~/.local/bin` is the one a session finds rather than
@@ -1651,6 +1684,12 @@ impl Config {
             conflict_resolution: config.conflict_resolution,
             share_on_done: config.share_on_done,
             sandbox_binds: entries_written(config.sandbox_binds),
+            // And the ceiling, with a blank read as nobody having said: a key
+            // written empty is a figure cleared from the settings page, which is the
+            // default asked for back — see [`blank_is_nothing`]. Nothing beside that
+            // is tidied here, a figure that is not a size being read where it is
+            // used — see [`Config::session_memory_ceiling`].
+            session_memory_ceiling: config.session_memory_ceiling.and_then(blank_is_nothing),
             session_path: entries_written(config.session_path),
             ignored_comments: rules_kept(config.ignored_comments),
             // And the declarations, with the blanks taken out of each and the
@@ -1677,6 +1716,7 @@ impl Config {
         conflict_resolution: ConflictResolution,
         share_on_done: bool,
         sandbox_binds: Vec<String>,
+        session_memory_ceiling: Option<String>,
         ignored_comments: Vec<IgnoreRule>,
         mcp_servers: Vec<McpServer>,
         instructions: String,
@@ -1720,6 +1760,14 @@ impl Config {
             // And the switch beside it, for the reason above it.
             share_on_done: Some(share_on_done),
             sandbox_binds: entries_written(sandbox_binds),
+            // And the ceiling as the field was left, where the page drew one: an
+            // empty field is the device's own default asked for back, and so is a
+            // figure that is not a size — the page refuses one rather than sending it,
+            // and a save carrying one anyway configures nothing. A page on a platform
+            // that bounds what a session reaches and not what it takes draws no field
+            // at all and sends none, which takes a key out of a file where it reached
+            // no session anyway.
+            session_memory_ceiling: session_memory_ceiling.and_then(blank_is_nothing),
             // And nothing at all for the key the page has no field for. What
             // keeps a save from taking it away is [`Config::keeping_session_path`],
             // said at the endpoint over what the file already holds — the same
@@ -1898,6 +1946,40 @@ impl Config {
     /// installation configured and nothing beside it.
     pub fn sandbox_binds(&self) -> &[String] {
         &self.sandbox_binds
+    }
+
+    /// And how much memory one session of this device may take before the
+    /// kernel ends it — the **Memory Ceiling**, in bytes — or `None` where
+    /// nobody has written a figure down and where what they wrote is not one.
+    ///
+    /// **The device's own rather than a work setting mirrored across the
+    /// cluster** (ADR-0032): what a session may take is a fact about the machine
+    /// it is taken from, and one number would be wrong on every other device of
+    /// a cluster. So this key is read off this file and is never replicated.
+    ///
+    /// `None` is the device's own default in force instead, which the packaged
+    /// module passes and which is 8 GB where nothing did — see
+    /// [`crate::sandbox::ceiling::in_force`], the one caller, and
+    /// [`crate::sandbox::ceiling::read`] for the grammar. Read at every spawn,
+    /// the way the build cache's size is: a figure changed from a phone applies
+    /// to the next session and leaves whatever is running alone.
+    pub fn session_memory_ceiling(&self) -> Option<u64> {
+        self.session_memory_ceiling
+            .as_deref()
+            .and_then(crate::sandbox::ceiling::read)
+    }
+
+    /// And the figure exactly as it is written down, and `None` where nobody has
+    /// written one: what the settings page draws in its field, a figure nothing
+    /// could read included.
+    ///
+    /// As written for the reason a language's size is — see
+    /// [`crate::languages::Entry::size_configured`]: it is what a save puts back,
+    /// and a page that redrew a hand-edit it could not read as the default would
+    /// take somebody's typo away without saying so. The page says it is not a
+    /// size instead.
+    pub fn session_memory_ceiling_written(&self) -> Option<&str> {
+        self.session_memory_ceiling.as_deref()
     }
 
     /// And the directories a session's `PATH` leads with, in the order they
@@ -4068,6 +4150,64 @@ mod tests {
         }
     }
 
+    /// And the memory ceiling a save writes is what the next read finds, with a
+    /// cleared field the device's own default asked for back — which is the
+    /// settings page's whole contract with this key: it saves, and then draws
+    /// what came back (ADR-0032).
+    ///
+    /// As written rather than as a figure, because what the page puts back is
+    /// what somebody typed: the reading into bytes is
+    /// [`Config::session_memory_ceiling`]'s, where the ceiling is used.
+    #[test]
+    fn a_saved_memory_ceiling_is_what_the_next_read_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings::in_data_dir(dir.path());
+
+        let saving = |ceiling: Option<&str>| {
+            settings
+                .save_config(&Config::of(
+                    None,
+                    Languages::default(),
+                    Cleanup::default(),
+                    AtOnce::default(),
+                    ConflictResolution::Merge,
+                    false,
+                    vec![],
+                    ceiling.map(str::to_owned),
+                    vec![],
+                    vec![],
+                    String::new(),
+                ))
+                .unwrap();
+
+            Settings::in_data_dir(dir.path()).config()
+        };
+
+        let told = saving(Some("20G"));
+
+        assert_eq!(told.session_memory_ceiling_written(), Some("20G"));
+        assert_eq!(told.session_memory_ceiling(), Some(20 * 1024 * 1024 * 1024),);
+
+        // And cleared is the default back rather than a ceiling of nothing
+        // written down: the field standing empty is how the human asks for it.
+        let cleared = saving(Some(""));
+
+        assert_eq!(cleared.session_memory_ceiling_written(), None);
+        assert_eq!(cleared.session_memory_ceiling(), None);
+
+        // And a page that drew no field at all says the same thing, which is
+        // what a Mac and a Windows box send: the key reaches no session there.
+        assert_eq!(saving(None).session_memory_ceiling_written(), None);
+
+        // And a figure nothing can read is kept exactly as it was typed, with
+        // nothing in force from it: the page draws it back and says so, rather
+        // than redrawing somebody's typo as the default.
+        let unreadable = saving(Some("lots"));
+
+        assert_eq!(unreadable.session_memory_ceiling_written(), Some("lots"));
+        assert_eq!(unreadable.session_memory_ceiling(), None);
+    }
+
     /// And the number a save writes is the one the next read finds, which is what
     /// the settings page depends on: it saves and then draws what came back.
     #[test]
@@ -4084,6 +4224,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -4117,6 +4258,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -4327,6 +4469,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -4421,6 +4564,7 @@ mod tests {
                 ConflictResolution::Rebase,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -4441,6 +4585,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -4522,6 +4667,7 @@ mod tests {
                 ConflictResolution::Merge,
                 true,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -4539,6 +4685,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -4662,6 +4809,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -4701,6 +4849,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -4949,6 +5098,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -4987,6 +5137,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -5020,6 +5171,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -5046,6 +5198,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -5118,6 +5271,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -5158,6 +5312,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -5224,6 +5379,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec!["/var/cache/verkstead-node".to_owned()],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -5246,6 +5402,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![],
                 String::new(),
@@ -5331,6 +5488,7 @@ mod tests {
             ConflictResolution::Merge,
             false,
             vec![],
+            None,
             vec![],
             vec![],
             String::new(),
@@ -5410,6 +5568,7 @@ mod tests {
             ConflictResolution::Merge,
             false,
             vec![],
+            None,
             vec![],
             vec![],
             String::new(),
@@ -5510,6 +5669,7 @@ mod tests {
             ConflictResolution::Merge,
             false,
             vec![],
+            None,
             vec![],
             vec![],
             String::new(),
@@ -5573,6 +5733,7 @@ mod tests {
             ConflictResolution::Merge,
             false,
             vec![],
+            None,
             vec![],
             vec![],
             String::new(),
@@ -5716,6 +5877,7 @@ mod tests {
             ConflictResolution::Merge,
             false,
             vec![],
+            None,
             vec![],
             vec![],
             instructions.to_owned(),
@@ -5793,6 +5955,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![IgnoreRule::of(
                     Some("coderabbitai".to_owned()),
                     Some("billing".to_owned()),
@@ -5973,6 +6136,7 @@ mod tests {
                 ConflictResolution::Merge,
                 false,
                 vec![],
+                None,
                 vec![],
                 vec![McpServer::of(
                     Some("docs".to_owned()),
@@ -6437,6 +6601,7 @@ mod tests {
             ConflictResolution::Merge,
             false,
             vec![],
+            None,
             vec![],
             vec![],
             String::new(),

@@ -38,13 +38,16 @@ use crate::store::{self, AgentType};
 /// What left a conversation standing to be carried on: the work arriving from
 /// another machine, an answer that widened the sandbox the agent was waiting in
 /// (ADR-0028, *The carrying-on is the Carried Conversation's, on this device*),
-/// or the session being cut off part way through its step.
+/// the session being cut off part way through its step, or the kernel killing it
+/// for passing its **Memory Ceiling** (ADR-0032).
 ///
 /// The machinery is one and the occasion is what the human is told: an arrival
 /// says where the work came from, an answer says which question set ended the
-/// session to add to it, and a cut-off says the session that stopped here is the
-/// one that has been picked up — and nothing about why it stopped, the stop's own
-/// Notice having said that already.
+/// session to add to it, a cut-off says the session that stopped here is the one
+/// that has been picked up — and nothing about why it stopped, the stop's own
+/// Notice having said that already — and a memory kill says what stopped it,
+/// which is the one of the five Verkstead knows and has already said in a Notice
+/// of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Occasion {
     /// A Transfer landed the work here.
@@ -68,6 +71,22 @@ pub(crate) enum Occasion {
     /// stop said why it stopped in a Notice of its own at the time, so this says
     /// only which of the two resumes the session in front of them is.
     CutOff,
+
+    /// And the fifth: the session was **killed by the kernel for passing its
+    /// Memory Ceiling**, carrying the figure it passed (ADR-0032).
+    ///
+    /// An [`Occasion::CutOff`] by every mechanism — nobody ended it, its step
+    /// did not finish, and what the launch picks up is the turn it was having —
+    /// and an occasion of its own for two reasons. The Timeline says what
+    /// stopped it, because here Verkstead knows: a kernel kill is not the
+    /// silence a crash or a shutdown leaves, and the Notice written at the kill
+    /// said the Conversation was being carried on, so the clause beside the
+    /// session says which carrying on it turned out to be. And the note the
+    /// carried session is primed with names the ceiling, which is the one place
+    /// ADR-0032 amends ADR-0030's rule that a carried session is told nothing
+    /// about why it stopped: this session is mid-turn in the thing that killed
+    /// it, and it is the one reader the silence is wrong for.
+    RanOutOfMemory(u64),
 }
 
 impl Occasion {
@@ -78,11 +97,30 @@ impl Occasion {
             continued.widened_by,
             continued.kept_here_by,
             continued.cut_off,
+            continued.memory_killed,
         ) {
-            (Some(set), _, _) => Self::Widened(set),
-            (None, Some(set), _) => Self::Kept(set),
-            (None, None, true) => Self::CutOff,
-            (None, None, false) => Self::Arrived,
+            (Some(set), _, _, _) => Self::Widened(set),
+            (None, Some(set), _, _) => Self::Kept(set),
+            (None, None, true, memory_killed) => Self::cut_off(memory_killed),
+            (None, None, false, _) => Self::Arrived,
+        }
+    }
+
+    /// The occasion a session cut off part way through its step is said under:
+    /// the kill where the kernel is what cut it off, and the ordinary cut-off
+    /// where it is not (ADR-0032).
+    ///
+    /// **One reading for the two callers**, which is the whole of why it is a
+    /// call rather than a match written twice. [`Occasion::of`] above reads it
+    /// off a row the launch is about to spend, and [`crate::resume`] reads it
+    /// off the ceiling it has just taken from the killed session's own ending —
+    /// the same question, a moment apart, and a Timeline that answered it two
+    /// ways would say a kill was an ordinary stop in whichever of the two
+    /// nobody had thought about.
+    pub(crate) fn cut_off(memory_killed: Option<u64>) -> Self {
+        match memory_killed {
+            Some(bytes) => Self::RanOutOfMemory(bytes),
+            None => Self::CutOff,
         }
     }
 
@@ -99,6 +137,14 @@ impl Occasion {
                  ended part way through"
             ),
             Self::CutOff => "The session that stopped here was part way through".to_owned(),
+
+            // No figure in it, unlike the note and unlike the Notice the kill
+            // wrote a row up this Timeline: the human has read what the session
+            // passed, and what this clause is for is which of the two resumes
+            // the session in front of them is.
+            Self::RanOutOfMemory(_) => {
+                "The session that ran out of memory here was part way through".to_owned()
+            }
         }
     }
 }
@@ -191,6 +237,11 @@ impl Instead {
                                      there's no conversation to carry on from. What starts now \
                                      is Verkstead's own resume, primed from this timeline."
                     .to_owned(),
+                Occasion::RanOutOfMemory(_) => "The session that ran out of memory here isn't \
+                                                named on the record, so there's no conversation \
+                                                to carry on from. What starts now is Verkstead's \
+                                                own resume, primed from this timeline."
+                    .to_owned(),
             };
         };
 
@@ -230,7 +281,10 @@ impl Instead {
             Self::NoRecord(harness)
                 if matches!(
                     occasion,
-                    Occasion::Widened(_) | Occasion::Kept(_) | Occasion::CutOff
+                    Occasion::Widened(_)
+                        | Occasion::Kept(_)
+                        | Occasion::CutOff
+                        | Occasion::RanOutOfMemory(_)
                 ) =>
             {
                 format!(
@@ -349,9 +403,10 @@ fn carrying_it_on(occasion: Occasion, harness: AgentType, session: &str) -> Stri
         Occasion::Arrived => " from the record the memory sync brought over",
         Occasion::Widened(_) => " in the wider sandbox",
 
-        // A session kept here and one cut off here both stayed where they were,
-        // so there is nowhere to name and nothing was put right first.
-        Occasion::Kept(_) | Occasion::CutOff => "",
+        // A session kept here, one cut off here and one the kernel killed here
+        // all stayed where they were, so there is nowhere to name and nothing
+        // was put right first.
+        Occasion::Kept(_) | Occasion::CutOff | Occasion::RanOutOfMemory(_) => "",
     };
 
     format!(
@@ -603,5 +658,101 @@ mod tests {
             "and nothing of a move or a widening, a cut-off session never having gone \
              anywhere: {said:?}",
         );
+    }
+
+    /// **And the fifth occasion says what stopped it**, which is the one of the
+    /// five Verkstead knows: a session the kernel killed for passing its ceiling
+    /// was not a stop anybody decided on and not the silence a crash leaves
+    /// (ADR-0032).
+    ///
+    /// The figure is not in this clause. The Notice written at the kill named it
+    /// a row up the same Timeline, and what this one is for is which of the two
+    /// resumes the session in front of the human is.
+    #[test]
+    fn a_memory_kill_says_what_stopped_the_session_and_not_the_figure() {
+        let said = carrying_it_on(
+            Occasion::RanOutOfMemory(8 * 1024 * 1024 * 1024),
+            AgentType::Claude,
+            "ses_01",
+        );
+
+        assert!(
+            said.contains(
+                "The session that ran out of memory here was part way through a conversation \
+                 with claude"
+            ),
+            "the kill is the occasion: {said:?}",
+        );
+        assert!(
+            said.contains("carries it on") && said.contains("resume session `ses_01`"),
+            "and the session it was told to resume is named: {said:?}",
+        );
+        assert!(
+            !said.contains("8 GB") && !said.contains("ceiling"),
+            "and the figure is the Notice's rather than this clause's: {said:?}",
+        );
+
+        let said = Instead::NoSession.saying(Occasion::RanOutOfMemory(8 * 1024 * 1024 * 1024));
+
+        assert!(
+            said.contains("The session that ran out of memory here isn't named on the record"),
+            "and a session Verkstead can't name is still the kill's own absence: {said:?}",
+        );
+    }
+
+    /// And the occasion is read off the row the launch spends: the flag says the
+    /// session was cut off part way through its step, and the figure beside it
+    /// says the kernel is what cut it off.
+    #[test]
+    fn the_occasion_a_row_names_is_read_off_its_own_columns() {
+        let standing = |cut_off, memory_killed| store::Continued {
+            session_id: "ses_01".to_owned(),
+            agent_type: AgentType::Claude,
+            widened_by: None,
+            kept_here_by: None,
+            cut_off,
+            memory_killed,
+        };
+
+        assert_eq!(
+            Occasion::of(&standing(true, Some(8 * 1024 * 1024 * 1024))),
+            Occasion::RanOutOfMemory(8 * 1024 * 1024 * 1024),
+        );
+        assert_eq!(Occasion::of(&standing(true, None)), Occasion::CutOff);
+        assert_eq!(Occasion::of(&standing(false, None)), Occasion::Arrived);
+    }
+
+    /// And the other reader of that figure reads it the same way, which is what
+    /// [`Occasion::cut_off`] is for: `crate::resume` has the ceiling in hand
+    /// before there is a row to read it off, and says the clause out of it where
+    /// it cannot write the row at all.
+    ///
+    /// Said as its own test because the two callers are a seam: a kill the row
+    /// called a kill and the sentence called an ordinary stop would be one
+    /// Timeline contradicting itself about the same session.
+    #[test]
+    fn the_occasion_a_cut_off_is_said_under_is_one_reading_for_both_its_readers() {
+        assert_eq!(
+            Occasion::cut_off(Some(8 * 1024 * 1024 * 1024)),
+            Occasion::RanOutOfMemory(8 * 1024 * 1024 * 1024),
+        );
+        assert_eq!(Occasion::cut_off(None), Occasion::CutOff);
+
+        let standing = |memory_killed| store::Continued {
+            session_id: "ses_01".to_owned(),
+            agent_type: AgentType::Claude,
+            widened_by: None,
+            kept_here_by: None,
+            cut_off: true,
+            memory_killed,
+        };
+
+        for memory_killed in [Some(8 * 1024 * 1024 * 1024), None] {
+            assert_eq!(
+                Occasion::of(&standing(memory_killed)),
+                Occasion::cut_off(memory_killed),
+                "a row and a figure in hand are the one occasion: {memory_killed:?}",
+            );
+        }
     }
 }

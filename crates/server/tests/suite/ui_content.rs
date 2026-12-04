@@ -3394,6 +3394,19 @@ async fn the_viewers_own_tests_are_fed_from_here() {
             // wrote it would be a diff on every run.
             "sandbox_binds": ["/var/cache/verkstead-node", "/var/cache/verkstead-cargo"],
 
+            // And a memory ceiling somebody typed, for the reason the size above is
+            // typed: this is the fixture of a Verkstead that has been told
+            // everything, and `settings-unset.json` is the one carrying the
+            // device's own default for the field to draw as its placeholder. 20 GB
+            // rather than 8, so the figure in the box and the figure in the
+            // placeholder are told apart.
+            //
+            // It comes back as `null` on a machine whose sandboxes bound what a
+            // session reaches and not what it takes, the way `app_control` comes
+            // back as something only on Windows: these fixtures are the Linux
+            // leg's, which is the leg that checks its own tree is still clean.
+            "session_memory_ceiling": "20G",
+
             // And one comment nobody wants addressed, for the reason the size
             // above is typed: this is the fixture of a Verkstead that has been
             // told everything, and `settings-unset.json` is the one that has

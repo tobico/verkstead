@@ -110,10 +110,11 @@ pub use settings::{
     AuthorSaved, AuthorToken, BindEntry, CleanupEdit, CleanupStepEdit, CleanupStepView,
     CleanupView, CompileCaching, ConflictResolution, DiskUse, Eviction, HeaderEdit, IgnoreRule,
     IgnoredCommentsEdit, InstructionsEdit, LanguageCleared, LanguageEdit, LanguageView, McpHeader,
-    McpHeaderEdit, McpHeaderValues, McpServer, McpServerEdit, McpServersEdit, PathResolution,
-    PathSource, PathsView, PointingRepo, RuleField, RuleRefused, Running, RunningOn, ServerField,
-    ServerRefused, ServerTried, SettingsEdit, SettingsSaved, SettingsView, SizeRefused, StoreView,
-    TokenEdit, TokenSaved, Tried, UnreadEntry, UnrepointedRepo, Unrepointing, Verified,
+    McpHeaderEdit, McpHeaderValues, McpServer, McpServerEdit, McpServersEdit, MemoryCeilingView,
+    PathResolution, PathSource, PathsView, PointingRepo, RuleField, RuleRefused, Running,
+    RunningOn, ServerField, ServerRefused, ServerTried, SettingsEdit, SettingsSaved, SettingsView,
+    SizeRefused, StoreView, TokenEdit, TokenSaved, Tried, UnreadEntry, UnrepointedRepo,
+    Unrepointing, Verified,
 };
 pub use sharing::{
     CommentedOn, MissedOut, SHARE_MARKER, ShareCommented, SharePublished, SharedCommit,
