@@ -1474,6 +1474,7 @@ fn tmp_size(sandbox: &Sandbox) -> Option<String> {
         .find(|option| option.starts_with("size="))
         .map(str::to_owned)
 }
+
 /// The handoff directory is a bind and not part of the tmpfs `/tmp` is
 /// otherwise made of — which is the whole of what makes it useful: a document
 /// written in there has to be one Verkstead can read once the session is gone.

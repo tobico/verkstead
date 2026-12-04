@@ -758,13 +758,6 @@ mod tests {
         assert_eq!(decimal(u32::MAX, &mut digits), b"4294967295");
     }
 
-    /// What a session's cgroup is opened with: the ceiling, swap denied outright,
-    /// and the kernel told to kill the cgroup together.
-    ///
-    /// Asked of a directory rather than of a real hierarchy, which is what makes
-    /// it a question the suite can ask on any machine: every one of these is a
-    /// file written by name, and what a kernel does with them is the VM test's to
-    /// ask — see `nix/vm-test.nix`.
     /// A cgroup directory as a kernel leaves one: the files the controllers put
     /// in it, empty, there to be written rather than created — see
     /// [`into_existing`], which is why a test has to put them there.
@@ -786,6 +779,13 @@ mod tests {
         }
     }
 
+    /// What a session's cgroup is opened with: the ceiling, swap denied outright,
+    /// and the kernel told to kill the cgroup together.
+    ///
+    /// Asked of a directory rather than of a real hierarchy, which is what makes
+    /// it a question the suite can ask on any machine: every one of these is a
+    /// file written by name, and what a kernel does with them is the VM test's to
+    /// ask — see `nix/vm-test.nix`.
     #[test]
     fn a_sessions_cgroup_is_opened_under_the_ceiling_with_swap_denied() {
         let dir = tempfile::tempdir().expect("a temporary directory");

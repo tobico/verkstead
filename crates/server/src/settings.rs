@@ -4207,6 +4207,7 @@ mod tests {
         assert_eq!(unreadable.session_memory_ceiling_written(), Some("lots"));
         assert_eq!(unreadable.session_memory_ceiling(), None);
     }
+
     /// And the number a save writes is the one the next read finds, which is what
     /// the settings page depends on: it saves and then draws what came back.
     #[test]

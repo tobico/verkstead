@@ -761,6 +761,7 @@ pub struct MemoryCeilingView {
     /// refusing a figure it cannot read rather than sending it.
     pub size_unread: bool,
 }
+
 /// And how much Verkstead is to run at once, as the human has just set it.
 ///
 /// Strings because that is what a form holds, and an empty one is *nothing

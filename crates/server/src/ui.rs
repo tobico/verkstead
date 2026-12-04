@@ -7646,6 +7646,7 @@ fn memory_ceiling(
         size_unread: written.is_some() && config.session_memory_ceiling().is_none(),
     })
 }
+
 /// How the settings stand, read off the files — and, beside them, `taking`: how
 /// many of the server's places are held this moment, which is the one thing here
 /// no file says.
