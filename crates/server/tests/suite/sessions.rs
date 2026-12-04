@@ -19026,6 +19026,175 @@ async fn a_carried_on_session_is_not_stopped_again_by_the_window_in_its_log() {
     );
 }
 
+/// And the banner of the window the carried-on session really does run out of
+/// after it, with a reset of its own.
+///
+/// A second date rather than the same one, because that is what says which line
+/// the stop was read off: the one the redraw put back, or the one the session
+/// printed when its window ran out for real.
+const WINDOW_AGAIN: &str =
+    "Usage limit reached · continuing automatically at 2026-08-25T09:00:00Z · esc to cancel";
+
+/// The resume that **draws the banner the run stopped on again**, which is what
+/// claude does with every conversation it resumes: the banner is a line of that
+/// conversation, written into its log as a record of claude's own kind, and not
+/// only something a display turns while it waits.
+///
+/// Then it says forty lines of its own — enough to push that banner off the
+/// thirty rows of the frame, slowly enough that a look lands with the session
+/// still printing and no banner left in any record, which is what lets the
+/// latch go — works the task to its commit, and **runs out again** with a reset
+/// of its own.
+///
+/// Which is the pair this stub is for: the redraw stops nothing, and the window
+/// after it stops the run on the words the new line carried.
+fn a_window_its_resume_draws_again() -> String {
+    format!(
+        r#"    for pass in 1 2 3; do
+        printf '✻ {WINDOW_SPENT}\r\n'
+        sleep 0.3
+    done
+    printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Picking the task up."}}]}}}}' >> "$log"
+    pass=1
+    while [ $pass -le 40 ]; do
+        printf 'carried on %s\r\n' "$pass"
+        sleep 0.05
+        pass=$((pass + 1))
+    done
+    sed -i 's/- \[ \] 01:/- [x] 01:/' .tasks/TODO.md
+    git add -A
+    git commit --quiet -m 'feat: 01-count.md'
+    printf 'committed 01-count.md\r\n'
+    sleep 1
+    for pass in 1 2; do
+        for turning in '✻' '✽' '✳' '✢'; do
+            printf "$turning {WINDOW_AGAIN}\r\n"
+            sleep 0.125
+        done
+    done
+    sleep 300
+"#
+    )
+}
+
+/// **A carried-on session that draws the banner it ran out on is not stopped a
+/// second time — and the window it really runs out of after that still stops
+/// it** (ADR-0030).
+///
+/// The incident the Brief came from. claude writes the banner into its log as a
+/// line of the conversation and draws every message of one it resumes, that one
+/// among them, so a session carrying one on puts the old banner back on its
+/// terminal and in its frame with a window that has come back. Read afresh,
+/// every carry-on of a run that had once run out stopped the moment its past
+/// was drawn.
+///
+/// The sign-out's answer is no answer here: claude writes this line as a record
+/// of its own kind rather than as the turn's answer, which Verkstead reads as
+/// the backend's own bookkeeping, so the Transcript never carries it and
+/// reading the phrase in the log alone would be reading it nowhere. What
+/// answers instead is the **latch**, which a carried-on claude session opens
+/// with raised — the redraw being the wait the run has already been stopped on
+/// — and which the first look that finds no banner anywhere with the session
+/// still printing lets go. So the second half of this matters as much as the
+/// first: the run that worked past its own redraw is still stopped by the
+/// window it really spends, on the reset words the new line carried. See the
+/// server's `limits::Having`.
+#[tokio::test]
+async fn a_carried_on_session_is_not_stopped_again_by_the_banner_it_draws() {
+    let fixture = grilling(&a_task_held_by_resumed_with(
+        &says_its_window_is_spent(),
+        &a_window_its_resume_draws_again(),
+    ))
+    .await;
+
+    running_out(&fixture).await;
+
+    let out_of_window = fixture.stopped().await;
+
+    assert!(
+        out_of_window
+            .html
+            .contains("<strong>implementation</strong> account is out of window"),
+        "the run stopped the once, because the account really had run out: {:?}",
+        out_of_window.html,
+    );
+    assert_eq!(
+        fixture.stop_on_the_record().await.resets.as_deref(),
+        Some("2026-08-24T05:00:00Z"),
+        "carrying the reset the line it stopped on said",
+    );
+
+    fixture.quiet().await;
+
+    assert_eq!(fixture.resume().await, Resumed::Resumed);
+
+    let resumed = fixture
+        .until(|view| {
+            outputs(view)
+                .get(2)
+                .filter(|output| output.lines > 0)
+                .map(|output| output.id)
+        })
+        .await;
+
+    // The hazard itself, read off the Capture of the session carrying the
+    // conversation on: the banner the run stopped on, drawn again with the rest
+    // of the conversation. So it is on that session's terminal and on the frame
+    // it drew — both of which this reader still reads, the latch rather than the
+    // record being what answers for it.
+    fixture.printed(resumed, WINDOW_SPENT).await;
+
+    // And the run went on past it to its commit, which a stop would have ended
+    // the session before it could reach.
+    fixture.printed(resumed, "committed 01-count.md").await;
+
+    let worktree = PathBuf::from(fixture.view().await.worktree.clone().unwrap().path);
+
+    assert_eq!(
+        git(&worktree, &["log", "--format=%s", "-1"]),
+        "feat: 01-count.md\n",
+        "the carried-on session worked past its own redrawn banner and committed \
+         the task it was part way through",
+    );
+
+    // And then it really did run out again, which is the latch having been let
+    // go once the session moved past its past: a second stop, on the second
+    // line.
+    let ran_out = fixture
+        .until(|view| {
+            let said: Vec<String> = notices(view)
+                .into_iter()
+                .filter(|notice| notice.contains("account is out of window"))
+                .collect();
+
+            (said.len() >= 2).then_some(said)
+        })
+        .await;
+
+    assert_eq!(
+        ran_out.len(),
+        2,
+        "the window the run really stopped on the first time and the one it ran \
+         out of after carrying on — and nothing in between for the redraw, which \
+         would have been a third: {ran_out:?}",
+    );
+
+    assert_eq!(
+        fixture.stop_on_the_record().await.resets.as_deref(),
+        Some("2026-08-25T09:00:00Z"),
+        "with the reset words read off the new line rather than off the one the \
+         resume drew again",
+    );
+
+    let view = fixture.view().await;
+
+    assert!(
+        view.blocked_on.is_some(),
+        "and the human is blocked on the wait that is really on, as they are on \
+         any stop",
+    );
+}
+
 /// A grilling that waits for the test's word and then signs out, having written
 /// the line into its log as the turn's answer — and which says, where it is
 /// resumed, that it is the interview that was cut off.

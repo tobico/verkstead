@@ -3643,11 +3643,21 @@ impl Sessions {
         // for — one per backend, as the idle signature is. A Profile renamed
         // while a session runs was not the account this one is on — see
         // [`crate::limits`].
+        //
+        // And which conversation this session is having, because a backend that
+        // draws the one it carries on puts the banner the run stopped on back on
+        // this session's terminal: such a Watch opens with its latch raised, so
+        // the redraw is the wait it has already been stopped on rather than a
+        // fresh one — see [`crate::limits::Having`].
         let limits = crate::limits::Watch::on(
             conversation_id,
             event_id,
             crate::profiles::shown(pairing.profile.name.as_deref()).to_owned(),
             pairing.profile.agent_type(),
+            match named {
+                Named::Continuing => crate::limits::Having::Carried,
+                Named::Opening => crate::limits::Having::ItsOwn,
+            },
         );
 
         // And watched beside it for the other thing a session says about its

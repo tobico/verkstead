@@ -162,6 +162,25 @@ named is what was turned down.
   from the length the launch measured before it started. The log is the one of
   the three that needed it, being the one record that outlives a session.
 
+- **And an opening is not enough where the line is drawn again into it**
+  (*refined 2026-12-04, after a carried-on run was stopped at once by the banner
+  its resume drew*). The clause above answers for the record a resumed session
+  inherits and for nothing else: a line drawn afresh onto an empty terminal is
+  in front of every reading, however the reading opened. claude's `/login` line
+  is read in its log alone and is therefore answered by that offset — see
+  [ADR-0022](0022-verkstead-runs-the-login.md) — and its usage-window banner is
+  not, being written as a record of claude's own kind rather than as the failed
+  turn's answer, so nothing of it reaches the Transcript to be read there at
+  all. That one is answered by the **latch** instead, the one the repaints of a
+  wait are already held off by: a carried-on session of a backend that draws
+  what it resumes is watched with it raised, so the redraw reads as the wait
+  already stopped on, and the first look that finds no banner in any record with
+  the session still printing hands the reading back. What this costs is the
+  window between the resume and the session moving past its own past, in which a
+  window really run out of lands as the ordinary stall — and the alternative,
+  reading the banner in a record that never holds it, is a run that is never
+  stopped for a window at all.
+
 ## What this does not change
 
 The three occasions above keep their own rows, their own notes and their own

@@ -1091,6 +1091,20 @@ good. Every reader of those opens where this session does: what it has printed
 is empty, the frame is the one it draws, and the log is followed from the length
 the launch measured before it started. Which is what the log needs and the other
 two do not, being the one record of the three that outlives a session.
+**Except where the line is drawn afresh into the opening**, which the offset
+cannot answer for: a line on an empty terminal is in front of every reading,
+however that reading opened. Claude's `/login` line is read in its log alone and
+is answered by the offset; its usage-window banner is not, being written as a
+record of claude's own kind rather than as the failed turn's answer, so nothing
+of it reaches the **Transcript** to be read there at all. That one is answered by
+the **latch** the repaints of a wait are already held off by: a carried-on
+session of a backend watched drawing what it resumes is watched with the latch
+raised, the redraw reads as the wait already stopped on, and the first look that
+finds no banner in any record with the session still printing hands the reading
+back. What it costs is the window between the resume and the session moving past
+its own past, where a window really run out of lands as the ordinary stall it
+would have been anyway — and the alternative was reading the banner in a record
+that never holds it, which is a run never stopped for a window at all.
 _Avoid_: resumed session (that is ambiguous with Verkstead's **Resume**),
 rehydrate, replay, continuation
 
@@ -5645,7 +5659,20 @@ what it printed: a cursor move per row and no newlines makes a whole frame one
 line of bytes with the sentence somewhere in the middle of it, and grok says it
 by drawing a card. A session is read against its own backend's sentence and
 against no other, so a wording one of them stops on is one another may print in
-the middle of its work. **Or against none**: a backend nobody has watched run out
+the middle of its work. **And a session carrying a conversation on is watched
+with the latch raised**, on the one backend watched drawing the conversation it
+resumes: claude writes its banner into its log as a line of that conversation
+and draws every message of one it resumes, so the banner the run stopped on
+lands back on the terminal and the frame of a session whose window has come
+back. The latch the repaints of one wait are held off by holds that off too —
+the redraw being the wait already stopped on — and the first look that finds no
+banner in any record with the session still printing hands the reading back, so
+a window really run out of after that is a new wait with a stop of its own.
+Reading the phrase in the **Transcript** alone, which is how the sign-out line
+answers the same redraw, is no answer here: claude writes this one as a record
+of its own kind rather than as the failed turn's answer, and a record of that
+kind is the backend's own bookkeeping, so the Transcript never carries it.
+**Or against none**: a backend nobody has watched run out
 has no phrase, and is skipped rather than matched against nothing — the empty
 string would open every line there is and would stop such a session at its first
 flush, where skipping leaves its limit landing as the ordinary stall it would
