@@ -101,9 +101,26 @@ impl Occasion {
         ) {
             (Some(set), _, _, _) => Self::Widened(set),
             (None, Some(set), _, _) => Self::Kept(set),
-            (None, None, true, Some(bytes)) => Self::RanOutOfMemory(bytes),
-            (None, None, true, None) => Self::CutOff,
+            (None, None, true, memory_killed) => Self::cut_off(memory_killed),
             (None, None, false, _) => Self::Arrived,
+        }
+    }
+
+    /// The occasion a session cut off part way through its step is said under:
+    /// the kill where the kernel is what cut it off, and the ordinary cut-off
+    /// where it is not (ADR-0032).
+    ///
+    /// **One reading for the two callers**, which is the whole of why it is a
+    /// call rather than a match written twice. [`Occasion::of`] above reads it
+    /// off a row the launch is about to spend, and [`crate::resume`] reads it
+    /// off the ceiling it has just taken from the killed session's own ending —
+    /// the same question, a moment apart, and a Timeline that answered it two
+    /// ways would say a kill was an ordinary stop in whichever of the two
+    /// nobody had thought about.
+    pub(crate) fn cut_off(memory_killed: Option<u64>) -> Self {
+        match memory_killed {
+            Some(bytes) => Self::RanOutOfMemory(bytes),
+            None => Self::CutOff,
         }
     }
 
@@ -655,5 +672,39 @@ mod tests {
         );
         assert_eq!(Occasion::of(&standing(true, None)), Occasion::CutOff);
         assert_eq!(Occasion::of(&standing(false, None)), Occasion::Arrived);
+    }
+
+    /// And the other reader of that figure reads it the same way, which is what
+    /// [`Occasion::cut_off`] is for: `crate::resume` has the ceiling in hand
+    /// before there is a row to read it off, and says the clause out of it where
+    /// it cannot write the row at all.
+    ///
+    /// Said as its own test because the two callers are a seam: a kill the row
+    /// called a kill and the sentence called an ordinary stop would be one
+    /// Timeline contradicting itself about the same session.
+    #[test]
+    fn the_occasion_a_cut_off_is_said_under_is_one_reading_for_both_its_readers() {
+        assert_eq!(
+            Occasion::cut_off(Some(8 * 1024 * 1024 * 1024)),
+            Occasion::RanOutOfMemory(8 * 1024 * 1024 * 1024),
+        );
+        assert_eq!(Occasion::cut_off(None), Occasion::CutOff);
+
+        let standing = |memory_killed| store::Continued {
+            session_id: "ses_01".to_owned(),
+            agent_type: AgentType::Claude,
+            widened_by: None,
+            kept_here_by: None,
+            cut_off: true,
+            memory_killed,
+        };
+
+        for memory_killed in [Some(8 * 1024 * 1024 * 1024), None] {
+            assert_eq!(
+                Occasion::of(&standing(memory_killed)),
+                Occasion::cut_off(memory_killed),
+                "a row and a figure in hand are the one occasion: {memory_killed:?}",
+            );
+        }
     }
 }

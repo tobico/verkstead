@@ -995,6 +995,14 @@ async fn cut_off(state: &AppState, conversation_id: i64, mid_turn: MidTurn) {
     // what drives the launch this writes for.
     let memory_killed = memory_killed(state, conversation_id).await;
 
+    // And the clause the Timeline says this under, which is that figure's other
+    // reader: a kill where the kernel is what cut the session off, and the
+    // ordinary cut-off where it is not. Read through
+    // [`crate::carrying::Occasion::cut_off`] rather than decided here, so that
+    // the row written below and the sentence written instead of it cannot
+    // disagree about what happened.
+    let occasion = crate::carrying::Occasion::cut_off(memory_killed);
+
     let continued = match store::the_last_session(&state.pool, conversation_id).await {
         Ok(Some(continued)) => store::Continued {
             cut_off: true,
@@ -1011,7 +1019,7 @@ async fn cut_off(state: &AppState, conversation_id: i64, mid_turn: MidTurn) {
                 &state.pool,
                 &state.nudges,
                 conversation_id,
-                crate::carrying::Occasion::CutOff,
+                occasion,
                 &crate::carrying::Instead::NoSession,
             )
             .await;
