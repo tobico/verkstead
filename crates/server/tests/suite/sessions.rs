@@ -10615,6 +10615,13 @@ esac
 /// launched with rather than by its prompt: `--resume` against `--session-id`,
 /// which is the same reading [`a_task_held_by_resumed_with`] makes on the side
 /// the work is built.
+///
+/// A batch session goes down beside a check fix and does the same thing, because
+/// what a carried-on review leaves for one is the question this fixture's own
+/// test asks — see
+/// [`a_comment_said_while_a_review_was_stopped_survives_its_carry_on`]. Every
+/// other test on this fixture is given a `gh` that says nothing was ever said,
+/// so none of them ever dispatches one.
 fn a_backlog_then_a_review_carried_on(
     reviews: &Path,
     dispatched: &Path,
@@ -10634,7 +10641,7 @@ case "$3" in
         printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {reviews}
 {review}
         ;;
-    *addressing/SKILL.md*)
+    *addressing/SKILL.md*|*responding/SKILL.md*)
         printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {dispatched}
         printf 'having a go at it\n'
         printf 'a fix\n' >> fixes.md
@@ -12709,6 +12716,139 @@ async fn a_review_cut_off_on_its_ask_is_carried_on_with_its_questions_open() {
         fixes(&fixture.view().await),
         1,
         "with what the human accepted landed by the session that proposed it",
+    );
+}
+
+/// **And a comment said while that review was stopped is still there to be
+/// answered once it has been carried on.**
+///
+/// What the human does with a stopped review is go and look at the pull request,
+/// and what they write there has to reach somebody. A session being carried on is
+/// primed with the note and nothing else, so the prompt a fresh review session
+/// would have been handed is one nothing reads — and the comments folded into it
+/// are written down as *addressed* as they are read, which is exactly what the
+/// comments watcher filters a poll by. Read for a carry-on, they would be
+/// answered by nobody at all.
+///
+/// So the carry-on reads none, and what it leaves standing is the batch
+/// session's once the review settles — which is where everything said after a
+/// review starts goes anyway.
+#[tokio::test]
+async fn a_comment_said_while_a_review_was_stopped_survives_its_carry_on() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+    let dropped = spill.path().join("dropped");
+
+    // Nothing has been said until the review session has written its prompt down,
+    // so what is on the pull request from then on is what landed while that
+    // session was running and while the stop after it stood.
+    let gh = gh_about_once(GREEN, &reviews, THREE_COMMENTS, "");
+
+    // Reads the branch, holds while the test puts its findings up, and falls over
+    // where it stood — with the conversation it was having in claude's log.
+    let review = format!(
+        "        {READING_THE_BRANCH}\n        \
+         printf 'reading the branch\\n'\n        \
+         while [ ! -e {dropped} ]; do sleep 0.1; done\n        \
+         printf 'gh: the connection dropped\\n'\n        \
+         exit 1",
+        dropped = quoted(&dropped),
+    );
+
+    let fixture = grilling_spilling(
+        spill,
+        &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
+        &gh,
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    let told = until_asking(&fixture, &reviews).await;
+
+    assert!(
+        !told.contains("Rename the window field."),
+        "a comment said after the review started is not one it was given: {told}",
+    );
+
+    let reading = outputs(&fixture.view().await)
+        .last()
+        .expect("the review session is on the Timeline")
+        .id;
+
+    let set = fixture.ask(REVIEW).await;
+
+    std::fs::write(&dropped, "").unwrap();
+
+    let _stopped = fixture.stopped().await;
+
+    assert_eq!(fixture.resume().await, Resumed::Resumed);
+
+    let resumed = fixture
+        .until(|view| {
+            outputs(view)
+                .into_iter()
+                .find(|output| output.id > reading && output.lines > 0)
+                .map(|output| output.id)
+        })
+        .await;
+
+    fixture.printed(resumed, "carried on").await;
+
+    // Long enough for many polls of a pull request that has had a comment on it
+    // since before the carry-on started.
+    pause(Duration::from_millis(500)).await;
+
+    assert!(
+        !comments_settled(&fixture).await,
+        "the carried-on session read none of what was said, so none of it was \
+         written down as addressed on the way past",
+    );
+    assert!(
+        !dispatched.exists(),
+        "and nothing is dispatched about it while the review still holds the \
+         Worktree: {:?}",
+        std::fs::read_to_string(&dispatched).ok(),
+    );
+
+    // Answered now, which is what the carried-on session was waiting for.
+    assert_eq!(
+        fixture
+            .respond(
+                set,
+                serde_json::json!([
+                    { "label": "Q1", "selected": 1 },
+                    { "label": "Q2", "selected": 2 },
+                ]),
+            )
+            .await,
+        Submitted::Accepted,
+    );
+
+    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
+
+    let deadline = Instant::now() + *PATIENCE;
+    while !review_settled(&fixture).await {
+        assert!(
+            Instant::now() < deadline,
+            "the carried-on review never settled. It printed: {:?}",
+            fixture.capture(resumed).await,
+        );
+        pause(Duration::from_millis(50)).await;
+    }
+
+    // And with the review over, the batch half takes up what the carry-on left
+    // standing.
+    let told = until_written(&dispatched).await;
+
+    assert!(
+        told.contains("responding/SKILL.md"),
+        "a batch session was dispatched about what was said: {told}",
+    );
+    assert!(
+        told.contains("Rename the window field."),
+        "and it carries the comment the carried-on review did not swallow: {told}",
     );
 }
 

@@ -352,7 +352,26 @@ async fn reading(state: &AppState, conversation_id: i64, held: &[i64]) {
     // while this holds the Worktree, and one that lands from here on is the next
     // batch session's. Recorded as addressed as this session is dispatched, so
     // nothing is later sent to do ungated what the Set is about to propose.
-    let said = crate::comments::for_the_review(state, conversation_id).await;
+    //
+    // **And not read at all where a conversation is standing to be carried on.**
+    // A launch that carries one on is primed with the note and nothing else, so
+    // the prompt everything above is folded into is one nothing ever reads — see
+    // [`crate::sessions::continuing`]. The comments would go down as addressed
+    // into that prompt, and *addressed* is exactly what the comments watcher
+    // filters a poll by, so what the human wrote on the pull request would be
+    // answered by nobody at all. Left unread they stay standing, and the batch
+    // sessions dispatched once this review settles take them up — which is where
+    // everything said after a review starts goes anyway. See
+    // [`crate::comments::for_the_review`], and [`picked_up`].
+    //
+    // Asked of the record rather than taken from `held`, which is empty on a
+    // carry-on over a Set the human has already answered: what decides this is
+    // whether the launch is about to be a resume, not whether anything was held
+    // for it.
+    let said = match crate::runner::carrying_on(state, conversation_id).await {
+        true => None,
+        false => crate::comments::for_the_review(state, conversation_id).await,
+    };
 
     match crate::runner::review(state, conversation_id, on, said, held).await {
         Reviewed::Done => over(state, conversation_id, None).await,
