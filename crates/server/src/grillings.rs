@@ -237,6 +237,12 @@ async fn relaunching(
             false,
             sessions::Held {
                 sets: held,
+                // Nothing to say about a Set already answered: a grilling's
+                // relaunch holds what the dead session was idling on and the
+                // round's Answers reach the session after it either way — the
+                // review's is the one promise of that kind. See
+                // [`crate::review::picked_up`].
+                stranded: None,
                 settlements: &state.settlements,
             },
         )

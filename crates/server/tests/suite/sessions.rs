@@ -13319,6 +13319,12 @@ async fn a_restart_over_a_review_mid_flight_carries_its_session_on() {
 /// stands and raising whatever is still worth raising. Nothing is dispatched off
 /// what the human picked either way: the session that read the picks is the only
 /// thing that ever acts on them.
+///
+/// **Which is what the Timeline has to say here**, and it is the one thing this
+/// fallback costs that the reason beside it does not name: they answered, and the
+/// only thing that was ever going to read what they decided is the session not
+/// being carried on. A fresh reading starting over the top of their picks in
+/// silence is the branch read twice with no word about the round in between.
 #[tokio::test]
 async fn a_restart_over_an_answered_review_with_no_log_reads_the_branch_afresh() {
     let spill = tempfile::tempdir().unwrap();
@@ -13369,6 +13375,14 @@ async fn a_restart_over_an_answered_review_with_no_log_reads_the_branch_afresh()
                 && notice.contains("Verkstead's own resume")),
         "with the Timeline saying why the session that was acting on the answers \
          was not picked up: {:?}",
+        notices(&view),
+    );
+    assert!(
+        notices(&view).iter().any(|notice| notice
+            .contains(&format!("You answered question set {set}"))
+            && notice.contains("nothing here has read them")),
+        "and saying that what they decided reached nobody, which is what this \
+         fallback costs beside the resume it could not make: {:?}",
         notices(&view),
     );
     assert!(

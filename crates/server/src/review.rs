@@ -208,17 +208,17 @@ pub(crate) async fn run(state: AppState, conversation_id: i64) {
     // about moves while it waits: the fix session that held the Worktree may have
     // been the last of its attempts, the review may have finished under it, and
     // the Conversation may have been closed out from under this altogether.
-    let held = match wanted(&state, conversation_id).await {
+    let picked = match wanted(&state, conversation_id).await {
         Wanted::Nothing => return,
         Wanted::Skipped => return skipped(&state, conversation_id).await,
-        // Nothing held: what this one is looking at is a branch nobody has read,
-        // which is a launch that locks nothing because there is nothing standing
-        // in front of it.
-        Wanted::Review => Vec::new(),
+        // Nothing promised: what this one is looking at is a branch nobody has
+        // read, which is a launch that settles nothing because there is nothing
+        // standing in front of it.
+        Wanted::Review => PickedUp::default(),
         Wanted::Unattended(set_id) => picked_up(&state, conversation_id, set_id).await,
     };
 
-    reading(&state, conversation_id, &held).await
+    reading(&state, conversation_id, &picked).await
 }
 
 /// Settle the review of a Conversation there is to be none of: one whose human
@@ -294,14 +294,13 @@ async fn skipped(state: &AppState, conversation_id: i64) {
 /// human saying read it again. It has spent whatever row was standing into the
 /// bargain, as it cleared the stop. See [`crate::steering`].
 ///
-/// What comes back is what the launch is handed to make good: the Set, **held**
-/// open for the session coming back to it, or nothing where no conversation is
-/// standing to be carried on — and there the Set is closed exactly as it was
-/// before, the fresh reading this sits in front of being the fallback. The
-/// launch locks what it is handed on every way its own resume comes out *no*,
-/// and says on the Timeline which way that was. See [`crate::sessions::Held`],
-/// and [`crate::carrying`].
-async fn picked_up(state: &AppState, conversation_id: i64, set_id: i64) -> Vec<i64> {
+/// What comes back is what the launch is handed to make good — see
+/// [`PickedUp`]: the Set **held** open for the session coming back to it, or,
+/// where the human has answered it already, the same Set to **say went nowhere**
+/// if that resume cannot be made. The launch settles both on every way its own
+/// resume comes out *no*, and says on the Timeline which way that was. See
+/// [`crate::sessions::Held`], and [`crate::carrying`].
+async fn picked_up(state: &AppState, conversation_id: i64, set_id: i64) -> PickedUp {
     // Whether the Set is still the human's to answer, which is what parts a
     // review cut off on its own ask from one cut off while it was acting on the
     // answers. Only the first has anything to hold: an answered Set has nobody
@@ -309,11 +308,23 @@ async fn picked_up(state: &AppState, conversation_id: i64, set_id: i64) -> Vec<i
     let standing = unanswered(state, set_id).await;
 
     if !standing_to_be_carried_on(state, conversation_id, set_id).await {
-        if standing {
-            closed(state, conversation_id, set_id).await;
+        match standing {
+            true => closed(state, conversation_id, set_id).await,
+
+            // And where they had already answered, what the fresh reading about
+            // to start costs them is said rather than locked: the session that
+            // held their picks is the one not being carried on, so nothing is
+            // going to read what they decided. Said here because the reading
+            // starts a moment later — the launch's own fallback says it from
+            // there, where the resume is what fails. See
+            // [`crate::carrying::stranded`].
+            false => {
+                crate::carrying::stranded(&state.pool, &state.nudges, conversation_id, set_id)
+                    .await;
+            }
         }
 
-        return Vec::new();
+        return PickedUp::default();
     }
 
     tracing::info!(
@@ -325,9 +336,37 @@ async fn picked_up(state: &AppState, conversation_id: i64, set_id: i64) -> Vec<i
     );
 
     match standing {
-        true => vec![set_id],
-        false => Vec::new(),
+        true => PickedUp {
+            held: vec![set_id],
+            stranded: None,
+        },
+        false => PickedUp {
+            held: Vec::new(),
+            stranded: Some(set_id),
+        },
     }
+}
+
+/// What a way back in found of this wrap's review, handed on to the launch that
+/// is about to try the resume.
+///
+/// **Two promises rather than one, because the Set is in one of two states and
+/// each costs something different if the resume cannot be made.** Still the
+/// human's to answer, and what the fallback costs is a question standing in front
+/// of nobody, so it is held and locked. Already answered, and it costs the
+/// Answers reaching no session at all, so there is nothing to lock and something
+/// to say. Never both: one Set, one state.
+///
+/// Empty from the fresh reading, which is a launch that promises nothing and
+/// settles nothing.
+#[derive(Debug, Default, Clone)]
+struct PickedUp {
+    /// The Set left open rather than locked, for the session coming back to it.
+    held: Vec<i64>,
+
+    /// And the Set already answered whose Answers nothing will read where the
+    /// resume comes out *no* — see [`crate::carrying::stranded`].
+    stranded: Option<i64>,
 }
 
 /// Whether there is a conversation standing to be carried on here **and it is
@@ -397,13 +436,12 @@ async fn asked_by_the_last_session(state: &AppState, conversation_id: i64, set_i
 
 /// Run the one review session a wrap-up gets, and see out whatever it leaves.
 ///
-/// `held` is the Question Set a way back in found this wrap's review idling on,
-/// where the session that asked it is being carried on — handed to the launch,
-/// which holds it open for the resumed session and locks it on every way its own
-/// resume comes out *no*. Empty from every other caller and for every reading
-/// that is a fresh one, which is a launch that locks nothing. See [`picked_up`],
-/// and [`crate::sessions::Held`].
-async fn reading(state: &AppState, conversation_id: i64, held: &[i64]) {
+/// `picked` is what a way back in found of this wrap's review and promised the
+/// launch about it — the Set held open for the session coming back to it, or the
+/// same Set already answered, to be said went nowhere where the resume cannot be
+/// made. Empty for every reading that is a fresh one, which is a launch that
+/// settles nothing. See [`picked_up`], and [`crate::sessions::Held`].
+async fn reading(state: &AppState, conversation_id: i64, picked: &PickedUp) {
     tracing::info!(
         conversation_id,
         "the pull request the work is on wants reading, so a review session is starting"
@@ -433,16 +471,25 @@ async fn reading(state: &AppState, conversation_id: i64, held: &[i64]) {
     // everything said after a review starts goes anyway. See
     // [`crate::comments::for_the_review`], and [`picked_up`].
     //
-    // Asked of the record rather than taken from `held`, which is empty on a
-    // carry-on over a Set the human has already answered: what decides this is
-    // whether the launch is about to be a resume, not whether anything was held
-    // for it.
+    // Asked of the record rather than taken from what was promised, which holds
+    // nothing on a carry-on over a Set the human has already answered: what
+    // decides this is whether the launch is about to be a resume, not whether
+    // anything was held for it.
     let said = match crate::runner::carrying_on(state, conversation_id).await {
         true => None,
         false => crate::comments::for_the_review(state, conversation_id).await,
     };
 
-    match crate::runner::review(state, conversation_id, on, said, held).await {
+    match crate::runner::review(
+        state,
+        conversation_id,
+        on,
+        said,
+        &picked.held,
+        picked.stranded,
+    )
+    .await
+    {
         Reviewed::Done => over(state, conversation_id, None).await,
         Reviewed::Stopped { how, writing } => {
             over(state, conversation_id, Some((how, writing))).await
