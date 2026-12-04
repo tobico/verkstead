@@ -619,6 +619,17 @@ async fn reviewed(state: &AppState, conversation_id: i64) -> bool {
 /// dispatch here makes and the same one that keeps a restarted server from
 /// dispatching twice.
 ///
+/// **Which is why a review being carried on does not call this at all.** The
+/// recording is this function's half of a bargain the prompt it hands back keeps:
+/// the comments are addressed because the session they are folded into answers
+/// them. A launch that carries a conversation on is primed with the note instead
+/// and never sees that prompt — see [`crate::sessions::continuing`] — so the
+/// bargain would be broken at the far end, and comments written down as addressed
+/// are ones no poll of [`once`] ever looks at again. The caller asks whether a
+/// conversation is standing before it asks this, and what it leaves standing the
+/// batch sessions take up once the review settles. See
+/// [`crate::review::reading`].
+///
 /// Nothing races this for a comment. [`once`] dispatches nothing until the review
 /// has settled, so every comment standing here is one the watchers have left
 /// alone on purpose — and the caller is holding the Worktree's Turn besides,

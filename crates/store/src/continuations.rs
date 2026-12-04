@@ -441,3 +441,69 @@ pub async fn the_last_session(
         cut_off: false,
     }))
 }
+
+/// Whether the newest session of `conversation_id` is **the one that put Question
+/// Set `set_id` up**.
+///
+/// What [`the_last_session`] cannot be asked by itself. The newest session is the
+/// newest whatever it was sent for, nothing recording a session's role, so a
+/// caller that means *the session that asked this* has to ask whether anything
+/// has run since it did. A wrap-up is where that bites: the Worktree's Turn
+/// stands free between a way back in and the review taking it, and a fix session
+/// dispatched at a red check inside that window is the newest session with no
+/// part in the review at all — one carried on as the review would be handed a
+/// note naming questions it never asked.
+///
+/// **Compared by the session's name rather than by the order of the Events**,
+/// which is what makes a conversation already carried on once pass this. A
+/// resumed session prints into a Capture of its own, newer than the Set it is
+/// coming back to — and that Capture is renamed to the session it resumes, so the
+/// two rows carry one name. See [`continued_as`]. Ordering alone would read the
+/// second way back in over the same review as somebody else's session.
+///
+/// The name the Set was asked under is the newest session named before the
+/// Event the Set landed on, both being handed out of the one sequence of Event
+/// ids.
+///
+/// `false` wherever either name is missing — a Conversation whose sessions are
+/// not named, a Set that is on no Timeline, a Set asked before any session was
+/// named — which is the way round everything on the other side of this falls:
+/// what a *true* allows is a conversation carried on, and a record that cannot
+/// say whose it is is no grounds for carrying one on.
+pub async fn the_last_session_asked(
+    pool: &SqlitePool,
+    conversation_id: i64,
+    set_id: i64,
+) -> Result<bool> {
+    let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT
+             (SELECT n.session_id FROM session_names n
+                JOIN timeline_events e ON e.id = n.event_id
+               WHERE e.conversation_id = ?
+               ORDER BY n.event_id DESC
+               LIMIT 1),
+             (SELECT n.session_id FROM session_names n
+                JOIN timeline_events e ON e.id = n.event_id
+               WHERE e.conversation_id = ?
+                 AND n.event_id < (SELECT event_id FROM set_events WHERE set_id = ?)
+               ORDER BY n.event_id DESC
+               LIMIT 1)",
+    )
+    .bind(conversation_id)
+    .bind(conversation_id)
+    .bind(set_id)
+    .fetch_optional(pool)
+    .await
+    .with_context(|| {
+        format!(
+            "reading whether the newest session of Conversation {conversation_id} is the one \
+             that asked Question Set {set_id}"
+        )
+    })?;
+
+    let Some((Some(newest), Some(asking))) = row else {
+        return Ok(false);
+    };
+
+    Ok(newest == asking)
+}

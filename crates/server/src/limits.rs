@@ -57,11 +57,37 @@
 //! read as running out again on the first poll of a session whose window had
 //! come back.
 //!
-//! The terminal needs nothing of its own. A banner is what a display draws
-//! *while* it waits, rather than a turn of the conversation it draws again — and
-//! a line reporting a window that has passed carries the phrase in the middle of
-//! it, which [`says_so`] does not read as one. Nor does the Capture: it is the
-//! record of what one session printed, and no stop is decided off it.
+//! **And the terminal needs the latch, which is what the incident taught.** A
+//! banner is not only what a display draws *while* it waits: claude writes it
+//! into its own log as a line of the conversation, and draws every message of a
+//! conversation it resumes, that one among them. So the line a run stopped on
+//! lands back on the terminal and in the frame of a session whose window has
+//! come back, and the run stopped again on the first flush. The
+//! sign-out's answer is no answer here — reading the phrase in the log alone,
+//! which is [`crate::signouts::ReadIn`] — because the line is nothing this
+//! reader finds in a log at all: claude writes it as a record of its own kind
+//! rather than as the turn's answer, and Verkstead reads such a record as the
+//! backend's own bookkeeping, so the Transcript never carries it. What answers
+//! instead is where the latch starts. A carried-on session of a backend that
+//! draws what it resumes begins with it **raised**, so the redraw is read as
+//! the wait that has already been stopped on; the first look that finds no
+//! banner in any record with the session still printing lets it go, and a
+//! window really run out of after that is a new wait with a stop of its own.
+//! See [`Having`], [`draws_what_it_carries_on`] and [`Watch::raised`].
+//!
+//! **The resume this answers for is Verkstead's own `--resume` and no other.**
+//! The latch is raised off what the launch did — see [`Having`], which is read
+//! from the one fact that a conversation was carried on — so a `/resume` the
+//! human types at the Screen of a session Verkstead opened fresh is outside it:
+//! that session is having a conversation of its own as far as this reader knows,
+//! the latch is down, and the banner the redraw puts up stops the run as a fresh
+//! one. Which is worth knowing because it is a thing the human really does —
+//! ADR-0030's incident ends with them typing it to get their conversation back.
+//! Answering it means reading the terminal for the line they typed, which is a
+//! reader of its own rather than a wider latch, and nobody has wanted it yet.
+//!
+//! Nor is the Capture any of this: it is the record of what one session
+//! printed, and no stop is decided off it.
 //!
 //! One phrase apiece, kept in the one place, so a wording that moves is one edit
 //! rather than a search — the same bargain the idle signature makes, and for the
@@ -165,6 +191,53 @@ const CODEX_EXHAUSTED: &str = "you've hit your usage limit";
 /// drawn, and one phrase per backend cannot open both, so a paid stop lands as
 /// the ordinary stall until this build holds more than one wording per backend.
 const GROK_EXHAUSTED: &str = "you hit your free usage limit";
+
+/// Whether a session of `agent_type` **draws the conversation it carries on**,
+/// so that the banner the run stopped on the first time lands back on the
+/// terminal and the frame of a session whose window has come back.
+///
+/// claude does, which is the finding this reader was corrected by: it writes
+/// the banner into its log as a line of the conversation and draws every
+/// message of one it resumes, that one among them. On the terminal the old
+/// banner and a fresh one are the same line, so a carry-on of a run that had
+/// run out was stopped on the old one as soon as its past was drawn, whatever
+/// the window was by then. A Watch on such a session is made with its latch
+/// already raised — see [`Having`] and [`Watch::raised`].
+///
+/// The rest answer no, and that is a reading rather than a claim: nobody has
+/// watched a codex, a grok or an agy carry-on draw its own banner again, and
+/// OpenCode has no phrase to be read against at all. Each of them is read in
+/// every record from its first flush, exactly as before. The day one is watched
+/// drawing its past, this is the one line to move — the same bargain
+/// [`exhausted_phrase`] makes with the wording itself.
+fn draws_what_it_carries_on(agent_type: store::AgentType) -> bool {
+    match agent_type {
+        store::AgentType::Claude => true,
+
+        store::AgentType::Codex
+        | store::AgentType::Grok
+        | store::AgentType::OpenCode
+        | store::AgentType::Agy => false,
+    }
+}
+
+/// Which conversation the session being watched is having.
+///
+/// Settled when the [`Watch`] is made, with the phrase and the Profile's name
+/// and for the same reason: what this session is cannot change under it while
+/// it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Having {
+    /// One of its own, whose terminal and frame hold nothing but what it draws
+    /// for itself. Every launch but a carry-on.
+    ItsOwn,
+
+    /// The conversation an earlier session was having, resumed by the harness's
+    /// own resume (ADR-0030) — which on a backend that draws what it resumes is
+    /// the old banner back on this session's terminal. See
+    /// [`draws_what_it_carries_on`].
+    Carried,
+}
 
 /// How much of a session's printing is held between looks.
 ///
@@ -436,17 +509,26 @@ pub(crate) struct Watch {
     /// its own limit out with the banner still up — that is what a stop never
     /// ends — so a latch let go there would read the next repaint as a fresh
     /// limit and stop the run again a half-second after they started it.
+    ///
+    /// **And raised from the start where this session is a conversation carried
+    /// on under a backend that draws one.** The redraw is the wait the run has
+    /// already been stopped on, said again — so it is latched rather than read
+    /// afresh, and the ordinary letting-go above is what hands the reading back
+    /// once the session has moved past its own past. See [`Having`] and
+    /// [`draws_what_it_carries_on`].
     raised: bool,
 }
 
 impl Watch {
     /// Watch the session printing into `event_id`, run under `profile`, which
-    /// runs `agent_type`.
+    /// runs `agent_type` — and which is `having` whichever conversation it is
+    /// having, a carried-on one opening with the latch raised.
     pub(crate) fn on(
         conversation_id: i64,
         event_id: i64,
         profile: String,
         agent_type: store::AgentType,
+        having: Having,
     ) -> Watch {
         Watch {
             conversation_id,
@@ -454,7 +536,7 @@ impl Watch {
             profile,
             phrase: exhausted_phrase(agent_type),
             printed: Held::default(),
-            raised: false,
+            raised: having == Having::Carried && draws_what_it_carries_on(agent_type),
         }
     }
 
@@ -808,7 +890,7 @@ mod tests {
 
         let mut watch = Watch {
             phrase: None,
-            ..Watch::on(1, 2, "opencode".to_owned(), Claude)
+            ..Watch::on(1, 2, "opencode".to_owned(), Claude, Having::ItsOwn)
         };
 
         watch.printed(banner);
@@ -817,7 +899,7 @@ mod tests {
         assert_eq!(watch.found(banner, None), None, "nothing off the frame");
         assert_eq!(watch.found("", Some(banner)), None, "nothing off the log");
 
-        let mut reading = Watch::on(1, 2, "fable".to_owned(), Claude);
+        let mut reading = Watch::on(1, 2, "fable".to_owned(), Claude, Having::ItsOwn);
 
         reading.printed(banner);
 
@@ -826,14 +908,14 @@ mod tests {
             "and the same terminal read against a phrase says what it always said",
         );
         assert!(
-            Watch::on(1, 2, "fable".to_owned(), Claude)
+            Watch::on(1, 2, "fable".to_owned(), Claude, Having::ItsOwn)
                 .found(banner, None)
                 .is_some(),
             "as do the same frame and the same log, on a Watch whose terminal has \
              said nothing",
         );
         assert!(
-            Watch::on(1, 2, "fable".to_owned(), Claude)
+            Watch::on(1, 2, "fable".to_owned(), Claude, Having::ItsOwn)
                 .found("", Some(banner))
                 .is_some(),
         );
@@ -987,7 +1069,7 @@ mod tests {
     /// wherever the kernel put it.
     #[test]
     fn a_sentence_split_across_two_chunks_is_still_one_sentence() {
-        let mut watch = Watch::on(1, 2, "fable".to_owned(), Claude);
+        let mut watch = Watch::on(1, 2, "fable".to_owned(), Claude, Having::ItsOwn);
 
         watch.printed("Usage limit reac");
         assert_eq!(
@@ -998,6 +1080,65 @@ mod tests {
 
         watch.printed("hed · continuing shortly\n");
         assert!(exhausted(watch.printed.text(), Claude).is_some());
+    }
+
+    /// **A carried-on claude session opens with its latch raised**, which is
+    /// what keeps the banner it draws again from stopping the run a second
+    /// time: the redraw is the wait the run has already been stopped on, said
+    /// again on a terminal whose window has come back.
+    ///
+    /// The banner itself is still found in every record — this reader was not
+    /// narrowed to the log, claude writing the line there as a record of its own
+    /// kind that the Transcript never carries. What changed is only where the
+    /// latch starts.
+    #[test]
+    fn a_carried_on_claude_watch_opens_with_the_latch_raised() {
+        let banner = "✻ Usage limit reached · continuing automatically at 3pm · esc to cancel\n";
+
+        let mut carried = Watch::on(1, 2, "fable".to_owned(), Claude, Having::Carried);
+
+        assert!(carried.raised, "the latch is up before anything is read");
+
+        carried.printed(banner);
+
+        assert!(
+            carried.found("", None).is_some(),
+            "and the banner is still found where the redraw puts it, the records \
+             being every one of the three as they were",
+        );
+
+        let mut its_own = Watch::on(1, 2, "fable".to_owned(), Claude, Having::ItsOwn);
+
+        assert!(
+            !its_own.raised,
+            "a session having a conversation of its own starts with the latch \
+             down: nothing has drawn a banner for it to be holding",
+        );
+
+        its_own.printed(banner);
+
+        assert!(its_own.found("", None).is_some());
+    }
+
+    /// And the three backends nobody has watched redraw a carry-on are read
+    /// from their first flush exactly as before.
+    ///
+    /// A reading rather than a claim about them — see
+    /// [`draws_what_it_carries_on`], which is the one line to move the day one
+    /// of them is watched drawing its own past.
+    #[test]
+    fn a_carried_on_session_of_every_other_backend_opens_with_it_down() {
+        for agent_type in [
+            Codex,
+            Grok,
+            store::AgentType::OpenCode,
+            store::AgentType::Agy,
+        ] {
+            assert!(
+                !Watch::on(1, 2, "fable".to_owned(), agent_type, Having::Carried).raised,
+                "{agent_type:?} is read from its first flush",
+            );
+        }
     }
 
     /// The reset is kept in the words the display drew it in. A clock time is

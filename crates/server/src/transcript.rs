@@ -706,6 +706,12 @@ impl Tail {
 /// reading what the one before it said. See [`crate::signouts`] and
 /// [`crate::limits`].
 ///
+/// **What it cannot answer for is a line drawn afresh into the opening**, which
+/// is in front of every reading however that reading began. The sign-out's is
+/// read in the log alone and is therefore the offset's to answer; the window's
+/// banner is read on the terminal and the frame besides, and is answered by the
+/// watcher's own latch instead — see [`crate::limits::Having`].
+///
 /// **Two shapes, for the two shapes a backend keeps a record in** — see
 /// [`Following`], whose pair these are the crossed halves of. A file of lines is
 /// carried on from a byte offset into it; a store is carried on from the last

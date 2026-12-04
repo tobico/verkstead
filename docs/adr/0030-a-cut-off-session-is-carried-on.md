@@ -87,6 +87,57 @@ named is what was turned down.
   writes nothing, the human saying what is to happen instead replacing the
   session that stopped rather than picking it up.
 
+- **And a wrap-up's Review is the third of those** (*refined 2026-12-04, after a
+  resumed review was started over from the branch*). This was first written with
+  **Wrapping** left out altogether, on the grounds that a review whose session
+  is gone had a rule of its own: the one session that could finish it was gone,
+  no other is ever sent to finish somebody else's, and what it had decided, half
+  done and never started were beyond asking. That rule predates this one and
+  answers the same question worse — the session *is* there to be asked, because
+  the harness kept the conversation it was having, and it is the one participant
+  that read the branch, made the findings and read the human's picks. So the
+  review joins the two above: unsettled, its session gone, however it ended, is
+  cut off, and the row goes in in front of the one arm that launches anything,
+  because a wrap-up's watchers may launch nothing whatever. **Read off the
+  proposal standing**, the settle being the review's one turn boundary — a review
+  settles when its session ends cleanly or sends the Conversation back to build
+  what it split out — and that proposal is also the only evidence there is that a
+  review session ran at all, so a review that went before it had asked anything
+  is read as a branch nobody has read. **And read off the session that asked it
+  still being the newest on the record** (*refined 2026-12-04, after a review
+  that could have been carried on from a check's fix session*), which is the same
+  reading's other half rather than a second question of its own: the proposal
+  says a review session ran, and this says the conversation the record would
+  carry on is that session's. What a cut-off row names is the Conversation's
+  newest session whatever it was sent for, nothing recording a role, and the
+  review reads this inside a Turn it may have queued hours for — so a fix session
+  dispatched at a red check in the window between a way back in and that queue
+  landing is the newest session with no part in the review, and carried on as the
+  review it would settle one over a branch nobody read. Compared by the session's
+  name rather than by the order of the Events, so that a conversation already
+  carried on once still answers yes: a resumed session prints into a Capture of
+  its own, newer than the Set, and that Capture carries the name of the session
+  it resumed. **And the Set it was idling on stays open
+  across the stop**, answerable from a phone while the run waits, which is the
+  second and third occasions' reversal rather than a rule of the review's.
+  Closing it at the stop was turned down for the reason it was ever done: it was
+  Verkstead reaching for the lock on the human's behalf because it knew the
+  reader had gone, and the reader has not gone. What is left of that is the
+  launch, which locks it on every way its own resume comes out *no* and reads the
+  branch afresh instead.
+
+- **And every way back into a wrap-up means the same thing by the review it
+  finds.** The ways of starting a wrap-up's watchers used to differ over exactly
+  one thing, and it was this: a review found already asking was a stop where a
+  server found it and something to read past where the human had pressed Resume.
+  With the carry-on there is nothing left to differ over — the session that asked
+  is picked up whoever is looking — so the argument that said which went away,
+  and the restart's startup pass, a login's own carry-on and an arrival each
+  carry a cut-off review on with nobody asked, the way they carry on every other
+  state. The resolve press needs no exception for reaching a settled review:
+  being settled is what it reads off the record, and a settled review launches
+  nothing.
+
 - **And a roadmap's own writing is mostly a grilling's cut-off, not this one.** A
   roadmap Conversation passes straight from Grilling to Wrapping — its building
   belongs to its Stages — so the session that writes the document is the grilling
@@ -162,6 +213,25 @@ named is what was turned down.
   from the length the launch measured before it started. The log is the one of
   the three that needed it, being the one record that outlives a session.
 
+- **And an opening is not enough where the line is drawn again into it**
+  (*refined 2026-12-04, after a carried-on run was stopped at once by the banner
+  its resume drew*). The clause above answers for the record a resumed session
+  inherits and for nothing else: a line drawn afresh onto an empty terminal is
+  in front of every reading, however the reading opened. claude's `/login` line
+  is read in its log alone and is therefore answered by that offset — see
+  [ADR-0022](0022-verkstead-runs-the-login.md) — and its usage-window banner is
+  not, being written as a record of claude's own kind rather than as the failed
+  turn's answer, so nothing of it reaches the Transcript to be read there at
+  all. That one is answered by the **latch** instead, the one the repaints of a
+  wait are already held off by: a carried-on session of a backend that draws
+  what it resumes is watched with it raised, so the redraw reads as the wait
+  already stopped on, and the first look that finds no banner in any record with
+  the session still printing hands the reading back. What this costs is the
+  window between the resume and the session moving past its own past, in which a
+  window really run out of lands as the ordinary stall — and the alternative,
+  reading the banner in a record that never holds it, is a run that is never
+  stopped for a window at all.
+
 ## What this does not change
 
 The three occasions above keep their own rows, their own notes and their own
@@ -170,12 +240,11 @@ where a row already stands is what keeps them theirs. Nothing about a stop
 changes: it is recorded the same way, marked the same way, and reaches a phone
 or does not by the same rule — what changes is what the press after it starts.
 A Conversation that finished its step still gets Verkstead's own Resume, which
-is a complete way to take work up. So does the one state with no cut-off reading
-in it: **Wrapping**, whose press starts the five watchers rather than a session,
-and where a **Review** whose session is gone reads the branch afresh by a rule
-of its own — what it had decided, half done and never started are beyond asking
-once nobody is left to act on them, which is the self-review's own rule and not
-this one to change. And nothing here is the human's to answer: both outcomes
+is a complete way to take work up. **Wrapping** is still the state whose press
+starts the five watchers rather than a session, and the cut-off it reads is the
+**Review**'s alone: the other four watchers are pollers with no conversation
+behind them, so a wrap-up with nothing to review is a press that reads nothing
+and writes nothing down. And nothing here is the human's to answer: both outcomes
 are a session appearing on the Timeline, and the clause beside it is there to say
 which, not to ask anything.
 

@@ -4428,6 +4428,15 @@ async fn a_restart_waits_on_the_open_set_and_its_answer_still_starts_the_task() 
 /// **The stall sweep leaves it alone**: a Conversation waiting on its
 /// placement Set is waiting on the human, not undriven, and sweep after sweep
 /// passes it over.
+///
+/// **Read against what stood when the Set went up**, rather than against an
+/// empty record, because the sweep here is turned up to a tenth of a second
+/// from the server's first moment and the fixture in front of it is a
+/// Conversation whose grilling session has printed and exited — which is a
+/// stall by every rule there is, and nothing this test is about. The press that
+/// follows clears whatever the fixture was stopped for, and on a loaded machine
+/// the sweep's own write can land after that clear. So the window this asserts
+/// over opens at the Set, and the Set's hold is read off the register besides.
 #[tokio::test]
 async fn the_stall_sweep_leaves_a_conversation_waiting_on_its_set_running() {
     let spill = tempfile::tempdir().unwrap();
@@ -4448,16 +4457,25 @@ async fn the_stall_sweep_leaves_a_conversation_waiting_on_its_set_running() {
     resumes(&a, conversation).await;
     verksteads_set(&a, conversation).await;
 
+    let before = store::stopped(&a.pool, conversation)
+        .await
+        .unwrap()
+        .map(|stopped| stopped.notice);
+
     tokio::time::sleep(Duration::from_secs(1)).await;
 
-    assert!(
+    assert_eq!(
         store::stopped(&a.pool, conversation)
             .await
             .unwrap()
-            .is_none(),
-        "ten sweeps have passed and none stopped it",
+            .map(|stopped| stopped.notice),
+        before,
+        "ten sweeps have passed and none of them stopped it",
     );
-    assert!(a.view(conversation).await.driven);
+    assert!(
+        a.view(conversation).await.driven,
+        "the open Set is what holds the place, which is why they passed it over",
+    );
 }
 
 /// **Permitted ones, none able to take it**: the Notice names each with what

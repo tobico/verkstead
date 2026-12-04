@@ -3643,11 +3643,21 @@ impl Sessions {
         // for — one per backend, as the idle signature is. A Profile renamed
         // while a session runs was not the account this one is on — see
         // [`crate::limits`].
+        //
+        // And which conversation this session is having, because a backend that
+        // draws the one it carries on puts the banner the run stopped on back on
+        // this session's terminal: such a Watch opens with its latch raised, so
+        // the redraw is the wait it has already been stopped on rather than a
+        // fresh one — see [`crate::limits::Having`].
         let limits = crate::limits::Watch::on(
             conversation_id,
             event_id,
             crate::profiles::shown(pairing.profile.name.as_deref()).to_owned(),
             pairing.profile.agent_type(),
+            match named {
+                Named::Continuing => crate::limits::Having::Carried,
+                Named::Opening => crate::limits::Having::ItsOwn,
+            },
         );
 
         // And watched beside it for the other thing a session says about its
@@ -3985,6 +3995,21 @@ pub(crate) struct Held<'a> {
     /// handed none locks none, whatever else it finds open.
     pub(crate) sets: &'a [i64],
 
+    /// And a Set the human has **already answered**, whose Answers nothing is
+    /// going to read where this resume cannot be made after all.
+    ///
+    /// The other half of the same promise, and the one with nothing to lock: an
+    /// answered Set idles nobody, so what the fallback costs is not a question
+    /// left standing but the decisions reaching no session at all. The caller
+    /// knows the Set was answered and this is the moment the resume is settled,
+    /// so the saying is handed over with the holding. See
+    /// [`crate::carrying::stranded`], and [`crate::review::picked_up`], which is
+    /// the one caller that passes one.
+    ///
+    /// `None` from every other launch, and from a carry-on over a Set still
+    /// waiting on the human: that one is held above instead.
+    pub(crate) stranded: Option<i64>,
+
     /// And the channel a settlement is announced on, so a wait held here on one of
     /// them ends rather than sitting out its window.
     pub(crate) settlements: &'a store::Settlements,
@@ -3995,6 +4020,7 @@ impl<'a> Held<'a> {
     pub(crate) fn nothing(settlements: &'a store::Settlements) -> Held<'a> {
         Held {
             sets: &[],
+            stranded: None,
             settlements,
         }
     }
@@ -4157,6 +4183,17 @@ async fn continuing(
             // a fallback from anything.
             if let Carrying::Instead(why, occasion) = carrying {
                 crate::carrying::instead(pool, nudges, conversation.id, occasion, &why).await;
+
+                // And the other thing this fallback costs, where the caller
+                // handed one over: a Set the human had already answered, whose
+                // Answers the session not being carried on was the only thing
+                // that was ever going to read. Said beside the reason rather
+                // than folded into it — see [`crate::carrying::stranded`] — and
+                // only under [`Carrying::Instead`], a launch that had nothing
+                // standing being no fallback from anything.
+                if let Some(set_id) = held.stranded {
+                    crate::carrying::stranded(pool, nudges, conversation.id, set_id).await;
+                }
             }
 
             None
