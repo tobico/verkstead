@@ -4234,7 +4234,7 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
     // And the wrap-up itself, exactly as the finish step starts it: nobody has
     // read this branch, whatever has been said on the pull request is waiting to
     // be read, and the checks are whatever GitHub last ran.
-    crate::wrapping::watching(state, id, crate::wrapping::Reviewing::AsFound);
+    crate::wrapping::watching(state, id);
 
     Ok(TakenUp::TakenUp)
 }

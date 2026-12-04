@@ -1039,11 +1039,17 @@ says *between steps* about it by itself. And what stays Verkstead's own **Resume
 stays it silently — a run stopped between two tasks, a session that finished its
 step, a stall over a Conversation no session ever ran for, and a Conversation
 that has never run one — there being no conversation anybody is losing and so
-nothing to tell anybody about. **One state reads no cut-off at all**, and it is
-**Wrapping**, whose press starts the five watchers rather than a session — and a
-**Review** whose session is gone is the one thing there that reads afresh by a
-rule of its own, its findings being beyond asking once nobody is left to act on
-them. **Investigating** reads one the follow-up's way, a round of either being a
+nothing to tell anybody about. **Wrapping**'s press starts the five watchers
+rather than a session, so the one cut-off it reads is its **Review**'s: the other
+four are pollers with no conversation behind them. That one is read where the
+review is launched, the inline run's and the roadmap's writing's way and for
+their reason — the watchers may launch nothing at all — and the review's own
+mid-turn is the proposal standing on an unsettled wrap, the settle being the one
+turn boundary a review has. So a review whose session is gone comes back to its
+own ask with the branch it read behind it, the **Question Set** it was idling on
+left open across the stop, and the fresh reading of the branch is the fallback
+where there is nothing to carry on.
+**Investigating** reads one the follow-up's way, a round of either being a
 conversation with nothing of it on the branch — and it is the one occasion where
 the job cannot change under the carry-on whatever is read, an investigation
 having the one job it was opened with whoever launches it. What a re-prime there

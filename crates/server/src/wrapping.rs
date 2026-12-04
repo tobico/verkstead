@@ -308,7 +308,7 @@ pub(crate) async fn record(
             // And the wrap-up itself starts here. The branch has just been
             // pushed, so GitHub is already running the checks and nobody else is
             // going to look — and nobody has read the branch at all.
-            watching(state, conversation_id, Reviewing::AsFound);
+            watching(state, conversation_id);
         }
         // The run was stopped from outside while the last step was landing, or
         // this is a second attempt at an ending that already moved the
@@ -431,31 +431,6 @@ pub(crate) fn named(watched: &Watched) -> String {
     )
 }
 
-/// Which review a wrap-up's watchers start.
-///
-/// The one thing that differs between the ways of starting a wrap-up's watchers,
-/// and it differs because Resume is the human saying *have another go at all of
-/// it*. The other three watchers each read the record and decide for themselves
-/// whichever way this falls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reviewing {
-    /// Whatever there is to see to: a branch nobody has read, or a review whose
-    /// session is gone, which is a stop. What the finish step, a server coming
-    /// back up and the resolve press all mean — see [`crate::review::run`].
-    ///
-    /// The press means it for a reason the other two do not, and deliberately:
-    /// the branch *was* read, the human read the review, and the work was
-    /// carried to Done on the strength of it. A base that moved underneath it
-    /// since is not a reason to read the same branch twice, so what the wrap-up
-    /// finds is a review already settled and runs nothing for it. See
-    /// [`crate::resolving`].
-    AsFound,
-
-    /// The branch read from the start, whatever the last review left behind.
-    /// What Resume means — see [`crate::review::afresh`].
-    Afresh,
-}
-
 /// Everything a wrapping Conversation has going on: the companions it committed
 /// in carried to pull requests of their own, every pull request's checks watched
 /// and its comments read, its branch reviewed where nobody has read it yet, and
@@ -484,13 +459,15 @@ pub(crate) enum Reviewing {
 /// looking at rather than being told — see [`covering`], [`crate::review::run`]
 /// and [`crate::responding::unattended`].
 ///
-/// `reviewing` is the one thing the ways of starting them differ over, and it is
-/// a Resume that makes the difference: a review already asking is something to
-/// stop over where a server found it, and something to read past where the human
-/// has read the Notice and asked for another go. Every other way in — the finish
-/// step, a restart, the resolve press — takes the review as found, each for a
-/// reason of its own.
-pub(crate) fn watching(state: &AppState, conversation_id: i64, reviewing: Reviewing) {
+/// **And the ways of starting them differ over nothing at all.** They used to
+/// differ over one thing — the review, a press reading past one found asking and
+/// every other way in stopping over it a second time — and ADR-0030 took that
+/// difference away: a review whose session is gone is carried on from whichever
+/// way back in finds it, the resolve press included, which reaches a review that
+/// has already settled and starts nothing for it. So there is no argument here
+/// and the five watchers are the same five whoever starts them. See
+/// [`crate::review::picked_up`].
+pub(crate) fn watching(state: &AppState, conversation_id: i64) {
     driving(state, conversation_id, crate::checks::watching);
     driving(state, conversation_id, crate::comments::watching);
 
@@ -510,13 +487,10 @@ pub(crate) fn watching(state: &AppState, conversation_id: i64, reviewing: Review
     driving(
         state,
         conversation_id,
-        move |state: AppState, conversation_id| async move {
+        |state: AppState, conversation_id| async move {
             covering(state.clone(), conversation_id).await;
 
-            match reviewing {
-                Reviewing::AsFound => crate::review::run(state, conversation_id).await,
-                Reviewing::Afresh => crate::review::afresh(state, conversation_id).await,
-            }
+            crate::review::run(state, conversation_id).await
         },
     );
 

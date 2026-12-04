@@ -87,6 +87,43 @@ named is what was turned down.
   writes nothing, the human saying what is to happen instead replacing the
   session that stopped rather than picking it up.
 
+- **And a wrap-up's Review is the third of those** (*refined 2026-12-04, after a
+  resumed review was started over from the branch*). This was first written with
+  **Wrapping** left out altogether, on the grounds that a review whose session
+  is gone had a rule of its own: the one session that could finish it was gone,
+  no other is ever sent to finish somebody else's, and what it had decided, half
+  done and never started were beyond asking. That rule predates this one and
+  answers the same question worse — the session *is* there to be asked, because
+  the harness kept the conversation it was having, and it is the one participant
+  that read the branch, made the findings and read the human's picks. So the
+  review joins the two above: unsettled, its session gone, however it ended, is
+  cut off, and the row goes in in front of the one arm that launches anything,
+  because a wrap-up's watchers may launch nothing whatever. **Read off the
+  proposal standing**, the settle being the review's one turn boundary — a review
+  settles when its session ends cleanly or sends the Conversation back to build
+  what it split out — and that proposal is also the only evidence there is that a
+  review session ran at all, so a review that went before it had asked anything
+  is read as a branch nobody has read. **And the Set it was idling on stays open
+  across the stop**, answerable from a phone while the run waits, which is the
+  second and third occasions' reversal rather than a rule of the review's.
+  Closing it at the stop was turned down for the reason it was ever done: it was
+  Verkstead reaching for the lock on the human's behalf because it knew the
+  reader had gone, and the reader has not gone. What is left of that is the
+  launch, which locks it on every way its own resume comes out *no* and reads the
+  branch afresh instead.
+
+- **And every way back into a wrap-up means the same thing by the review it
+  finds.** The ways of starting a wrap-up's watchers used to differ over exactly
+  one thing, and it was this: a review found already asking was a stop where a
+  server found it and something to read past where the human had pressed Resume.
+  With the carry-on there is nothing left to differ over — the session that asked
+  is picked up whoever is looking — so the argument that said which went away,
+  and the restart's startup pass, a login's own carry-on and an arrival each
+  carry a cut-off review on with nobody asked, the way they carry on every other
+  state. The resolve press needs no exception for reaching a settled review:
+  being settled is what it reads off the record, and a settled review launches
+  nothing.
+
 - **And a roadmap's own writing is mostly a grilling's cut-off, not this one.** A
   roadmap Conversation passes straight from Grilling to Wrapping — its building
   belongs to its Stages — so the session that writes the document is the grilling
@@ -189,12 +226,11 @@ where a row already stands is what keeps them theirs. Nothing about a stop
 changes: it is recorded the same way, marked the same way, and reaches a phone
 or does not by the same rule — what changes is what the press after it starts.
 A Conversation that finished its step still gets Verkstead's own Resume, which
-is a complete way to take work up. So does the one state with no cut-off reading
-in it: **Wrapping**, whose press starts the five watchers rather than a session,
-and where a **Review** whose session is gone reads the branch afresh by a rule
-of its own — what it had decided, half done and never started are beyond asking
-once nobody is left to act on them, which is the self-review's own rule and not
-this one to change. And nothing here is the human's to answer: both outcomes
+is a complete way to take work up. **Wrapping** is still the state whose press
+starts the five watchers rather than a session, and the cut-off it reads is the
+**Review**'s alone: the other four watchers are pollers with no conversation
+behind them, so a wrap-up with nothing to review is a press that reads nothing
+and writes nothing down. And nothing here is the human's to answer: both outcomes
 are a session appearing on the Timeline, and the clause beside it is there to say
 which, not to ask anything.
 

@@ -596,15 +596,20 @@ async fn recompute(
                 // the five taking a registration of its own as it is spawned,
                 // which is the handover the press makes by holding its across
                 // the spawn.
+                //
+                // **The review's cut-off is read here as everywhere else**, and
+                // these three are the ways in nobody pressed: a review the
+                // process took away, one whose account signed out, and one left
+                // mid-flight on the device the work came from. Each of them is
+                // that session carried on rather than a stop over it as if
+                // nobody were coming back — the reading being the watchers' own,
+                // which is why nothing here says anything about it. See
+                // [`crate::review::picked_up`], and ADR-0030.
                 Resuming::Restarted
                 | Resuming::Arrived
                 | Resuming::LoggedIn
                 | Resuming::Widened => {
-                    crate::wrapping::watching(
-                        state,
-                        conversation_id,
-                        crate::wrapping::Reviewing::AsFound,
-                    );
+                    crate::wrapping::watching(state, conversation_id);
                     drop(driving);
                 }
             }
