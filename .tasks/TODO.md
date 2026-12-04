@@ -13,5 +13,5 @@ open, with the fresh reading kept as the fallback.
 ## Tasks
 
 - [x] 01: Read claude's out-of-window line in its log alone — [details](01-out-of-window-log-alone.md)
-- [ ] 02: Carry a cut-off review on from the press — [details](02-review-carried-on.md)
+- [x] 02: Carry a cut-off review on from the press — [details](02-review-carried-on.md)
 - [ ] 03: Every other way back in carries a cut-off review on — [details](03-every-way-back-in.md)

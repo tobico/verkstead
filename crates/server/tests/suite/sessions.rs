@@ -10604,6 +10604,79 @@ esac
     )
 }
 
+/// The same again with claude's own log written as the sessions go, and with
+/// `resumed` for whatever the session **carrying a conversation on** does.
+///
+/// Both of them are what a carried-on review needs and no other wrap-up test
+/// does. The log is the record the harness is resumed against, so a stub that
+/// writes none is a wrap-up whose carry-on falls back to Verkstead's own resume
+/// — which is what every other wrap-up fixture here is. And a resumed session is
+/// handed the note rather than a skill, so it is told apart by the flag it was
+/// launched with rather than by its prompt: `--resume` against `--session-id`,
+/// which is the same reading [`a_task_held_by_resumed_with`] makes on the side
+/// the work is built.
+fn a_backlog_then_a_review_carried_on(
+    reviews: &Path,
+    dispatched: &Path,
+    review: &str,
+    resumed: &str,
+) -> String {
+    format!(
+        r#"
+{CLAUDES_LOG}
+case "$3" in
+--resume)
+{resumed}
+    ;;
+*)
+    case "$2" in
+    *reviewing/SKILL.md*)
+        printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {reviews}
+{review}
+        ;;
+    *addressing/SKILL.md*)
+        printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {dispatched}
+        printf 'having a go at it\n'
+        printf 'a fix\n' >> fixes.md
+        git add -A
+        git commit --quiet -m 'fix: address what the wrap-up raised'
+        : > /tmp/verkstead/done
+        sleep 300
+        ;;
+    *)
+{A_BACKLOG_OF_ONE}
+        ;;
+    esac
+    ;;
+esac
+"#,
+        reviews = quoted(reviews),
+        dispatched = quoted(dispatched),
+    )
+}
+
+/// What one of those review sessions writes into claude's log, so that the
+/// conversation it was having is there for a resume to be made against.
+///
+/// One line is enough: what the carry-on proves is that the log was found where
+/// claude would look for it, which is a path made of the account's own directory
+/// and the Worktree — see [`CLAUDES_LOG`].
+const READING_THE_BRANCH: &str = r#"printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the branch."}]}}' > "$log""#;
+
+/// And what the session carrying that review on does: says it was resumed, waits
+/// for the answers the way a real one comes back for them, lands the fix it was
+/// accepted for, and signals.
+const CARRIES_THE_REVIEW_ON: &str = r#"    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"Picking the review up."}]}}' >> "$log"
+    printf 'carried on\n'
+    printf 'prompt=%s\n' "$2"
+    while [ ! -f /tmp/verkstead/answered ]; do sleep 0.1; done
+    printf 'a fix\n' >> fixes.md
+    git add -A
+    git commit --quiet -m 'fix: reset the counter as the window rolls'
+    : > /tmp/verkstead/done
+    printf 'landed what was accepted and left the rest\n'
+"#;
+
 /// A session reading, up until the Set the test puts on its behalf is up.
 ///
 /// The two halves of a propose-then-fix session in one line, because the fixture
@@ -12338,18 +12411,20 @@ async fn a_review_session_that_dies_halts_the_run_rather_than_passing_the_branch
     );
 }
 
-/// A review session that dies **after** putting its findings up leaves a Set
-/// nobody is behind, and that is not something to wait out.
+/// A review session that dies **after** putting its findings up stops the run,
+/// and where its conversation cannot be carried on the questions go off with it.
 ///
 /// The propose-then-fix shape has one session hold the whole of a review, its ask
-/// included, so a session that goes between the asking and the answering takes
-/// the only reader of that Set with it. Nothing is coming to read what the human
-/// writes there, and no other session is ever handed somebody else's ask — so the
-/// questions are closed as the run stops, which says on the Timeline that they
-/// are off, and the retry is the branch read again rather than a wrap-up sitting
-/// on a review that can never finish.
+/// included, so a session that goes between the asking and the answering is a
+/// review left unfinished whatever the human then answers. The press picks that
+/// session up where it is there to be picked up — see
+/// [`a_review_cut_off_on_its_ask_is_carried_on_with_its_questions_open`] — and
+/// this is the fallback under it: the harness kept no log of the conversation,
+/// so there is nothing to resume against. The Set is closed at the launch that
+/// found out, the Timeline says why, and what runs is a fresh reading of the
+/// branch as it now stands.
 #[tokio::test]
-async fn a_review_that_dies_on_its_own_ask_closes_its_questions_and_reads_the_branch_again() {
+async fn a_review_that_dies_on_its_own_ask_with_no_log_is_read_afresh_and_its_questions_closed() {
     let spill = tempfile::tempdir().unwrap();
     let reviews = spill.path().join("review-prompts");
     let dispatched = spill.path().join("fix-prompts");
@@ -12390,8 +12465,9 @@ async fn a_review_that_dies_on_its_own_ask_closes_its_questions_and_reads_the_br
     let stopped = fixture.stopped().await;
 
     assert!(
-        stopped.html.contains("closed unanswered"),
-        "the Notice says the questions are off: {:?}",
+        !stopped.html.contains("closed unanswered"),
+        "the stop claims nothing about the questions: the press is what settles \
+         whether anybody comes back for them: {:?}",
         stopped.html,
     );
     assert!(
@@ -12417,8 +12493,8 @@ async fn a_review_that_dies_on_its_own_ask_closes_its_questions_and_reads_the_br
         .clone();
 
     assert!(
-        matches!(standing, verkstead_render::Standing::LockedUnanswered(_)),
-        "with nothing left for the human to answer into: {standing:?}",
+        matches!(standing, verkstead_render::Standing::Waiting(_)),
+        "and it is still the human's to answer across the stop: {standing:?}",
     );
     assert_eq!(
         fixture.view().await.blocked_on,
@@ -12449,6 +12525,315 @@ async fn a_review_that_dies_on_its_own_ask_closes_its_questions_and_reads_the_br
         "with nothing dispatched to fix findings nobody ever decided about: {:?}",
         std::fs::read_to_string(&dispatched).ok(),
     );
+
+    let view = fixture.view().await;
+
+    assert!(
+        notices(&view)
+            .iter()
+            .any(|notice| notice.contains("isn't where claude looks for it")
+                && notice.contains("Verkstead's own resume")),
+        "with the Timeline saying why the session that asked was not picked up: {:?}",
+        notices(&view),
+    );
+
+    let standing = sets(&view)
+        .into_iter()
+        .find(|asked| asked.set_id == set)
+        .expect("the Set is still on the Timeline")
+        .standing
+        .clone();
+
+    assert!(
+        matches!(standing, verkstead_render::Standing::LockedUnanswered(_)),
+        "and the questions went off at the launch that found there was nobody to \
+         come back for them: {standing:?}",
+    );
+}
+
+/// **And where the record is there, the press carries that review session on**
+/// (ADR-0030): the session that read the branch and made the findings comes back
+/// to its own ask, with the question set it put up still standing.
+///
+/// The review is the one session that holds a whole review — the reading, the
+/// findings, the wait and the fixing — so a fresh one is the whole of that
+/// thrown away and asked again. What the press starts instead is that session
+/// resumed, and the Set it was idling on is held open for it rather than closed:
+/// the human can answer from their phone while the run waits, and the reader is
+/// the one coming back for it.
+///
+/// Which is also why nothing reads the branch twice here: the review that ran is
+/// the review that finishes, and the second session is the first one carrying
+/// on.
+#[tokio::test]
+async fn a_review_cut_off_on_its_ask_is_carried_on_with_its_questions_open() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+    let dropped = spill.path().join("dropped");
+
+    // Reads the branch, holds while the test puts its findings up, and falls over
+    // where it stood — with the conversation it was having in claude's log.
+    let review = format!(
+        "        {READING_THE_BRANCH}\n        \
+         printf 'reading the branch\\n'\n        \
+         while [ ! -e {dropped} ]; do sleep 0.1; done\n        \
+         printf 'gh: the connection dropped\\n'\n        \
+         exit 1",
+        dropped = quoted(&dropped),
+    );
+
+    let fixture = grilling_spilling(
+        spill,
+        &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
+        PULL_REQUEST,
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+    until_asking(&fixture, &reviews).await;
+
+    let reading = outputs(&fixture.view().await)
+        .last()
+        .expect("the review session is on the Timeline")
+        .id;
+
+    // The findings go up, and the session that would have read the answers dies
+    // where it stood.
+    let set = fixture.ask(REVIEW).await;
+    std::fs::write(&dropped, "").unwrap();
+
+    let stopped = fixture.stopped().await;
+
+    assert!(
+        stopped.html.contains("still yours to answer"),
+        "the Notice says the questions stand: {:?}",
+        stopped.html,
+    );
+    assert!(
+        !stopped.html.contains("closed unanswered"),
+        "and nothing claims they went off: {:?}",
+        stopped.html,
+    );
+
+    let standing = sets(&fixture.view().await)
+        .into_iter()
+        .find(|asked| asked.set_id == set)
+        .expect("the Set the cut-off session asked is on the Timeline")
+        .standing
+        .clone();
+
+    assert!(
+        matches!(standing, verkstead_render::Standing::Waiting(_)),
+        "with the question set still the human's to answer: {standing:?}",
+    );
+
+    assert_eq!(fixture.resume().await, Resumed::Resumed);
+
+    let resumed = fixture
+        .until(|view| {
+            outputs(view)
+                .into_iter()
+                .find(|output| output.id > reading && output.lines > 0)
+                .map(|output| output.id)
+        })
+        .await;
+
+    let said = fixture.capture(resumed).await.replace("\r\n", "\n");
+
+    assert!(
+        said.contains("carried on"),
+        "the harness was told to resume the review that was cut off: {said:?}",
+    );
+    assert!(
+        said.contains(&format!("verkstead answers {set}")),
+        "and primed with the Set it was idling on and the line that reads its \
+         Answers: {said:?}",
+    );
+
+    let view = fixture.view().await;
+
+    assert!(
+        notices(&view).iter().any(|notice| notice
+            .contains("The session that stopped here was part way through")
+            && notice.contains("carries it on")),
+        "the Timeline says which of the two resumes this was: {:?}",
+        notices(&view),
+    );
+
+    let standing = sets(&view)
+        .into_iter()
+        .find(|asked| asked.set_id == set)
+        .expect("the Set is still on the Timeline")
+        .standing
+        .clone();
+
+    assert!(
+        matches!(standing, verkstead_render::Standing::Waiting(_)),
+        "and it is open in front of the session that came back for it: {standing:?}",
+    );
+
+    // Answered now, which is what the carried-on session was waiting for.
+    assert_eq!(
+        fixture
+            .respond(
+                set,
+                serde_json::json!([
+                    { "label": "Q1", "selected": 1, "free_text": "Reset it per window." },
+                    { "label": "Q2", "selected": 2 },
+                ]),
+            )
+            .await,
+        Submitted::Accepted,
+    );
+
+    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
+
+    let deadline = Instant::now() + *PATIENCE;
+    while !review_settled(&fixture).await {
+        assert!(
+            Instant::now() < deadline,
+            "the carried-on review never settled. It printed: {:?}",
+            fixture.capture(resumed).await,
+        );
+        pause(Duration::from_millis(50)).await;
+    }
+
+    assert_eq!(
+        prompts(&std::fs::read_to_string(&reviews).unwrap()).len(),
+        1,
+        "and the branch was read the once: the second session is the first one \
+         carried on rather than a review of its own",
+    );
+    assert_eq!(
+        fixes(&fixture.view().await),
+        1,
+        "with what the human accepted landed by the session that proposed it",
+    );
+}
+
+/// **And one cut off after the answers came back is carried on too**, its
+/// clean end settling the review as any review's does.
+///
+/// The other half of the same reading: the review's settle is its one turn
+/// boundary, so a session that went mid-fixing was part way through its step
+/// whatever it had landed by then. What the press starts is the one participant
+/// that read the human's picks, picked up where it stopped — rather than a fresh
+/// reading that would have to guess at what became of them.
+#[tokio::test]
+async fn a_review_cut_off_after_its_answers_is_carried_on_and_settles_on_its_end() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+
+    // Reads the branch, waits for the answers, and falls over with whatever it
+    // was going to do about them.
+    let review = format!(
+        "        {READING_THE_BRANCH}\n        \
+         SAYING='reading the branch'\n        \
+         printf '%s\\n' \"$SAYING\"\n        \
+         WHILE_NOBODY_HAS_ASKED\n        \
+         while [ ! -f /tmp/verkstead/answered ]; do sleep 0.1; done\n        \
+         printf 'gh: the connection dropped\\n'\n        \
+         exit 1",
+    )
+    .replace("WHILE_NOBODY_HAS_ASKED", WHILE_NOBODY_HAS_ASKED);
+
+    let fixture = grilling_spilling(
+        spill,
+        &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
+        PULL_REQUEST,
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+    until_asking(&fixture, &reviews).await;
+
+    let reading = outputs(&fixture.view().await)
+        .last()
+        .expect("the review session is on the Timeline")
+        .id;
+
+    let set = fixture.ask(REVIEW).await;
+
+    assert_eq!(
+        fixture
+            .respond(
+                set,
+                serde_json::json!([
+                    { "label": "Q1", "selected": 1, "free_text": "Reset it per window." },
+                    { "label": "Q2", "selected": 2 },
+                ]),
+            )
+            .await,
+        Submitted::Accepted,
+    );
+
+    // Which is what the session was waiting for, and what it dies on.
+    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
+
+    let stopped = fixture.stopped().await;
+
+    assert!(
+        stopped
+            .html
+            .contains("Reviewing the branch the pull request is on"),
+        "the step is named as what it was: {:?}",
+        stopped.html,
+    );
+    assert!(
+        !review_settled(&fixture).await,
+        "and a review nothing saw the end of settles nothing",
+    );
+
+    assert_eq!(fixture.resume().await, Resumed::Resumed);
+
+    let resumed = fixture
+        .until(|view| {
+            outputs(view)
+                .into_iter()
+                .find(|output| output.id > reading && output.lines > 0)
+                .map(|output| output.id)
+        })
+        .await;
+
+    fixture.printed(resumed, "carried on").await;
+
+    let deadline = Instant::now() + *PATIENCE;
+    while !review_settled(&fixture).await {
+        assert!(
+            Instant::now() < deadline,
+            "the carried-on review never settled. It printed: {:?}",
+            fixture.capture(resumed).await,
+        );
+        pause(Duration::from_millis(50)).await;
+    }
+
+    let view = fixture.view().await;
+
+    assert!(
+        notices(&view)
+            .iter()
+            .any(|notice| notice.contains("carries it on")),
+        "the Timeline says the session that was acting on the answers was picked \
+         up: {:?}",
+        notices(&view),
+    );
+    assert_eq!(
+        prompts(&std::fs::read_to_string(&reviews).unwrap()).len(),
+        1,
+        "and nothing read the branch a second time",
+    );
+    assert_eq!(
+        fixes(&view),
+        1,
+        "with the fix landed by the session that was answered",
+    );
+    assert!(
+        !dispatched.exists(),
+        "and nothing dispatched to finish somebody else's work: {:?}",
+        std::fs::read_to_string(&dispatched).ok(),
+    );
 }
 
 /// A server that comes back up over a review still sitting on its ask does not
@@ -12459,8 +12844,9 @@ async fn a_review_that_dies_on_its_own_ask_closes_its_questions_and_reads_the_br
 /// notices that by itself — the checks, the comments and the settling watcher are
 /// all registered as driving the Conversation, so the stall sweep sees a wrap-up
 /// being driven and the review's own entry point used to read *already asked* as
-/// *nothing to do*. So the restart is what asks, and what it finds unanswered it
-/// closes and stops the run over.
+/// *nothing to do*. So the restart is what asks, and it stops the run over what
+/// it finds — with the questions left standing for the press, which is what
+/// carries the session that asked them on (ADR-0030).
 #[tokio::test]
 async fn a_restart_over_a_review_waiting_on_its_ask_stops_the_run_rather_than_leaving_it() {
     let spill = tempfile::tempdir().unwrap();
@@ -12492,8 +12878,8 @@ async fn a_restart_over_a_review_waiting_on_its_ask_stops_the_run_rather_than_le
         stopped.html,
     );
     assert!(
-        stopped.html.contains("closed unanswered"),
-        "and the Notice says the questions are off: {:?}",
+        stopped.html.contains("still yours to answer"),
+        "and the Notice says the questions stand: {:?}",
         stopped.html,
     );
 
@@ -12517,8 +12903,9 @@ async fn a_restart_over_a_review_waiting_on_its_ask_stops_the_run_rather_than_le
         .clone();
 
     assert!(
-        matches!(standing, verkstead_render::Standing::LockedUnanswered(_)),
-        "with nothing left for the human to answer into: {standing:?}",
+        matches!(standing, verkstead_render::Standing::Waiting(_)),
+        "with the question set still the human's to answer across the stop, the \
+         press being what brings its reader back: {standing:?}",
     );
 }
 
@@ -12528,11 +12915,11 @@ async fn a_restart_over_a_review_waiting_on_its_ask_stops_the_run_rather_than_le
 /// The propose-then-fix shape has one session hold the whole of a review, and a
 /// session lives and dies with the process that started it however far through
 /// it was. What the answers say is what the human decided; how much of it the
-/// lost session had already carried out is beyond asking, and nothing reads a
-/// record of the findings to guess. So the run stops, nothing is dispatched, and
-/// the press is the branch read again by a session as fresh as the first — which
-/// raises whatever is still worth raising and nothing that has since been put
-/// right.
+/// lost session had already carried out is beyond asking *here*, and nothing
+/// reads a record of the findings to guess. So the run stops, nothing is
+/// dispatched, and
+/// the press is that session picked up where it stopped — the one participant
+/// that read the picks, with the answers it was acting on behind it (ADR-0030).
 #[tokio::test]
 async fn a_restart_over_an_answered_review_stops_the_run_rather_than_landing_anything() {
     let spill = tempfile::tempdir().unwrap();
@@ -12572,7 +12959,7 @@ async fn a_restart_over_an_answered_review_stops_the_run_rather_than_landing_any
         stopped.html,
     );
     assert!(
-        stopped.html.contains("Resuming reads the branch again"),
+        stopped.html.contains("Resuming carries that session on"),
         "and says what going again means: {:?}",
         stopped.html,
     );

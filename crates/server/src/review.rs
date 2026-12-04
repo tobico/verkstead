@@ -204,7 +204,10 @@ pub(crate) async fn run(state: AppState, conversation_id: i64) {
     match wanted(&state, conversation_id).await {
         Wanted::Nothing => {}
         Wanted::Skipped => skipped(&state, conversation_id).await,
-        Wanted::Review => reading(&state, conversation_id).await,
+        // Nothing held: what this one is looking at is a branch nobody has read,
+        // and the review found asking is [`unattended`]'s rather than this
+        // arm's.
+        Wanted::Review => reading(&state, conversation_id, &[]).await,
         Wanted::Unattended(set_id) => unattended(&state, conversation_id, set_id).await,
     }
 }
@@ -236,8 +239,8 @@ async fn skipped(state: &AppState, conversation_id: i64) {
     );
 }
 
-/// Read the branch from the start, whatever this wrap's review has already left
-/// behind.
+/// Take this wrap's review up again, whatever it has already left behind: the
+/// session that was cut off carried on, or the branch read from the start.
 ///
 /// What a press means for the review, and the review's half of
 /// [`crate::checks::afresh`] — there for the reason the attempts are forgotten
@@ -245,10 +248,15 @@ async fn skipped(state: &AppState, conversation_id: i64) {
 /// another go, and a review found already asking would be a run that stopped all
 /// over again on its first look without reading a line.
 ///
-/// So whatever the gone session left standing is closed and the branch is read
-/// afresh, in a session as new as the first: it reads the branch as it now
-/// stands — anything that session did land included — and raises whatever is
-/// still worth raising.
+/// So the review found asking is read past rather than stopped over a second
+/// time — and what reads past it is the session that asked, carried on, that
+/// session being the one that read the branch and made the findings (ADR-0030).
+/// See [`picked_up`], which is where the row saying so goes in.
+///
+/// **The fresh reading is what is left where there is nothing to carry on**: a
+/// branch nobody has read, and every way the resume cannot be made. It reads the
+/// branch as it now stands — anything the gone session did land included — and
+/// raises whatever is still worth raising.
 pub(crate) async fn afresh(state: AppState, conversation_id: i64) {
     match wanted(&state, conversation_id).await {
         Wanted::Nothing => return,
@@ -261,21 +269,98 @@ pub(crate) async fn afresh(state: AppState, conversation_id: i64) {
     // says there is no session left behind whatever the record shows.
     let _turn = state.sessions.turn(conversation_id).await;
 
-    match wanted(&state, conversation_id).await {
+    let held = match wanted(&state, conversation_id).await {
         Wanted::Nothing => return,
         Wanted::Skipped => return skipped(&state, conversation_id).await,
-        Wanted::Review => {}
-        Wanted::Unattended(set_id) => closed(&state, conversation_id, set_id).await,
+        Wanted::Review => Vec::new(),
+        Wanted::Unattended(set_id) => picked_up(&state, conversation_id, set_id).await,
+    };
+
+    reading(&state, conversation_id, &held).await
+}
+
+/// Write down that the review session the press found gone is carried on, and
+/// hold the Question Set it was idling on for it.
+///
+/// **The Set standing is the reading.** A review settles only when its session
+/// ends cleanly, or when that session sends the Conversation back to build what
+/// it split out, so the settle is the review's one turn boundary: an unsettled
+/// review with a proposal standing and no agent in the Worktree is one whose
+/// session went part way through its step, however it went. A session that
+/// exited cleanly on its own ask went part way through too, the wait being what
+/// it was in the middle of, and one that went after the answers came back was
+/// part way through the fixing. It is also the only evidence there is that a
+/// review session ran here at all — nothing marks a Set as the review's and
+/// nothing records what any session was sent for, see [`store::last_proposal`] —
+/// so a review that went before it had asked anything is read as a branch nobody
+/// has read, and the fresh reading is what it gets.
+///
+/// **Written in front of the launch, because the launch is what spends it.** The
+/// wrap-up's watchers may launch nothing whatever — a review already settled, a
+/// Conversation that has stopped wrapping up — and a row nothing spends is one
+/// the next session of the work takes up and is told to resume a conversation
+/// that had nothing to do with it. Which is why an inline implementation and a
+/// roadmap's own writing write theirs at their launches as well. See
+/// [`crate::resume::cut_off_at_the_launch`].
+///
+/// **And a Steer never arrives here**, which is the one press that would mean
+/// something else by this reading: it writes a move into Wrapping of its own as
+/// it goes and this wrap's proposals are read from the newest such move on, so
+/// what a steer into Wrapping finds is a branch nobody has read — which is the
+/// human saying read it again. It has spent whatever row was standing into the
+/// bargain, as it cleared the stop. See [`crate::steering`].
+///
+/// What comes back is what the launch is handed to make good: the Set, **held**
+/// open for the session coming back to it, or nothing where no conversation is
+/// standing to be carried on — and there the Set is closed exactly as it was
+/// before, the fresh reading this sits in front of being the fallback. The
+/// launch locks what it is handed on every way its own resume comes out *no*,
+/// and says on the Timeline which way that was. See [`crate::sessions::Held`],
+/// and [`crate::carrying`].
+async fn picked_up(state: &AppState, conversation_id: i64, set_id: i64) -> Vec<i64> {
+    crate::resume::cut_off_at_the_launch(state, conversation_id, crate::runner::Again::AWayBackIn)
+        .await;
+
+    // Whether the Set is still the human's to answer, which is what parts a
+    // review cut off on its own ask from one cut off while it was acting on the
+    // answers. Only the first has anything to hold: an answered Set has nobody
+    // waiting on it, and the session carried on over one has its Answers.
+    let standing = unanswered(state, set_id).await;
+
+    if !crate::runner::carrying_on(state, conversation_id).await {
+        if standing {
+            closed(state, conversation_id, set_id).await;
+        }
+
+        return Vec::new();
     }
 
-    reading(&state, conversation_id).await
+    tracing::info!(
+        conversation_id,
+        set_id,
+        standing,
+        "the review session that put this wrap's findings up went part way through its \
+         step, so the session starting now carries its conversation on",
+    );
+
+    match standing {
+        true => vec![set_id],
+        false => Vec::new(),
+    }
 }
 
 /// Run the one review session a wrap-up gets, and see out whatever it leaves.
-async fn reading(state: &AppState, conversation_id: i64) {
+///
+/// `held` is the Question Set a press found this wrap's review idling on, where
+/// the session that asked it is being carried on — handed through to the launch,
+/// which holds it open for the resumed session and locks it on every way its own
+/// resume comes out *no*. Empty from every other caller and for every reading
+/// that is a fresh one, which is a launch that locks nothing. See [`picked_up`],
+/// and [`crate::sessions::Held`].
+async fn reading(state: &AppState, conversation_id: i64, held: &[i64]) {
     tracing::info!(
         conversation_id,
-        "the work is on a pull request nobody has read, so a review session is starting"
+        "the pull request the work is on wants reading, so a review session is starting"
     );
 
     // Every pull request the work ended up on, because one review reads the whole
@@ -292,7 +377,7 @@ async fn reading(state: &AppState, conversation_id: i64) {
     // nothing is later sent to do ungated what the Set is about to propose.
     let said = crate::comments::for_the_review(state, conversation_id).await;
 
-    match crate::runner::review(state, conversation_id, on, said).await {
+    match crate::runner::review(state, conversation_id, on, said, held).await {
         Reviewed::Done => over(state, conversation_id, None).await,
         Reviewed::Stopped { how, writing } => {
             over(state, conversation_id, Some((how, writing))).await
@@ -375,10 +460,11 @@ pub(crate) async fn across(state: &AppState, conversation_id: i64) -> Option<Str
 /// either way: the one session that could have finished this review is gone, and
 /// no other is ever sent to finish somebody else's.
 ///
-/// **Unanswered**, and the questions go off as the run stops — see
-/// [`abandoned`]. **Answered**, and the deciding was done with nothing here
-/// knowing how much of the doing followed it — see [`dropped`]. Resume is the
-/// branch read again either way.
+/// **Unanswered**, and the questions are left standing as the run stops, the
+/// press being what brings their reader back — see [`abandoned`].
+/// **Answered**, and the deciding was done with nothing here knowing how much of
+/// the doing followed it — see [`dropped`]. Resume carries that session on
+/// either way, which is [`picked_up`]'s.
 async fn unattended(state: &AppState, conversation_id: i64, set_id: i64) {
     if unanswered(state, set_id).await {
         return abandoned(state, conversation_id, set_id, None).await;
@@ -560,8 +646,8 @@ enum Wanted {
 
     /// The review put its findings up on this Set and nothing is running for it,
     /// which is a stop whatever the human answered — see [`unattended`]. Where
-    /// the press is what is looking, it is a Set to close on the way past
-    /// instead — see [`afresh`].
+    /// the press is what is looking, it is the session that asked it to carry on
+    /// instead — see [`afresh`], and [`picked_up`].
     Unattended(i64),
 }
 
@@ -710,15 +796,17 @@ pub(crate) async fn unanswered(state: &AppState, set_id: i64) -> bool {
 /// Stop the run: the review's findings are up and the session that would have
 /// acted on them is gone.
 ///
-/// **The Set is closed as this is raised**, which is the deliberate half of it. A
-/// Set left standing would be a question whose answer nothing would ever read —
-/// the session that asked it is not there to be woken, and no other session is
-/// ever handed somebody else's ask. Closing it is Verkstead reaching for the
-/// lock on the human's behalf because it knows something they cannot see,
-/// exactly as a relaunched grilling closes what its dead session left open — see
-/// [`crate::grillings`]. And it is what makes a Resume mean something: with
-/// nothing left standing, a fresh reading of the branch is recognised as this
-/// wrap's review rather than mistaken for a second one.
+/// **The Set is left open across the stop**, which is the deliberate half of it,
+/// and it is the reader coming back that makes it so: the press picks that very
+/// session up, so the question it asked is one somebody is still going to read —
+/// see [`picked_up`], and ADR-0030. Which is also what makes the press mean
+/// something, the Set standing being the whole of what says this wrap's review
+/// is unfinished rather than unstarted. So the human can answer it from their
+/// phone while the run waits, and the answers are there to be read by the
+/// session that asked. Closing it as the stop is raised — Verkstead reaching for
+/// the lock because it knows the reader has gone, as a relaunched grilling does
+/// — is what this used to do, and what the launch still does on every way the
+/// resume cannot be made.
 ///
 /// `ended_badly` is how the session went where this is being raised as one ends
 /// and it did not end well, with the Timeline Event it was printing into — which
@@ -726,20 +814,25 @@ pub(crate) async fn unanswered(state: &AppState, set_id: i64) -> bool {
 /// was already gone before anybody looked, which is what a restarted server
 /// finds.
 ///
-/// [`store::Decision::Verkstead`]: what to do about it is Resume, which reads the
-/// branch again in a session as fresh as the first, or taking the branch over,
-/// or closing the Conversation with the branch exactly as it stands.
+/// [`store::Decision::Verkstead`]: what to do about it is Resume, which carries
+/// that session on, or taking the branch over, or closing the Conversation with
+/// the branch exactly as it stands.
 async fn abandoned(
     state: &AppState,
     conversation_id: i64,
     set_id: i64,
     ended_badly: Option<(String, i64)>,
 ) {
-    closed(state, conversation_id, set_id).await;
+    tracing::info!(
+        conversation_id,
+        set_id,
+        "the review put its findings up and the session that was to act on them is gone, \
+         so the run stops with its questions still open",
+    );
 
     let left = "The review put its findings to you, and the session that was to act on \
-                them is gone, so its questions have been closed unanswered. Resuming \
-                reads the branch again.";
+                them is gone. Its questions are still yours to answer, and resuming \
+                carries that session on to read them.";
 
     let (how, writing) = match ended_badly {
         Some((how, writing)) => (
@@ -854,15 +947,16 @@ async fn stopped(state: &AppState, conversation_id: i64, how: &str, writing: i64
 /// Stop the run: the review's findings were answered and the session that was to
 /// act on them is gone.
 ///
-/// What became of the answers is beyond asking. The session may have landed
-/// every fix, some of them or none of them, and the only participant that knew
-/// is not there — so the run stops rather than settle a review nothing saw the
-/// end of, and the human says what happens next.
+/// What became of the answers is beyond asking *here*. The session may have
+/// landed every fix, some of them or none of them, and the only participant that
+/// knew is not there — so the run stops rather than settle a review nothing saw
+/// the end of, and the human says what happens next.
 ///
-/// [`store::Decision::Verkstead`]: what to do about it is Resume, which reads
-/// the branch again in a session as fresh as the first and raises whatever is
-/// still worth raising, or reading it themselves, or closing the Conversation
-/// with the branch exactly as it stands.
+/// [`store::Decision::Verkstead`]: what to do about it is Resume, which carries
+/// that session on — the one participant that knew, picked up where it was
+/// stopped, with the answers it was acting on behind it — or reading the branch
+/// themselves, or closing the Conversation with the branch exactly as it stands.
+/// See [`picked_up`], and ADR-0030.
 async fn dropped(state: &AppState, conversation_id: i64, set_id: i64) {
     tracing::info!(
         conversation_id,
@@ -878,7 +972,7 @@ async fn dropped(state: &AppState, conversation_id: i64, set_id: i64) {
         crate::stopping::Decided::Verkstead,
         "acting on the answers to what the review found",
         "You answered what the review found and the session that was to act on it is \
-         gone, so what became of it isn't known here. Resuming reads the branch again.",
+         gone, so what became of it isn't known here. Resuming carries that session on.",
         None,
     )
     .await

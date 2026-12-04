@@ -2538,7 +2538,7 @@ async fn owed_a_pull_request(state: &AppState, conversation_id: i64) -> bool {
 /// A read that fails is read as *no*, which is the way round everything about
 /// this decision falls: the readings it guards are what a launch has always made,
 /// and a database that was briefly busy is no reason to stop making them.
-async fn carrying_on(state: &AppState, conversation_id: i64) -> bool {
+pub(crate) async fn carrying_on(state: &AppState, conversation_id: i64) -> bool {
     match store::carrying_a_conversation(&state.pool, conversation_id).await {
         Ok(carrying) => carrying,
 
@@ -3566,17 +3566,24 @@ pub(crate) enum Reviewed {
 /// `said` is what was written on those pull requests before this started, which
 /// the caller reads inside the Turn it is holding and records as addressed — so
 /// this session is the one that proposes about it, and nothing else is sent to.
+///
+/// `held` is the Question Set this wrap's review was idling on where that
+/// session is being carried on, held open for it rather than locked — see
+/// [`crate::review::picked_up`], and [`held_open`], which is the same reversal a
+/// relaunched round makes.
 pub(crate) async fn review(
     state: &AppState,
     conversation_id: i64,
     on: Option<String>,
     said: Option<String>,
+    held: &[i64],
 ) -> Reviewed {
     proposing(
         state,
         conversation_id,
         Prompt::Reviewing { on, said },
         "review",
+        held,
     )
     .await
 }
@@ -3587,12 +3594,17 @@ pub(crate) async fn review(
 /// human, and lands what they accepted — about a batch of comments rather than
 /// about the branch. `said` is that batch, which the caller reads and records as
 /// addressed inside the Turn it is holding.
+///
+/// Nothing is held for one: a batch session's proposal is closed as the stop
+/// over its gone session is raised, which is the batch half's own rule — see
+/// [`crate::responding`].
 pub(crate) async fn respond(state: &AppState, conversation_id: i64, said: &str) -> Reviewed {
     proposing(
         state,
         conversation_id,
         Prompt::Responding(said.to_owned()),
         "batch session",
+        &[],
     )
     .await
 }
@@ -3627,15 +3639,24 @@ pub(crate) async fn respond(state: &AppState, conversation_id: i64, said: &str) 
 /// further question first: whether anything the human accepted was left
 /// unlanded. See [`crate::review`] and [`crate::responding`].
 ///
-/// `what` names the session in the log, which is the one place the two differ
-/// here.
+/// `what` names the session in the log, which is one of the two things the two
+/// differ over here.
+///
+/// `held` is the other: what the caller held open for the resume this launch is
+/// about to try, which is the review's alone — see [`review`]. The launch
+/// settles it whichever way its own reading comes out, and a launch that never
+/// happened settles nothing, which is what [`made_good`] is for.
 async fn proposing(
     state: &AppState,
     conversation_id: i64,
     inside: Prompt,
     what: &'static str,
+    held: &[i64],
 ) -> Reviewed {
-    let Some(mut session) = launch(state, conversation_id, inside).await else {
+    let Some(mut session) = launch_holding(state, conversation_id, inside, held).await else {
+        // And a launch that never happened settled nothing, so what was held for
+        // it is made good here instead.
+        made_good(state, conversation_id, held).await;
         return Reviewed::Nothing;
     };
 
