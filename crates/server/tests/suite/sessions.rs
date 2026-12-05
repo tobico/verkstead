@@ -12939,25 +12939,30 @@ async fn a_comment_said_while_a_review_was_stopped_survives_its_carry_on() {
 /// The window itself is the one [`Pace::reviewing`] holds open, which is what
 /// that span is for: nothing can land in it on purpose.
 ///
-/// **And the suite is red for exactly one fix session.** The window is held open
-/// over every launch of the review here, the first one included, and the checks
-/// watcher tries for the Worktree on every poll inside it — so a suite red
-/// throughout spends a go before the branch has been read at all and the rest of
-/// them on the way back in, and the poll after the last go stops the run over a
-/// branch nobody has read. Red between the review session's going and the fix
-/// session's prompt is one dispatch whatever the machine is doing. See
-/// [`red_between`].
+/// **And the suite goes red at the press, for exactly one fix session.** The
+/// window is held open over every launch of the review here, the first one
+/// included, and the checks watcher tries for the Worktree on every poll inside
+/// it — so a suite red throughout is dispatched about for as many goes as the
+/// check has and the poll after the last one stops the run, and a suite red
+/// before the press has a fix session running while the test presses, which is
+/// the one state a press cannot be taken in. One fix session, dispatched inside
+/// the window the press opens, is the whole of what this needs of the checks.
+/// See [`red_between`].
 #[tokio::test]
 async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued() {
     let spill = tempfile::tempdir().unwrap();
     let reviews = spill.path().join("review-prompts");
     let dispatched = spill.path().join("fix-prompts");
     let dropped = spill.path().join("dropped");
+    let red = spill.path().join("red");
 
-    // Long enough that the checks watcher gets the Worktree and dispatches a fix
-    // session before the review has asked the record anything.
+    // Wide enough to hold a poll, the `gh` call under it and a session launch,
+    // because all three have to happen inside it: what the test needs of the
+    // window is one fix session dispatched before the review has asked the
+    // record anything, and one that only just fits is one a loaded machine
+    // closes first.
     let dawdling = Pace {
-        reviewing: paced(Duration::from_millis(900)),
+        reviewing: paced(Duration::from_millis(2500)),
         ..*BRISKLY
     };
 
@@ -12977,7 +12982,7 @@ async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued(
     let fixture = grilling_however_started(
         spill,
         &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
-        &gh_about(&red_between(&dropped, &dispatched), "", ""),
+        &gh_about(&red_between(&red, &dispatched), "", ""),
         dawdling,
         &[],
         NOTHING_ATTACHED,
@@ -12993,26 +12998,37 @@ async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued(
 
     let set = fixture.ask(REVIEW).await;
 
-    // The session that put the findings up goes, the run stops over it, and the
-    // suite goes red with it — see `red_between`, which is what keeps the check
-    // out of the reading that has already happened.
+    // The session that put the findings up goes, and the run stops over it.
     std::fs::write(&dropped, "").unwrap();
 
     let _stopped = fixture.stopped().await;
 
-    // And the press lets the checks watcher into the Worktree first: the suite is
-    // red now, and the review is still waiting out the window above when the fix
-    // session is dispatched.
-    //
-    // Pressed until it is taken, because the suite is red here and the checks
-    // watcher goes on polling across the stop: a press that lands inside a poll
-    // finds the Conversation driven and starts nothing, which is the press a
-    // human would simply make again.
+    // Pressed once that session has really gone, rather than as soon as the stop
+    // is on the Timeline — and over a suite that is not red yet, so that nothing
+    // has been dispatched into the Worktree either. A session leaves the register
+    // before the stop over it is written, so the checks watcher's poll inside
+    // that gap would find a free Worktree and dispatch the fix session a red
+    // check is owed, and the press would land over a session already working.
+    // Such a press starts nothing, which is a thing of its own rather than this
+    // test — see
+    // [`a_resume_refused_over_a_working_session_leaves_the_stop_standing`].
+    fixture
+        .until(|view| {
+            outputs(view)
+                .last()
+                .filter(|output| !output.running)
+                .map(|_| ())
+        })
+        .await;
+
     let deadline = Instant::now() + *PATIENCE;
 
     loop {
         match fixture.resume().await {
             Resumed::Resumed => break,
+            // Nothing is running and the stop stands, so this is the register
+            // catching up with what the Timeline already said. Pressed again,
+            // which is the press a human would simply make again.
             Resumed::AlreadyDriven => {
                 assert!(
                     Instant::now() < deadline,
@@ -13025,6 +13041,12 @@ async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued(
             refused => panic!("the press was refused: {refused:?}"),
         }
     }
+
+    // And now the check goes red, which lets the checks watcher into the
+    // Worktree the review is still waiting out its window for: the fix session
+    // is dispatched inside that window, and the suite reads green from its
+    // prompt on, so it is the only one — see `red_between`.
+    std::fs::write(&red, "").unwrap();
 
     until_written(&dispatched).await;
 
@@ -44133,6 +44155,10 @@ const RED: &str = r#"    printf '{"mergeable":"MERGEABLE","statusCheckRollup":[{
 
 /// And one whose suite has not finished until `red` is there, is red from then
 /// until something has been written to `fixed`, and is green afterwards.
+///
+/// Both markers are the test's to time: `red` is where it wants the check seen
+/// at all, and `fixed` is the file the fix session writes its prompt into, so the
+/// suite goes green of its own accord as soon as one has been dispatched.
 ///
 /// Which is how a test puts **one** fix session in front of a review without
 /// handing the checks watcher the window the review is waiting out. A wrap-up
