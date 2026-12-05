@@ -626,11 +626,11 @@ async fn carry_on(state: AppState, conversation_id: i64) {
 /// sign-out's stop is written while its session is still running: the stop
 /// goes down first and the relay ends the session on the word that it was
 /// written — see [`Watch::look`]. A Resume landing in between is refused as
-/// already driven, which takes the stop away and launches nothing, and that is
-/// right for a press somebody makes again a moment later and no use at all
-/// here, where the press is Verkstead's own and there is no second one. So the
-/// run would sit with its badge gone and nothing driving it until the human
-/// found it and pressed Resume themselves.
+/// already driven and launches nothing, which is no loss at all to a press
+/// somebody makes again a moment later and the whole of it here, where the
+/// press is Verkstead's own and there is no second one. So the run would sit
+/// stopped with nothing driving it until the human found it and pressed Resume
+/// themselves.
 ///
 /// And a driver still holding on is one that may yet launch its own next step
 /// over the stop Resume has just taken away. A wrap-up's watchers may hold on

@@ -10522,6 +10522,44 @@ esac
     )
 }
 
+/// The shortest whole backlog, a review that finds nothing, and a fix session
+/// that stays in the Worktree until the test lets it go.
+///
+/// For the test about a press over a session already working, which needs one
+/// session that is certainly still there when the press lands. So the fix
+/// session talks until `released` rather than signalling and going — see
+/// [`a_backlog_then_resolves`] for why it talks rather than sleeps — and the
+/// review settles out of the way first, there being nothing it is asked about
+/// here.
+fn a_backlog_then_a_fix_that_stays(reviews: &Path, dispatched: &Path, released: &Path) -> String {
+    format!(
+        r#"
+case "$2" in
+*reviewing/SKILL.md*)
+    printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {reviews}
+    printf 'I read the whole branch and found nothing worth raising\n'
+    exit 0
+    ;;
+*addressing/SKILL.md*)
+    printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {dispatched}
+    while [ ! -e {released} ]; do printf 'having a go at the check\n'; sleep 0.1; done
+    printf 'a fix\n' >> fixes.md
+    git add -A
+    git commit --quiet -m 'fix: address what the wrap-up raised'
+    : > /tmp/verkstead/done
+    sleep 300
+    ;;
+*)
+{A_BACKLOG_OF_ONE}
+    ;;
+esac
+"#,
+        reviews = quoted(reviews),
+        dispatched = quoted(dispatched),
+        released = quoted(released),
+    )
+}
+
 /// The shortest whole backlog, a review that reads the branch and then holds,
 /// and a resolution session that writes down the prompt it was sent at.
 ///
@@ -43518,6 +43556,101 @@ async fn a_resume_pressed_twice_is_refused_as_already_driven() {
     fixture.until(|view| view.working.then_some(())).await;
 
     assert_eq!(fixture.resume().await, Resumed::AlreadyDriven);
+}
+
+/// And a Resume refused over a session already working leaves the stop where it
+/// stands.
+///
+/// **A press starts the work or changes nothing.** This one used to take the
+/// stop away as well, on the reasoning that it buys the badge going and the
+/// press after it starts the work. What that reckoned without is that the stop
+/// is the only thing holding a wrap-up's watchers off: they end on the poll that
+/// reads one — *driving has stopped* — so a stop taken away with nothing started
+/// is a watcher that carries on polling, dispatching and registering as a driver
+/// of a Conversation the human has been told stopped. Every press after it is
+/// refused on that registration, with nothing running; the stall sweep reads the
+/// same register and says nothing either; and a restart's own resume is all that
+/// ever takes one up again.
+///
+/// **The state is one a wrap-up reaches on its own.** A session leaves the
+/// register before the stop over it is written — see `sessions`'s relay, which
+/// forgets the session, then tells whoever is driving — so the checks watcher's
+/// next poll inside that gap finds a free Worktree and dispatches the fix session
+/// its red check is owed. A moment later the stop lands on top of it, and the
+/// press the human makes when they read it is a press over a session already
+/// working.
+///
+/// The stop is written rather than provoked, for [`halted_by`]'s reason: what
+/// this is about is the press, and the gap above is a race nothing can land in
+/// on purpose.
+#[tokio::test]
+async fn a_resume_refused_over_a_working_session_leaves_the_stop_standing() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+    let released = spill.path().join("released");
+
+    let fixture = grilling_spilling(
+        spill,
+        &a_backlog_then_a_fix_that_stays(&reviews, &dispatched, &released),
+        &gh_about(RED, "", ""),
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    // The branch is read and the review settles, which is what lets the red
+    // check be dispatched about at all — see
+    // [`a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go`].
+    until_written(&reviews).await;
+
+    // And the fix session is in the Worktree, and stays there.
+    until_written(&dispatched).await;
+
+    halted_by(&fixture, Decision::Verkstead).await;
+
+    let stopped = fixture.stopped().await;
+
+    assert_eq!(fixture.resume().await, Resumed::AlreadyDriven);
+
+    assert_eq!(
+        fixture.view().await.blocked_on,
+        Some(stopped.id),
+        "the press started nothing, so the stop stands and the badge with it",
+    );
+
+    let pool = open_database(&fixture.database).await.unwrap();
+    let still = verkstead_store::stopped(&pool, fixture.id).await.unwrap();
+    pool.close().await;
+
+    assert!(
+        still.is_some(),
+        "and the record says so too, which is what holds the watchers off",
+    );
+
+    // Then the session goes, and the press after it does the lot: the stop is
+    // taken away and the wrap-up is watched again, which is the red check's
+    // second go being dispatched.
+    std::fs::write(&released, "").unwrap();
+
+    fixture
+        .until(|view| {
+            outputs(view)
+                .last()
+                .filter(|output| !output.running)
+                .map(|_| ())
+        })
+        .await;
+
+    assert_eq!(fixture.resume().await, Resumed::Resumed);
+
+    until_written_by(&dispatched, 2).await;
+
+    assert_eq!(
+        fixture.view().await.blocked_on,
+        None,
+        "and the press that started something is the one that took the stop away",
+    );
 }
 
 /// Resume is offered exactly where the Conversation is in a driven state and
