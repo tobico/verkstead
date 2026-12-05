@@ -95,8 +95,10 @@
 //! **And a conflict gets a session of its own**, the check fixes' shape end to
 //! end: the same dispatch under the same Pairing, the Conversation's Turn taken
 //! before anything is counted, [`ATTEMPTS`] goes counted in the store as each
-//! session starts, and the same waiting for every other pull request before a
-//! stop is written. What it is told is to put the base branch's work on the
+//! session starts, the same hold-off while nobody has read the branch — a base
+//! that has already moved is *CONFLICTING* from the first poll, which is the
+//! same window a red suite opens — and the same waiting for every other pull
+//! request before a stop is written. What it is told is to put the base branch's work on the
 //! branch, resolve the conflicts, run the tests and push — by merging, which is
 //! what a Verkstead nobody has configured does, so that nothing is force-pushed
 //! and nothing stacked on the branch breaks. The human can ask for a rebase
@@ -1269,6 +1271,23 @@ async fn resolve(
     watched: &Watched,
     writing: Option<i64>,
 ) -> Watching {
+    // And nothing is dispatched into a wrap-up whose branch nobody has read, for
+    // [`fix`]'s reason exactly: a pull request whose base has already moved is
+    // *CONFLICTING* from the first poll, so the goes would be spent and the run
+    // stopped in the window the review is still getting to the queue in — which
+    // costs the branch its reading rather than the conflict a go. See
+    // [`crate::review::unread`].
+    if crate::review::unread(state, conversation_id).await {
+        tracing::debug!(
+            conversation_id,
+            repo = watched.repo.name,
+            number = watched.number,
+            "nobody has read this branch yet, so the conflict is looked at again later",
+        );
+
+        return Watching::Again(writing);
+    }
+
     let spent = match store::conflict_fix_attempts(&state.pool, conversation_id, watched.repo.id)
         .await
     {

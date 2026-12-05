@@ -10522,6 +10522,52 @@ esac
     )
 }
 
+/// The shortest whole backlog, a review that reads the branch and then holds,
+/// and a resolution session that writes down the prompt it was sent at.
+///
+/// For the tests about what a wrap-up does in front of a reading. The review
+/// writes its prompt and holds the Worktree until `released` is there, so what a
+/// test reads off `dispatched` while it does is what the watchers did *before*
+/// the branch was read rather than after it — and letting it go is what hands the
+/// Worktree on, the session exiting cleanly and the review settling with it.
+///
+/// Talking rather than sleeping while it waits, for
+/// [`a_backlog_then_resolves`]'s reason: a session that fell silent with nothing
+/// open would be spoken to and then judged out from under the test.
+fn a_backlog_then_a_review_that_holds(
+    reviews: &Path,
+    dispatched: &Path,
+    released: &Path,
+) -> String {
+    format!(
+        r#"
+case "$2" in
+*reviewing/SKILL.md*)
+    printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {reviews}
+    while [ ! -e {released} ]; do printf 'reading the branch\n'; sleep 0.1; done
+    printf 'I read the whole branch and found nothing worth raising\n'
+    exit 0
+    ;;
+*addressing/SKILL.md*)
+    printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {dispatched}
+    printf 'merging the base branch in\n'
+    printf 'a merge\n' >> merged.md
+    git add -A
+    git commit --quiet -m 'fix: merge the base branch in and resolve the conflicts'
+    : > /tmp/verkstead/done
+    sleep 300
+    ;;
+*)
+{A_BACKLOG_OF_ONE}
+    ;;
+esac
+"#,
+        reviews = quoted(reviews),
+        dispatched = quoted(dispatched),
+        released = quoted(released),
+    )
+}
+
 /// A resolution session on a wrap-up that is meant to run nothing else, with the
 /// two sessions it never runs spilling where a test can see that they never ran.
 ///
@@ -14478,6 +14524,78 @@ async fn a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go() {
 
     assert_eq!(
         attempts_spent(&fixture, "Rust").await,
+        1,
+        "and it is the first of the two goes, spent where a session was \
+         dispatched and nowhere before it",
+    );
+}
+
+/// **And a conflict already there when the pull request opens waits for the
+/// branch to be read as well.**
+///
+/// `resolve` is `fix`'s shape end to end and the window is the same window: a
+/// base that moved under the branch before the pull request opened reads
+/// *CONFLICTING* from the first poll, so a resolution dispatched in front of the
+/// reading spends a go on a branch nobody has read — and the poll after the
+/// second of them stops the run over a conflict nobody has looked at, which is a
+/// review that wakes into the stop and reads nothing at all. Held off until the
+/// branch has been read once, exactly as a red check is. See
+/// [`a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go`], which
+/// is the same rule through the other door.
+#[tokio::test]
+async fn a_conflict_waits_for_the_branch_to_be_read_before_it_spends_a_go() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+    let released = spill.path().join("released");
+
+    // Long enough that the watcher polls a pull request GitHub will not merge
+    // several times over before the review has asked the record anything.
+    let dawdling = Pace {
+        reviewing: paced(Duration::from_millis(1800)),
+        ..*BRISKLY
+    };
+
+    let fixture = grilling_at_pace(
+        spill,
+        &a_backlog_then_a_review_that_holds(&reviews, &dispatched, &released),
+        &gh_about(GREEN_BUT_CONFLICTING, "", ""),
+        dawdling,
+        &[],
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    // The review is the first thing to see this branch, conflict and all — and it
+    // holds the Worktree from here, so what is not on the spill now is what was
+    // never dispatched in front of it.
+    until_written(&reviews).await;
+
+    assert!(
+        !dispatched.exists(),
+        "nothing was dispatched in front of the reading: {:?}",
+        std::fs::read_to_string(&dispatched).ok(),
+    );
+
+    assert_eq!(
+        conflict_attempts_spent(&fixture).await,
+        0,
+        "and the conflict spent neither of its goes on the window it waited out",
+    );
+
+    // And then the reading ends, which is the thing it was waiting for.
+    std::fs::write(&released, "").unwrap();
+
+    let told = until_written(&dispatched).await;
+
+    assert!(
+        told.contains("base branch"),
+        "the resolution that waited for it is about the conflict: {told}",
+    );
+
+    assert_eq!(
+        conflict_attempts_spent(&fixture).await,
         1,
         "and it is the first of the two goes, spent where a session was \
          dispatched and nowhere before it",
