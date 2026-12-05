@@ -98,12 +98,13 @@
 //! session starts, the same hold-off while nobody has read the branch — a base
 //! that has already moved is *CONFLICTING* from the first poll, which is the
 //! same window a red suite opens — and the same waiting for every other pull
-//! request before a stop is written. What it is told is to put the base branch's work on the
-//! branch, resolve the conflicts, run the tests and push — by merging, which is
-//! what a Verkstead nobody has configured does, so that nothing is force-pushed
-//! and nothing stacked on the branch breaks. The human can ask for a rebase
-//! instead, in the settings file, and then the session is told to rebase and
-//! force-push with a lease. See [`resolve`] and [`resolving`].
+//! request before a stop is written. What it is told is to put the base
+//! branch's work on the branch, resolve the conflicts, run the tests and push —
+//! by merging, which is what a Verkstead nobody has configured does, so that
+//! nothing is force-pushed and nothing stacked on the branch breaks. The human
+//! can ask for a rebase instead, in the settings file, and then the session is
+//! told to rebase and force-push with a lease. See [`resolve`] and
+//! [`resolving`].
 //!
 //! **A stack gets one session for the whole of it**, and that is the one place
 //! the strategy is not read. A Fix Merge Issues Conversation walks GitHub's
