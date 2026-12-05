@@ -19366,6 +19366,20 @@ async fn a_roadmap_already_written_is_sent_for_its_pull_request_rather_than_carr
 
     fixture.stopped().await;
 
+    // Pressed once the session that stopped this has really gone. A stop reaches
+    // the Timeline before the register of what is running has let go of the
+    // session behind it, and a press inside that moment is refused as already
+    // driven — correctly, and nothing to do with what this is about. See
+    // [`a_resume_refused_over_a_working_session_leaves_the_stop_standing`].
+    fixture
+        .until(|view| {
+            outputs(view)
+                .last()
+                .filter(|output| !output.running)
+                .map(|_| ())
+        })
+        .await;
+
     let before = outputs(&fixture.view().await).len();
 
     assert_eq!(fixture.resume().await, Resumed::Resumed);
