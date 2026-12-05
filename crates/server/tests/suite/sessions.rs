@@ -1735,12 +1735,16 @@ const TWO_ON_THE_DIFF: &str = r#"{"node_id":"PRRC_1","user":{"login":"tobico"},"
 /// it is.
 ///
 /// For the test about what a red check does while something else holds the
-/// Worktree. A suite that was red from the first poll would be racing the very
-/// thing it is meant to find in there: [`crate::wrapping::watching`] spawns the
-/// checks watcher and the review together, the watcher takes its first look at
-/// once, and the review reads the Conversation before it asks for the Worktree —
-/// so a loaded machine can have the watcher take it first and dispatch a fix
-/// session, which is correct behaviour and not the one being asked about.
+/// Worktree, which is one state along from a suite red before anything has read
+/// the branch: [`crate::wrapping::watching`] spawns the checks watcher and the
+/// review together, the watcher takes its first look at once, and the review
+/// reads the Conversation before it asks for the Worktree. A watcher that got in
+/// there first used to dispatch a fix session, and now holds off instead — see
+/// [`a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go`], which
+/// is that rule's own test. So this one says what it means rather than relying
+/// on it: the check turns red once the review is inside its sandbox, and what
+/// holds the Worktree against it is a session rather than a reading nobody has
+/// done.
 ///
 /// Still running is the answer that is neither red nor green: it dispatches
 /// nothing, settles nothing, and the watcher simply looks again. So the check
@@ -14357,6 +14361,104 @@ async fn a_red_check_waits_for_the_worktree_rather_than_ending_the_review() {
         1,
         "and it is the first of the two, spent here rather than during the wait: \
          whatever the woken review did about the check cost the counter nothing",
+    );
+}
+
+/// **And a check already red when the pull request opens waits for the branch to
+/// be read at all**, rather than spending its goes in front of the reading.
+///
+/// The same rule one moment earlier, where the Worktree is not taken yet. A
+/// wrap-up starts its review and its watchers together, so the Worktree stands
+/// free for as long as the review takes to get to the queue — and a suite
+/// already red when the pull request opened is a poll that can get in there
+/// first. Dispatched, it is a fix session sent at a branch nobody has read;
+/// dispatched twice, it is a check out of goes, and the poll after that stops
+/// the run over it. Which is a review that wakes into the stop, answers
+/// *nothing wanted* and does not come back: a wrap-up with no reading at all,
+/// nothing to settle it, and a human told about a red check instead of a branch.
+///
+/// So nothing is dispatched into a wrap-up whose branch nobody has read, and
+/// the window the review spends getting to the queue is not one anything else
+/// may work in. **Until it has been read once**, which is what keeps this from
+/// being the whole of a review's life: a review whose session is gone has read
+/// it, so the window before the next launch is still a fix session's to take —
+/// see
+/// [`a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued`],
+/// which is about what that fix session costs the review that comes back.
+///
+/// The window is [`Pace::reviewing`]'s again, held open wide enough that the
+/// poll really does land inside it rather than on a machine quick enough to
+/// hide it.
+#[tokio::test]
+async fn a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+
+    // Long enough that the checks watcher polls a red suite several times over
+    // before the review has asked the record anything.
+    let dawdling = Pace {
+        reviewing: paced(Duration::from_millis(1800)),
+        ..*BRISKLY
+    };
+
+    let fixture = grilling_at_pace(
+        spill,
+        &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX),
+        &gh_about(RED, "", ""),
+        dawdling,
+        &[],
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    // The review is the first thing to see this branch, red suite and all.
+    until_asking(&fixture, &reviews).await;
+
+    assert!(
+        !dispatched.exists(),
+        "nothing was dispatched in front of the reading: {:?}",
+        std::fs::read_to_string(&dispatched).ok(),
+    );
+
+    assert_eq!(
+        attempts_spent(&fixture, "Rust").await,
+        0,
+        "and the check spent neither of its goes on the window it waited out",
+    );
+
+    // And what it waited for is the reading rather than the review: the session
+    // lands what was accepted and goes, and the check that waited gets its turn.
+    let set = fixture.ask(REVIEW).await;
+
+    assert_eq!(
+        fixture
+            .respond(
+                set,
+                serde_json::json!([
+                    { "label": "Q1", "selected": 1 },
+                    { "label": "Q2", "selected": 2 },
+                ]),
+            )
+            .await,
+        Submitted::Accepted,
+    );
+
+    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
+
+    let told = until_written(&dispatched).await;
+
+    assert!(
+        told.contains("Rust") && told.contains("/actions/runs/1/job/2"),
+        "the fix session that waited for it is about the red check: {told}",
+    );
+
+    assert_eq!(
+        attempts_spent(&fixture, "Rust").await,
+        1,
+        "and it is the first of the two goes, spent where a session was \
+         dispatched and nowhere before it",
     );
 }
 

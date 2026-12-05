@@ -148,6 +148,14 @@
 //! where a session is dispatched, and the watcher never dispatched this one — so
 //! anything still red once the Worktree is free meets the watcher's ordinary
 //! flow, whole. See [`crate::checks`].
+//!
+//! **And the Turn is not the whole of that**, because this runs before it takes
+//! one: a suite already red when the pull request opened is a poll that can take
+//! the free Worktree in front of the reading, and a check's goes spent there end
+//! in a stop this wakes into and answers [`Wanted::Nothing`] to. So the watcher
+//! holds off while the branch is unread as well as while it is held — see
+//! [`unread`], which is the reading it asks for, and which stops being true the
+//! moment a branch has been read once.
 
 use verkstead_schema::Nudge;
 
@@ -746,6 +754,29 @@ enum Wanted {
     /// — see [`picked_up`]. The stop over that session going is written where it
     /// ended, by [`over`], rather than here.
     Unattended(i64),
+}
+
+/// Whether this Conversation's branch is still waiting to be read for the first
+/// time, which is the one state nothing else may work in.
+///
+/// The review is the first thing to see a branch, and the wrap-up starts it
+/// beside its watchers — so the Worktree stands free for as long as the review
+/// takes to get to the queue, and a suite already red when the pull request
+/// opened is a poll that can get in there first. What a fix session dispatched
+/// in that window costs is not its own go but the reading: the goes run out, the
+/// poll after the last of them stops the run over the red check, and the review
+/// wakes into that stop and answers [`Wanted::Nothing`] — which is a wrap-up
+/// with no reading at all and nothing left to settle it. So the checks watcher
+/// asks this before it dispatches anything; see [`crate::checks::fix`].
+///
+/// **Only until it has been read once.** A review whose session is gone has read
+/// it, and the window before the next launch is a fix session's to take — that
+/// being the whole of what the carry-on reading is about. A Conversation that is
+/// not to be reviewed has no reading to wait for either, its settle standing in
+/// for one. So this is [`Wanted::Review`] and nothing else: the one answer that
+/// means *a branch nobody has read*.
+pub(crate) async fn unread(state: &AppState, conversation_id: i64) -> bool {
+    matches!(wanted(state, conversation_id).await, Wanted::Review)
 }
 
 /// Which of the four there is, asked of the record.
