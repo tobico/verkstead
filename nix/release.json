@@ -1,21 +1,21 @@
 {
-  "version": "0.3.4",
+  "version": "0.3.5",
   "systems": {
     "x86_64-linux": {
-      "url": "https://github.com/tobico/verkstead/releases/download/v0.3.4/verkstead-linux-x64",
-      "hash": "sha256-30B93fr+MEQ9G/FQbc7I7VM0H63GC9gOq6Gx2BCBH+M="
+      "url": "https://github.com/tobico/verkstead/releases/download/v0.3.5/verkstead-linux-x64",
+      "hash": "sha256-P1STSSOskRUTB6XfrGdf1KLY2b7c5l/HElI2N6+PWa0="
     },
     "aarch64-linux": {
-      "url": "https://github.com/tobico/verkstead/releases/download/v0.3.4/verkstead-linux-arm64",
-      "hash": "sha256-Q6W4hpXKBEKJ/tgG83u4HTqTMrGKW48V00bFcG4HRNQ="
+      "url": "https://github.com/tobico/verkstead/releases/download/v0.3.5/verkstead-linux-arm64",
+      "hash": "sha256-2YvTdLhn8nQMeeEqSYgZ3a+HSY2BieKK4Z/BzyM3T3Y="
     },
     "x86_64-darwin": {
-      "url": "https://github.com/tobico/verkstead/releases/download/v0.3.4/verkstead-macos-x64",
-      "hash": "sha256-wl4le3eDNESHUFeB2sR/tstzu7+RD24j3R+cBL/Gw7k="
+      "url": "https://github.com/tobico/verkstead/releases/download/v0.3.5/verkstead-macos-x64",
+      "hash": "sha256-V07hIMkr/NtocFFHiaf7zzwBBp+vXszxlLshtYwCi4Q="
     },
     "aarch64-darwin": {
-      "url": "https://github.com/tobico/verkstead/releases/download/v0.3.4/verkstead-macos-arm64",
-      "hash": "sha256-zhYwII5eBB20pSnF5fzqIaZz/0Tji2B3DuYtEgnoSa4="
+      "url": "https://github.com/tobico/verkstead/releases/download/v0.3.5/verkstead-macos-arm64",
+      "hash": "sha256-deya7ztlYfHiqzqUWvB/PylTnM0BaVN+hhp44/c9QLU="
     }
   }
 }
