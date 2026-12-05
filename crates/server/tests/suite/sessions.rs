@@ -12934,6 +12934,15 @@ async fn a_comment_said_while_a_review_was_stopped_survives_its_carry_on() {
 ///
 /// The window itself is the one [`Pace::reviewing`] holds open, which is what
 /// that span is for: nothing can land in it on purpose.
+///
+/// **And the suite is red for exactly one fix session.** The window is held open
+/// over every launch of the review here, the first one included, and the checks
+/// watcher tries for the Worktree on every poll inside it — so a suite red
+/// throughout spends a go before the branch has been read at all and the rest of
+/// them on the way back in, and the poll after the last go stops the run over a
+/// branch nobody has read. Red between the review session's going and the fix
+/// session's prompt is one dispatch whatever the machine is doing. See
+/// [`red_between`].
 #[tokio::test]
 async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued() {
     let spill = tempfile::tempdir().unwrap();
@@ -12964,7 +12973,7 @@ async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued(
     let fixture = grilling_however_started(
         spill,
         &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
-        &gh_about(RED, "", ""),
+        &gh_about(&red_between(&dropped, &dispatched), "", ""),
         dawdling,
         &[],
         NOTHING_ATTACHED,
@@ -12980,14 +12989,16 @@ async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued(
 
     let set = fixture.ask(REVIEW).await;
 
-    // The session that put the findings up goes, and the run stops over it.
+    // The session that put the findings up goes, the run stops over it, and the
+    // suite goes red with it — see `red_between`, which is what keeps the check
+    // out of the reading that has already happened.
     std::fs::write(&dropped, "").unwrap();
 
     let _stopped = fixture.stopped().await;
 
-    // And the press lets the checks watcher into the Worktree first: its
-    // attempts are forgotten, the suite is still red, and the review is still
-    // waiting out the window above when the fix session is dispatched.
+    // And the press lets the checks watcher into the Worktree first: the suite is
+    // red now, and the review is still waiting out the window above when the fix
+    // session is dispatched.
     //
     // Pressed until it is taken, because the suite is red here and the checks
     // watcher goes on polling across the stop: a press that lands inside a poll
@@ -44017,6 +44028,36 @@ esac
 /// red on two pull requests is two different failures, and neither of them
 /// spends the other's attempts.
 const RED: &str = r#"    printf '{"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}]}'"#;
+
+/// And one whose suite has not finished until `red` is there, is red from then
+/// until something has been written to `fixed`, and is green afterwards.
+///
+/// Which is how a test puts **one** fix session in front of a review without
+/// handing the checks watcher the window the review is waiting out. A wrap-up
+/// starts its review and its checks watcher together, and the watcher tries for
+/// the Worktree every poll while the review is still inside
+/// [`crate::runner::Pace::reviewing`] — so a suite red across the whole of that
+/// window is dispatched about for as many goes as the check has, and the poll
+/// after the last of them stops the run over a branch nobody has read. The
+/// review wakes to that stop, answers *nothing wanted* and does not come back,
+/// which is a wait on its reading that no amount of patience ends.
+///
+/// Nothing is dispatched about a suite that has not finished — see
+/// [`STILL_RUNNING`] — and nothing about a green one either, so a suite red only
+/// between the two markers is exactly one fix session however long the window
+/// turns out to hold open. Which is also what a fix session that worked looks
+/// like from outside, as [`red_until`] says.
+fn red_between(red: &Path, fixed: &Path) -> String {
+    format!(
+        r#"    if [ ! -e {red} ]; then how=IN_PROGRESS; was=
+    elif [ -s {fixed} ]; then how=COMPLETED; was=SUCCESS
+    else how=COMPLETED; was=FAILURE
+    fi
+    printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"%s","conclusion":"%s","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$how" "$was""#,
+        red = quoted(red),
+        fixed = quoted(fixed),
+    )
+}
 
 /// One that is red until `fixed` is there and green once it is, which is what a
 /// fix session that reached the right pull request does to it.
