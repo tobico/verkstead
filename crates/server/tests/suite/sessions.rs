@@ -73,10 +73,10 @@ use verkstead_render::{
     CommitEvent, CommitPane, CompanionAdded, CompanionMode, CompanionModeChosen, CompanionView,
     ConversationClosed, ConversationSteered, ConversationStopped, ConversationView, DevicesView,
     GrillingStarted, InstallKind, Lifecycle, NoticeEvent, PickedView, PinnedEvent, Process,
-    ProcessPicked, ProfileSaved, PullRequestEvent, Registered, Resolved, Resumed, ServerAttached,
-    SetReading, SetView, Shown, Size, StageListReached, StageState, Started, SteerOpened,
-    Submitted, TargetRecorded, TaskListEvent, TaskListReached, TerminalClosed, TerminalOpened,
-    TerminalView, TerminalsView, TimelineEvent, TranscriptView, Turn, Watching,
+    ProcessPicked, ProfileDeleted, ProfileSaved, PullRequestEvent, Registered, Resolved, Resumed,
+    ServerAttached, SetReading, SetView, Shown, Size, StageListReached, StageState, Started,
+    SteerOpened, Submitted, TargetRecorded, TaskListEvent, TaskListReached, TerminalClosed,
+    TerminalOpened, TerminalView, TerminalsView, TimelineEvent, TranscriptView, Turn, Watching,
 };
 use verkstead_schema::{Direction, Nudge};
 use verkstead_server::attachments::Attachments;
@@ -911,6 +911,17 @@ impl Grilling {
             .id
     }
 
+    /// And remove one, whoever had picked it — which is how a Conversation comes
+    /// to be one there is no account left to launch a session under.
+    async fn remove_profile(&self, profile_id: &str) -> ProfileDeleted {
+        post(
+            &self.app,
+            &format!("/api/ui/profiles/{profile_id}/delete"),
+            &serde_json::json!({}),
+        )
+        .await
+    }
+
     /// And Force stop, which is the same press without the waiting.
     async fn force_stop(&self) -> ConversationStopped {
         post(
@@ -1735,12 +1746,16 @@ const TWO_ON_THE_DIFF: &str = r#"{"node_id":"PRRC_1","user":{"login":"tobico"},"
 /// it is.
 ///
 /// For the test about what a red check does while something else holds the
-/// Worktree. A suite that was red from the first poll would be racing the very
-/// thing it is meant to find in there: [`crate::wrapping::watching`] spawns the
-/// checks watcher and the review together, the watcher takes its first look at
-/// once, and the review reads the Conversation before it asks for the Worktree —
-/// so a loaded machine can have the watcher take it first and dispatch a fix
-/// session, which is correct behaviour and not the one being asked about.
+/// Worktree, which is one state along from a suite red before anything has read
+/// the branch: [`crate::wrapping::watching`] spawns the checks watcher and the
+/// review together, the watcher takes its first look at once, and the review
+/// reads the Conversation before it asks for the Worktree. A watcher that got in
+/// there first used to dispatch a fix session, and now holds off instead — see
+/// [`a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go`], which
+/// is that rule's own test. So this one says what it means rather than relying
+/// on it: the check turns red once the review is inside its sandbox, and what
+/// holds the Worktree against it is a session rather than a reading nobody has
+/// done.
 ///
 /// Still running is the answer that is neither red nor green: it dispatches
 /// nothing, settles nothing, and the watcher simply looks again. So the check
@@ -10518,6 +10533,90 @@ esac
     )
 }
 
+/// The shortest whole backlog, a review that finds nothing, and a fix session
+/// that stays in the Worktree until the test lets it go.
+///
+/// For the test about a press over a session already working, which needs one
+/// session that is certainly still there when the press lands. So the fix
+/// session talks until `released` rather than signalling and going — see
+/// [`a_backlog_then_resolves`] for why it talks rather than sleeps — and the
+/// review settles out of the way first, there being nothing it is asked about
+/// here.
+fn a_backlog_then_a_fix_that_stays(reviews: &Path, dispatched: &Path, released: &Path) -> String {
+    format!(
+        r#"
+case "$2" in
+*reviewing/SKILL.md*)
+    printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {reviews}
+    printf 'I read the whole branch and found nothing worth raising\n'
+    exit 0
+    ;;
+*addressing/SKILL.md*)
+    printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {dispatched}
+    while [ ! -e {released} ]; do printf 'having a go at the check\n'; sleep 0.1; done
+    printf 'a fix\n' >> fixes.md
+    git add -A
+    git commit --quiet -m 'fix: address what the wrap-up raised'
+    : > /tmp/verkstead/done
+    sleep 300
+    ;;
+*)
+{A_BACKLOG_OF_ONE}
+    ;;
+esac
+"#,
+        reviews = quoted(reviews),
+        dispatched = quoted(dispatched),
+        released = quoted(released),
+    )
+}
+
+/// The shortest whole backlog, a review that reads the branch and then holds,
+/// and a resolution session that writes down the prompt it was sent at.
+///
+/// For the tests about what a wrap-up does in front of a reading. The review
+/// writes its prompt and holds the Worktree until `released` is there, so what a
+/// test reads off `dispatched` while it does is what the watchers did *before*
+/// the branch was read rather than after it — and letting it go is what hands the
+/// Worktree on, the session exiting cleanly and the review settling with it.
+///
+/// Talking rather than sleeping while it waits, for
+/// [`a_backlog_then_resolves`]'s reason: a session that fell silent with nothing
+/// open would be spoken to and then judged out from under the test.
+fn a_backlog_then_a_review_that_holds(
+    reviews: &Path,
+    dispatched: &Path,
+    released: &Path,
+) -> String {
+    format!(
+        r#"
+case "$2" in
+*reviewing/SKILL.md*)
+    printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {reviews}
+    while [ ! -e {released} ]; do printf 'reading the branch\n'; sleep 0.1; done
+    printf 'I read the whole branch and found nothing worth raising\n'
+    exit 0
+    ;;
+*addressing/SKILL.md*)
+    printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {dispatched}
+    printf 'merging the base branch in\n'
+    printf 'a merge\n' >> merged.md
+    git add -A
+    git commit --quiet -m 'fix: merge the base branch in and resolve the conflicts'
+    : > /tmp/verkstead/done
+    sleep 300
+    ;;
+*)
+{A_BACKLOG_OF_ONE}
+    ;;
+esac
+"#,
+        reviews = quoted(reviews),
+        dispatched = quoted(dispatched),
+        released = quoted(released),
+    )
+}
+
 /// A resolution session on a wrap-up that is meant to run nothing else, with the
 /// two sessions it never runs spilling where a test can see that they never ran.
 ///
@@ -12473,6 +12572,125 @@ async fn a_review_session_that_dies_halts_the_run_rather_than_passing_the_branch
     );
 }
 
+/// **And a review session that could never be started stops the run too**,
+/// rather than leaving the wrap-up holding its checks off for a reading that is
+/// never coming.
+///
+/// The floor under the hold-off — see
+/// [`a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go`], which
+/// is the rule this is the bound on. *Nothing works in a Worktree whose branch
+/// nobody has read* is a wait with no clock on it: the branch stays unread for
+/// as long as the wrap-up is going, so a launch that cannot happen at all is a
+/// Conversation that polls for ever and says nothing. It cannot reach Done,
+/// which waits on the review's settle; the stall sweep passes over it, its
+/// watcher being registered as its driver; and the red check that used to be
+/// the way out of it is now held off like everything else. So the one case where
+/// a reading can never happen is the one that stops the run.
+///
+/// Every reason a launch can fail is a failure worth the same stop — a server
+/// with no image, a sandbox that will not build, an account on another device
+/// that could not be fetched — and the one a test can arrange is the Pairing
+/// being gone. Both of them: the Review Pairing, and the Implementation Pairing
+/// its own picker falls back to where nothing was ever picked for it (see
+/// `runner::under`). Taken away inside the window the review spends getting to
+/// the queue, which is [`Pace::reviewing`]'s, so that what fails is the launch
+/// rather than the picking.
+#[tokio::test]
+async fn a_review_that_could_not_be_started_halts_the_run_rather_than_holding_the_checks_off() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+
+    // Wide enough that both Pairings are gone before the review asks the record
+    // anything, on a machine with other things on its mind.
+    let dawdling = Pace {
+        reviewing: paced(Duration::from_millis(2500)),
+        ..*BRISKLY
+    };
+
+    let fixture = grilling_at_pace(
+        spill,
+        &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
+        &gh_about(RED, "", ""),
+        dawdling,
+        &[],
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    // The pull request is open and the wrap-up has started, which is the moment
+    // the review's own window opens.
+    fixture
+        .until(|view| {
+            (view.state == Lifecycle::Wrapping && pull_request(view).is_some()).then_some(())
+        })
+        .await;
+
+    let review = fixture.profile("review").await;
+    let implementation = fixture.profile("implementation").await;
+
+    assert_eq!(
+        fixture.remove_profile(&review).await,
+        ProfileDeleted::Removed,
+    );
+    assert_eq!(
+        fixture.remove_profile(&implementation).await,
+        ProfileDeleted::Removed,
+        "and the one the review falls back to, so there is no account left to \
+         read the branch under",
+    );
+
+    let stopped = fixture.stopped().await;
+
+    assert!(
+        stopped
+            .html
+            .contains("Reviewing the branch the pull request is on"),
+        "the step is named as the one that did not happen: {:?}",
+        stopped.html,
+    );
+    assert!(
+        stopped
+            .html
+            .contains("No session could be started to read the branch"),
+        "and the reason is that there was nothing to start, rather than a \
+         session that fell over: {:?}",
+        stopped.html,
+    );
+    assert_eq!(
+        fixture.chosen().await,
+        Decision::Verkstead,
+        "a branch nobody has read is not one a restart may carry on past",
+    );
+    assert_eq!(
+        fixture.view().await.blocked_on,
+        Some(stopped.id),
+        "what is waiting is the human, which is the whole of what the stop buys",
+    );
+    assert!(
+        !review_settled(&fixture).await,
+        "and a reading that never happened settles nothing",
+    );
+    assert!(
+        !reviews.exists(),
+        "with nothing having read the branch: {:?}",
+        std::fs::read_to_string(&reviews).ok(),
+    );
+    assert!(
+        !dispatched.exists(),
+        "and nothing dispatched into it either, the red check having been held \
+         off the whole way: {:?}",
+        std::fs::read_to_string(&dispatched).ok(),
+    );
+    assert_eq!(
+        attempts_spent(&fixture, "Rust").await,
+        0,
+        "so the check still has both its goes: what the human is told about is \
+         the branch nobody read, not a suite nobody fixed",
+    );
+}
+
 /// A review session that dies **after** putting its findings up stops the run,
 /// and where its conversation cannot be carried on the questions go off with it.
 ///
@@ -12934,17 +13152,31 @@ async fn a_comment_said_while_a_review_was_stopped_survives_its_carry_on() {
 ///
 /// The window itself is the one [`Pace::reviewing`] holds open, which is what
 /// that span is for: nothing can land in it on purpose.
+///
+/// **And the suite goes red at the press, for exactly one fix session.** The
+/// window is held open over every launch of the review here, the first one
+/// included, and the checks watcher tries for the Worktree on every poll inside
+/// it — so a suite red throughout is dispatched about for as many goes as the
+/// check has and the poll after the last one stops the run, and a suite red
+/// before the press has a fix session running while the test presses, which is
+/// the one state a press cannot be taken in. One fix session, dispatched inside
+/// the window the press opens, is the whole of what this needs of the checks.
+/// See [`red_between`].
 #[tokio::test]
 async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued() {
     let spill = tempfile::tempdir().unwrap();
     let reviews = spill.path().join("review-prompts");
     let dispatched = spill.path().join("fix-prompts");
     let dropped = spill.path().join("dropped");
+    let red = spill.path().join("red");
 
-    // Long enough that the checks watcher gets the Worktree and dispatches a fix
-    // session before the review has asked the record anything.
+    // Wide enough to hold a poll, the `gh` call under it and a session launch,
+    // because all three have to happen inside it: what the test needs of the
+    // window is one fix session dispatched before the review has asked the
+    // record anything, and one that only just fits is one a loaded machine
+    // closes first.
     let dawdling = Pace {
-        reviewing: paced(Duration::from_millis(900)),
+        reviewing: paced(Duration::from_millis(2500)),
         ..*BRISKLY
     };
 
@@ -12964,7 +13196,7 @@ async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued(
     let fixture = grilling_however_started(
         spill,
         &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
-        &gh_about(RED, "", ""),
+        &gh_about(&red_between(&red, &dispatched), "", ""),
         dawdling,
         &[],
         NOTHING_ATTACHED,
@@ -12985,19 +13217,32 @@ async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued(
 
     let _stopped = fixture.stopped().await;
 
-    // And the press lets the checks watcher into the Worktree first: its
-    // attempts are forgotten, the suite is still red, and the review is still
-    // waiting out the window above when the fix session is dispatched.
-    //
-    // Pressed until it is taken, because the suite is red here and the checks
-    // watcher goes on polling across the stop: a press that lands inside a poll
-    // finds the Conversation driven and starts nothing, which is the press a
-    // human would simply make again.
+    // Pressed once that session has really gone, rather than as soon as the stop
+    // is on the Timeline — and over a suite that is not red yet, so that nothing
+    // has been dispatched into the Worktree either. A session leaves the register
+    // before the stop over it is written, so the checks watcher's poll inside
+    // that gap would find a free Worktree and dispatch the fix session a red
+    // check is owed, and the press would land over a session already working.
+    // Such a press starts nothing, which is a thing of its own rather than this
+    // test — see
+    // [`a_resume_refused_over_a_working_session_leaves_the_stop_standing`].
+    fixture
+        .until(|view| {
+            outputs(view)
+                .last()
+                .filter(|output| !output.running)
+                .map(|_| ())
+        })
+        .await;
+
     let deadline = Instant::now() + *PATIENCE;
 
     loop {
         match fixture.resume().await {
             Resumed::Resumed => break,
+            // Nothing is running and the stop stands, so this is the register
+            // catching up with what the Timeline already said. Pressed again,
+            // which is the press a human would simply make again.
             Resumed::AlreadyDriven => {
                 assert!(
                     Instant::now() < deadline,
@@ -13010,6 +13255,12 @@ async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued(
             refused => panic!("the press was refused: {refused:?}"),
         }
     }
+
+    // And now the check goes red, which lets the checks watcher into the
+    // Worktree the review is still waiting out its window for: the fix session
+    // is dispatched inside that window, and the suite reads green from its
+    // prompt on, so it is the only one — see `red_between`.
+    std::fs::write(&red, "").unwrap();
 
     until_written(&dispatched).await;
 
@@ -14346,6 +14597,176 @@ async fn a_red_check_waits_for_the_worktree_rather_than_ending_the_review() {
         1,
         "and it is the first of the two, spent here rather than during the wait: \
          whatever the woken review did about the check cost the counter nothing",
+    );
+}
+
+/// **And a check already red when the pull request opens waits for the branch to
+/// be read at all**, rather than spending its goes in front of the reading.
+///
+/// The same rule one moment earlier, where the Worktree is not taken yet. A
+/// wrap-up starts its review and its watchers together, so the Worktree stands
+/// free for as long as the review takes to get to the queue — and a suite
+/// already red when the pull request opened is a poll that can get in there
+/// first. Dispatched, it is a fix session sent at a branch nobody has read;
+/// dispatched twice, it is a check out of goes, and the poll after that stops
+/// the run over it. Which is a review that wakes into the stop, answers
+/// *nothing wanted* and does not come back: a wrap-up with no reading at all,
+/// nothing to settle it, and a human told about a red check instead of a branch.
+///
+/// So nothing is dispatched into a wrap-up whose branch nobody has read, and
+/// the window the review spends getting to the queue is not one anything else
+/// may work in. **Until it has been read once**, which is what keeps this from
+/// being the whole of a review's life: a review whose session is gone has read
+/// it, so the window before the next launch is still a fix session's to take —
+/// see
+/// [`a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued`],
+/// which is about what that fix session costs the review that comes back.
+///
+/// The window is [`Pace::reviewing`]'s again, held open wide enough that the
+/// poll really does land inside it rather than on a machine quick enough to
+/// hide it.
+#[tokio::test]
+async fn a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+
+    // Long enough that the checks watcher polls a red suite several times over
+    // before the review has asked the record anything.
+    let dawdling = Pace {
+        reviewing: paced(Duration::from_millis(1800)),
+        ..*BRISKLY
+    };
+
+    let fixture = grilling_at_pace(
+        spill,
+        &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX),
+        &gh_about(RED, "", ""),
+        dawdling,
+        &[],
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    // The review is the first thing to see this branch, red suite and all.
+    until_asking(&fixture, &reviews).await;
+
+    assert!(
+        !dispatched.exists(),
+        "nothing was dispatched in front of the reading: {:?}",
+        std::fs::read_to_string(&dispatched).ok(),
+    );
+
+    assert_eq!(
+        attempts_spent(&fixture, "Rust").await,
+        0,
+        "and the check spent neither of its goes on the window it waited out",
+    );
+
+    // And what it waited for is the reading rather than the review: the session
+    // lands what was accepted and goes, and the check that waited gets its turn.
+    let set = fixture.ask(REVIEW).await;
+
+    assert_eq!(
+        fixture
+            .respond(
+                set,
+                serde_json::json!([
+                    { "label": "Q1", "selected": 1 },
+                    { "label": "Q2", "selected": 2 },
+                ]),
+            )
+            .await,
+        Submitted::Accepted,
+    );
+
+    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
+
+    let told = until_written(&dispatched).await;
+
+    assert!(
+        told.contains("Rust") && told.contains("/actions/runs/1/job/2"),
+        "the fix session that waited for it is about the red check: {told}",
+    );
+
+    assert_eq!(
+        attempts_spent(&fixture, "Rust").await,
+        1,
+        "and it is the first of the two goes, spent where a session was \
+         dispatched and nowhere before it",
+    );
+}
+
+/// **And a conflict already there when the pull request opens waits for the
+/// branch to be read as well.**
+///
+/// `resolve` is `fix`'s shape end to end and the window is the same window: a
+/// base that moved under the branch before the pull request opened reads
+/// *CONFLICTING* from the first poll, so a resolution dispatched in front of the
+/// reading spends a go on a branch nobody has read — and the poll after the
+/// second of them stops the run over a conflict nobody has looked at, which is a
+/// review that wakes into the stop and reads nothing at all. Held off until the
+/// branch has been read once, exactly as a red check is. See
+/// [`a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go`], which
+/// is the same rule through the other door.
+#[tokio::test]
+async fn a_conflict_waits_for_the_branch_to_be_read_before_it_spends_a_go() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+    let released = spill.path().join("released");
+
+    // Long enough that the watcher polls a pull request GitHub will not merge
+    // several times over before the review has asked the record anything.
+    let dawdling = Pace {
+        reviewing: paced(Duration::from_millis(1800)),
+        ..*BRISKLY
+    };
+
+    let fixture = grilling_at_pace(
+        spill,
+        &a_backlog_then_a_review_that_holds(&reviews, &dispatched, &released),
+        &gh_about(GREEN_BUT_CONFLICTING, "", ""),
+        dawdling,
+        &[],
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    // The review is the first thing to see this branch, conflict and all — and it
+    // holds the Worktree from here, so what is not on the spill now is what was
+    // never dispatched in front of it.
+    until_written(&reviews).await;
+
+    assert!(
+        !dispatched.exists(),
+        "nothing was dispatched in front of the reading: {:?}",
+        std::fs::read_to_string(&dispatched).ok(),
+    );
+
+    assert_eq!(
+        conflict_attempts_spent(&fixture).await,
+        0,
+        "and the conflict spent neither of its goes on the window it waited out",
+    );
+
+    // And then the reading ends, which is the thing it was waiting for.
+    std::fs::write(&released, "").unwrap();
+
+    let told = until_written(&dispatched).await;
+
+    assert!(
+        told.contains("base branch"),
+        "the resolution that waited for it is about the conflict: {told}",
+    );
+
+    assert_eq!(
+        conflict_attempts_spent(&fixture).await,
+        1,
+        "and it is the first of the two goes, spent where a session was \
+         dispatched and nowhere before it",
     );
 }
 
@@ -19074,6 +19495,20 @@ async fn a_roadmap_already_written_is_sent_for_its_pull_request_rather_than_carr
     );
 
     fixture.stopped().await;
+
+    // Pressed once the session that stopped this has really gone. A stop reaches
+    // the Timeline before the register of what is running has let go of the
+    // session behind it, and a press inside that moment is refused as already
+    // driven — correctly, and nothing to do with what this is about. See
+    // [`a_resume_refused_over_a_working_session_leaves_the_stop_standing`].
+    fixture
+        .until(|view| {
+            outputs(view)
+                .last()
+                .filter(|output| !output.running)
+                .map(|_| ())
+        })
+        .await;
 
     let before = outputs(&fixture.view().await).len();
 
@@ -43267,6 +43702,101 @@ async fn a_resume_pressed_twice_is_refused_as_already_driven() {
     assert_eq!(fixture.resume().await, Resumed::AlreadyDriven);
 }
 
+/// And a Resume refused over a session already working leaves the stop where it
+/// stands.
+///
+/// **A press starts the work or changes nothing.** This one used to take the
+/// stop away as well, on the reasoning that it buys the badge going and the
+/// press after it starts the work. What that reckoned without is that the stop
+/// is the only thing holding a wrap-up's watchers off: they end on the poll that
+/// reads one — *driving has stopped* — so a stop taken away with nothing started
+/// is a watcher that carries on polling, dispatching and registering as a driver
+/// of a Conversation the human has been told stopped. Every press after it is
+/// refused on that registration, with nothing running; the stall sweep reads the
+/// same register and says nothing either; and a restart's own resume is all that
+/// ever takes one up again.
+///
+/// **The state is one a wrap-up reaches on its own.** A session leaves the
+/// register before the stop over it is written — see `sessions`'s relay, which
+/// forgets the session, then tells whoever is driving — so the checks watcher's
+/// next poll inside that gap finds a free Worktree and dispatches the fix session
+/// its red check is owed. A moment later the stop lands on top of it, and the
+/// press the human makes when they read it is a press over a session already
+/// working.
+///
+/// The stop is written rather than provoked, for [`halted_by`]'s reason: what
+/// this is about is the press, and the gap above is a race nothing can land in
+/// on purpose.
+#[tokio::test]
+async fn a_resume_refused_over_a_working_session_leaves_the_stop_standing() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+    let released = spill.path().join("released");
+
+    let fixture = grilling_spilling(
+        spill,
+        &a_backlog_then_a_fix_that_stays(&reviews, &dispatched, &released),
+        &gh_about(RED, "", ""),
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    // The branch is read and the review settles, which is what lets the red
+    // check be dispatched about at all — see
+    // [`a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go`].
+    until_written(&reviews).await;
+
+    // And the fix session is in the Worktree, and stays there.
+    until_written(&dispatched).await;
+
+    halted_by(&fixture, Decision::Verkstead).await;
+
+    let stopped = fixture.stopped().await;
+
+    assert_eq!(fixture.resume().await, Resumed::AlreadyDriven);
+
+    assert_eq!(
+        fixture.view().await.blocked_on,
+        Some(stopped.id),
+        "the press started nothing, so the stop stands and the badge with it",
+    );
+
+    let pool = open_database(&fixture.database).await.unwrap();
+    let still = verkstead_store::stopped(&pool, fixture.id).await.unwrap();
+    pool.close().await;
+
+    assert!(
+        still.is_some(),
+        "and the record says so too, which is what holds the watchers off",
+    );
+
+    // Then the session goes, and the press after it does the lot: the stop is
+    // taken away and the wrap-up is watched again, which is the red check's
+    // second go being dispatched.
+    std::fs::write(&released, "").unwrap();
+
+    fixture
+        .until(|view| {
+            outputs(view)
+                .last()
+                .filter(|output| !output.running)
+                .map(|_| ())
+        })
+        .await;
+
+    assert_eq!(fixture.resume().await, Resumed::Resumed);
+
+    until_written_by(&dispatched, 2).await;
+
+    assert_eq!(
+        fixture.view().await.blocked_on,
+        None,
+        "and the press that started something is the one that took the stop away",
+    );
+}
+
 /// Resume is offered exactly where the Conversation is in a driven state and
 /// nothing is driving it.
 ///
@@ -44017,6 +44547,40 @@ esac
 /// red on two pull requests is two different failures, and neither of them
 /// spends the other's attempts.
 const RED: &str = r#"    printf '{"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}]}'"#;
+
+/// And one whose suite has not finished until `red` is there, is red from then
+/// until something has been written to `fixed`, and is green afterwards.
+///
+/// Both markers are the test's to time: `red` is where it wants the check seen
+/// at all, and `fixed` is the file the fix session writes its prompt into, so the
+/// suite goes green of its own accord as soon as one has been dispatched.
+///
+/// Which is how a test puts **one** fix session in front of a review without
+/// handing the checks watcher the window the review is waiting out. A wrap-up
+/// starts its review and its checks watcher together, and the watcher tries for
+/// the Worktree every poll while the review is still inside
+/// [`crate::runner::Pace::reviewing`] — so a suite red across the whole of that
+/// window is dispatched about for as many goes as the check has, and the poll
+/// after the last of them stops the run over a branch nobody has read. The
+/// review wakes to that stop, answers *nothing wanted* and does not come back,
+/// which is a wait on its reading that no amount of patience ends.
+///
+/// Nothing is dispatched about a suite that has not finished — see
+/// [`STILL_RUNNING`] — and nothing about a green one either, so a suite red only
+/// between the two markers is exactly one fix session however long the window
+/// turns out to hold open. Which is also what a fix session that worked looks
+/// like from outside, as [`red_until`] says.
+fn red_between(red: &Path, fixed: &Path) -> String {
+    format!(
+        r#"    if [ ! -e {red} ]; then how=IN_PROGRESS; was=
+    elif [ -s {fixed} ]; then how=COMPLETED; was=SUCCESS
+    else how=COMPLETED; was=FAILURE
+    fi
+    printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"%s","conclusion":"%s","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$how" "$was""#,
+        red = quoted(red),
+        fixed = quoted(fixed),
+    )
+}
 
 /// One that is red until `fixed` is there and green once it is, which is what a
 /// fix session that reached the right pull request does to it.

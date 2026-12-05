@@ -148,6 +148,14 @@
 //! where a session is dispatched, and the watcher never dispatched this one — so
 //! anything still red once the Worktree is free meets the watcher's ordinary
 //! flow, whole. See [`crate::checks`].
+//!
+//! **And the Turn is not the whole of that**, because this runs before it takes
+//! one: a suite already red when the pull request opened is a poll that can take
+//! the free Worktree in front of the reading, and a check's goes spent there end
+//! in a stop this wakes into and answers [`Wanted::Nothing`] to. So the watcher
+//! holds off while the branch is unread as well as while it is held — see
+//! [`unread`], which is the reading it asks for, and which stops being true the
+//! moment a branch has been read once.
 
 use verkstead_schema::Nudge;
 
@@ -494,7 +502,61 @@ async fn reading(state: &AppState, conversation_id: i64, picked: &PickedUp) {
         Reviewed::Stopped { how, writing } => {
             over(state, conversation_id, Some((how, writing))).await
         }
+        Reviewed::NotStarted => never_started(state, conversation_id).await,
         Reviewed::Nothing => {}
+    }
+}
+
+/// Stop the run: no session could be started to read the branch, so nothing has
+/// reviewed it and nothing is going to.
+///
+/// **The floor under the hold-off** the checks watcher keeps while a branch is
+/// unread — see [`unread`]. Every other way a reading ends leaves the wrap-up
+/// something to move on from: a settle, a stop, or a carry-on that starts the
+/// watchers again. A launch that never happened leaves none of the three, and
+/// [`wanted`] would go on answering [`Wanted::Review`] for as long as the server
+/// is up — the checks held off poll after poll, Done waiting on a settle nothing
+/// will write, and the stall sweep passing over a Conversation whose watcher is
+/// still registered as its driver. A wrap-up standing still in silence, which is
+/// the one thing a stop exists to not be.
+///
+/// Reachable wherever a session cannot be launched: the Pairing the review runs
+/// under removed, a server with no agent or no image of its own, a sandbox that
+/// will not build, a Profile whose account is on another device and could not be
+/// fetched. See [`crate::runner::Reviewed::NotStarted`], which is where they all
+/// come to one answer.
+///
+/// [`store::Decision::Verkstead`] and no evidence, for [`stopped`]'s reasons and
+/// one of its own: a wrap-up that carried on without its review would reach Done
+/// over a branch nobody read, and there is no session here whose tail could say
+/// why — a launch that failed before the Timeline Event is one of the ways in.
+/// What the launch did have to say is in the log, and on the Timeline where it
+/// got far enough to open an Event to say it in.
+async fn never_started(state: &AppState, conversation_id: i64) {
+    tracing::error!(
+        conversation_id,
+        "no session could be started to read the branch, so the run stops rather than hold \
+         this wrap-up's checks off for a review that is never going to happen",
+    );
+
+    if let Err(error) = crate::stopping::stop(
+        &state.pool,
+        &state.nudges,
+        conversation_id,
+        crate::stopping::Decided::Verkstead,
+        "reviewing the branch the pull request is on",
+        "No session could be started to read the branch, so nothing has reviewed it. \
+         Resuming reads it afresh.",
+        None,
+    )
+    .await
+    {
+        tracing::error!(
+            error = ?error,
+            conversation_id,
+            "no session could be started to read the branch and the stop saying so could \
+             not be recorded"
+        );
     }
 }
 
@@ -746,6 +808,36 @@ enum Wanted {
     /// — see [`picked_up`]. The stop over that session going is written where it
     /// ended, by [`over`], rather than here.
     Unattended(i64),
+}
+
+/// Whether this Conversation's branch is still waiting to be read for the first
+/// time, which is the one state nothing else may work in.
+///
+/// The review is the first thing to see a branch, and the wrap-up starts it
+/// beside its watchers — so the Worktree stands free for as long as the review
+/// takes to get to the queue, and a suite already red when the pull request
+/// opened is a poll that can get in there first. What a fix session dispatched
+/// in that window costs is not its own go but the reading: the goes run out, the
+/// poll after the last of them stops the run over the red check, and the review
+/// wakes into that stop and answers [`Wanted::Nothing`] — which is a wrap-up
+/// with no reading at all and nothing left to settle it. So the checks watcher
+/// asks this before it dispatches anything; see [`crate::checks::fix`].
+///
+/// **Only until it has been read once.** A review whose session is gone has read
+/// it, and the window before the next launch is a fix session's to take — that
+/// being the whole of what the carry-on reading is about. A Conversation that is
+/// not to be reviewed has no reading to wait for either, its settle standing in
+/// for one. So this is [`Wanted::Review`] and nothing else: the one answer that
+/// means *a branch nobody has read*.
+///
+/// **And the waiting has a floor.** Holding the checks off until the branch has
+/// been read makes a reading that can never happen a wrap-up that waits for
+/// ever, so the one case where that is possible stops the run instead: a review
+/// session that could not be launched at all — see [`never_started`]. Everything
+/// else this holds off for ends in a settle, a stop or another reading, each of
+/// which is an answer other than [`Wanted::Review`] by the next poll.
+pub(crate) async fn unread(state: &AppState, conversation_id: i64) -> bool {
+    matches!(wanted(state, conversation_id).await, Wanted::Review)
 }
 
 /// Which of the four there is, asked of the record.

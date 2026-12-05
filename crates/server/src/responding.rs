@@ -119,7 +119,14 @@ pub(crate) async fn run(
         Reviewed::Stopped { how, writing } => {
             over(state, conversation_id, batch, Some((how, writing))).await
         }
-        Reviewed::Nothing => {}
+        // A batch session that could not be launched is this half's nothing, and
+        // not the review's. The comments were written down as addressed before
+        // it was launched, so the watcher finds nothing unaddressed and settles
+        // them on its next poll: the wrap-up carries on, and what the launch
+        // cost is one batch of comments going unanswered. A reading that never
+        // happened costs a wrap-up that cannot finish at all, which is why that
+        // one stops the run — see [`crate::review::never_started`].
+        Reviewed::NotStarted | Reviewed::Nothing => {}
     }
 }
 

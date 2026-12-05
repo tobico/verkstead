@@ -411,7 +411,18 @@ flowchart LR
 - **Wrap-up phase, per PR.** After a PR opens: the agent re-reviews the PR in
   a fresh context and raises a question set for any issues it finds;
   meanwhile Verkstead monitors the CI run and dispatches fix sessions on
-  failure — **two fix attempts, then a blocking ask**. A check that goes
+  failure — **two fix attempts, then a blocking ask**. Nothing is dispatched
+  and nothing is stopped while nobody has read the branch yet (*refined
+  2026-12-05, fixing main's CI*): the review is started beside the watchers
+  rather than in front of them, so a suite already red when the PR opened could
+  have both of a check's attempts spent in the window before the review reaches
+  the Worktree — and the poll after the last of them stopped the run over a
+  branch no session had read. It holds off until the branch has been read once
+  and no longer, so a check red while a cut-off review is picked up again is
+  still a fix session's. **And the waiting has a floor**: a review session that
+  could not be started at all — no account left to run it under, no sandbox to
+  run it in — stops the run and says so, that being the one way a reading never
+  arrives and so the one way the hold-off would never end. A check that goes
   red while the review holds the Worktree folds into that session instead
   (*refined 2026-08-24, building propose-then-fix wrap-up*): the woken review
   reads the PR's check state with the answers and fixes what is failing beside
@@ -578,7 +589,15 @@ flowchart LR
   advances past a stop, and the status button says the conversation is waiting.
   Getting going again is one standing **Resume**, recomputed from the lifecycle
   and the branch rather than replaying whatever failed; steering the work is
-  what **Steer** is for, so Resume carries nothing. The recompute is what a
+  what **Steer** is for, so Resume carries nothing. **A press either starts the
+  work or changes nothing** (*refined 2026-12-05, fixing main's CI*): a Resume
+  refused over a session already working in the worktree — two agents in one
+  worktree being what every launch is arranged against — leaves the stop exactly
+  where it stands rather than taking the badge away. The stop is the only thing
+  a wrap-up's watchers end on, so one cleared with nothing started leaves them
+  polling and dispatching over a conversation the human has been told stopped,
+  and refuses every press after it on that same registration. The badge stays,
+  and the press after it does the lot. The recompute is what a
   fresh session is primed from, and it is the second half of the press rather
   than the whole of it (*refined 2026-11-25, building cutoff-carry-on*): where
   the session it stopped had not finished its step, the press resumes **that

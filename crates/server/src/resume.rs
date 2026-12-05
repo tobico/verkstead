@@ -206,21 +206,30 @@ pub(crate) async fn resume(
 
     // A session running in the Worktree is the one thing nothing may be started
     // over, stop or no stop: two agents in one Worktree is the failure every
-    // launch here is arranged to make impossible. So the stop is taken away —
-    // which is the whole of what Resume can add to a Conversation something is
-    // already working in — and nothing is launched here.
+    // launch here is arranged to make impossible. So nothing is launched here —
+    // and the stop is left exactly where it stands.
     //
-    // Every stop is written with nothing running or ends what was, an exhausted
-    // window included, so a stop that reaches this is one caught in the moment
-    // between the two: a session asked to end and not yet reaped. Nothing
-    // advances out of that moment either, a session Verkstead ended advancing
-    // nothing — so what this press buys is the badge going, and the press after
-    // it starts the work.
+    // **Left rather than taken away**, which is what this did until a wrap-up
+    // showed what that costs. The stop is the only thing holding a wrap-up's
+    // watchers off: each of them ends on the poll that reads one — *driving has
+    // stopped* — and until then it is registered as a driver. So a stop taken
+    // away with nothing started leaves them polling, dispatching and registered
+    // over a Conversation the human has been told stopped, and the guard below
+    // refuses every press after it on that registration, with nothing running
+    // in the Worktree at all. The stall sweep reads the same register and says
+    // nothing either. What frees one is another stop written over it, which a
+    // wrap-up with nothing left to dispatch never writes.
+    //
+    // And the press that lands here is an ordinary one rather than a corner: a
+    // session leaves this register before the stop over it is written — the
+    // relay forgets it and then tells whoever is driving, and the driver is
+    // what writes the stop — so the checks watcher's poll inside that gap
+    // dispatches the fix session its red check is owed and the stop lands on
+    // top of that session. The human reads the Notice and presses.
+    //
+    // So a press either starts the work or changes nothing, and this one
+    // changes nothing: the badge stays, and the press after it does the lot.
     if state.sessions.working().contains(&conversation_id) {
-        if stopped {
-            clear(state, conversation_id).await?;
-        }
-
         return Ok(Resumed::AlreadyDriven);
     }
 
@@ -1677,10 +1686,10 @@ async fn clear(state: &AppState, conversation_id: i64) -> anyhow::Result<()> {
 /// steer rather than being given a stale one back.
 ///
 /// **Only where the press started something.** Every refusal leaves the row
-/// exactly where it stands — including the one refusal that still clears the
-/// stop, a Resume over a session already working, which starts nothing and so
-/// decides nothing about a half-written form. Which is why this is here rather
-/// than inside [`clear`]: the two paths part on exactly this.
+/// exactly where it stands, and leaves the stop standing with it: a press that
+/// started nothing has decided nothing, about a half-written form or about a run
+/// — see [`resume`], where a refusal over a session already working used to take
+/// the stop away and no longer does.
 ///
 /// **And only where a human pressed.** A server coming back up has read nothing
 /// and decided nothing — see [`Resuming`] — and a restart that threw away an

@@ -70,6 +70,18 @@
 //! after that push is red in front of a free Worktree, and the flow below is
 //! the flow it meets.
 //!
+//! **And a check already red when the pull request opens waits for the branch to
+//! be read at all.** The review is started beside this watcher rather than in
+//! front of it, so the Worktree stands free for as long as the review takes to
+//! get to the queue — and a suite red from the first poll would otherwise have
+//! its goes spent in that window and the run stopped over it, which is a review
+//! that wakes into the stop and reads nothing at all. So nothing is dispatched
+//! into a wrap-up whose branch nobody has read, and nothing is stopped over one:
+//! the poll comes back once the review has read it. Only until it has been read
+//! *once*, which is what leaves the carry-on window alone — a review whose
+//! session is gone has read the branch, and a check red while it is picked up
+//! again is a fix session's as before. See [`crate::review::unread`].
+//!
 //! **The same poll reads whether the pull request merges at all.** GitHub says
 //! it in the answer the rollup comes back in, so it costs no second call — and
 //! a branch its base has moved under conflicts however green its suite is. Three
@@ -83,13 +95,16 @@
 //! **And a conflict gets a session of its own**, the check fixes' shape end to
 //! end: the same dispatch under the same Pairing, the Conversation's Turn taken
 //! before anything is counted, [`ATTEMPTS`] goes counted in the store as each
-//! session starts, and the same waiting for every other pull request before a
-//! stop is written. What it is told is to put the base branch's work on the
-//! branch, resolve the conflicts, run the tests and push — by merging, which is
-//! what a Verkstead nobody has configured does, so that nothing is force-pushed
-//! and nothing stacked on the branch breaks. The human can ask for a rebase
-//! instead, in the settings file, and then the session is told to rebase and
-//! force-push with a lease. See [`resolve`] and [`resolving`].
+//! session starts, the same hold-off while nobody has read the branch — a base
+//! that has already moved is *CONFLICTING* from the first poll, which is the
+//! same window a red suite opens — and the same waiting for every other pull
+//! request before a stop is written. What it is told is to put the base
+//! branch's work on the branch, resolve the conflicts, run the tests and push —
+//! by merging, which is what a Verkstead nobody has configured does, so that
+//! nothing is force-pushed and nothing stacked on the branch breaks. The human
+//! can ask for a rebase instead, in the settings file, and then the session is
+//! told to rebase and force-push with a lease. See [`resolve`] and
+//! [`resolving`].
 //!
 //! **A stack gets one session for the whole of it**, and that is the one place
 //! the strategy is not read. A Fix Merge Issues Conversation walks GitHub's
@@ -752,6 +767,36 @@ async fn fix(
     failed: &[Check],
     writing: Option<i64>,
 ) -> Watching {
+    // Nothing is dispatched into a wrap-up whose branch nobody has read, and
+    // nothing is stopped over one either.
+    //
+    // The review is the first thing to see this branch and it is started beside
+    // this watcher, so the Worktree stands free for as long as the review takes
+    // to get to the queue. A suite already red when the pull request opened is a
+    // poll that can get in there first — and what that costs is not the check's
+    // go but the reading: the goes run out in front of it, the poll after the
+    // last of them stops the run, and the review wakes into that stop and
+    // answers *nothing wanted*. Which leaves a wrap-up with no reading at all,
+    // nothing to settle it, and a human told about a red check instead of a
+    // branch.
+    //
+    // Asked in front of the attempts rather than beside the Turn, so that a poll
+    // inside that window spends nothing and writes nothing: looking again later
+    // costs the check none of its goes and asks GitHub afresh. Only until the
+    // branch has been read *once* — a review whose session is gone has read it,
+    // so the window before the next launch is still a fix session's to take.
+    // See [`crate::review::unread`].
+    if crate::review::unread(state, conversation_id).await {
+        tracing::debug!(
+            conversation_id,
+            repo = watched.repo.name,
+            number = watched.number,
+            "nobody has read this branch yet, so the checks are looked at again later",
+        );
+
+        return Watching::Again(writing);
+    }
+
     let mut fixable = Vec::new();
 
     for check in failed {
@@ -1227,6 +1272,23 @@ async fn resolve(
     watched: &Watched,
     writing: Option<i64>,
 ) -> Watching {
+    // And nothing is dispatched into a wrap-up whose branch nobody has read, for
+    // [`fix`]'s reason exactly: a pull request whose base has already moved is
+    // *CONFLICTING* from the first poll, so the goes would be spent and the run
+    // stopped in the window the review is still getting to the queue in — which
+    // costs the branch its reading rather than the conflict a go. See
+    // [`crate::review::unread`].
+    if crate::review::unread(state, conversation_id).await {
+        tracing::debug!(
+            conversation_id,
+            repo = watched.repo.name,
+            number = watched.number,
+            "nobody has read this branch yet, so the conflict is looked at again later",
+        );
+
+        return Watching::Again(writing);
+    }
+
     let spent = match store::conflict_fix_attempts(&state.pool, conversation_id, watched.repo.id)
         .await
     {
