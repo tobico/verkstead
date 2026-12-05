@@ -589,7 +589,15 @@ flowchart LR
   advances past a stop, and the status button says the conversation is waiting.
   Getting going again is one standing **Resume**, recomputed from the lifecycle
   and the branch rather than replaying whatever failed; steering the work is
-  what **Steer** is for, so Resume carries nothing. The recompute is what a
+  what **Steer** is for, so Resume carries nothing. **A press either starts the
+  work or changes nothing** (*refined 2026-12-05, fixing main's CI*): a Resume
+  refused over a session already working in the worktree — two agents in one
+  worktree being what every launch is arranged against — leaves the stop exactly
+  where it stands rather than taking the badge away. The stop is the only thing
+  a wrap-up's watchers end on, so one cleared with nothing started leaves them
+  polling and dispatching over a conversation the human has been told stopped,
+  and refuses every press after it on that same registration. The badge stays,
+  and the press after it does the lot. The recompute is what a
   fresh session is primed from, and it is the second half of the press rather
   than the whole of it (*refined 2026-11-25, building cutoff-carry-on*): where
   the session it stopped had not finished its step, the press resumes **that
