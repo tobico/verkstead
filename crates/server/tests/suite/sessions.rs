@@ -73,10 +73,10 @@ use verkstead_render::{
     CommitEvent, CommitPane, CompanionAdded, CompanionMode, CompanionModeChosen, CompanionView,
     ConversationClosed, ConversationSteered, ConversationStopped, ConversationView, DevicesView,
     GrillingStarted, InstallKind, Lifecycle, NoticeEvent, PickedView, PinnedEvent, Process,
-    ProcessPicked, ProfileSaved, PullRequestEvent, Registered, Resolved, Resumed, ServerAttached,
-    SetReading, SetView, Shown, Size, StageListReached, StageState, Started, SteerOpened,
-    Submitted, TargetRecorded, TaskListEvent, TaskListReached, TerminalClosed, TerminalOpened,
-    TerminalView, TerminalsView, TimelineEvent, TranscriptView, Turn, Watching,
+    ProcessPicked, ProfileDeleted, ProfileSaved, PullRequestEvent, Registered, Resolved, Resumed,
+    ServerAttached, SetReading, SetView, Shown, Size, StageListReached, StageState, Started,
+    SteerOpened, Submitted, TargetRecorded, TaskListEvent, TaskListReached, TerminalClosed,
+    TerminalOpened, TerminalView, TerminalsView, TimelineEvent, TranscriptView, Turn, Watching,
 };
 use verkstead_schema::{Direction, Nudge};
 use verkstead_server::attachments::Attachments;
@@ -909,6 +909,17 @@ impl Grilling {
             .find(|profile| profile.name.as_deref() == Some(name))
             .expect("the fixture saved a Profile per role")
             .id
+    }
+
+    /// And remove one, whoever had picked it — which is how a Conversation comes
+    /// to be one there is no account left to launch a session under.
+    async fn remove_profile(&self, profile_id: &str) -> ProfileDeleted {
+        post(
+            &self.app,
+            &format!("/api/ui/profiles/{profile_id}/delete"),
+            &serde_json::json!({}),
+        )
+        .await
     }
 
     /// And Force stop, which is the same press without the waiting.
@@ -12558,6 +12569,125 @@ async fn a_review_session_that_dies_halts_the_run_rather_than_passing_the_branch
         1,
         "with nothing launched behind it: the run does not have another go at a \
          review of its own accord",
+    );
+}
+
+/// **And a review session that could never be started stops the run too**,
+/// rather than leaving the wrap-up holding its checks off for a reading that is
+/// never coming.
+///
+/// The floor under the hold-off — see
+/// [`a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go`], which
+/// is the rule this is the bound on. *Nothing works in a Worktree whose branch
+/// nobody has read* is a wait with no clock on it: the branch stays unread for
+/// as long as the wrap-up is going, so a launch that cannot happen at all is a
+/// Conversation that polls for ever and says nothing. It cannot reach Done,
+/// which waits on the review's settle; the stall sweep passes over it, its
+/// watcher being registered as its driver; and the red check that used to be
+/// the way out of it is now held off like everything else. So the one case where
+/// a reading can never happen is the one that stops the run.
+///
+/// Every reason a launch can fail is a failure worth the same stop — a server
+/// with no image, a sandbox that will not build, an account on another device
+/// that could not be fetched — and the one a test can arrange is the Pairing
+/// being gone. Both of them: the Review Pairing, and the Implementation Pairing
+/// its own picker falls back to where nothing was ever picked for it (see
+/// `runner::under`). Taken away inside the window the review spends getting to
+/// the queue, which is [`Pace::reviewing`]'s, so that what fails is the launch
+/// rather than the picking.
+#[tokio::test]
+async fn a_review_that_could_not_be_started_halts_the_run_rather_than_holding_the_checks_off() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+
+    // Wide enough that both Pairings are gone before the review asks the record
+    // anything, on a machine with other things on its mind.
+    let dawdling = Pace {
+        reviewing: paced(Duration::from_millis(2500)),
+        ..*BRISKLY
+    };
+
+    let fixture = grilling_at_pace(
+        spill,
+        &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
+        &gh_about(RED, "", ""),
+        dawdling,
+        &[],
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    // The pull request is open and the wrap-up has started, which is the moment
+    // the review's own window opens.
+    fixture
+        .until(|view| {
+            (view.state == Lifecycle::Wrapping && pull_request(view).is_some()).then_some(())
+        })
+        .await;
+
+    let review = fixture.profile("review").await;
+    let implementation = fixture.profile("implementation").await;
+
+    assert_eq!(
+        fixture.remove_profile(&review).await,
+        ProfileDeleted::Removed,
+    );
+    assert_eq!(
+        fixture.remove_profile(&implementation).await,
+        ProfileDeleted::Removed,
+        "and the one the review falls back to, so there is no account left to \
+         read the branch under",
+    );
+
+    let stopped = fixture.stopped().await;
+
+    assert!(
+        stopped
+            .html
+            .contains("Reviewing the branch the pull request is on"),
+        "the step is named as the one that did not happen: {:?}",
+        stopped.html,
+    );
+    assert!(
+        stopped
+            .html
+            .contains("No session could be started to read the branch"),
+        "and the reason is that there was nothing to start, rather than a \
+         session that fell over: {:?}",
+        stopped.html,
+    );
+    assert_eq!(
+        fixture.chosen().await,
+        Decision::Verkstead,
+        "a branch nobody has read is not one a restart may carry on past",
+    );
+    assert_eq!(
+        fixture.view().await.blocked_on,
+        Some(stopped.id),
+        "what is waiting is the human, which is the whole of what the stop buys",
+    );
+    assert!(
+        !review_settled(&fixture).await,
+        "and a reading that never happened settles nothing",
+    );
+    assert!(
+        !reviews.exists(),
+        "with nothing having read the branch: {:?}",
+        std::fs::read_to_string(&reviews).ok(),
+    );
+    assert!(
+        !dispatched.exists(),
+        "and nothing dispatched into it either, the red check having been held \
+         off the whole way: {:?}",
+        std::fs::read_to_string(&dispatched).ok(),
+    );
+    assert_eq!(
+        attempts_spent(&fixture, "Rust").await,
+        0,
+        "so the check still has both its goes: what the human is told about is \
+         the branch nobody read, not a suite nobody fixed",
     );
 }
 

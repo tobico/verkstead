@@ -3595,8 +3595,24 @@ pub(crate) enum Reviewed {
         writing: i64,
     },
 
-    /// Nothing to say about it: no session could be started, or the run was
-    /// stopped from outside while it ran.
+    /// **No session was ever started**, so nothing read what it was sent to
+    /// read. Every reason there can be for that is a failure and every one of
+    /// them is logged — see [`launch_holding`], and
+    /// [`crate::sessions::Sessions::start`], which is where the Timeline gets a
+    /// line about it too where the launch got far enough to open an Event.
+    ///
+    /// Told apart from [`Nothing`] because what it leaves behind is different:
+    /// this leaves a step nothing has done and nothing will do unasked, where
+    /// the two below are each already seen to. The wrap-up's review is the
+    /// caller that has to act on the difference — see [`crate::review`].
+    ///
+    /// [`Nothing`]: Reviewed::Nothing
+    NotStarted,
+
+    /// Nothing to say about it: the run was stopped from outside while the
+    /// session ran, or the session ran out of memory and is being carried on.
+    /// Both are seen to already — the first has its stop on the record, and the
+    /// second starts the watchers again behind this.
     Nothing,
 }
 
@@ -3712,7 +3728,12 @@ async fn proposing(
         // And a launch that never happened settled nothing, so what was held for
         // it is made good here instead.
         made_good(state, conversation_id, held, stranded).await;
-        return Reviewed::Nothing;
+
+        // Said as its own answer rather than folded into [`Reviewed::Nothing`]:
+        // the caller is the only one that knows what the step it sent for was
+        // waiting on, and a wrap-up's review is a step nothing else comes back
+        // to. See [`crate::review::never_started`].
+        return Reviewed::NotStarted;
     };
 
     let event_id = session.event_id;
@@ -4714,8 +4735,11 @@ async fn launch_in_turn_holding(
 ///
 /// Both of them were reviewed by whatever built them before there was a Review
 /// Pairing at all, so that is what reviews them now. Without it a wrap-up like
-/// theirs waits for ever on a review nothing can start: the launch would fail,
-/// the review would never settle, and what the human would see is a stall.
+/// theirs has its one reading refused: the launch fails, nothing reads the
+/// branch, and what the human is left with is the stop that says so — see
+/// [`crate::review::never_started`]. Which is a Conversation they have to press
+/// Resume on to get anywhere, over a role they were never offered and cannot
+/// pick. So the fallback is what keeps them reviewable at all.
 ///
 /// **A role picked away never falls back.** *No review* is a settled choice
 /// rather than an empty picker, and what it settles is that no session runs —

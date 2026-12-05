@@ -419,7 +419,10 @@ flowchart LR
   the Worktree — and the poll after the last of them stopped the run over a
   branch no session had read. It holds off until the branch has been read once
   and no longer, so a check red while a cut-off review is picked up again is
-  still a fix session's. A check that goes
+  still a fix session's. **And the waiting has a floor**: a review session that
+  could not be started at all — no account left to run it under, no sandbox to
+  run it in — stops the run and says so, that being the one way a reading never
+  arrives and so the one way the hold-off would never end. A check that goes
   red while the review holds the Worktree folds into that session instead
   (*refined 2026-08-24, building propose-then-fix wrap-up*): the woken review
   reads the PR's check state with the answers and fixes what is failing beside
