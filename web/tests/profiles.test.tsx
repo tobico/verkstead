@@ -947,6 +947,10 @@ describe("logging an account in", () => {
   const SIGNED_OUT_SAID =
     "Its Claude Code account is signed out. Log in to run a session under it.";
 
+  /// What a uuid minted in the page looks like: a version-4 one.
+  const MINTED =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
   /// What a POST to `path` was sent with, the last time it was made.
   const sentTo = (fetching: ReturnType<typeof serving>, path: string) => {
     const calls = fetching.mock.calls.filter(
@@ -1121,6 +1125,42 @@ describe("logging an account in", () => {
 
     await waitFor(() => screen.getByText("Checking the code…"));
     expect(sentTo(fetching, `${LOGIN}/code`)).toEqual({ code: "the-code" });
+  });
+
+  /// And mints that name without `crypto.randomUUID`, which a browser gives
+  /// only to a secure context. The workbench is plain HTTP — see `minted.ts` —
+  /// so on the LAN address a phone reaches it at, the call is simply not
+  /// there: reaching for it threw out of the press, and the card never drew at
+  /// all. Which is the one modal that cannot be the one a phone can't open.
+  it("opens the card where there is no secure context to mint in", async () => {
+    // What an insecure context has in place of it: nothing. Shadowed on the
+    // instance rather than deleted, `randomUUID` living on the prototype.
+    Object.defineProperty(crypto, "randomUUID", {
+      configurable: true,
+      value: undefined,
+    });
+
+    try {
+      const fetching = serving(
+        whenever("/api/ui/profiles", json(SIGNED_OUT)),
+        whenever(LOGIN, json({ state: "Starting" }), "POST"),
+        whenever(
+          LOGIN,
+          json({ state: "Waiting", url: ADDRESS, refused: null }),
+        ),
+      );
+      mountCards();
+
+      await waitFor(() => screen.getByText(reads(FABLE)));
+      fireEvent.click(theCard(reads(FABLE)).querySelector("button")!);
+
+      await waitFor(() => screen.getByText(ADDRESS));
+      expect((sentTo(fetching, LOGIN) as { viewer: string }).viewer).toMatch(
+        MINTED,
+      );
+    } finally {
+      delete (crypto as Partial<Crypto>).randomUUID;
+    }
   });
 
   it("says a refused code was not taken, over the fresh address", async () => {

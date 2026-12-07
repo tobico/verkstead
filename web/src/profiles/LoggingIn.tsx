@@ -44,6 +44,7 @@ import {
 } from "../api/client";
 import type { AgentType, LoginState } from "../api/types";
 import { useReading } from "../freshness";
+import { mintedUuid } from "../minted";
 import styles from "./LoggingIn.module.css";
 
 /// What the modal calls the harness it logs in: the short name the server's own
@@ -81,8 +82,11 @@ export function LoggingIn(props: {
   const queries = useQueryClient();
   const id = createUniqueId();
 
-  // This modal's own name for itself — see the module note.
-  const viewer = crypto.randomUUID();
+  // This modal's own name for itself — see the module note. Minted the way the
+  // page mints every uuid of its own, which is not `crypto.randomUUID`: see
+  // `minted.ts`, and the workbench a phone reaches over plain HTTP, where that
+  // call is not there to make.
+  const viewer = mintedUuid();
   const key = () => ["login", props.profile] as const;
 
   const settled = (state: LoginState) => queries.setQueryData(key(), state);

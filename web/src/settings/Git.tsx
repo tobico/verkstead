@@ -142,6 +142,7 @@ import {
 } from "../api/client";
 import { authorLabel } from "../authors";
 import { useReading } from "../freshness";
+import { mintedUuid } from "../minted";
 import { Listbox, Picker } from "../picking";
 import type {
   Author,
@@ -1400,29 +1401,4 @@ function ConfirmRemoval(props: {
       </div>
     </Modal>
   );
-}
-
-/// A fresh version-4 uuid for an Author **Add author** opens, which is what
-/// the save names it by and the server keeps it under.
-///
-/// Out of `getRandomValues` rather than `randomUUID`, which a browser gives
-/// only to a secure context — and the workbench is reached over plain HTTP on
-/// a LAN as often as on `localhost`.
-function mintedUuid(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-
-  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
-
-  return [
-    hex.slice(0, 4),
-    hex.slice(4, 6),
-    hex.slice(6, 8),
-    hex.slice(8, 10),
-    hex.slice(10, 16),
-  ]
-    .map((part) => part.join(""))
-    .join("-");
 }
