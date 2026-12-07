@@ -2093,7 +2093,10 @@ async fn a_keeper_one_release_ahead_repins_its_annex_before_linking_it() {
         [
             format!("{flakes} nix flake update --flake /etc/nixos verkstead verkstead-binary"),
             "pwd -P".to_owned(),
-            format!("{flakes} nixos-rebuild switch --flake /etc/nixos#verkstead"),
+            format!(
+                "{flakes} sh -c {} nixos-rebuild switch --flake /etc/nixos#verkstead",
+                annex::pinning::COREUTILS_FIRST
+            ),
             "addresses".to_owned(),
         ],
         "relocked, asked where it stands, rebuilt, and then linked"
@@ -2376,7 +2379,10 @@ async fn update_on_a_stopped_box_boots_and_updates_it_without_asking() {
                  nixpkgs nixpkgs-unstable verkstead verkstead-binary"
             ),
             "pwd -P".to_owned(),
-            format!("{flakes} nixos-rebuild switch --flake /etc/nixos#verkstead"),
+            format!(
+                "{flakes} sh -c {} nixos-rebuild switch --flake /etc/nixos#verkstead",
+                annex::pinning::COREUTILS_FIRST
+            ),
         ],
     );
     assert!(boxed.ran().contains(&"addresses".to_owned()), "and linked");
@@ -2442,7 +2448,10 @@ async fn update_on_an_idle_annex_moves_every_input_but_nixos_wsl_and_links_it_ag
                  nixpkgs nixpkgs-unstable verkstead verkstead-binary"
             ),
             "pwd -P".to_owned(),
-            format!("{flakes} nixos-rebuild switch --flake /etc/nixos#verkstead"),
+            format!(
+                "{flakes} sh -c {} nixos-rebuild switch --flake /etc/nixos#verkstead",
+                annex::pinning::COREUTILS_FIRST
+            ),
             "addresses".to_owned(),
         ],
         "relocked, asked where it stands, rebuilt, and linked again"

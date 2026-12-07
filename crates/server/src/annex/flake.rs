@@ -471,6 +471,11 @@ mod tests {
     ///
     /// From unstable because stable's is 0.0.4 and
     /// `docs/agents/git-workflow.md` was measured against 0.1.1.
+    ///
+    /// **Its program alone, never the package**: unstable's installs a `test`
+    /// of its own beside it, which on the system profile shadows coreutils'
+    /// and fails the `test -f` every `nixos-rebuild switch` checks its build
+    /// with — see `box/configuration.nix.in`.
     #[test]
     fn the_box_carries_the_stack_extension_a_session_is_given() {
         let configuration = written_for("winvm", &Binary::Released).configuration;
@@ -481,8 +486,14 @@ mod tests {
         let (packages, _) = packages.split_once("];").unwrap();
 
         assert!(
-            packages.contains("unstable.gh-stack"),
-            "no unstable.gh-stack among the box's packages: {packages}"
+            packages.contains("ln -s ${unstable.gh-stack}/bin/gh-stack $out/bin/gh-stack"),
+            "no unstable gh-stack among the box's packages: {packages}"
+        );
+        assert!(
+            !packages
+                .lines()
+                .any(|line| line.trim() == "unstable.gh-stack"),
+            "the package whole, its `test` and all: {packages}"
         );
         assert!(
             packages.contains("pkgs.gh\n"),
