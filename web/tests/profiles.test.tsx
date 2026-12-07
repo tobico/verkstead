@@ -1296,6 +1296,30 @@ describe("logging an account in", () => {
     expect(screen.queryByText("Starting Claude…")).toBeNull();
   });
 
+  /// And that same state is where a login the server refused to start lands,
+  /// there being nothing for the card to draw — so *Starting* is the one thing
+  /// it must not say there. The refusal is the whole of the news, and the card
+  /// claiming a start over the sentence saying it never happened leaves the
+  /// human to work out which of the two is true.
+  it("doesn't say a login is starting when the open was refused", async () => {
+    const REFUSED_OPEN = "Claude Code isn't installed on this device.";
+
+    serving(
+      whenever("/api/ui/profiles", json(SIGNED_OUT)),
+      whenever(LOGIN, json({ error: REFUSED_OPEN }, 500), "POST"),
+    );
+    mountCards();
+
+    await waitFor(() => screen.getByText(reads(FABLE)));
+    fireEvent.click(theCard(reads(FABLE)).querySelector("button")!);
+
+    await waitFor(() => screen.getByText(REFUSED_OPEN));
+    expect(screen.queryByText("Starting Claude…")).toBeNull();
+
+    // And the way off the card is still there, the backdrop being held.
+    screen.getByText("Cancel");
+  });
+
   /// And the same while the code handed over is being checked, which is the
   /// other state that drew no button of its own.
   it("offers a way out while the code is being checked", async () => {

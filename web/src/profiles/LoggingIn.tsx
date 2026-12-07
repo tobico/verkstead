@@ -142,11 +142,15 @@ export function LoggingIn(props: {
 
       {/* The fallback is what shows before the server has answered the open,
           and what is left when that open fails and the refusal below is the
-          whole of the news: both want a way out. */}
+          whole of the news: both want a way out. Only the first of the two is
+          a start, though — said over a refusal, *Starting* is the card
+          claiming the very thing the sentence under it says never happened. */}
       <Switch
         fallback={
           <>
-            <p class={styles.said}>Starting {harness()}…</p>
+            <Show when={!open.isError}>
+              <p class={styles.said}>Starting {harness()}…</p>
+            </Show>
             <Out close={props.close} />
           </>
         }
