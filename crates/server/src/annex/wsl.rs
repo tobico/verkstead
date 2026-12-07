@@ -32,7 +32,9 @@
 //! missing essential files*. Both of the Annex's own `nix` calls name
 //! `/etc/nixos` as an absolute path and neither wants a directory of the
 //! Keeper's, so `--cd` is on every command inside and `/tmp` is where they
-//! all run. A Keeper standing anywhere at all rebuilds the same way.
+//! all run. A Keeper standing anywhere at all rebuilds the same way. (The
+//! same abort has a second cause, a `test` on the box that is not
+//! coreutils' — see `pinning::COREUTILS_FIRST`.)
 //!
 //! [13367]: https://github.com/NixOS/nix/issues/13367
 //!

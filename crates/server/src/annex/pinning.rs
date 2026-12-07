@@ -43,6 +43,31 @@ pub const TAIL: usize = 12;
 /// them on for the first rebuild.
 const FLAKES: &str = "NIX_CONFIG=experimental-features = nix-command flakes";
 
+/// What `nixos-rebuild` is run under: a shell that puts coreutils' own
+/// directory first on the `PATH` and then becomes the rebuild, `$0` being
+/// `nixos-rebuild` and the rest its arguments.
+///
+/// **Because the check it makes is the running system's.** Before it switches,
+/// `nixos-rebuild` runs `test -f <built>/nixos-version` as a program found on
+/// the `PATH`, and the `PATH` a command inside is given leads with
+/// `/run/current-system/sw/bin` — the profile of the system the box is on
+/// *now*, not the one being switched to. A profile where something else
+/// installed a `test` — unstable's gh-stack 0.3.0 did — fails that check with
+/// its own usage, and `nixos-rebuild` aborts, *your NixOS configuration path
+/// seems to be missing essential files*. The configuration keeps that `test`
+/// out of the box from then on; this is what lets a box that already has it
+/// rebuild its way out.
+///
+/// Coreutils is found as the directory `ls` really is in, `ls` being one
+/// program nothing on the box installs a second of.
+///
+/// **With no double quote in it**, because it crosses a Windows command line
+/// to reach the box, where a quote inside an argument goes over escaped. Nothing
+/// here needs one: an assignment's value is never split, a store path has no
+/// space in it, and the words after it are the fixed ones [`rebuilt`] passes.
+pub const COREUTILS_FIRST: &str =
+    "PATH=$(dirname $(readlink -f /run/current-system/sw/bin/ls)):$PATH; exec $0 $@";
+
 /// Whether the box is pinned to something other than `system`, running
 /// `binary`: its flake says otherwise, or a development build's binary in it is
 /// not the one this Keeper names.
@@ -133,6 +158,13 @@ pub fn relocked(annex: &dyn Backend, inputs: &[&str]) -> anyhow::Result<()> {
 /// into the store, reads here as the directory it ended up in rather than days
 /// later as an abort nobody can place.
 ///
+/// **That abort has a second cause, and it is the one a box has been seen
+/// with.** The refusal is a `test -f` that failed, and a `test` that is not
+/// coreutils' fails it whatever was built — see [`COREUTILS_FIRST`]. The two
+/// are told apart by the path the abort names: a `-source` directory is this
+/// one, and a whole `nixos-system-…` is that one. A box that reads `/tmp` here
+/// and aborts all the same is that one.
+///
 /// `-P` because it is the physical directory `nix` reads rather than the one
 /// the box was asked for, and at `info` because the log is what reads this —
 /// the rebuild's own lines are `debug`, and the default filter keeps neither
@@ -186,7 +218,16 @@ pub fn rebuilt(annex: &dyn Backend, line: &mut dyn FnMut(&str)) -> anyhow::Resul
 
     let status = annex.follow(
         Inside::Root,
-        &[FLAKES, "nixos-rebuild", "switch", "--flake", &flake],
+        &[
+            FLAKES,
+            "sh",
+            "-c",
+            COREUTILS_FIRST,
+            "nixos-rebuild",
+            "switch",
+            "--flake",
+            &flake,
+        ],
         &mut |said| {
             let said = said.trim();
 
@@ -373,6 +414,9 @@ mod tests {
             "root",
             &[
                 FLAKES,
+                "sh",
+                "-c",
+                COREUTILS_FIRST,
                 "nixos-rebuild",
                 "switch",
                 "--flake",
@@ -594,7 +638,7 @@ mod tests {
         error: your NixOS configuration path seems to be missing essential files.\n\
         To avoid corrupting your current NixOS installation, the activation will abort.\n\
         This could be caused by Nix bug: https://github.com/NixOS/nix/issues/13367.\n\
-        This is the evaluated NixOS configuration path: /nix/store/i9x1h0y-source.\n\
+        This is the evaluated NixOS configuration path: /nix/store/j0vn0lgqk7gvz0jpd3ninl9h0kmgkbw7-nixos-system-winvm-26.05.20261121.94c3211.\n\
         Change the directory to somewhere else (e.g., `cd $HOME`) before trying again.\n\
         If you think this is a mistake, you can set the environment variable\n\
         NIXOS_REBUILD_I_UNDERSTAND_THE_CONSEQUENCES_PLEASE_BREAK_MY_SYSTEM to 1\n\

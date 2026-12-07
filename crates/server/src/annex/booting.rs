@@ -945,6 +945,9 @@ mod tests {
                 "root",
                 &[
                     "NIX_CONFIG=experimental-features = nix-command flakes",
+                    "sh",
+                    "-c",
+                    crate::annex::pinning::COREUTILS_FIRST,
                     "nixos-rebuild",
                     "switch",
                     "--flake",
