@@ -11,6 +11,15 @@
 //! running and is shown the same address — see `crate::logins` on the server.
 //! Each modal names itself as it opens, so that the server can tell which
 //! device closed it: the login is killed when the last one does.
+//!
+//! **Which is why this card holds its backdrop.** Every other modal a press
+//! opened closes on a press away from it, and this is the one where that press
+//! is somebody coming back rather than leaving: they were sent to another
+//! window for the code, and the click that returns to Verkstead to paste it
+//! lands on the backdrop. Closing there would kill the login they had just
+//! finished — so `hold` on [`Modal`] turns that one way out off, Escape still
+//! takes the card back, and every state of this card carries a press of its
+//! own.
 
 import {
   Match,
@@ -43,6 +52,22 @@ const CALLED: Partial<Record<AgentType, string>> = {
   Claude: "Claude",
   Agy: "Antigravity",
 };
+
+/// The way out of a state with nothing else to press.
+///
+/// The backdrop being held — see the module note — a state that drew no button
+/// would be one the human could only leave by the Escape key, which is no way
+/// out at all on the phone this is as likely to be read on. Cancel does what
+/// the Waiting state's does: closes the card, and the login with it.
+function Out(props: { close: () => void }): JSX.Element {
+  return (
+    <div class={styles.out}>
+      <button type="button" class="secondary" onClick={() => props.close()}>
+        Cancel
+      </button>
+    </div>
+  );
+}
 
 /// The modal, open over `profile` for as long as it is mounted.
 export function LoggingIn(props: {
@@ -106,12 +131,22 @@ export function LoggingIn(props: {
     (open.error ?? send.error)?.message ?? null;
 
   return (
-    <Modal class={styles.login!} open close={props.close} labelledBy={id}>
+    <Modal class={styles.login!} open hold close={props.close} labelledBy={id}>
       <p id={id} class={styles.title}>
         Log in to {harness()} for {props.called}
       </p>
 
-      <Switch fallback={<p class={styles.said}>Starting {harness()}…</p>}>
+      {/* The fallback is what shows before the server has answered the open,
+          and what is left when that open fails and the refusal below is the
+          whole of the news: both want a way out. */}
+      <Switch
+        fallback={
+          <>
+            <p class={styles.said}>Starting {harness()}…</p>
+            <Out close={props.close} />
+          </>
+        }
+      >
         <Match
           when={((s) => (s?.state === "Waiting" ? s : null))(state())}
         >
@@ -172,6 +207,7 @@ export function LoggingIn(props: {
 
         <Match when={state()?.state === "Checking"}>
           <p class={styles.said}>Checking the code…</p>
+          <Out close={props.close} />
         </Match>
 
         <Match when={state()?.state === "LoggedIn"}>

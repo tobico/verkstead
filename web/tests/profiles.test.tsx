@@ -1199,6 +1199,88 @@ describe("logging an account in", () => {
     expect(screen.queryByText(ADDRESS)).toBeNull();
   });
 
+  /// The one card in the app whose backdrop is dead. The code is fetched in
+  /// another window, so the click that comes back to Verkstead to paste it
+  /// lands there — and a close on it would kill the login one press before it
+  /// finished. What the flag itself does is pinned in `modals.test.tsx`; this
+  /// is that this card is the one that asks for it.
+  it("holds the card through a press on the backdrop", async () => {
+    const fetching = serving(
+      whenever("/api/ui/profiles", json(SIGNED_OUT)),
+      whenever(LOGIN, json({ state: "Starting" }), "POST"),
+      whenever(LOGIN, json({ state: "Waiting", url: ADDRESS, refused: null })),
+      whenever(
+        `${LOGIN}/close`,
+        () => Promise.resolve(new Response(null, { status: 204 })),
+        "POST",
+      ),
+    );
+    mountCards();
+
+    await waitFor(() => screen.getByText(reads(FABLE)));
+    fireEvent.click(theCard(reads(FABLE)).querySelector("button")!);
+    await waitFor(() => screen.getByText(ADDRESS));
+
+    fireEvent.click(screen.getByText(ADDRESS).closest("dialog")!);
+    // Waited past the turn a close would have landed on, so that nothing
+    // having happened is a fact rather than something not yet arrived.
+    await new Promise((go) => setTimeout(go, 0));
+
+    screen.getByText(ADDRESS);
+    expect(askedFor(fetching, `${LOGIN}/close`)).toBe(0);
+  });
+
+  /// And the backdrop held, every state of the card owes the human a press of
+  /// its own. *Starting* is what shows until the server has answered, and a
+  /// login stuck there with no button would be a page with no way off it.
+  it("offers a way out while the login is still starting", async () => {
+    const fetching = serving(
+      whenever("/api/ui/profiles", json(SIGNED_OUT)),
+      whenever(LOGIN, json({ state: "Starting" }), "POST"),
+      whenever(LOGIN, json({ state: "Starting" })),
+      whenever(
+        `${LOGIN}/close`,
+        () => Promise.resolve(new Response(null, { status: 204 })),
+        "POST",
+      ),
+    );
+    mountCards();
+
+    await waitFor(() => screen.getByText(reads(FABLE)));
+    fireEvent.click(theCard(reads(FABLE)).querySelector("button")!);
+    await waitFor(() => screen.getByText("Starting Claude…"));
+
+    fireEvent.click(screen.getByText("Cancel"));
+
+    await waitFor(() => expect(askedFor(fetching, `${LOGIN}/close`)).toBe(1));
+    expect(screen.queryByText("Starting Claude…")).toBeNull();
+  });
+
+  /// And the same while the code handed over is being checked, which is the
+  /// other state that drew no button of its own.
+  it("offers a way out while the code is being checked", async () => {
+    const fetching = serving(
+      whenever("/api/ui/profiles", json(SIGNED_OUT)),
+      whenever(LOGIN, json({ state: "Starting" }), "POST"),
+      whenever(LOGIN, json({ state: "Checking" })),
+      whenever(
+        `${LOGIN}/close`,
+        () => Promise.resolve(new Response(null, { status: 204 })),
+        "POST",
+      ),
+    );
+    mountCards();
+
+    await waitFor(() => screen.getByText(reads(FABLE)));
+    fireEvent.click(theCard(reads(FABLE)).querySelector("button")!);
+    await waitFor(() => screen.getByText("Checking the code…"));
+
+    fireEvent.click(screen.getByText("Cancel"));
+
+    await waitFor(() => expect(askedFor(fetching, `${LOGIN}/close`)).toBe(1));
+    expect(screen.queryByText("Checking the code…")).toBeNull();
+  });
+
   it("says why a login ended without one, and starts another on Try again", async () => {
     const fetching = serving(
       whenever("/api/ui/profiles", json(SIGNED_OUT)),
