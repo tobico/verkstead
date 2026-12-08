@@ -369,6 +369,9 @@ impl Tail {
             Following::Records(records) => records.said_to_be(session),
             Following::Looking => self.said = Some(session.to_owned()),
             Following::Log(_) => {}
+            // And nothing to a plugin harness either: its component answers with
+            // the session it read, so there is nothing here to hold for it.
+            Following::Entries(_) => {}
         }
     }
 
@@ -798,8 +801,13 @@ pub(crate) async fn carried(
     session: &str,
     worktree: &Path,
     home: &crate::sandbox::Home,
-) -> Option<Carried> {
-    let harness = crate::harness::of(profile.agent_type())?;
+) -> Result<Carried, Missing> {
+    // A harness this server has not got is a record there is nothing here to
+    // look for at all — read as nowhere, which is where every other record
+    // nothing can find falls.
+    let Some(harness) = crate::harness::of(profile.agent_type()) else {
+        return Err(Missing::Nowhere);
+    };
 
     harness
         .carried(

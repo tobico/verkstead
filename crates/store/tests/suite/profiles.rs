@@ -1416,7 +1416,6 @@ async fn a_session_records_the_release_its_harness_was_on() {
     set_grilling_pairing(&pool, id, &profile.id, Some(MODEL))
         .await
         .unwrap();
-
     start_grilling(
         &pool,
         id,
@@ -2285,9 +2284,8 @@ async fn a_members_opencode_binding_with_no_login_is_still_a_source() {
     .await
     .unwrap();
 
-    let Account::OpenCode { home } = opencode("theirs") else {
-        unreachable!()
-    };
+    let account = opencode("theirs");
+    let home = account.directory();
 
     merge::<Bindings>(
         &pool,
@@ -2300,6 +2298,7 @@ async fn a_members_opencode_binding_with_no_login_is_still_a_source() {
                 claude_dir: None,
                 config_file: None,
                 home: Some(home.to_string_lossy().into_owned()),
+                paths: Default::default(),
                 login: false,
             },
         }],

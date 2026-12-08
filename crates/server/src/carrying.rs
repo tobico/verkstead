@@ -521,7 +521,7 @@ mod tests {
             "the record that is not here is named by the harness that keeps it: {said:?}",
         );
 
-        let said = Instead::Diverged(AgentType::Claude).saying(Occasion::Arrived);
+        let said = Instead::Diverged(AgentType::CLAUDE).saying(Occasion::Arrived);
 
         assert!(
             said.contains("more than once")
@@ -614,7 +614,7 @@ mod tests {
     /// telling would be the human reading the same bad news twice.
     #[test]
     fn a_cut_off_session_says_which_resume_it_is_and_not_why_it_stopped() {
-        let said = Instead::NoResumeLine(AgentType::Claude).saying(Occasion::CutOff);
+        let said = Instead::NoResumeLine(AgentType::CLAUDE).saying(Occasion::CutOff);
 
         assert!(
             said.contains("The session that stopped here was part way through"),
@@ -641,7 +641,7 @@ mod tests {
     /// where it came from: a cut-off session never went anywhere.
     #[test]
     fn a_cut_off_carried_on_names_the_session_and_no_journey() {
-        let said = carrying_it_on(Occasion::CutOff, AgentType::Claude, "ses_01");
+        let said = carrying_it_on(Occasion::CutOff, AgentType::CLAUDE, "ses_01");
 
         assert!(
             said.contains(
@@ -672,7 +672,7 @@ mod tests {
     fn a_memory_kill_says_what_stopped_the_session_and_not_the_figure() {
         let said = carrying_it_on(
             Occasion::RanOutOfMemory(8 * 1024 * 1024 * 1024),
-            AgentType::Claude,
+            AgentType::CLAUDE,
             "ses_01",
         );
 
@@ -707,7 +707,7 @@ mod tests {
     fn the_occasion_a_row_names_is_read_off_its_own_columns() {
         let standing = |cut_off, memory_killed| store::Continued {
             session_id: "ses_01".to_owned(),
-            agent_type: AgentType::Claude,
+            agent_type: AgentType::CLAUDE,
             widened_by: None,
             kept_here_by: None,
             cut_off,
@@ -740,7 +740,7 @@ mod tests {
 
         let standing = |memory_killed| store::Continued {
             session_id: "ses_01".to_owned(),
-            agent_type: AgentType::Claude,
+            agent_type: AgentType::CLAUDE,
             widened_by: None,
             kept_here_by: None,
             cut_off: true,

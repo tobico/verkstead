@@ -283,15 +283,18 @@ async fn named(
     // the entry they land in over there is the one that device names, and the
     // entry they come out of here is the one that holds them. See
     // [`crate::sandbox::root::under_the_entry`].
-    let holding = match &held.account {
-        store::Account::Claude { claude_dir, .. } => {
-            crate::transcript::entry_holding(&Root::projects_in(claude_dir), &wanted.sessions).await
-        }
+    let holding = match held.account.agent_type() {
+        store::AgentType::CLAUDE => match held.account.path(store::CLAUDE_DIR) {
+            Some(claude_dir) => {
+                crate::transcript::entry_holding(&Root::projects_in(claude_dir), &wanted.sessions)
+                    .await
+            }
+            None => None,
+        },
 
-        store::Account::Codex { .. }
-        | store::Account::Grok { .. }
-        | store::Account::OpenCode { .. }
-        | store::Account::Agy { .. } => None,
+        // Every other harness files its sessions by something other than the
+        // directory they were cut in, so there is no entry to tell apart.
+        _ => None,
     };
 
     let platform = crate::platform::Platform::HERE;

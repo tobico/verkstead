@@ -197,6 +197,17 @@ pub(crate) const OPENCODE_DATA: &str = super::OPENCODE_DATA_INSIDE_HOME;
 /// Where OpenCode keeps a login, inside its home: **the store, not a file of
 /// its own.**
 ///
+/// **The 1.x `auth.json` is gone with the 1.x line.** Read off opencode 2.3.0:
+/// the credentials are rows of a `credential` table inside `opencode.db`, and a
+/// fresh account that has logged in has no `auth.json` anywhere. So there is no
+/// file to link into a root, none to hand back, and none to carry on an account
+/// mirror; what stands in each of those places is a read-only `SELECT` or the
+/// `auth export` / `auth import` pair — see [`crate::opencode`], which is the
+/// whole of it.
+///
+/// Named all the same, because *where the login is* is still a question asked
+/// of an account — see [`login_at`] — and for OpenCode the answer is this
+/// database.
 pub(crate) const OPENCODE_STORE: &str = ".local/share/opencode/opencode.db";
 
 /// The configuration files OpenCode reads for the user, inside its config
@@ -893,7 +904,7 @@ impl Root {
     /// account — which is what makes a login made inside a session reach the
     /// mirror the next session under that Profile runs from.
     pub(crate) fn lends_a_login(&self) -> bool {
-        matches!(self.harness, Harness::OpenCode) && !self.memory
+        self.harness.0.lends_its_login() && !self.memory
     }
 
     /// Where the login is, inside the account's directory — the store itself
@@ -2201,7 +2212,7 @@ pub(crate) fn under_the_entry(parts: Vec<Part>, entry: Option<&str>) -> Vec<Part
 
     parts
         .into_iter()
-        .map(|part| match part.label {
+        .map(|part| match part.label.as_ref() {
             WORKTREE => Part {
                 inside: inside.clone(),
                 ..part
@@ -2972,12 +2983,12 @@ mod tests {
             named,
             vec![
                 Part {
-                    label: REPO,
+                    label: REPO.into(),
                     inside: Path::new(PROJECTS).join(entry_named(&repo)),
                     whose: Whose::Everything,
                 },
                 Part {
-                    label: WORKTREE,
+                    label: WORKTREE.into(),
                     inside: Path::new(PROJECTS).join(&cut_as),
                     whose: Whose::Everything,
                 },
@@ -3734,9 +3745,10 @@ mod tests {
         std::fs::create_dir_all(account.join(".local/share/opencode")).unwrap();
         std::fs::write(account.join(OPENCODE_STORE), "a store\n").unwrap();
 
-        let held = mirrored(&crate::store::Account::OpenCode {
-            home: account.clone(),
-        });
+        let held = mirrored(&crate::store::Account::home(
+            crate::store::AgentType::OPENCODE,
+            account.clone(),
+        ));
 
         assert_eq!(held.len(), 1, "the configuration and nothing else");
         assert_eq!(held[0].0, PathBuf::from(".config/opencode/opencode.json"));

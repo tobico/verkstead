@@ -316,7 +316,7 @@ async fn a_conversation_carried_on_after_a_cut_off_names_no_set() {
 
     let continued = Continued {
         session_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_owned(),
-        agent_type: AgentType::Claude,
+        agent_type: AgentType::CLAUDE,
         widened_by: None,
         kept_here_by: None,
         cut_off: true,
@@ -349,7 +349,7 @@ async fn a_conversation_carried_on_after_a_memory_kill_carries_the_ceiling() {
 
     let continued = Continued {
         session_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".to_owned(),
-        agent_type: AgentType::Claude,
+        agent_type: AgentType::CLAUDE,
         widened_by: None,
         kept_here_by: None,
         cut_off: true,
@@ -441,7 +441,7 @@ async fn the_last_ending_is_the_newest_sessions_and_is_absent_for_one_verkstead_
         &pool,
         id,
         "11111111-1111-4111-8111-111111111111",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -458,7 +458,7 @@ async fn the_last_ending_is_the_newest_sessions_and_is_absent_for_one_verkstead_
         &pool,
         id,
         "22222222-2222-4222-8222-222222222222",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -537,7 +537,7 @@ async fn an_ending_says_whether_the_session_was_killed_for_passing_its_ceiling()
         &pool,
         id,
         "11111111-1111-4111-8111-111111111111",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -556,7 +556,7 @@ async fn an_ending_says_whether_the_session_was_killed_for_passing_its_ceiling()
         &pool,
         id,
         "22222222-2222-4222-8222-222222222222",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -584,7 +584,7 @@ async fn an_ending_says_whether_the_session_was_killed_for_passing_its_ceiling()
         &pool,
         id,
         "33333333-3333-4333-8333-333333333333",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -616,7 +616,7 @@ async fn an_ending_says_whether_the_session_was_killed_for_passing_its_ceiling()
 ///
 /// Answers with the Event it printed into, as its neighbours do.
 async fn ran_out(pool: &SqlitePool, id: i64, session: &str) -> i64 {
-    let event = killed(pool, id, session, AgentType::Claude).await;
+    let event = killed(pool, id, session, AgentType::CLAUDE).await;
 
     end_session(
         pool,
@@ -699,7 +699,7 @@ async fn a_session_that_ended_any_other_way_breaks_the_row_of_kills() {
         &pool,
         id,
         "33333333-3333-4333-8333-333333333333",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -725,7 +725,7 @@ async fn a_session_that_ended_any_other_way_breaks_the_row_of_kills() {
         &pool,
         id,
         "55555555-5555-4555-8555-555555555555",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -749,7 +749,7 @@ async fn a_session_that_ended_any_other_way_breaks_the_row_of_kills() {
         &pool,
         id,
         "77777777-7777-4777-8777-777777777777",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 

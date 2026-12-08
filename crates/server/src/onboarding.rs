@@ -778,11 +778,6 @@ impl Machine {
         rows
     }
 
-    /// And what one harness's row says: the probe of the program a session of
-    /// it is launched as.
-    pub(crate) fn harness_row(&self, agent_type: store::AgentType) -> DependencyState {
-        self.installed(sessions::binary(agent_type))
-    }
 
     /// Every agent account already in this server's home, in the order the
     /// harness rows are drawn.
@@ -794,7 +789,7 @@ impl Machine {
     /// again: one answer, so the tick and the row cannot disagree.
     ///
     /// **What a card asks of that row is whether the harness is installed at
-    /// all** — see [`installed_at_all`] — which is the one place that differs
+    /// all** — see [`present`] — which is the one place that differs
     /// from the row's own tick. An opencode on the 1.x line is a row with work
     /// to do and an account that can perfectly well be taken on as a Profile:
     /// what that Profile says until the install is lifted is
@@ -868,7 +863,7 @@ impl Machine {
     ///
     /// Blocks: one `PATH` walk, and one `--version` where that walk found an
     /// opencode and this server knows its Data Directory.
-    fn harness_row(&self, agent_type: store::AgentType) -> DependencyState {
+    pub(crate) fn harness_row(&self, agent_type: store::AgentType) -> DependencyState {
         let standing = self.reaches(sessions::binary(agent_type));
 
         if !releases::reads_a_release(agent_type) {
@@ -1793,29 +1788,6 @@ fn there(dependencies: &[DependencyView], dependency: Row) -> bool {
         .any(|row| Row::of(&row.dependency) == dependency && present(&row.state))
 }
 
-/// And whether the machine has the program at all, which is the same row read
-/// one step less strictly: a release this build does not run is a program that
-/// is installed.
-///
-/// **The accounts step's question rather than the objective's.** A card asks
-/// whether there is a harness here for an account to become a Profile under,
-/// and an opencode 1.x is one — the Profile reads
-/// [`verkstead_render::Broken::HarnessTooOld`] until the install is lifted,
-/// which is the surface that finding belongs on. Nothing else reads a row this
-/// way: the tick, the step and the verdict are all [`present`]'s.
-fn installed_at_all(dependencies: &[DependencyView], dependency: Dependency) -> bool {
-    dependencies.iter().any(|row| {
-        row.dependency == dependency
-            && (present(&row.state)
-                || matches!(
-                    &row.state,
-                    DependencyState::Absent {
-                        seen: Some(Seen::TooOld { .. }),
-                        ..
-                    }
-                ))
-    })
-}
 
 /// Whether a row is one the objective can be met with, which is that the
 /// machine has the thing.
@@ -3434,7 +3406,7 @@ echo {token}
         let machine = machine(Platform::Linux, dir.path()).against(dir.path());
 
         assert_eq!(
-            machine.harness_row(store::AgentType::OpenCode),
+            machine.harness_row(store::AgentType::OPENCODE),
             DependencyState::Absent {
                 trouble: None,
                 seen: Some(Seen::TooOld {
@@ -3450,7 +3422,7 @@ echo {token}
         program(&at, "#!/bin/sh\necho 'opencode v2.4.2'\n");
 
         assert_eq!(
-            machine.harness_row(store::AgentType::OpenCode),
+            machine.harness_row(store::AgentType::OPENCODE),
             DependencyState::Present {
                 at: Some(at.to_string_lossy().into_owned()),
                 target: None,
@@ -3481,8 +3453,8 @@ echo {token}
         let machine = machine(Platform::Linux, dir.path()).against(dir.path());
 
         for (agent_type, program) in [
-            (store::AgentType::OpenCode, "opencode"),
-            (store::AgentType::Claude, "claude"),
+            (store::AgentType::OPENCODE, "opencode"),
+            (store::AgentType::CLAUDE, "claude"),
         ] {
             assert_eq!(
                 machine.harness_row(agent_type),
@@ -3514,7 +3486,7 @@ echo {token}
         let machine = machine(Platform::Linux, dir.path()).against(Path::new(""));
 
         assert_eq!(
-            machine.harness_row(store::AgentType::OpenCode),
+            machine.harness_row(store::AgentType::OPENCODE),
             DependencyState::Present {
                 at: Some(at.to_string_lossy().into_owned()),
                 target: None,
@@ -3527,7 +3499,7 @@ echo {token}
     /// release is the Profile's own row to say.
     ///
     /// **Which is the one place a card reads its row less strictly than the
-    /// tick does** — see [`installed_at_all`]. The Profile made here reads
+    /// tick does** — see [`present`]. The Profile made here reads
     /// `HarnessTooOld` until the install is lifted, pointing at setup, and a
     /// card saying *OpenCode isn't on this machine* over an opencode that is
     /// on it would be the one sentence in this step that is not true.
@@ -3536,11 +3508,11 @@ echo {token}
     fn an_account_whose_opencode_is_the_1x_line_is_still_offered() {
         let dir = tempfile::tempdir().unwrap();
 
-        an_account(dir.path(), store::AgentType::OpenCode);
+        an_account(dir.path(), store::AgentType::OPENCODE);
         program(&dir.path().join("opencode"), "#!/bin/sh\necho 1.19.6\n");
 
         let machine = machine(Platform::Linux, dir.path()).against(dir.path());
-        let probed = machine.probed();
+        let probed = machine.probed(&[]);
 
         let [found] = probed.accounts.as_slice() else {
             panic!("the one account in this home: {:?}", probed.accounts);
@@ -3552,7 +3524,7 @@ echo {token}
         );
 
         assert!(
-            !there(&probed.dependencies, Dependency::OpenCode),
+            !there(&probed.dependencies, Row::OPENCODE),
             "and the row it was read off still says there is work to do",
         );
     }

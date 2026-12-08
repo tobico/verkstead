@@ -32,7 +32,6 @@ use verkstead_render::{ModelsListed, ProfileAccount};
 
 use crate::AppState;
 use crate::sandbox::{OPENCODE_CONFIG_INSIDE_HOME, OPENCODE_DATA_INSIDE_HOME};
-use crate::store;
 use crate::unseen::Unseen;
 
 /// How long one listing is waited on before it is given up: **thirty seconds**.
@@ -68,7 +67,7 @@ pub(crate) async fn listed(state: &AppState, account: &ProfileAccount) -> Models
         }
 
         Some((
-            machine.found(Path::new(harness.binary()))?,
+            machine.found(harness.binary())?,
             account.directory().to_owned(),
         ))
     })

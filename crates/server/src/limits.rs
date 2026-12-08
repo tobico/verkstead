@@ -1087,10 +1087,10 @@ mod tests {
     #[test]
     fn a_carried_on_session_of_every_other_backend_opens_with_it_down() {
         for agent_type in [
-            Codex,
-            Grok,
-            store::AgentType::OpenCode,
-            store::AgentType::Agy,
+            store::AgentType::CODEX,
+            store::AgentType::GROK,
+            store::AgentType::OPENCODE,
+            store::AgentType::AGY,
         ] {
             assert!(
                 !Watch::on(1, 2, "fable".to_owned(), agent_type, Having::Carried).raised,

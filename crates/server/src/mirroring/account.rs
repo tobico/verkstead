@@ -280,13 +280,13 @@ pub async fn fetched(
     // That second one is [`root::login_inside`]'s `None` above, and it is an
     // OpenCode mirror's ordinary case rather than a refusal: such a mirror
     // holds its configuration alone.
-    if kept_in(agent_type, &under).is_none() {
+    let Some(account) = kept_in(agent_type, &under) else {
         // Only a plugin's harness is ever missing, and its uuid is no name to
         // show: the plugin that would say what it is called is what is not here.
         return Err(Refusal::ours(
             "The plugin its harness comes from isn't installed on this device.".to_owned(),
         ));
-    }
+    };
 
     // What came down in the login, taken before the answer is written down and off
     // the answer rather than off the file: this is the one thing the ending has to
@@ -1489,7 +1489,7 @@ mod tests {
 
         written(
             mirror.path(),
-            store::AgentType::Claude,
+            store::AgentType::CLAUDE,
             &answer("first\n"),
             false,
         )
@@ -1503,7 +1503,7 @@ mod tests {
 
         written(
             mirror.path(),
-            store::AgentType::Claude,
+            store::AgentType::CLAUDE,
             &answer("later\n"),
             false,
         )
@@ -1522,7 +1522,7 @@ mod tests {
 
         written(
             mirror.path(),
-            store::AgentType::Claude,
+            store::AgentType::CLAUDE,
             &answer("stale\n"),
             true,
         )

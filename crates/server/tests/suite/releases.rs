@@ -334,7 +334,7 @@ async fn a_press_under_a_1x_opencode_is_refused_by_name() {
         workbench.pressed(conversation).await,
         GrillingStarted::ProfileBroken(ProfileTrouble {
             broken: Broken::HarnessTooOld,
-            agent_type: AgentType::OpenCode,
+            agent_type: AgentType::OPENCODE,
         }),
     );
     assert_eq!(
@@ -405,7 +405,7 @@ async fn a_2x_opencode_starts_and_its_release_goes_on_the_record() {
 
     assert_eq!(
         ran.agent_type,
-        Some(store::AgentType::OpenCode),
+        Some(store::AgentType::OPENCODE),
         "which harness ran it",
     );
     assert_eq!(

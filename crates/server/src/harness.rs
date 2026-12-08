@@ -266,6 +266,18 @@ pub(crate) trait Harness: Send + Sync {
         false
     }
 
+    /// Whether the account's login is *lent* to a root rather than copied into
+    /// it: a harness that writes to its login as it runs, so that a copy would
+    /// strand whatever it wrote there and a second session would start signed
+    /// out.
+    ///
+    /// OpenCode alone, whose login is a row in the store it keeps open — see
+    /// [`crate::sandbox::root::Root::lends_a_login`], which is this and a root
+    /// that does not already share the memory holding it.
+    fn lends_its_login(&self) -> bool {
+        false
+    }
+
     /// Whether a session on `platform` is given a copy of the login rather
     /// than a link to it — see [`crate::sandbox::root::Root::login_copied`].
     fn login_copied(&self, _platform: Platform) -> bool {

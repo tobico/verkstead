@@ -213,7 +213,7 @@ fn rendered() -> String {
             writeln!(
                 o,
                 "login of: {:?}",
-                Root::login_of(&account, memory).map(|path| said(tmp, &path))
+                Root::login_of(&account).map(|path| said(tmp, &path))
             )
             .unwrap();
 
@@ -227,7 +227,7 @@ fn rendered() -> String {
             }
 
             for (attached, servers) in [("none", &[][..]), ("one", &servers[..])] {
-                for (path, contents) in root.written(&built, servers) {
+                for (path, contents) in root.written(&built, servers, None) {
                     writeln!(
                         o,
                         "written ({attached}): {}\n{}\n.",

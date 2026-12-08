@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use verkstead_render::Broken;
 
 use super::{
-    Carrying, Declared, HOME_REFUSED, Harness, Line, MODEL, PROMPT, Resume, SESSION, SignedOut,
+    Carrying, Declared, HOME_REFUSED, Harness, Line, PROMPT, Resume, SESSION, SignedOut,
     said,
 };
 use crate::platform::Platform;
@@ -277,6 +277,12 @@ impl Harness for OpenCode {
         true
     }
 
+    /// Lent: opencode holds its store open and writes the login back into it as
+    /// the session runs.
+    fn lends_its_login(&self) -> bool {
+        true
+    }
+
     fn configuration(&self) -> Vec<PathBuf> {
         root::OPENCODE_CONFIGS
             .iter()
@@ -354,6 +360,7 @@ impl Harness for OpenCode {
         vec![Some(root::opencode_config(
             root::OPENCODE_CONFIGS.map(|file| std::fs::read_to_string(config.join(file)).ok()),
             &[],
+            None,
         ))]
     }
 

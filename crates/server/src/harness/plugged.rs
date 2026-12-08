@@ -341,10 +341,15 @@ impl Harness for Plugged {
     /// **An export that fails is a root with none of the configuration in it**,
     /// said in the log: the session starts on the account's login, its memory
     /// and the manifest's settings, rather than not at all.
+    ///
+    /// `model` is not written into any of them: a plugged harness takes its
+    /// model on the command line, from the template its manifest declares. A
+    /// file is what a harness whose command line will not carry one gets.
     fn configured(
         &self,
         found: Vec<Option<Vec<u8>>>,
         servers: &[AttachedServer],
+        _model: Option<&str>,
     ) -> Vec<(PathBuf, Vec<u8>)> {
         let found = self
             .configured_files()
@@ -473,10 +478,15 @@ impl Harness for Plugged {
 
         Box::pin(async move {
             let mut entries = Entries::of(reader, 0);
+            // Nothing the reader can find is nowhere, the way it is for every
+            // other harness: a plugged one's record is read through its own
+            // component, and a component that answers with no entry at all is
+            // one whose session left none behind. See [`Missing::Nowhere`].
             let Ok(Some(answered)) = entries.answered().await else {
-                return None;
+                return Err(crate::transcript::Missing::Nowhere);
             };
-            Some(Carried::Entries {
+
+            Ok(Carried::Entries {
                 taken: answered.len(),
             })
         })
@@ -490,13 +500,19 @@ impl Harness for Plugged {
     }
 
     /// The model the manifest names for `role`, or its default.
-    fn model(&self, role: store::Role) -> &str {
-        self.agent
-            .models
-            .roles
-            .iter()
-            .find(|(declared, _)| *declared == role)
-            .map_or(&self.agent.models.default, |(_, model)| model)
+    ///
+    /// Always one: a manifest declares a `default`, so there is no plugged
+    /// harness whose model has to be asked of an account — which is what the
+    /// trait's `None` means.
+    fn model(&self, role: store::Role) -> Option<&str> {
+        Some(
+            self.agent
+                .models
+                .roles
+                .iter()
+                .find(|(declared, _)| *declared == role)
+                .map_or(&self.agent.models.default, |(_, model)| model),
+        )
     }
 
     /// The manifest's list, in the order it declares them.

@@ -105,9 +105,9 @@ pub use plugins::{
 pub use profiles::{
     AccountFile, AccountLogin, AccountLoginTaken, AccountSignedOut, AgentType, Broken,
     HarnessEntry, HarnessInstall, HarnessModel, HarnessPath, LoginOver, MemoryFile, MemoryLeft,
-    MemoryWanted, PairingView, PickedView, ProfileAccount, ProfileChoice, ProfileChosen,
-    ProfileDeleted, ProfileDevice, ProfileEdit, ProfileEntry, ProfileSaved, ProfileTrouble,
-    RepoPairingsView, RoleChoice,
+    MemoryWanted, ModelsListed, PairingView, PickedView, ProfileAccount, ProfileChoice,
+    ProfileChosen, ProfileDeleted, ProfileDevice, ProfileEdit, ProfileEntry, ProfileSaved,
+    ProfileTrouble, RepoPairingsView, RoleChoice,
 };
 pub use push::{PushKey, RelayedNews, Subscribed, Subscription, Unsubscribe};
 pub use remote::{RemoteBanner, RemoteView, ServeEdit, ServePress, ServeView};

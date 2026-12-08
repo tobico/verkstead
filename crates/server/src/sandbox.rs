@@ -8319,26 +8319,10 @@ mod tests {
                 Platform::Windows,
                 profile,
                 &store::Account::home(store::AgentType::OPENCODE, account.path().to_owned()),
-                true
             ),
             None,
             "an OpenCode account is joined in by junctions alone"
         );
-
-        // With memory off, its login alone is hard-linked into a data directory of
-        // the root's own.
-        let opencode = across_volumes(
-            Platform::Windows,
-            profile,
-            &store::Account::home(
-                store::AgentType::OPENCODE,
-                PathBuf::from(r"D:\accounts\someone"),
-            ),
-            false,
-        )
-        .expect("an OpenCode login on another drive is one a hard link cannot join in");
-
-        assert_eq!(written(&opencode), Some(b"D:".to_vec()));
 
         // And a Codex account, whose root is given its login by hard link.
         let codex = across_volumes(
@@ -8348,7 +8332,6 @@ mod tests {
                 store::AgentType::CODEX,
                 PathBuf::from(r"D:\accounts\someone\.codex"),
             ),
-            true,
         )
         .expect("a Codex login on another drive is one a hard link cannot join in");
 
@@ -8361,7 +8344,6 @@ mod tests {
                     store::AgentType::CODEX,
                     PathBuf::from(r"C:\Users\someone\.codex")
                 ),
-                true
             ),
             None,
             "and one on the profile's drive joins in"
@@ -8375,7 +8357,6 @@ mod tests {
                 store::AgentType::GROK,
                 PathBuf::from(r"D:\accounts\someone\.grok"),
             ),
-            true,
         )
         .expect("a Grok login on another drive is one a hard link cannot join in");
 

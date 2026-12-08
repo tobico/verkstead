@@ -789,7 +789,7 @@ world reader {
         );
         let settings = |found: &[u8]| {
             harness
-                .configured(vec![Some(found.to_vec()), None], &[])
+                .configured(vec![Some(found.to_vec()), None], &[], None)
                 .into_iter()
                 .find(|(path, _)| path == Path::new("settings.json"))
                 .map(|(_, contents)| contents)
@@ -893,7 +893,7 @@ world reader {
         );
 
         let prefs = root
-            .written(built, &[])
+            .written(built, &[], None)
             .into_iter()
             .find(|(path, _)| path == Path::new("/built/.config/stub/prefs.json"))
             .map(|(_, contents)| serde_json::from_slice::<serde_json::Value>(&contents).unwrap());

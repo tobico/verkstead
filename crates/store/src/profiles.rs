@@ -130,6 +130,26 @@ impl AgentType {
     pub const OPENCODE: Self = Self("opencode");
     pub const AGY: Self = Self("agy");
 
+    /// Whether a session of this harness needs a **login file** to run at all.
+    ///
+    /// What says whether an account with none can still be lent to a device it
+    /// is not bound on — see [`Unbound::lending`]. Claude, Codex, Grok and the
+    /// Antigravity CLI are given their credentials by that file and by nothing
+    /// else, so an account of theirs without one is a session that comes up
+    /// logged out wherever it runs. **OpenCode runs without one**: its free
+    /// models answer with no credentials at all, and a provider it has a key
+    /// for keeps that key in the store — so an account with no login is one
+    /// that has not logged in to a provider, not one that has lapsed, and a
+    /// copy of it runs exactly what it runs where it is bound.
+    ///
+    /// **A harness a plugin declares is taken to need one**, which is the safe
+    /// way round: what it really needs is its manifest's to say, and lending an
+    /// account whose login never crossed would be a session coming up logged
+    /// out with nothing saying why.
+    pub fn needs_a_login(self) -> bool {
+        self != Self::OPENCODE
+    }
+
     /// The id this harness is written down as: a built-in's word, a plugin's
     /// uuid.
     ///
@@ -200,24 +220,6 @@ static INTERNED: std::sync::Mutex<std::collections::BTreeSet<&'static str>> =
 impl std::fmt::Display for AgentType {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.0)
-    }
-
-    /// Whether a session of this type needs a **login file** to run at all.
-    ///
-    /// What says whether an account with none can still be lent to a device
-    /// it is not bound on — see [`Unbound::lending`]. Claude, Codex, Grok and
-    /// the Antigravity CLI are given their credentials by that file and by
-    /// nothing else, so an account of theirs without one is a session that
-    /// comes up logged out wherever it runs. **OpenCode runs without one**:
-    /// its free models answer with no credentials at all, and a provider it
-    /// has a key for keeps that key in the file — so an account with no file
-    /// is one that has not logged in to a provider, not one that has lapsed,
-    /// and a copy of it runs exactly what it runs where it is bound.
-    pub fn needs_a_login(self) -> bool {
-        match self {
-            Self::Claude | Self::Codex | Self::Grok | Self::Agy => true,
-            Self::OpenCode => false,
-        }
     }
 }
 

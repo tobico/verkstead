@@ -331,7 +331,7 @@ impl Agents {
     ///
     /// Blocks: a `PATH` walk and a handful of `stat`s.
     pub(crate) fn harness_program(&self, agent_type: store::AgentType) -> Option<PathBuf> {
-        if agent_type != store::AgentType::OpenCode {
+        if agent_type != store::AgentType::OPENCODE {
             return None;
         }
 
