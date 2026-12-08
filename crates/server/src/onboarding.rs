@@ -3544,7 +3544,7 @@ echo {token}
         program(&dir.path().join("opencode"), "#!/bin/sh\necho 1.19.6\n");
 
         let machine = machine(Platform::Linux, dir.path()).against(dir.path());
-        let probed = machine.probed(&[]);
+        let probed = machine.probed(&[], &[]);
 
         let [found] = probed.accounts.as_slice() else {
             panic!("the one account in this home: {:?}", probed.accounts);

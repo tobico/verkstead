@@ -3099,7 +3099,7 @@ mod tests {
     fn codex_carrying(account: Option<&str>, servers: &[AttachedServer]) -> Vec<u8> {
         crate::harness::of(crate::store::AgentType::CODEX)
             .expect("Codex's plugin loads")
-            .configured(vec![account.map(|text| text.as_bytes().to_vec())], servers)
+            .configured(vec![account.map(|text| text.as_bytes().to_vec())], servers, NO_MODEL)
             .into_iter()
             .find(|(path, _)| path == Path::new("config.toml"))
             .map(|(_, bytes)| bytes)

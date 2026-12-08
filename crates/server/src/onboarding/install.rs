@@ -158,12 +158,6 @@ const OPENCODE: Npm = Npm {
 /// is installed.
 const OPENCODE_1: &str = "opencode-ai";
 
-/// And Codex's, which replaces nothing.
-const CODEX: Npm = Npm {
-    package: "@openai/codex",
-    replacing: None,
-};
-
 /// What that absence adds, which is the same two packages on all three package
 /// managers.
 const NODE: &[&str] = &["nodejs", "npm"];
@@ -2538,7 +2532,10 @@ fn on_windows(dependency: Row) -> OnWindows {
         Row::Wsl => unreachable!("the WSL row is worked by `annexing`"),
 
         // A plugin's whose manifest names its npm package — see [`packaged`].
-        Row::Harness(_) => OnWindows::FromNpm(npm_package(dependency, Platform::Windows)),
+        Row::Harness(_) => OnWindows::FromNpm(Npm {
+            package: npm_package(dependency, Platform::Windows),
+            replacing: None,
+        }),
     }
 }
 
@@ -2633,7 +2630,10 @@ fn installs(packager: Packager, dependency: Row) -> Installs {
         Row::Wsl => unreachable!("the WSL row is worked by `annexing`"),
 
         // A plugin's whose manifest names its npm package — see [`packaged`].
-        Row::Harness(_) => Installs::FromNpm(npm_package(dependency, Platform::Linux)),
+        Row::Harness(_) => Installs::FromNpm(Npm {
+            package: npm_package(dependency, Platform::Linux),
+            replacing: None,
+        }),
     }
 }
 

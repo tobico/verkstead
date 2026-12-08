@@ -524,7 +524,7 @@ impl Harness for Plugged {
             .iter()
             .map(|file| std::fs::read(self.directory(account).join(file)).ok())
             .collect();
-        let mut answered = self.configured(found, &[]);
+        let mut answered = self.configured(found, &[], None);
 
         files
             .iter()
