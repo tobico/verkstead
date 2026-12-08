@@ -4453,8 +4453,7 @@ async fn a_resume_on_a_server_that_runs_no_agents_carries_nothing_on() {
         notices(&view),
     );
     assert_eq!(
-        view.state,
-        "grilling",
+        view.state, "grilling",
         "and the Conversation is where it was, the press having recomputed what \
          ought to be running and found nothing to run it with",
     );
@@ -12381,8 +12380,7 @@ async fn the_stop_over_a_diverged_branch_closes_nothing() {
     let waiting = opened(&app, holder).await;
 
     assert_eq!(
-        waiting.state,
-        "done",
+        waiting.state, "done",
         "and the holder is where it was: a stop is a press that closed nothing",
     );
     assert_eq!(

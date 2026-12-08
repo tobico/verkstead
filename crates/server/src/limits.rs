@@ -840,7 +840,13 @@ mod tests {
 
         let mut watch = Watch {
             phrase: None,
-            ..Watch::on(1, 2, "opencode".to_owned(), AgentType::CLAUDE, Having::ItsOwn)
+            ..Watch::on(
+                1,
+                2,
+                "opencode".to_owned(),
+                AgentType::CLAUDE,
+                Having::ItsOwn,
+            )
         };
 
         watch.printed(banner);

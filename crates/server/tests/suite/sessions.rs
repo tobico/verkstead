@@ -75,7 +75,7 @@ use verkstead_render::{
     Adopted, AgentOutputEvent, AnswerAttached, Attached, BaseRecorded, BriefSaved, Capture,
     CommitEvent, CommitPane, CompanionAdded, CompanionMode, CompanionModeChosen, CompanionView,
     ConversationClosed, ConversationSteered, ConversationStopped, ConversationView, DevicesView,
-    GrillingStarted, InstallKind, NoticeEvent, PickedView, PinnedEvent, Process, ProcessPicked,
+    GrillingStarted, InstallKind, NoticeEvent, PickedView, PinnedEvent, ProcessPicked,
     ProfileDeleted, ProfileSaved, ProvidedProcess, PullRequestEvent, Registered, Resolved, Resumed,
     ServerAttached, SetReading, SetView, Shown, Size, StageListReached, StageState, Started,
     SteerOpened, Submitted, TargetRecorded, TaskListEvent, TaskListReached, TerminalClosed,
@@ -100,8 +100,7 @@ use verkstead_server::{
     router_running_sessions_answering_devices,
 };
 use verkstead_store::{
-    Decision, StageOf, continue_on_arrival, nothing_else, stage_roadmap,
-    the_last_session,
+    Decision, StageOf, State, continue_on_arrival, nothing_else, stage_roadmap, the_last_session,
 };
 
 /// The device every Conversation started here is ranked by, named the way a
@@ -13717,9 +13716,7 @@ async fn a_review_that_could_not_be_started_halts_the_run_rather_than_holding_th
     // The pull request is open and the wrap-up has started, which is the moment
     // the review's own window opens.
     fixture
-        .until(|view| {
-            (view.state == "wrapping" && pull_request(view).is_some()).then_some(())
-        })
+        .until(|view| (view.state == "wrapping" && pull_request(view).is_some()).then_some(()))
         .await;
 
     let review = fixture.profile("review").await;
@@ -21103,8 +21100,7 @@ async fn a_follow_up_cut_off_mid_answer_is_carried_on_rather_than_sent_for_a_pul
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        "follow-up",
+        view.state, "follow-up",
         "a stop leaves the Conversation where it is",
     );
     assert_eq!(
@@ -21116,7 +21112,7 @@ async fn a_follow_up_cut_off_mid_answer_is_carried_on_rather_than_sent_for_a_pul
     let pool = open_database(&fixture.database).await.unwrap();
 
     assert!(
-        nothing_else(&pool, fixture.id, State::FollowUp)
+        nothing_else(&pool, fixture.id, &State::named("follow-up"))
             .await
             .unwrap(),
         "and the round the human answered carries the Nothing-else mark, which is \
@@ -21167,8 +21163,7 @@ async fn a_follow_up_cut_off_mid_answer_is_carried_on_rather_than_sent_for_a_pul
         "the Timeline says which of the two resumes it was: {notices:?}",
     );
     assert_eq!(
-        view.state,
-        "follow-up",
+        view.state, "follow-up",
         "and the follow-up is still the follow-up: the job did not change under \
          the resume",
     );
@@ -22541,8 +22536,7 @@ async fn a_follow_up_whose_harness_fell_over_mid_round_is_carried_on() {
         "and the Timeline says which of the two resumes it was: {notices:?}",
     );
     assert_eq!(
-        view.state,
-        "follow-up",
+        view.state, "follow-up",
         "and the follow-up is still the follow-up",
     );
 }
@@ -22679,8 +22673,7 @@ async fn the_sign_out_incident_carries_the_follow_up_on_rather_than_sending_for_
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        "follow-up",
+        view.state, "follow-up",
         "a stop leaves the Conversation where it is",
     );
     assert_eq!(
@@ -22692,7 +22685,7 @@ async fn the_sign_out_incident_carries_the_follow_up_on_rather_than_sending_for_
     let pool = open_database(&fixture.database).await.unwrap();
 
     assert!(
-        nothing_else(&pool, fixture.id, State::FollowUp)
+        nothing_else(&pool, fixture.id, &State::named("follow-up"))
             .await
             .unwrap(),
         "and the round the human answered carries the Nothing-else mark: all \
@@ -27873,7 +27866,7 @@ async fn closing_the_foot_while_a_stage_is_in_flight_says_nothing() {
 /// says is not coming.
 #[tokio::test]
 async fn closing_the_last_stage_in_flight_under_a_closed_foot_says_what_wont_start() {
-    let (fixture, _investigating, _stub) = a_stage_waiting_behind_an_investigation(*BRISKLY).await;
+    let (fixture, investigating, _stub) = a_stage_waiting_behind_an_investigation(*BRISKLY).await;
 
     let stages = stages_of(&fixture, 3).await;
 
@@ -38459,8 +38452,7 @@ async fn an_investigation_cut_off_mid_round_is_carried_on() {
         "and the Timeline says which of the two resumes it was: {notices:?}",
     );
     assert_eq!(
-        view.state,
-        "investigating",
+        view.state, "investigating",
         "and the investigation is still the investigation",
     );
 

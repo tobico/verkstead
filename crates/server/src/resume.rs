@@ -1604,7 +1604,7 @@ pub(crate) fn ran_out_of_memory(
             return;
         };
 
-        let resumed = match driven(conversation.state) {
+        let resumed = match driven(&conversation.state) {
             true => {
                 recompute(
                     state,
@@ -1623,7 +1623,7 @@ pub(crate) fn ran_out_of_memory(
                 refused(
                     state,
                     conversation_id,
-                    conversation.state,
+                    &conversation.state,
                     refusal,
                     "when the session that ran out of memory was carried on",
                 )

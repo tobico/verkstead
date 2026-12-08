@@ -786,7 +786,6 @@ impl Machine {
         rows
     }
 
-
     /// Every agent account already in this server's home, in the order the
     /// harness rows are drawn.
     ///
@@ -1798,7 +1797,6 @@ fn there(dependencies: &[DependencyView], dependency: Row) -> bool {
         .iter()
         .any(|row| Row::of(&row.dependency) == dependency && present(&row.state))
 }
-
 
 /// Whether a row is one the objective can be met with, which is that the
 /// machine has the thing.

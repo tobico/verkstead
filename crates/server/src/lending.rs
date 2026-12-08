@@ -307,7 +307,6 @@ impl Lent {
         self
     }
 
-
     /// What the sessions launched here are building, where they are.
     ///
     /// Two rules hang off it, and they are the one rule: a session that builds

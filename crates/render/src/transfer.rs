@@ -444,7 +444,7 @@ pub struct StageAdopting {
     /// state beside this, and that is the one read. Defaulted, for the reports
     /// of the release that first sent this without it.
     #[serde(default)]
-    pub state: Option<crate::Lifecycle>,
+    pub state: Option<String>,
 }
 
 /// The pull request a stage away from home opened as it joined its roadmap's

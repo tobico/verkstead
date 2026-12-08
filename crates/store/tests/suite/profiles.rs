@@ -1447,9 +1447,11 @@ async fn a_session_records_the_release_its_harness_was_on() {
     set_grilling_pairing(&pool, id, &profile.id, Some(MODEL))
         .await
         .unwrap();
-    start_grilling(
+
+    start_in(
         &pool,
         id,
+        &State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         Path::new("/var/lib/verkstead/worktrees/verkstead-amber-kestrel"),
         &[],

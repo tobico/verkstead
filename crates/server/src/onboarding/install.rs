@@ -3217,10 +3217,7 @@ mod tests {
         // And beside Codex, which replaces nothing: one removal naming the one
         // package that has a predecessor, and one install naming both.
         assert_eq!(
-            line(&plan(
-                &machine(Distro::Arch),
-                &[Row::CODEX, Row::OPENCODE],
-            )),
+            line(&plan(&machine(Distro::Arch), &[Row::CODEX, Row::OPENCODE],)),
             "pacman -S --noconfirm nodejs npm && npm uninstall -g opencode-ai && \
              npm install -g @openai/codex @opencode/cli",
         );
@@ -3783,10 +3780,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         crate::stand_ins::program(&dir.path().join(NPM), "#!/bin/sh\nexit 0\n");
 
-        let plan = plan(
-            &stated(Distro::MacOsIntel, dir.path()),
-            &[Row::OPENCODE],
-        );
+        let plan = plan(&stated(Distro::MacOsIntel, dir.path()), &[Row::OPENCODE]);
 
         let [opencode] = plan.units.as_slice() else {
             panic!("the one row, and one unit for it: {plan:?}");

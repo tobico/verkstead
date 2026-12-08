@@ -43,8 +43,8 @@ use verkstead_render::{
     Adopted, Attached, AttachedPackView, AttachedServerView, AttachmentRemoved, AttachmentView,
     BaseRecorded, BranchRenamed, BriefSaved, CheckedOut, CompanionAdded, CompanionBaseRecorded,
     CompanionBranchRenamed, CompanionMode, CompanionModeChosen, CompanionRefusal, CompanionRemoved,
-    Confirming, ConversationClosed, ConversationMove, GrillingStarted, OfferedPack, OtherAuthor,
-    PackAttached, PackRemoved, PairingView, PickedView, ProcessPicked, ProfileEntry,
+    Confirming, ConversationClosed, ConversationMove, GrillingStarted, Moving, OfferedPack,
+    OtherAuthor, PackAttached, PackRemoved, PairingView, PickedView, ProcessPicked, ProfileEntry,
     ProfileTrouble, RememberedRole, RepoPairingsView, RepoSwitched, RoleWanted, ServerAttached,
     ServerRemoved, Started, TakenUp, TargetRecorded, Uncommitted, Worktree,
 };
@@ -1887,7 +1887,7 @@ pub(crate) async fn start_grilling(state: &AppState, id: i64) -> Result<Grilling
     // place and for the same reason: an opencode 1.x reads as broken below and
     // the press is refused by name, rather than a session coming up on a line
     // that backend has never heard of — see [`crate::releases::asked`].
-    crate::releases::asked(state, chosen(&conversation)).await;
+    crate::releases::asked(state, chosen(&conversation).iter()).await;
 
     // Read as rows rather than judged off the ids, which is the same reading the
     // pane gets — a Profile whose pair has gone is not one to launch a session
@@ -2868,7 +2868,7 @@ pub(crate) async fn adopt(state: &AppState, id: i64) -> Result<Adopted> {
     // place and for the same reason: an opencode 1.x reads as broken below and
     // the press is refused by name, rather than a session coming up on a line
     // that backend has never heard of — see [`crate::releases::asked`].
-    crate::releases::asked(state, chosen(&conversation)).await;
+    crate::releases::asked(state, chosen(&conversation).iter()).await;
 
     if let Some(refusal) = unready(&wanted(state, &conversation).await?) {
         return Ok(refusal.adopting());
@@ -3872,7 +3872,7 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
     // place and for the same reason: an opencode 1.x reads as broken below and
     // the press is refused by name, rather than a session coming up on a line
     // that backend has never heard of — see [`crate::releases::asked`].
-    crate::releases::asked(state, chosen(&conversation)).await;
+    crate::releases::asked(state, chosen(&conversation).iter()).await;
 
     // Read as rows rather than judged off the ids, exactly as a grill start
     // reads them: a Profile whose pair has gone is not one to run a session

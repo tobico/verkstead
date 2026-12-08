@@ -267,13 +267,14 @@ pub(crate) async fn described(state: &AppState, conversation_id: i64, home: &str
         branch: conversation.branch,
         stacks_on: stacks_on.flatten(),
         live: conversation_id,
-        state: Some(drawn(conversation.state)),
+        state: Some(drawn(&conversation.state)),
     })
 }
 
 /// The state as it crosses the link: the word the record holds.
 fn drawn(state: &store::State) -> String {
     state.stored().to_owned()
+}
 
 /// What [`described`] could tell an heir about a stage.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,4 +306,3 @@ impl Described {
         }
     }
 }
-

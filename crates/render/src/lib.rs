@@ -57,7 +57,7 @@ pub use conversations::{
     ConversationEntry, ConversationMove, ConversationPorts, ConversationSteered,
     ConversationStopped, ConversationUnarchived, ConversationView, DeclaredStateEntry,
     DeviceStanding, DroppedRow, GrillingStarted, HandoffEvent, InFront, ManualTaskEvent, MemoEvent,
-    MemoPressed, MemoRetirement, MergedRow, Merging, MovedEvent, NewAdoption, NewCompanion,
+    MemoPressed, MemoRetirement, MergedRow, Merging, MovedEvent, Moving, NewAdoption, NewCompanion,
     NewConversation, NewRank, NoticeEvent, NoticeLogIn, OfferedPack, OfferedView, OpenTerminal,
     OtherAuthor, PackAttached, PackRemoved, Parked, PendingSteerView, Pick, Picking, PinnedEvent,
     PortsView, PreviewView, ProcessChoice, ProcessEntry, ProcessPicked, ProposalView,

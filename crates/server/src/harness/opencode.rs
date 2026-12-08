@@ -7,8 +7,7 @@ use std::time::SystemTime;
 use verkstead_render::Broken;
 
 use super::{
-    Carrying, Declared, HOME_REFUSED, Harness, Line, PROMPT, Resume, SESSION, SignedOut,
-    said,
+    Carrying, Declared, HOME_REFUSED, Harness, Line, PROMPT, Resume, SESSION, SignedOut, said,
 };
 use crate::platform::Platform;
 use crate::sandbox::root::{self, Part, Place, Whose};

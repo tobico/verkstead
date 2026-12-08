@@ -621,7 +621,6 @@ pub(crate) async fn across(state: &AppState, conversation_id: i64) -> Option<Str
     Some(listed.join("\n"))
 }
 
-
 /// The review session is over: settle the review, send the work back to be
 /// built, or stop the run.
 ///

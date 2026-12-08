@@ -346,11 +346,7 @@ async fn a_press_under_a_1x_opencode_is_refused_by_name() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        refused.state,
-        store::Conversation::DRAFT,
-        "nothing was started"
-    );
+    assert_eq!(refused.state, store::State::DRAFT, "nothing was started");
     assert_eq!(refused.worktree, None, "and nothing was checked out");
 }
 

@@ -202,7 +202,7 @@ async fn braked(
         &state.nudges,
         conversation_id,
         crate::stopping::Decided::Verkstead,
-        crate::stalls::driving(lifecycle),
+        crate::stalls::driving(&lifecycle),
         &enough(ceiling, in_a_row),
         Some(event_id),
     )
