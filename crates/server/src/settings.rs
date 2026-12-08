@@ -4306,7 +4306,6 @@ mod tests {
             settings
                 .save_config(&Config::of(
                     None,
-                    Languages::default(),
                     Cleanup::default(),
                     AtOnce::default(),
                     ConflictResolution::Merge,
@@ -4600,7 +4599,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::of(Some("2".to_owned()), Some("6".to_owned()), false),
                 ConflictResolution::Merge,
