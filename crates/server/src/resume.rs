@@ -848,8 +848,8 @@ async fn mid_turn(
             }
 
             match crate::runner::stage_to_plan(state, conversation_id, worktree, base).await {
-                Some(_) => MidTurn::PartWayThrough,
-                None => MidTurn::BetweenSteps,
+                true => MidTurn::PartWayThrough,
+                false => MidTurn::BetweenSteps,
             }
         }
 

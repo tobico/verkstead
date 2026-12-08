@@ -960,12 +960,12 @@ fn standing_on(
 /// way in, and a pane saying its roots wait on a review would be waiting on one
 /// that is never coming.
 ///
-/// One reading does look at a closed Conversation's roadmap:
-/// [`crate::continuing::closed`], which says what the close stranded. It says
-/// nothing of a roadmap whose own Conversation never wrapped up, and this is why
-/// — the roots it would name read as ready only because the hold here has gone,
-/// and the human closing a roadmap they decided against is not asking for it
-/// back.
+/// No reading here looks at a closed Conversation's roadmap to say what the
+/// close stranded — main says that sentence at the close and this architecture
+/// has nowhere to say it. Were one added, it would have to say nothing of a
+/// roadmap whose own Conversation never wrapped up: the roots it would name
+/// read as ready only because the hold here has gone, and the human closing a
+/// roadmap they decided against is not asking for it back.
 ///
 /// And held for the starts nobody asked for alone: a press reads
 /// [`ready_when_asked`], which holds nothing here.
