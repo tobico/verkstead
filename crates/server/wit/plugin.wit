@@ -508,6 +508,23 @@ interface host {
   /// is settled at once and the answer is `lacking`.
   forge-checks: func(pull-request: pull-request) -> result<suite, unforged>;
 
+  /// Whether **nobody has read this branch yet** — a wrap-up whose review has
+  /// not run, and is not over, stopped or settled.
+  ///
+  /// Asked in front of a check's goes, so that a suite already red when the
+  /// pull request opened cannot spend them and stop the run before the review
+  /// has read a line: the reading is what a wrap-up settles on, and a human
+  /// told about a red check instead of a branch is told the wrong thing. A
+  /// poll inside that window spends nothing and writes nothing — looking again
+  /// later costs the check none of its goes.
+  ///
+  /// Only until the branch has been read **once**: a review whose session is
+  /// gone has read it, so the window before the next launch is still a fix
+  /// session's to take. The waiting has a floor — a review session that could
+  /// not be launched at all stops the run instead, so a reading that can never
+  /// happen is not a wrap-up that waits for ever.
+  review-unread: func() -> bool;
+
   /// Everything said on it, in the order it was said. Where the Forge has no
   /// review, the `comments` watcher over it is settled at once and the answer
   /// is `lacking`.

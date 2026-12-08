@@ -896,6 +896,10 @@ impl host::Host for Hosted {
         host::Host::forge_checks(&mut self.lent, pull_request).await
     }
 
+    async fn review_unread(&mut self) -> wasmtime::Result<bool> {
+        host::Host::review_unread(&mut self.lent).await
+    }
+
     async fn forge_comments(
         &mut self,
         pull_request: world::PullRequest,

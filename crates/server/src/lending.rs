@@ -296,19 +296,6 @@ impl Lent {
         self
     }
 
-    /// And a Set the human has already answered that **nobody will now read**,
-    /// where a way back in found one.
-    ///
-    /// The other half of the same promise as [`Lent::holding`], and said rather
-    /// than locked: a Set already answered has nobody idling on it, so what a
-    /// launch that never happens costs there is the Answers reaching no session
-    /// at all. A launch that gets a session away owes nothing — see
-    /// [`crate::carrying::stranded`], which is what says it where one does not,
-    /// and [`crate::runner::made_good`], which says it from the other end.
-    pub(crate) fn stranding(mut self, stranded: Option<i64>) -> Lent {
-        self.stranded = stranded;
-        self
-    }
 
     /// What the sessions launched here are building, where they are.
     ///
@@ -1038,9 +1025,27 @@ impl host::Host for Lent {
 
                 Ok(Ok(self.watch(session, expected, taken_ends(ends), held)))
             }
-            Ok(None) => Ok(self.refused("The session couldn't be started.")),
+
+            // A review that could not be launched **at all** stops the run,
+            // rather than being tried again next round for ever: the checks are
+            // held off until the branch has been read — see
+            // [`crate::review::unread`] — so a reading that can never happen is
+            // the one case where that wait has no end. Every other skill is
+            // tried again, which is what the component does with a refusal.
+            Ok(None) => {
+                if skill == crate::review::REVIEWING {
+                    crate::review::never_started(&state, conversation_id).await;
+                }
+
+                Ok(self.refused("The session couldn't be started."))
+            }
             Err(error) => {
                 tracing::error!(error = ?error, conversation_id, "a session could not be started");
+
+                if skill == crate::review::REVIEWING {
+                    crate::review::never_started(&state, conversation_id).await;
+                }
+
                 Ok(self.refused("The session couldn't be started."))
             }
         }
@@ -1435,6 +1440,14 @@ impl host::Host for Lent {
         pull_request: world::PullRequest,
     ) -> wasmtime::Result<Result<world::Suite, world::Unforged>> {
         Ok(crate::forge::checks(&self.state, self.conversation_id, pull_request).await)
+    }
+
+    /// Whether nobody has read this branch yet, so the checks are looked at
+    /// again later rather than spending a go — see
+    /// [`crate::review::unread`], which is the whole of the question, and
+    /// [`crate::review::never_started`], which is the floor under the wait.
+    async fn review_unread(&mut self) -> wasmtime::Result<bool> {
+        Ok(crate::review::unread(&self.state, self.conversation_id).await)
     }
 
     async fn forge_comments(

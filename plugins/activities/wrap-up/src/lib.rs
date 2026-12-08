@@ -579,6 +579,16 @@ impl<'a> Watching<'a> {
             host::settle(&Watcher::Checks(pull_request.clone()));
         }
 
+        // Nobody has read this branch yet, so the checks are looked at again
+        // next round rather than acted on: a suite already red when the pull
+        // request opened would otherwise spend its goes and stop the run before
+        // the review read a line, and the human would be told about a red check
+        // instead of a branch. Nothing is spent and nothing is written — see
+        // `review-unread`, which is asked in front of the goes for that reason.
+        if !checks_off && host::review_unread() {
+            return Look::Nothing;
+        }
+
         let suite = match checks_off || self.lacking.contains(&key) {
             true => None,
             false => match host::forge_checks(pull_request) {

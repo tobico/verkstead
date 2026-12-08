@@ -490,6 +490,11 @@ pub(crate) async fn standing_for_a_launch(state: &AppState, conversation_id: i64
     }
 }
 
+/// The skill the review session runs inside, which the Wrap-up Activity asks
+/// for by name — see `REVIEWING` in the component. Named here because a launch
+/// of it that cannot be made is the one launch the host stops the run over.
+pub(crate) const REVIEWING: &str = "verkstead/reviewing";
+
 /// Stop the run: no session could be started to read the branch, so nothing has
 /// reviewed it and nothing is going to.
 ///
@@ -515,7 +520,7 @@ pub(crate) async fn standing_for_a_launch(state: &AppState, conversation_id: i64
 /// why — a launch that failed before the Timeline Event is one of the ways in.
 /// What the launch did have to say is in the log, and on the Timeline where it
 /// got far enough to open an Event to say it in.
-async fn never_started(state: &AppState, conversation_id: i64) {
+pub(crate) async fn never_started(state: &AppState, conversation_id: i64) {
     tracing::error!(
         conversation_id,
         "no session could be started to read the branch, so the run stops rather than hold \
@@ -609,25 +614,6 @@ pub(crate) async fn across(state: &AppState, conversation_id: i64) -> Option<Str
     Some(listed.join("\n"))
 }
 
-/// Pick up a review whose session is no longer there, whatever the human has or
-/// has not answered.
-///
-/// The Worktree is in hand — see [`wanted_now`] — so there is no agent left in it,
-/// and the Set on `set_id` is a proposal with nobody behind it. Which is a stop
-/// either way: the one session that could have finished this review is gone, and
-/// no other is ever sent to finish somebody else's.
-///
-/// **Unanswered**, and the questions go off as the run stops — see
-/// [`abandoned`]. **Answered**, and the deciding was done with nothing here
-/// knowing how much of the doing followed it — see [`dropped`]. Resume is the
-/// branch read again either way.
-async fn unattended(state: &AppState, conversation_id: i64, set_id: i64) {
-    if unanswered(state, set_id).await {
-        return abandoned(state, conversation_id, set_id, None).await;
-    }
-
-    dropped(state, conversation_id, set_id).await
-}
 
 /// The review session is over: settle the review, send the work back to be
 /// built, or stop the run.
@@ -663,6 +649,10 @@ pub(crate) async fn over(
             conversation_id,
             "the review session was stopped from outside, so nothing is asked about it"
         );
+
+        return;
+    }
+
     // A session that put its findings up and then went — cleanly or otherwise —
     // leaves a Set with nobody behind it for as long as the run is stopped, so
     // the run stops rather than waiting on an answer nothing here would act on.

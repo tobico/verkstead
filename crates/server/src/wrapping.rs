@@ -313,12 +313,11 @@ pub(crate) async fn record(
             // pushed, so GitHub is already running the checks and nobody else is
             // going to look — and nobody has read the branch at all.
             //
-            // Beside a wrap-up already under way, the Activity is running — it
-            // is what launched the session that opened this — so what starts is
-            // the host's watchers over what it opened, and not a second one.
-            match door {
-                Door::TheMove => watching(state, conversation_id),
-                Door::Beside => watchers(state, conversation_id),
+            // Beside a wrap-up already under way there is nothing more to
+            // start: the Activity is running — it is what launched the session
+            // that opened this — and it watches what was opened from here on.
+            if door == Door::TheMove {
+                watching(state, conversation_id);
             }
         }
         // The run was stopped from outside while the last step was landing, or
@@ -482,38 +481,7 @@ pub(crate) fn named(watched: &Watched) -> String {
 /// happens; see [`crate::review::wanted_now`], where that is said, and
 /// [`crate::review::picked_up`], which is the carry-on itself.
 pub(crate) fn watching(state: &AppState, conversation_id: i64) {
-    watchers(state, conversation_id);
     wrap_up(state, conversation_id, None);
-}
-
-/// The watchers the host still runs beside the Activity: every pull request's
-/// comments, the companions covered, and the branch reviewed. The checks are
-/// the Activity's own.
-pub(crate) fn watchers(state: &AppState, conversation_id: i64) {
-    driving(state, conversation_id, crate::comments::watching);
-
-    // The companions covered, and then the branch read — one task rather than
-    // two, because the second of them waits on the first. One review reads the
-    // whole of the work, and *the whole of it* is what covering settles: which
-    // pull requests there are, and so what has been said on each of them. A
-    // review started beside it would be given the Conversation's own pull
-    // request's comments and leave the companion's standing for a batch session
-    // to be dispatched about ungated — which is the thing folding them into the
-    // review exists to prevent.
-    //
-    // A wrap-up whose companions are already covered spends a read of the record
-    // per companion on this and gets to the review, and one that stops here —
-    // work committed in a companion with no pull request — has a review that asks
-    // whether the run has stopped before it reads a line.
-    driving(
-        state,
-        conversation_id,
-        |state: AppState, conversation_id| async move {
-            covering(state.clone(), conversation_id).await;
-
-            crate::review::run(state, conversation_id).await
-        },
-    );
 }
 
 /// Start the **Wrap-up** Activity on `conversation_id`, registered as a driver

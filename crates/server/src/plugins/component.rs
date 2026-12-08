@@ -725,6 +725,10 @@ mod unlent {
             Err(refused())
         }
 
+        async fn review_unread(&mut self) -> wasmtime::Result<bool> {
+            Err(refused())
+        }
+
         async fn forge_comments(
             &mut self,
             _pull_request: activity_types::PullRequest,

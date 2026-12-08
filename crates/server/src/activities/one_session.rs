@@ -443,7 +443,12 @@ pub(crate) async fn follow_inline(state: AppState, conversation_id: i64, driving
 ///   session launched into it could only dead-end on the same missing thing
 ///   when it came to push, and the halt is what reaches the human on their
 ///   phone.
-pub(crate) async fn inline_again(state: AppState, conversation_id: i64, driving: Driving) {
+pub(crate) async fn inline_again(
+    state: AppState,
+    conversation_id: i64,
+    driving: Driving,
+    again: crate::runner::Again,
+) {
     // A run the human is still being asked where to start has not started, and
     // its open Set is the wait — a restart reaching it included. See
     // [`crate::placing::inline_waiting`].
@@ -469,7 +474,15 @@ pub(crate) async fn inline_again(state: AppState, conversation_id: i64, driving:
             // Resume.
             crate::wrapping::opened(&state, conversation_id, None).await
         }
-        Err(github::Trouble::NoPullRequest) => follow_inline(state, conversation_id, driving).await,
+        // Nothing of this step is on the branch, so a session that ran here was
+        // part way through it — and this is where it is carried on, there being no
+        // other launch in this driver to spend the row. See
+        // [`crate::resume::cut_off_at_the_launch`].
+        Err(github::Trouble::NoPullRequest) => {
+            crate::resume::cut_off_at_the_launch(&state, conversation_id, again).await;
+
+            follow_inline(state, conversation_id, driving).await
+        }
         Err(trouble) => {
             tracing::warn!(
                 conversation_id,
