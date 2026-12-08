@@ -4212,7 +4212,7 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
                     // drafts like any other, so its setup card put those rows
                     // there like any other's.
                     for companion in companions {
-                        let beside = plan(&data_dir, &gh, id, &head, companion, &planned)
+                        let beside = plan(&data_dir, &*gh, id, &head, companion, &planned)
                             .map_err(Unmade::taking_up)?;
 
                         planned.push(beside);
@@ -4239,35 +4239,6 @@ pub(crate) async fn take_up(state: &AppState, id: i64, confirming: &Confirming) 
                     Err(refusal)
                 }
             }
-
-            let (holds, commit) = settled(&repo, &head)?;
-
-            let mut planned = vec![Checkout {
-                companion: None,
-                repo,
-                path,
-                holds,
-                commit: commit.clone(),
-            }];
-
-            // And the companions beside it, by the same [`plan`] both other
-            // presses use: a Conversation taking something up drafts like any
-            // other, so its setup card put those rows there like any other's.
-            for companion in companions {
-                let beside = plan(&data_dir, &*gh, id, &head, companion, &planned)
-                    .map_err(Unmade::taking_up)?;
-
-                planned.push(beside);
-            }
-
-            // Held from the first directory this makes to the record naming it,
-            // as both other presses hold it and for their reason — see
-            // [`crate::AppState::checkouts`].
-            let making = checkouts.blocking_lock_owned();
-
-            make(&planned).map_err(Unmade::taking_up)?;
-
-            Ok((commit, recorded(&planned), making))
         }
     })
     .await?;

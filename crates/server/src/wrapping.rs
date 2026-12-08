@@ -508,10 +508,10 @@ pub(crate) fn named(watched: &Watched) -> String {
 /// used to differ over one thing — the review, a press reading past one found
 /// asking and every other way in stopping over it a second time — and ADR-0030
 /// took that difference away: a review whose session is gone is carried on from
-/// whichever way back in finds it, the resolve press included. So `reviewing` is
-/// plumbing the component's world still asks for rather than a fork in what
-/// happens; see [`crate::review::wanted_now`], where that is said, and
-/// [`crate::review::picked_up`], which is the carry-on itself.
+/// took that difference away: a review whose session is gone is carried on from
+/// whichever way back in finds it, the resolve press included. So there is no
+/// argument here, and what the wrap-up watches is the **Wrap-up** Activity's
+/// own — see [`crate::review::wanted_now`] and [`crate::review::picked_up`].
 pub(crate) fn watching(state: &AppState, conversation_id: i64) {
     wrap_up(state, conversation_id, None);
 }

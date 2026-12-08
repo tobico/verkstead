@@ -1795,10 +1795,9 @@ async fn running_stages_side_by_side_goes_in_and_comes_back() {
 /// **The section here is the instructions one**, which has no control for the
 /// tick and so can only send it as the page read it. Main's version of this
 /// used the Language support section and its size, which is no longer a section
-/// of this page: a Language is a plugin now, switched and sized on the Plugins
-/// page, and this save does not carry languages at all. The contract is the
-/// page's rather than any one section's, so it is read through a section that
-/// is still here.
+/// of this page at all: a Language is a plugin, and its size is saved through
+/// its own pane — see `plugins/settings.rs`. The contract is the page's rather
+/// than any one section's, so it is read through a section that is still here.
 #[tokio::test]
 async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
     let (_dir, app) = app().await;
@@ -1809,7 +1808,7 @@ async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": {
                 "roadmap_stages": "",

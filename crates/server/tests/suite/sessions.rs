@@ -14429,7 +14429,7 @@ async fn a_review_that_could_not_be_started_halts_the_run_rather_than_holding_th
     let fixture = grilling_at_pace(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(RED, "", ""),
+        gh_about(RED, "", ""),
         dawdling,
         &[],
     )
@@ -14679,102 +14679,132 @@ async fn a_review_cut_off_on_its_ask_is_carried_on_with_its_questions_open() {
         dropped = quoted(&dropped),
     );
 
-    let fixture = grilling_spilling(spill, &stub, gh.clone()).await;
+    let fixture = grilling_spilling(
+        spill,
+        &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
+        gh_pull_request(),
+    )
+    .await;
 
     worked_to_empty(&fixture).await;
     until_asking(&fixture, &reviews).await;
 
+    let reading = outputs(&fixture.view().await)
+        .last()
+        .expect("the review session is on the Timeline")
+        .id;
+
+    // The findings go up, and the session that would have read the answers dies
+    // where it stood.
     let set = fixture.ask(REVIEW).await;
+    std::fs::write(&dropped, "").unwrap();
 
-    // A second server over the same database, which is what a restart is: the
-    // session idling on that ask does not exist as far as it is concerned.
-    let _restarted = fixture.restarted(&stub, gh.clone()).await;
+    let stopped = fixture.stopped().await;
 
-    let _stopped = fixture.stopped().await;
+    assert!(
+        stopped.html.contains("still yours to answer"),
+        "the Notice says the questions stand: {:?}",
+        stopped.html,
+    );
+    assert!(
+        !stopped.html.contains("closed unanswered"),
+        "and nothing claims they went off: {:?}",
+        stopped.html,
+    );
 
-    // Pressed once that session has really gone, rather than as soon as the stop
-    // is on the Timeline — and over a suite that is not red yet, so that nothing
-    // has been dispatched into the Worktree either. A session leaves the register
-    // before the stop over it is written, so the checks watcher's poll inside
-    // that gap would find a free Worktree and dispatch the fix session a red
-    // check is owed, and the press would land over a session already working.
-    // Such a press starts nothing, which is a thing of its own rather than this
-    // test — see
-    // [`a_resume_refused_over_a_working_session_leaves_the_stop_standing`].
-    fixture
+    let standing = sets(&fixture.view().await)
+        .into_iter()
+        .find(|asked| asked.set_id == set)
+        .expect("the Set the cut-off session asked is on the Timeline")
+        .standing
+        .clone();
+
+    assert!(
+        matches!(standing, verkstead_render::Standing::Waiting(_)),
+        "with the question set still the human's to answer: {standing:?}",
+    );
+
+    assert_eq!(fixture.resume().await, Resumed::Resumed);
+
+    let resumed = fixture
         .until(|view| {
             outputs(view)
-                .last()
-                .filter(|output| !output.running)
-                .map(|_| ())
+                .into_iter()
+                .find(|output| output.id > reading && output.lines > 0)
+                .map(|output| output.id)
         })
         .await;
 
-    let deadline = Instant::now() + *PATIENCE;
+    let said = fixture.capture(resumed).await.replace("\r\n", "\n");
 
-    loop {
-        match fixture.resume().await {
-            Resumed::Resumed => break,
-            // Nothing is running and the stop stands, so this is the register
-            // catching up with what the Timeline already said. Pressed again,
-            // which is the press a human would simply make again.
-            Resumed::AlreadyDriven => {
-                assert!(
-                    Instant::now() < deadline,
-                    "the press was never taken: something drove this Conversation \
-                     for the whole of the wait",
-                );
-
-                pause(Duration::from_millis(25)).await;
-            }
-            refused => panic!("the press was refused: {refused:?}"),
-        }
-    }
-
-    // And now the check goes red, which lets the checks watcher into the
-    // Worktree the review is still waiting out its window for: the fix session
-    // is dispatched inside that window, and the suite reads green from its
-    // prompt on, so it is the only one — see `red_between`.
-    std::fs::write(&red, "").unwrap();
-
-    until_written(&dispatched).await;
-
-    // So the newest session on the record is that fix session, and the branch is
-    // read afresh rather than its conversation picked up as the review's.
-    let told = until_written_by(&reviews, 2).await;
-
-    assert_eq!(
-        prompts(&told).len(),
-        2,
-        "the branch was read a second time rather than a stranger's conversation \
-         carried on: {told}",
+    assert!(
+        said.contains("carried on"),
+        "the harness was told to resume the review that was cut off: {said:?}",
+    );
+    assert!(
+        said.contains(&format!("verkstead answers {set}")),
+        "and primed with the Set it was idling on and the line that reads its \
+         Answers: {said:?}",
     );
 
     let view = fixture.view().await;
 
-    assert_eq!(
-        view.state, "wrapping",
-        "the Conversation did not reach Done over a Set nobody answered",
-    );
     assert!(
-        !notices(&view)
-            .iter()
-            .any(|notice| notice.contains("carries it on")),
-        "and nothing says a conversation was carried on here: {:?}",
+        notices(&view).iter().any(|notice| notice
+            .contains("The session that stopped here was part way through")
+            && notice.contains("carries it on")),
+        "the Timeline says which of the two resumes this was: {:?}",
         notices(&view),
     );
 
     let standing = sets(&view)
         .into_iter()
         .find(|asked| asked.set_id == set)
-        .expect("the Set the gone review asked is on the Timeline")
+        .expect("the Set is still on the Timeline")
         .standing
         .clone();
 
     assert!(
-        matches!(standing, verkstead_render::Standing::LockedUnanswered(_)),
-        "with its questions closed as they are on every other way the resume \
-         cannot be made: {standing:?}",
+        matches!(standing, verkstead_render::Standing::Waiting(_)),
+        "and it is open in front of the session that came back for it: {standing:?}",
+    );
+
+    // Answered now, which is what the carried-on session was waiting for.
+    assert_eq!(
+        fixture
+            .respond(
+                set,
+                serde_json::json!([
+                    { "label": "Q1", "selected": 1, "free_text": "Reset it per window." },
+                    { "label": "Q2", "selected": 2 },
+                ]),
+            )
+            .await,
+        Submitted::Accepted,
+    );
+
+    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
+
+    let deadline = Instant::now() + *PATIENCE;
+    while !review_settled(&fixture).await {
+        assert!(
+            Instant::now() < deadline,
+            "the carried-on review never settled. It printed: {:?}",
+            fixture.capture(resumed).await,
+        );
+        pause(Duration::from_millis(50)).await;
+    }
+
+    assert_eq!(
+        prompts(&std::fs::read_to_string(&reviews).unwrap()).len(),
+        1,
+        "and the branch was read the once: the second session is the first one \
+         carried on rather than a review of its own",
+    );
+    assert_eq!(
+        fixes(&fixture.view().await),
+        1,
+        "with what the human accepted landed by the session that proposed it",
     );
 }
 
@@ -14907,7 +14937,7 @@ async fn a_review_cut_off_after_its_answers_is_carried_on_and_settles_on_its_end
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -15036,7 +15066,7 @@ async fn a_restart_over_a_review_mid_flight_carries_its_session_on() {
     let stub =
         a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON);
 
-    let fixture = grilling_spilling(spill, &stub, PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &stub, gh_pull_request()).await;
 
     worked_to_empty(&fixture).await;
     until_asking(&fixture, &reviews).await;
@@ -15051,7 +15081,7 @@ async fn a_restart_over_a_review_mid_flight_carries_its_session_on() {
     // A second server over the same database, which is what a restart is: the
     // session idling on that ask does not exist as far as it is concerned.
     // Nothing is pressed from here on.
-    let _restarted = fixture.restarted(&stub, PULL_REQUEST).await;
+    let _restarted = fixture.restarted(&stub, gh_pull_request()).await;
 
     let resumed = fixture
         .until(|view| {
@@ -16225,7 +16255,7 @@ async fn a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go() {
     let fixture = grilling_at_pace(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX),
-        &gh_about(RED, "", ""),
+        gh_about(RED, "", ""),
         dawdling,
         &[],
     )
@@ -16311,7 +16341,7 @@ async fn a_conflict_waits_for_the_branch_to_be_read_before_it_spends_a_go() {
     let fixture = grilling_at_pace(
         spill,
         &a_backlog_then_a_review_that_holds(&reviews, &dispatched, &released),
-        &gh_about(GREEN_BUT_CONFLICTING, "", ""),
+        gh_about(GREEN_BUT_CONFLICTING, "", ""),
         dawdling,
         &[],
     )
@@ -19973,7 +20003,8 @@ esac
 async fn a_task_cut_off_part_way_through_is_carried_on_when_the_run_starts_again() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("never");
-    let fixture = grilling_spilling(spill, &two_tasks_carrying_on_at(&gate), PULL_REQUEST).await;
+    let fixture =
+        grilling_spilling(spill, &two_tasks_carrying_on_at(&gate), gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -20150,7 +20181,8 @@ esac
 async fn a_session_killed_for_its_memory_is_carried_on_rather_than_stopping_the_run() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("gone");
-    let fixture = grilling_spilling(spill, &a_task_that_runs_out_at(&gate), PULL_REQUEST).await;
+    let fixture =
+        grilling_spilling(spill, &a_task_that_runs_out_at(&gate), gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -20309,7 +20341,7 @@ async fn a_session_killed_for_its_memory_a_third_time_in_a_row_stops_the_run() {
     let fixture = grilling_spilling(
         spill,
         &a_task_that_keeps_running_out_at(&counter, &gate),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -20431,7 +20463,8 @@ async fn a_session_killed_for_its_memory_a_third_time_in_a_row_stops_the_run() {
 async fn a_run_stopped_between_two_tasks_is_re_primed_for_the_next_one() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("go");
-    let fixture = grilling_spilling(spill, &two_tasks_carrying_on_at(&gate), PULL_REQUEST).await;
+    let fixture =
+        grilling_spilling(spill, &two_tasks_carrying_on_at(&gate), gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -20573,7 +20606,7 @@ async fn an_inline_run_cut_off_part_way_through_is_carried_on_when_the_run_start
     let fixture = grilling_spilling(
         tempfile::tempdir().unwrap(),
         &an_inline_run_that_holds(),
-        NO_PULL_REQUEST,
+        no_pull_request(),
     )
     .await;
 
@@ -20666,7 +20699,7 @@ async fn an_inline_run_cut_off_part_way_through_is_carried_on_when_the_run_start
 #[tokio::test]
 async fn a_restart_over_an_inline_run_part_way_through_carries_it_on() {
     let stub = an_inline_run_that_holds();
-    let fixture = grilling_spilling(tempfile::tempdir().unwrap(), &stub, NO_PULL_REQUEST).await;
+    let fixture = grilling_spilling(tempfile::tempdir().unwrap(), &stub, no_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -20686,7 +20719,7 @@ async fn a_restart_over_an_inline_run_part_way_through_carries_it_on() {
 
     let before = outputs(&fixture.view().await).len();
 
-    let _restarted = fixture.restarted(&stub, NO_PULL_REQUEST).await;
+    let _restarted = fixture.restarted(&stub, no_pull_request()).await;
 
     let said = fixture.printed_after(before).await;
 
@@ -20736,7 +20769,7 @@ async fn an_inline_run_found_on_a_pull_request_leaves_nothing_standing_to_be_car
     let spill = tempfile::tempdir().unwrap();
     let opened = spill.path().join("opened-by-hand");
     let gh = gh_opened_by_hand(&opened);
-    let fixture = grilling_spilling(spill, &an_inline_run_that_holds(), &gh).await;
+    let fixture = grilling_spilling(spill, &an_inline_run_that_holds(), gh).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -20898,7 +20931,7 @@ esac
 async fn a_roadmap_cut_off_before_it_was_written_is_carried_on_when_the_run_starts_again() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("never");
-    let fixture = grilling_spilling(spill, &a_roadmap_held_at(&gate), NO_PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &a_roadmap_held_at(&gate), no_pull_request()).await;
 
     let grilled = fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -21021,7 +21054,7 @@ async fn a_roadmap_already_written_is_sent_for_its_pull_request_rather_than_carr
     let gate = spill.path().join("go");
     std::fs::write(&gate, "").unwrap();
 
-    let fixture = grilling_spilling(spill, &a_roadmap_held_at(&gate), NO_PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &a_roadmap_held_at(&gate), no_pull_request()).await;
 
     let writing = fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -21148,7 +21181,7 @@ async fn a_restart_over_a_task_session_part_way_through_carries_it_on() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("never");
     let stub = two_tasks_carrying_on_at(&gate);
-    let fixture = grilling_spilling(spill, &stub, PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &stub, gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -21185,7 +21218,7 @@ async fn a_restart_over_a_task_session_part_way_through_carries_it_on() {
 
     let before = outputs(&fixture.view().await).len();
 
-    let _restarted = fixture.restarted(&stub, PULL_REQUEST).await;
+    let _restarted = fixture.restarted(&stub, gh_pull_request()).await;
 
     // The session the second server started, with nobody having pressed
     // anything: a restart takes up everything the last one was driving.
@@ -21231,7 +21264,7 @@ async fn a_restart_over_a_run_left_between_two_tasks_is_re_primed_for_the_next_o
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("go");
     let stub = two_tasks_carrying_on_at(&gate);
-    let fixture = grilling_spilling(spill, &stub, PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &stub, gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -21267,7 +21300,7 @@ async fn a_restart_over_a_run_left_between_two_tasks_is_re_primed_for_the_next_o
 
     let before = outputs(&fixture.view().await).len();
 
-    let _restarted = fixture.restarted(&stub, PULL_REQUEST).await;
+    let _restarted = fixture.restarted(&stub, gh_pull_request()).await;
 
     let said = fixture.printed_after(before).await;
 
@@ -21313,7 +21346,7 @@ async fn a_stop_the_human_decided_on_is_left_for_a_press_across_a_restart() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("never");
     let stub = two_tasks_carrying_on_at(&gate);
-    let fixture = grilling_spilling(spill, &stub, PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &stub, gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -21337,7 +21370,7 @@ async fn a_stop_the_human_decided_on_is_left_for_a_press_across_a_restart() {
 
     let before = outputs(&fixture.view().await).len();
 
-    let _restarted = fixture.restarted(&stub, PULL_REQUEST).await;
+    let _restarted = fixture.restarted(&stub, gh_pull_request()).await;
 
     // Long enough for the second server to have taken up everything it was ever
     // going to take up.
@@ -21456,7 +21489,7 @@ async fn a_follow_up_cut_off_mid_answer_is_carried_on_rather_than_sent_for_a_pul
     let fixture = tinkering_asking(
         spill,
         &a_follow_up_round_that_works_on_the_answers(),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -21683,7 +21716,7 @@ async fn a_carried_on_run_with_an_emptied_backlog_finishes_rather_than_sending_f
     let fixture = grilling_spilling(
         spill,
         A_BACKLOG_WORKED_TO_ITS_FINISH,
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -22449,7 +22482,7 @@ esac
 #[tokio::test]
 async fn a_late_sign_out_carries_the_grilling_it_cut_off_on_by_itself() {
     let spill = tempfile::tempdir().unwrap();
-    let fixture = grilling_spilling(spill, &signs_out_on_the_word(), PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &signs_out_on_the_word(), gh_pull_request()).await;
 
     let first = fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -22559,7 +22592,7 @@ async fn a_login_carrying_a_cut_off_review_on_brings_it_back_to_its_open_ask() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -23021,7 +23054,7 @@ async fn the_sign_out_incident_carries_the_follow_up_on_rather_than_sending_for_
     let fixture = tinkering_asking(
         spill,
         &a_follow_up_round_that_signs_out(),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -23219,7 +23252,7 @@ async fn a_set_held_for_a_carry_on_that_cannot_be_made_is_locked_by_the_launch()
     let fixture = tinkering_asking(
         spill,
         &a_follow_up_round_that_keeps_no_log(),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -27023,7 +27056,7 @@ async fn a_settle_on_a_roadmap_in_sequence_starts_one_stage() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_ROOTS, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -32307,7 +32340,7 @@ async fn a_stage_that_never_planned_is_carried_on_as_its_planning_and_not_as_a_f
     let fixture = adopting_asking(
         spill,
         &plans_nothing_then_plans(&planning, &worked, &remembered),
-        NO_PULL_REQUEST,
+        no_pull_request(),
     )
     .await;
 
@@ -32443,7 +32476,8 @@ async fn a_stage_planning_cut_off_by_a_sign_out_is_carried_on_to_read_its_answer
     let spill = tempfile::tempdir().unwrap();
     let worked = spill.path().join("task-prompts");
 
-    let fixture = adopting_asking(spill, &plans_until_it_signs_out(&worked), NO_PULL_REQUEST).await;
+    let fixture =
+        adopting_asking(spill, &plans_until_it_signs_out(&worked), no_pull_request()).await;
 
     // Waited for as the Notice the Conversation is blocked on rather than as the
     // last one written: an adopted stage says what it was adopted from before
@@ -45902,7 +45936,7 @@ async fn a_resume_refused_over_a_working_session_leaves_the_stop_standing() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_fix_that_stays(&reviews, &dispatched, &released),
-        &gh_about(RED, "", ""),
+        gh_about(RED, "", ""),
     )
     .await;
 
