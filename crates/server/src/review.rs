@@ -191,7 +191,7 @@ use crate::store;
 /// included, so anything that gets it is looking at a Worktree with no agent in
 /// it — which is what tells a review whose session is gone from one sitting on
 /// its ask. A Worktree that is busy is `false`, and the next round asks again.
-pub(crate) async fn wanted_now(state: &AppState, conversation_id: i64, afresh: bool) -> bool {
+pub(crate) async fn wanted_now(state: &AppState, conversation_id: i64, _afresh: bool) -> bool {
     match wanted(state, conversation_id).await {
         Wanted::Nothing => return false,
         // Nothing is launched and no Worktree is wanted, so this settles where

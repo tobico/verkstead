@@ -51,7 +51,6 @@ pub(crate) async fn run(
     state: AppState,
     conversation_id: i64,
     against: Option<String>,
-    reviewing: crate::wrapping::Reviewing,
     _driving: Driving,
 ) {
     let Some((shipped, activity)) = built_in(WRAP_UP) else {
@@ -99,8 +98,6 @@ pub(crate) async fn run(
     if crate::conversations::narrows_the_wrap_up(process) {
         options.push(("review".to_owned(), "off".to_owned()));
         options.push(("comments".to_owned(), "off".to_owned()));
-    } else if reviewing == crate::wrapping::Reviewing::Afresh {
-        options.push(("review".to_owned(), "afresh".to_owned()));
     }
 
     if let Some(against) = against {

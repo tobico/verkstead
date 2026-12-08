@@ -317,8 +317,8 @@ pub(crate) async fn record(
             // is what launched the session that opened this — so what starts is
             // the host's watchers over what it opened, and not a second one.
             match door {
-                Door::TheMove => watching(state, conversation_id, Reviewing::AsFound),
-                Door::Beside => watchers(state, conversation_id, Reviewing::AsFound),
+                Door::TheMove => watching(state, conversation_id),
+                Door::Beside => watchers(state, conversation_id),
             }
         }
         // The run was stopped from outside while the last step was landing, or
@@ -442,30 +442,6 @@ pub(crate) fn named(watched: &Watched) -> String {
     )
 }
 
-/// Which review a wrap-up's watchers start.
-///
-/// The one thing that differs between the ways of starting a wrap-up's watchers,
-/// and it differs because Resume is the human saying *have another go at all of
-/// it*. The other three watchers each read the record and decide for themselves
-/// whichever way this falls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reviewing {
-    /// Whatever there is to see to: a branch nobody has read, or a review whose
-    /// session is gone, which is a stop. What the finish step, a server coming
-    /// back up and the resolve press all mean — see [`crate::review::wanted_now`].
-    ///
-    /// The press means it for a reason the other two do not, and deliberately:
-    /// the branch *was* read, the human read the review, and the work was
-    /// carried to Done on the strength of it. A base that moved underneath it
-    /// since is not a reason to read the same branch twice, so what the wrap-up
-    /// finds is a review already settled and runs nothing for it. See
-    /// [`crate::resolving`].
-    AsFound,
-
-    /// The branch read from the start, whatever the last review left behind.
-    /// What Resume means — see [`crate::review::wanted_now`].
-    Afresh,
-}
 /// Everything a wrapping Conversation has going on: the companions it committed
 /// in carried to pull requests of their own, every pull request's checks watched
 /// and its comments read, its branch reviewed where nobody has read it yet, and
@@ -505,15 +481,15 @@ pub(crate) enum Reviewing {
 /// plumbing the component's world still asks for rather than a fork in what
 /// happens; see [`crate::review::wanted_now`], where that is said, and
 /// [`crate::review::picked_up`], which is the carry-on itself.
-pub(crate) fn watching(state: &AppState, conversation_id: i64, reviewing: Reviewing) {
-    watchers(state, conversation_id, reviewing);
+pub(crate) fn watching(state: &AppState, conversation_id: i64) {
+    watchers(state, conversation_id);
     wrap_up(state, conversation_id, None);
 }
 
 /// The watchers the host still runs beside the Activity: every pull request's
 /// comments, the companions covered, and the branch reviewed. The checks are
 /// the Activity's own.
-pub(crate) fn watchers(state: &AppState, conversation_id: i64, reviewing: Reviewing) {
+pub(crate) fn watchers(state: &AppState, conversation_id: i64) {
     driving(state, conversation_id, crate::comments::watching);
 
     // The companions covered, and then the branch read — one task rather than
@@ -547,7 +523,7 @@ pub(crate) fn watchers(state: &AppState, conversation_id: i64, reviewing: Review
 /// `against` is the base a take-up over a bare branch is owed its pull request
 /// against, which the Activity opens before it watches anything.
 pub(crate) fn wrap_up(state: &AppState, conversation_id: i64, against: Option<String>) {
-    spawn(state, conversation_id, against, Reviewing::AsFound);
+    spawn(state, conversation_id, against);
 }
 
 /// Forget what a Conversation's checks and conflicts have already been tried,
@@ -584,17 +560,16 @@ pub(crate) async fn afresh(state: AppState, conversation_id: i64) {
     // attempts above: a review found already asking is what the press is an
     // answer to, so it is read past rather than stopped over a second time. See
     // [`crate::review::afresh`].
-    watching(&state, conversation_id, Reviewing::Afresh);
+    watching(&state, conversation_id);
 }
 
-fn spawn(state: &AppState, conversation_id: i64, against: Option<String>, reviewing: Reviewing) {
+fn spawn(state: &AppState, conversation_id: i64, against: Option<String>) {
     let driving = state.drivers.driving(conversation_id);
 
     tokio::spawn(crate::activities::wrap_up::run(
         state.clone(),
         conversation_id,
         against,
-        reviewing,
         driving,
     ));
 }
