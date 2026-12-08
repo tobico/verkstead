@@ -14808,6 +14808,180 @@ async fn a_review_cut_off_on_its_ask_is_carried_on_with_its_questions_open() {
     );
 }
 
+/// **And a review is never carried on from a session that was not the review**,
+/// however recently that session ran.
+///
+/// What a cut-off row names is the Conversation's newest session, whatever it was
+/// sent for, nothing on the record saying what any session was dispatched for.
+/// The review reads that inside a Turn it may have queued for, and the Worktree
+/// stands free between a way back in and the queue landing — so a fix session
+/// dispatched at a red check in that window is the newest session with no part in
+/// the review at all. Carried on as the review, it would be handed a note naming
+/// questions it never asked, and its own clean end would settle a review of a
+/// branch nobody had read.
+///
+/// So the reading asks whether the newest session is the one that put the
+/// findings up, and reads the branch afresh where it is not.
+///
+/// **Two things have to be true of the fixture for this to be the guard being
+/// asked** rather than the fallback being taken for want of a record, and
+/// without either of them it passes whatever the server does. Every session here
+/// writes claude's log, so there really is a conversation to carry on from the
+/// wrong one. And the review runs under the **implementation** Pairing, the
+/// review picker being left unanswered — a Profile is an account and an account
+/// is a home, so a role of its own would put the fix session's log somewhere the
+/// review's launch never looks, and the crossing this is about could not happen.
+/// See [`Pickers::ReviewUnderTheImplementation`].
+///
+/// The window itself is the one [`Pace::reviewing`] holds open, which is what
+/// that span is for: nothing can land in it on purpose.
+///
+/// **And the suite goes red at the press, for exactly one fix session.** The
+/// window is held open over every launch of the review here, the first one
+/// included, and the checks watcher tries for the Worktree on every poll inside
+/// it — so a suite red throughout is dispatched about for as many goes as the
+/// check has and the poll after the last one stops the run, and a suite red
+/// before the press has a fix session running while the test presses, which is
+/// the one state a press cannot be taken in. One fix session, dispatched inside
+/// the window the press opens, is the whole of what this needs of the checks.
+/// See [`red_between`].
+#[tokio::test]
+async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+    let dropped = spill.path().join("dropped");
+    let red = spill.path().join("red");
+
+    // Wide enough to hold a poll, the `gh` call under it and a session launch,
+    // because all three have to happen inside it: what the test needs of the
+    // window is one fix session dispatched before the review has asked the
+    // record anything, and one that only just fits is one a loaded machine
+    // closes first.
+    let dawdling = Pace {
+        reviewing: paced(Duration::from_millis(2500)),
+        ..*BRISKLY
+    };
+
+    // Writes claude's log so there is a conversation to carry on, and falls over
+    // on its ask the first time it runs. The second time — the fresh reading this
+    // is about — it holds, `dropped` being there already.
+    let review = format!(
+        "        {READING_THE_BRANCH}\n        \
+         printf 'reading the branch\\n'\n        \
+         if [ -e {dropped} ]; then printf 'reading it again\\n'; sleep 300; fi\n        \
+         while [ ! -e {dropped} ]; do sleep 0.1; done\n        \
+         printf 'gh: the connection dropped\\n'\n        \
+         exit 1",
+        dropped = quoted(&dropped),
+    );
+
+    let fixture = grilling_however_started(
+        spill,
+        &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
+        gh_about(red_between(&red, &dispatched).as_str(), "", ""),
+        dawdling,
+        &[],
+        NOTHING_ATTACHED,
+        Pickers::ReviewUnderTheImplementation,
+        Origin::None,
+        Seeded::Nothing,
+        None,
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+    until_asking(&fixture, &reviews).await;
+
+    let set = fixture.ask(REVIEW).await;
+
+    // The session that put the findings up goes, and the run stops over it.
+    std::fs::write(&dropped, "").unwrap();
+
+    let _stopped = fixture.stopped().await;
+
+    // Pressed once that session has really gone, rather than as soon as the stop
+    // is on the Timeline — and over a suite that is not red yet, so that nothing
+    // has been dispatched into the Worktree either. A session leaves the register
+    // before the stop over it is written, so the checks watcher's poll inside
+    // that gap would find a free Worktree and dispatch the fix session a red
+    // check is owed, and the press would land over a session already working.
+    // Such a press starts nothing, which is a thing of its own rather than this
+    // test — see
+    // [`a_resume_refused_over_a_working_session_leaves_the_stop_standing`].
+    fixture
+        .until(|view| {
+            outputs(view)
+                .last()
+                .filter(|output| !output.running)
+                .map(|_| ())
+        })
+        .await;
+
+    let deadline = Instant::now() + *PATIENCE;
+
+    loop {
+        match fixture.resume().await {
+            Resumed::Resumed => break,
+            // Nothing is running and the stop stands, so this is the register
+            // catching up with what the Timeline already said. Pressed again,
+            // which is the press a human would simply make again.
+            Resumed::AlreadyDriven => {
+                assert!(
+                    Instant::now() < deadline,
+                    "the press was never taken: something drove this Conversation \
+                     for the whole of the wait",
+                );
+
+                pause(Duration::from_millis(25)).await;
+            }
+            refused => panic!("the press was refused: {refused:?}"),
+        }
+    }
+
+    // And now the check goes red, which lets the checks watcher into the
+    // Worktree the review is still waiting out its window for: the fix session
+    // is dispatched inside that window, and the suite reads green from its
+    // prompt on, so it is the only one — see `red_between`.
+    std::fs::write(&red, "").unwrap();
+
+    until_written(&dispatched).await;
+
+    // So the newest session on the record is that fix session, and the branch is
+    // read afresh rather than its conversation picked up as the review's.
+    let told = until_written_by(&reviews, 2).await;
+
+    assert_eq!(
+        prompts(&told).len(),
+        2,
+        "the branch was read a second time rather than a stranger's conversation \
+         carried on: {told}",
+    );
+
+    let view = fixture.view().await;
+
+    assert!(
+        !notices(&view)
+            .iter()
+            .any(|notice| notice.contains("carries it on")),
+        "and nothing says a conversation was carried on here: {:?}",
+        notices(&view),
+    );
+
+    let standing = sets(&view)
+        .into_iter()
+        .find(|asked| asked.set_id == set)
+        .expect("the Set the gone review asked is on the Timeline")
+        .standing
+        .clone();
+
+    assert!(
+        matches!(standing, verkstead_render::Standing::LockedUnanswered(_)),
+        "with its questions closed as they are on every other way the resume \
+         cannot be made: {standing:?}",
+    );
+}
+
 /// A pull request merged while the review waits on its ask ends the wrap-up in
 /// Done — and takes the review with it, rather than leaving it running.
 ///
@@ -35122,7 +35296,6 @@ async fn two_goes_at_a_stack_and_then_the_human() {
     // as it was — which is a stack the machine cannot fix.
     let claimed = spill.path().join("claimed-resolved");
     let resolved = spill.path().join("conflict-resolved");
-    let asked = spill.path().join("extension-asked");
 
     let fixture = taking_up_to_fix(
         spill,
