@@ -947,6 +947,10 @@ describe("logging an account in", () => {
   const SIGNED_OUT_SAID =
     "Its Claude Code account is signed out. Log in to run a session under it.";
 
+  /// What a uuid minted in the page looks like: a version-4 one.
+  const MINTED =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
   /// What a POST to `path` was sent with, the last time it was made.
   const sentTo = (fetching: ReturnType<typeof serving>, path: string) => {
     const calls = fetching.mock.calls.filter(
@@ -1123,6 +1127,42 @@ describe("logging an account in", () => {
     expect(sentTo(fetching, `${LOGIN}/code`)).toEqual({ code: "the-code" });
   });
 
+  /// And mints that name without `crypto.randomUUID`, which a browser gives
+  /// only to a secure context. The workbench is plain HTTP — see `minted.ts` —
+  /// so on the LAN address a phone reaches it at, the call is simply not
+  /// there: reaching for it threw out of the press, and the card never drew at
+  /// all. Which is the one modal that cannot be the one a phone can't open.
+  it("opens the card where there is no secure context to mint in", async () => {
+    // What an insecure context has in place of it: nothing. Shadowed on the
+    // instance rather than deleted, `randomUUID` living on the prototype.
+    Object.defineProperty(crypto, "randomUUID", {
+      configurable: true,
+      value: undefined,
+    });
+
+    try {
+      const fetching = serving(
+        whenever("/api/ui/profiles", json(SIGNED_OUT)),
+        whenever(LOGIN, json({ state: "Starting" }), "POST"),
+        whenever(
+          LOGIN,
+          json({ state: "Waiting", url: ADDRESS, refused: null }),
+        ),
+      );
+      mountCards();
+
+      await waitFor(() => screen.getByText(reads(FABLE)));
+      fireEvent.click(theCard(reads(FABLE)).querySelector("button")!);
+
+      await waitFor(() => screen.getByText(ADDRESS));
+      expect((sentTo(fetching, LOGIN) as { viewer: string }).viewer).toMatch(
+        MINTED,
+      );
+    } finally {
+      delete (crypto as Partial<Crypto>).randomUUID;
+    }
+  });
+
   it("says a refused code was not taken, over the fresh address", async () => {
     const FRESH =
       "https://claude.com/cai/oauth/authorize?code=true&state=fresh";
@@ -1197,6 +1237,112 @@ describe("logging an account in", () => {
     await waitFor(() => expect(askedFor(fetching, `${LOGIN}/close`)).toBe(1));
     expect(sentTo(fetching, `${LOGIN}/close`)).toEqual(sentTo(fetching, LOGIN));
     expect(screen.queryByText(ADDRESS)).toBeNull();
+  });
+
+  /// The one card in the app whose backdrop is dead. The code is fetched in
+  /// another window, so the click that comes back to Verkstead to paste it
+  /// lands there — and a close on it would kill the login one press before it
+  /// finished. What the flag itself does is pinned in `modals.test.tsx`; this
+  /// is that this card is the one that asks for it.
+  it("holds the card through a press on the backdrop", async () => {
+    const fetching = serving(
+      whenever("/api/ui/profiles", json(SIGNED_OUT)),
+      whenever(LOGIN, json({ state: "Starting" }), "POST"),
+      whenever(LOGIN, json({ state: "Waiting", url: ADDRESS, refused: null })),
+      whenever(
+        `${LOGIN}/close`,
+        () => Promise.resolve(new Response(null, { status: 204 })),
+        "POST",
+      ),
+    );
+    mountCards();
+
+    await waitFor(() => screen.getByText(reads(FABLE)));
+    fireEvent.click(theCard(reads(FABLE)).querySelector("button")!);
+    await waitFor(() => screen.getByText(ADDRESS));
+
+    fireEvent.click(screen.getByText(ADDRESS).closest("dialog")!);
+    // Waited past the turn a close would have landed on, so that nothing
+    // having happened is a fact rather than something not yet arrived.
+    await new Promise((go) => setTimeout(go, 0));
+
+    screen.getByText(ADDRESS);
+    expect(askedFor(fetching, `${LOGIN}/close`)).toBe(0);
+  });
+
+  /// And the backdrop held, every state of the card owes the human a press of
+  /// its own. *Starting* is what shows until the server has answered, and a
+  /// login stuck there with no button would be a page with no way off it.
+  it("offers a way out while the login is still starting", async () => {
+    const fetching = serving(
+      whenever("/api/ui/profiles", json(SIGNED_OUT)),
+      whenever(LOGIN, json({ state: "Starting" }), "POST"),
+      whenever(LOGIN, json({ state: "Starting" })),
+      whenever(
+        `${LOGIN}/close`,
+        () => Promise.resolve(new Response(null, { status: 204 })),
+        "POST",
+      ),
+    );
+    mountCards();
+
+    await waitFor(() => screen.getByText(reads(FABLE)));
+    fireEvent.click(theCard(reads(FABLE)).querySelector("button")!);
+    await waitFor(() => screen.getByText("Starting Claude…"));
+
+    fireEvent.click(screen.getByText("Cancel"));
+
+    await waitFor(() => expect(askedFor(fetching, `${LOGIN}/close`)).toBe(1));
+    expect(screen.queryByText("Starting Claude…")).toBeNull();
+  });
+
+  /// And that same state is where a login the server refused to start lands,
+  /// there being nothing for the card to draw — so *Starting* is the one thing
+  /// it must not say there. The refusal is the whole of the news, and the card
+  /// claiming a start over the sentence saying it never happened leaves the
+  /// human to work out which of the two is true.
+  it("doesn't say a login is starting when the open was refused", async () => {
+    const REFUSED_OPEN = "Claude Code isn't installed on this device.";
+
+    serving(
+      whenever("/api/ui/profiles", json(SIGNED_OUT)),
+      whenever(LOGIN, json({ error: REFUSED_OPEN }, 500), "POST"),
+    );
+    mountCards();
+
+    await waitFor(() => screen.getByText(reads(FABLE)));
+    fireEvent.click(theCard(reads(FABLE)).querySelector("button")!);
+
+    await waitFor(() => screen.getByText(REFUSED_OPEN));
+    expect(screen.queryByText("Starting Claude…")).toBeNull();
+
+    // And the way off the card is still there, the backdrop being held.
+    screen.getByText("Cancel");
+  });
+
+  /// And the same while the code handed over is being checked, which is the
+  /// other state that drew no button of its own.
+  it("offers a way out while the code is being checked", async () => {
+    const fetching = serving(
+      whenever("/api/ui/profiles", json(SIGNED_OUT)),
+      whenever(LOGIN, json({ state: "Starting" }), "POST"),
+      whenever(LOGIN, json({ state: "Checking" })),
+      whenever(
+        `${LOGIN}/close`,
+        () => Promise.resolve(new Response(null, { status: 204 })),
+        "POST",
+      ),
+    );
+    mountCards();
+
+    await waitFor(() => screen.getByText(reads(FABLE)));
+    fireEvent.click(theCard(reads(FABLE)).querySelector("button")!);
+    await waitFor(() => screen.getByText("Checking the code…"));
+
+    fireEvent.click(screen.getByText("Cancel"));
+
+    await waitFor(() => expect(askedFor(fetching, `${LOGIN}/close`)).toBe(1));
+    expect(screen.queryByText("Checking the code…")).toBeNull();
   });
 
   it("says why a login ended without one, and starts another on Try again", async () => {
