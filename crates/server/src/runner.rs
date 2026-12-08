@@ -4069,7 +4069,38 @@ fn writes(line: &str) -> bool {
         .any(|code| !matches!(code, b'D' | b' '))
 }
 
-/// Whether `.tasks/` has anything left in it to work.
+/// Whether a Conversation here is standing to be carried on: a session cut off
+/// part way through its step, whose conversation the next launch resumes rather
+/// than opening one of its own (ADR-0030).
+///
+/// **Read rather than spent**, as every question asked in front of a launch is:
+/// the row is spent by the launch itself, which is what makes the session after a
+/// cut-off the one that carries the conversation on and the session after *that*
+/// an ordinary session of the work — see [`store::take_up_the_conversation`]. The
+/// grilling's relaunch asks the same thing for the other half of the same
+/// reversal, whether to hold a Question Set open or lock it: see
+/// [`crate::grillings`].
+///
+/// A read that fails is read as *no*, which is the way round everything about
+/// this decision falls: the readings it guards are what a launch has always made,
+/// and a database that was briefly busy is no reason to stop making them.
+pub(crate) async fn carrying_on(state: &AppState, conversation_id: i64) -> bool {
+    match store::carrying_a_conversation(&state.pool, conversation_id).await {
+        Ok(carrying) => carrying,
+
+        Err(error) => {
+            tracing::error!(
+                error = ?error,
+                conversation_id,
+                "reading whether a conversation is standing to be carried on here failed, so the \
+                 run is taken up the way it always was",
+            );
+            false
+        }
+    }
+}
+
+/// Whether `.tasks/` has anything left in it to work: a list, ticked or not.
 ///
 /// One of the two things about a backlog anybody outside the runner asks: Resume
 /// refuses by name where there is nothing to launch a session for, and what
