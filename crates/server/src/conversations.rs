@@ -3061,15 +3061,10 @@ pub(crate) async fn adopt(state: &AppState, id: i64) -> Result<Adopted> {
     if placed.here() {
         // Taken here rather than by the planning, which is started from more
         // than one place and takes the registration from all of them — see
-        // [`crate::runner::plan_stage`].
+        // [`crate::runner::backlog_runner`].
         let driving = state.drivers.driving(id);
 
-        tokio::spawn(crate::runner::plan_stage(
-            state.clone(),
-            id,
-            stacks_on,
-            driving,
-        ));
+        tokio::spawn(crate::runner::backlog_runner(state.clone(), id, driving));
     }
 
     Ok(Adopted::Adopted)
@@ -3404,12 +3399,7 @@ async fn alongside(
 
     let driving = state.drivers.driving(id);
 
-    tokio::spawn(crate::runner::plan_stage(
-        state.clone(),
-        id,
-        stacks_on.map(str::to_owned),
-        driving,
-    ));
+    tokio::spawn(crate::runner::backlog_runner(state.clone(), id, driving));
 }
 
 /// Take a made stage back: its checkouts, and the half-made Conversation with
@@ -6051,6 +6041,11 @@ async fn ending(state: &AppState, id: i64) -> Result<ConversationClosed> {
         asked(state, id).await;
         read(state, id).await;
 
+        // A place has come free, and what reads the roadmaps for a stage that
+        // waited for one is the look — woken by this driver letting go rather
+        // than called from here. See [`crate::places`], which is where every
+        // way a place comes free comes to.
+        //
         // And what closing it leaves with nothing to start it: a roadmap whose
         // waiting stages a look would have started from this Conversation, and
         // now never will. A task of its own, because it waits on whatever start
