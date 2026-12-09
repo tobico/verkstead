@@ -3359,7 +3359,7 @@ impl Bench {
 
         let chosen: verkstead_render::ProfileChosen = post(
             &self.app,
-            &format!("/api/ui/conversations/{id}/review-pairing"),
+            &format!("/api/ui/conversations/{id}/pairings/review"),
             &serde_json::json!({
                 "pairing": {
                     "profile_id": implementation,
@@ -24106,7 +24106,7 @@ async fn an_account_out_of_window_stops_the_run_and_tells_the_devices() {
     assert!(
         notice
             .html
-            .contains("<strong>Implementing</strong> stopped."),
+            .contains("<strong>Implementing the work</strong> stopped."),
         "it stopped the way everything else stops, in the same words: {:?}",
         notice.html,
     );
@@ -24304,7 +24304,7 @@ async fn an_account_that_signs_out_stops_the_run_with_a_log_in_press() {
     assert!(
         notice
             .html
-            .contains("<strong>Implementing</strong> stopped."),
+            .contains("<strong>Implementing the work</strong> stopped."),
         "it stopped the way everything else stops: {:?}",
         notice.html,
     );
@@ -35838,9 +35838,9 @@ async fn a_conversation_nothing_is_driving_is_halted_while_the_server_runs() {
     let stalled = fixture.stopped().await;
 
     assert!(
-        stalled.html.contains("<strong>Grilling</strong> stopped."),
-        "what ought to have been happening, which for a stall is the state itself, \
-         by the id its Process gives it: {:?}",
+        stalled.html.contains("Grilling the work"),
+        "what ought to have been happening, which for a stall is what the state \
+         says: {:?}",
         stalled.html,
     );
     assert!(

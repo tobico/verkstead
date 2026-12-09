@@ -260,10 +260,16 @@ async fn stalled(state: &AppState, conversation_id: i64, standing: &State, by_it
 /// The id rather than the manifest's `word` because the two places that write
 /// this sentence off the record alone — an account signing out, a window
 /// running out — are watchers inside a session's relay task, which holds the
-/// pool and the Nudges and no register of plugins to read a manifest from. For
-/// every Process Verkstead ships the two are the same sentence anyway, the
-/// state ids being the words the column has always held; the engine's own stops
-/// read the word, see [`crate::processes::doing`].
+/// pool and the Nudges and no register of plugins to read a manifest from. The
+/// engine's own stops read the word instead, see [`crate::processes::doing`].
+///
+/// **And the five states Verkstead ships say what they are for rather than what
+/// they are called**, which is the sentence this has always drawn: *implementing
+/// the work*, not *implementing*. A badge word names a state and this names the
+/// thing nobody was doing, and the two are not the same sentence — see
+/// `docs/copy.md`. Keyed on the id all the same, so nothing here reads a
+/// manifest: a state some other Process declares is named by its id, there
+/// being nothing else to call it from inside a relay task.
 ///
 /// The three states nothing drives never reach here — [`sweep`] leaves them
 /// alone, and [`crate::drivers::Drivers::driven`] is where that is decided — so
@@ -274,7 +280,15 @@ async fn stalled(state: &AppState, conversation_id: i64, standing: &State, by_it
 /// same Conversation: what nobody was doing, said as a startup resume gives up on
 /// starting it.
 pub(crate) fn driving(standing: &State) -> &str {
-    standing.declared().unwrap_or("driving the conversation")
+    match standing.declared() {
+        None => "driving the conversation",
+        Some("grilling") => "grilling the work",
+        Some("implementing") => "implementing the work",
+        Some("wrapping") => "wrapping the work up",
+        Some("follow-up") => "following the work up",
+        Some("investigating") => "finding out what was asked",
+        Some(declared) => declared,
+    }
 }
 
 /// Which Timeline Event the last session to run printed into, so the evidence
@@ -303,4 +317,56 @@ pub(crate) async fn said_last(state: &AppState, conversation_id: i64) -> Option<
         .iter()
         .rev()
         .find_map(|event| matches!(event.event, store::Event::AgentOutput(..)).then_some(event.id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every state a stall can be found in says what was not being done, in its
+    /// own words. The evidence is read on a phone, and "nothing is driving it"
+    /// is only half an answer without what *it* was meant to be doing.
+    #[test]
+    fn each_driven_state_says_what_nobody_was_doing() {
+        let states: Vec<State> = [
+            "grilling",
+            "implementing",
+            "wrapping",
+            "follow-up",
+            "investigating",
+        ]
+        .into_iter()
+        .map(State::named)
+        .collect();
+
+        let said: Vec<&str> = states.iter().map(driving).collect();
+
+        assert_eq!(
+            said,
+            vec![
+                "grilling the work",
+                "implementing the work",
+                "wrapping the work up",
+                "following the work up",
+                "finding out what was asked",
+            ],
+        );
+    }
+
+    /// And a state some other Process declares says its own id, there being
+    /// nothing else to call it from inside a relay task — rather than the
+    /// plain sentence, which would say nothing about the work at all.
+    #[test]
+    fn a_state_verkstead_does_not_ship_says_its_own_id() {
+        assert_eq!(driving(&State::named("exporting")), "exporting");
+    }
+
+    /// The three states nothing drives have no work to name, and a sweep never
+    /// reaches here for one — see [`sweep`].
+    #[test]
+    fn a_state_nothing_drives_says_the_plain_sentence() {
+        assert_eq!(driving(&State::draft()), "driving the conversation");
+        assert_eq!(driving(&State::done()), "driving the conversation");
+        assert_eq!(driving(&State::closed()), "driving the conversation");
+    }
 }

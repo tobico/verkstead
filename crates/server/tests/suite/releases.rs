@@ -25,6 +25,8 @@ use axum::body::Body;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
+
+use crate::processes;
 use sqlx::SqlitePool;
 use tower::ServiceExt;
 use verkstead_render::{AgentType, Broken, GrillingStarted, ProfileEntry, ProfileTrouble};
@@ -187,10 +189,15 @@ impl Workbench {
 
         for (path, body) in [
             (
-                "implementation-pairing",
-                serde_json::json!({ "profile_id": profile, "model": "opencode/big-pickle" }),
+                "pairings/implementation",
+                serde_json::json!({
+                    "pairing": { "profile_id": profile, "model": "opencode/big-pickle" },
+                }),
             ),
-            ("process", serde_json::json!({ "process": "Investigate" })),
+            (
+                "process",
+                serde_json::json!({ "process": processes::investigate() }),
+            ),
             (
                 "brief",
                 serde_json::json!({ "markdown": "Find out why it is slow." }),
