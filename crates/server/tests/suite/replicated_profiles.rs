@@ -1467,7 +1467,7 @@ async fn an_opencode_binding_with_no_login_is_a_source() {
         Some(
             &serde_json::json!({
                 "name": "free",
-                "account": { "agent_type": "OpenCode", "home": home },
+                "account": { "agent_type": "OpenCode", "paths": { "home": home } },
                 "models": ["opencode/big-pickle"],
                 "memory": true,
             })

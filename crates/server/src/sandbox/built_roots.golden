@@ -377,11 +377,9 @@ joined: <tmp>/home/.grok/auth.json -> <tmp>/inside/.grok/auth.json
 in home: true
 inside: <tmp>/home/.config/opencode -> <tmp>/inside/.config/opencode
 inside: <tmp>/home/.local/share/opencode -> <tmp>/inside/.local/share/opencode
-login at: <tmp>/home/.local/share/opencode/auth.json
-login inside: .local/share/opencode/auth.json
-mirrored of: .local/share/opencode/auth.json
+login at: <tmp>/home/.local/share/opencode/opencode.db
+login inside: <none>
 mirrored of: .config/opencode/opencode.json
-mirrored: .local/share/opencode/auth.json = {"opencode":{}}
 mirrored: .config/opencode/opencode.json = {
   "provider": {
     "p": {
@@ -397,8 +395,8 @@ mirrored: .config/opencode/opencode.json = {
 named: opencode
 built: [".config/opencode"]
 account: <tmp>/home
-credentials: <tmp>/home/.local/share/opencode/auth.json
-credentials in: <tmp>/inside/.local/share/opencode/auth.json
+credentials: <tmp>/home/.local/share/opencode/opencode.db
+credentials in: <tmp>/inside/.local/share/opencode/opencode.db
 login alone: false
 login of: None
 login copied on Linux: false
@@ -420,13 +418,16 @@ written (none): <tmp>/built/.config/opencode/opencode.json
 written (one): <tmp>/built/.config/opencode/opencode.json
 {
   "mcp": {
-    "tracker": {
-      "headers": {
-        "Authorization": "Bearer s"
-      },
-      "oauth": false,
-      "type": "remote",
-      "url": "http://127.0.0.1:9/mcp"
+    "servers": {
+      "tracker": {
+        "codemode": false,
+        "headers": {
+          "Authorization": "Bearer s"
+        },
+        "oauth": false,
+        "type": "remote",
+        "url": "http://127.0.0.1:9/mcp"
+      }
     }
   },
   "provider": {
@@ -448,10 +449,10 @@ joined: <tmp>/home/.local/share/opencode -> <tmp>/inside/.local/share/opencode
 named: opencode
 built: [".config/opencode", ".local/share/opencode"]
 account: <tmp>/home
-credentials: <tmp>/home/.local/share/opencode/auth.json
-credentials in: <tmp>/inside/.local/share/opencode/auth.json
-login alone: true
-login of: Some("<tmp>/home/.local/share/opencode/auth.json")
+credentials: <tmp>/home/.local/share/opencode/opencode.db
+credentials in: <tmp>/inside/.local/share/opencode/opencode.db
+login alone: false
+login of: None
 login copied on Linux: false
 login copied on MacOs: false
 login copied on Windows: false
@@ -471,13 +472,16 @@ written (none): <tmp>/built/.config/opencode/opencode.json
 written (one): <tmp>/built/.config/opencode/opencode.json
 {
   "mcp": {
-    "tracker": {
-      "headers": {
-        "Authorization": "Bearer s"
-      },
-      "oauth": false,
-      "type": "remote",
-      "url": "http://127.0.0.1:9/mcp"
+    "servers": {
+      "tracker": {
+        "codemode": false,
+        "headers": {
+          "Authorization": "Bearer s"
+        },
+        "oauth": false,
+        "type": "remote",
+        "url": "http://127.0.0.1:9/mcp"
+      }
     }
   },
   "provider": {
@@ -493,7 +497,6 @@ written (one): <tmp>/built/.config/opencode/opencode.json
 .
 instructed "": None
 instructed "Be kind.": Some(("<tmp>/built/.config/opencode/AGENTS.md", "Be kind."))
-joined: <tmp>/home/.local/share/opencode/auth.json -> <tmp>/inside/.local/share/opencode/auth.json
 # agy
 in home: true
 inside: <tmp>/home/.gemini/antigravity-cli -> <tmp>/inside/.gemini/antigravity-cli

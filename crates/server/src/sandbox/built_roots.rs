@@ -170,10 +170,17 @@ fn rendered() -> String {
         }
 
         let login_at = root::login_at(&account).expect("a built-in harness");
-        let login_inside = root::login_inside(agent_type).expect("a built-in harness");
 
         writeln!(o, "login at: {}", said(tmp, &login_at)).unwrap();
-        writeln!(o, "login inside: {}", login_inside.display()).unwrap();
+
+        // And where it is inside the sandbox, where it is anywhere: a harness
+        // that keeps no login in there has none to name. Opencode's 2.x line is
+        // the one — its store stays on the host and a session is lent what it
+        // needs — so this is rendered rather than unwrapped.
+        match root::login_inside(agent_type) {
+            Some(inside) => writeln!(o, "login inside: {}", inside.display()).unwrap(),
+            None => writeln!(o, "login inside: <none>").unwrap(),
+        }
 
         for path in root::mirrored_of(agent_type) {
             writeln!(o, "mirrored of: {}", path.display()).unwrap();

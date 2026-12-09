@@ -789,7 +789,7 @@ impl Machine {
     /// again: one answer, so the tick and the row cannot disagree.
     ///
     /// **What a card asks of that row is whether the harness is installed at
-    /// all** — see [`present`] — which is the one place that differs
+    /// all** — see [`installed_at_all`] — which is the one place that differs
     /// from the row's own tick. An opencode on the 1.x line is a row with work
     /// to do and an account that can perfectly well be taken on as a Profile:
     /// what that Profile says until the install is lifted is
@@ -807,7 +807,7 @@ impl Machine {
         dependencies
             .iter()
             .filter_map(|row| match Row::of(&row.dependency) {
-                Row::Harness(agent_type) => Some((agent_type, present(&row.state))),
+                Row::Harness(agent_type) => Some((agent_type, installed_at_all(&row.state))),
                 _ => None,
             })
             .filter_map(|(agent_type, harness)| {
@@ -1798,6 +1798,27 @@ fn there(dependencies: &[DependencyView], dependency: Row) -> bool {
 /// step like any other row. See [`Machine::sandbox`].
 fn present(state: &DependencyState) -> bool {
     matches!(state, DependencyState::Present { .. })
+}
+
+/// And whether the machine has the program at all, which is the same row read
+/// one step less strictly: a release this build does not run is a program that
+/// is installed.
+///
+/// **The accounts step's question rather than the objective's.** A card asks
+/// whether there is a harness here for an account to become a Profile under,
+/// and an opencode 1.x is one — the Profile reads
+/// [`verkstead_render::Broken::HarnessTooOld`] until the install is lifted,
+/// which is the surface that finding belongs on. Nothing else reads a row this
+/// way: the tick, the step and the verdict are all [`present`]'s.
+fn installed_at_all(state: &DependencyState) -> bool {
+    present(state)
+        || matches!(
+            state,
+            DependencyState::Absent {
+                seen: Some(Seen::TooOld { .. }),
+                ..
+            }
+        )
 }
 
 /// Which of the wizard's nine tabs this machine is.
@@ -3499,7 +3520,7 @@ echo {token}
     /// release is the Profile's own row to say.
     ///
     /// **Which is the one place a card reads its row less strictly than the
-    /// tick does** — see [`present`]. The Profile made here reads
+    /// tick does** — see [`installed_at_all`]. The Profile made here reads
     /// `HarnessTooOld` until the install is lifted, pointing at setup, and a
     /// card saying *OpenCode isn't on this machine* over an opencode that is
     /// on it would be the one sentence in this step that is not true.

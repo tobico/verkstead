@@ -132,7 +132,7 @@ impl Workbench {
                 "/api/ui/profiles",
                 serde_json::json!({
                     "name": name,
-                    "account": { "agent_type": "OpenCode", "home": home },
+                    "account": { "agent_type": "OpenCode", "paths": { "home": home } },
                     "models": ["opencode/big-pickle"],
                 }),
             )

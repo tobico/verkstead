@@ -1118,7 +1118,7 @@ export type BriefSaved = "Saved" | "NoSuchConversation" | "NotDrafting";
  * a picker, and a Pairing made against one goes on reading as a Pairing — with
  * a broken Profile in it.
  */
-export type Broken = "DirMissing" | "ConfigMissing" | "HomeMissing" | "NoBoundDevice" | "HarnessUnknown" | "HarnessDisabled" | "HarnessMissing" | "SignedOut";
+export type Broken = "DirMissing" | "ConfigMissing" | "HomeMissing" | "NoBoundDevice" | "HarnessUnknown" | "HarnessDisabled" | "HarnessMissing" | "HarnessTooOld" | "SignedOut";
 
 /**
  * One session's Capture, whole, as the details pane receives it.
@@ -3698,6 +3698,29 @@ paths: Array<HarnessPath>,
  * not.
  */
 login: string | null, 
+/**
+ * Whether a session of this harness needs that login file to run at all.
+ *
+ * The server's `AgentType::needs_a_login`, said on the wire for the one
+ * thing the viewer does with it: choosing which sentence a Profile with no
+ * device to fetch from reads as — see `src/broken.ts`. OpenCode alone runs
+ * without one, its free models answering with no credentials at all, so a
+ * Profile of its with no login is one that has not logged in to a provider
+ * rather than one that has lapsed.
+ */
+needs_a_login: boolean, 
+/**
+ * Whether this harness can be **asked what an account of its can run**, so
+ * that a Profile's models are the account's own listing rather than the
+ * declared list above.
+ *
+ * OpenCode alone can say: `opencode models` prints every model that account
+ * reaches, none of which a list kept in the viewer could know — which is
+ * why the viewer's list for it went stale the week it was written. Where it
+ * answers, what it lists is what the form offers; where it cannot, the
+ * declared models are what is left. See `src/models.ts`.
+ */
+lists_its_models: boolean, 
 /**
  * Where an account of it is kept in a home, said from `~` as the human
  * would recognise it: what onboarding draws under an account it found.
