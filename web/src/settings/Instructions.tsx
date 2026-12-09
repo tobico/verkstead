@@ -52,7 +52,6 @@ import {
   heldAuthor,
   heldCeiling,
   heldCleanup,
-  heldLanguages,
   heldPaths,
 } from "./held";
 import styles from "./Instructions.module.css";
@@ -148,8 +147,6 @@ export function InstructionsPane(props: {
         // blank token field read as *clear this* is exactly what `Keep` is
         // here to stop.
         github_token: "Keep",
-        // And the languages as they stand — see [`heldLanguages`].
-        ...heldLanguages(told()),
         // And what becomes of an archived Conversation — see [`heldCleanup`].
         cleanup: heldCleanup(told()),
         // And how much Verkstead runs at once, likewise — see [`heldAtOnce`].
