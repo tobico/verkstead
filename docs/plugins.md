@@ -278,7 +278,13 @@ of Verkstead's:
   wrote — the host adds what every session is told — and the evidence
   `verkstead done` is checked against: a file landed, commits since a count,
   nothing, the Nothing-else mark, or an investigation's; and whether the session
-  ends with its work or on a pull request.
+  ends with its work or on a pull request. And optionally **which of the
+  Conversation's repositories the session is for**, by the Repo's name, the
+  Conversation's own where it says none: what the host adds about the forge
+  names that repository's pull request and base, so a session sent at a
+  Companion's pull request is told about the Companion's rather than the work's
+  own. A name that is neither the Conversation's repo nor one of its Companions
+  is refused.
 - **`wait`** on it, answering what happened: it gave its Done signal, it is
   gone — with the host's sentence for how, where it ended badly — it stalled, the human steered the Conversation, or the human answered a
   round with the Nothing-else mark. Every event an Activity is handed arrives

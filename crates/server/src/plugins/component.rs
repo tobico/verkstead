@@ -804,6 +804,7 @@ mod unlent {
             _prompt: String,
             _evidence: activity_types::Evidence,
             _ends: activity_types::Ends,
+            _for_repo: Option<String>,
         ) -> wasmtime::Result<Result<activity_types::Session, String>> {
             Err(refused())
         }

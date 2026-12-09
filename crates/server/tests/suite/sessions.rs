@@ -1439,26 +1439,51 @@ fn gh_landing(asked: &Path, landing: &Path) -> Github {
     let (asked_in, landing) = (asked.to_owned(), landing.to_owned());
     let green = Rollup::from(GREEN);
 
+    // Where the pull request has got to, off the file the test writes, or
+    // nothing written yet.
+    let written = move || -> Option<(String, String)> {
+        let said = std::fs::read_to_string(&landing).ok()?;
+
+        (!said.trim().is_empty()).then(|| {
+            let read: serde_json::Value = serde_json::from_str(&said).expect("a landing is JSON");
+
+            (text(&read, "mergeable"), text(&read, "state"))
+        })
+    };
+
     answering(move |asked| match asked.asking {
         Asking::Landing => {
             noted(&asked_in, "mergeable,state");
 
-            match std::fs::read_to_string(&landing) {
-                Ok(said) if !said.trim().is_empty() => {
-                    let read: serde_json::Value =
-                        serde_json::from_str(&said).expect("a landing is JSON");
-
-                    Said::About(PullRequest {
-                        mergeable: text(&read, "mergeable"),
-                        state: text(&read, "state"),
-                        ..the_pull_request()
-                    })
-                }
-                _ => Said::About(merging()),
+            match written() {
+                Some((mergeable, state)) => Said::About(PullRequest {
+                    mergeable,
+                    state,
+                    ..the_pull_request()
+                }),
+                None => Said::About(merging()),
             }
         }
         Asking::Details => Said::About(merging()),
-        Asking::Checks => green.said(),
+        // The state rides the checks, as the Forge's own answer now carries
+        // it: a wrap-up learns of a merge off the question it was already
+        // asking rather than by asking after one — see the forge world's
+        // `suite`. So the same file answers both, and what tells the two
+        // questions apart is only that this one carries the suite with it.
+        Asking::Checks => {
+            let Said::About(green) = green.said() else {
+                unreachable!("a rollup is always about a pull request");
+            };
+
+            match written() {
+                Some((mergeable, state)) => Said::About(PullRequest {
+                    mergeable,
+                    state,
+                    ..green
+                }),
+                None => Said::About(green),
+            }
+        }
         _ => usually(asked),
     })
 }
@@ -14879,7 +14904,7 @@ async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued(
     let fixture = grilling_however_started(
         spill,
         &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
-        gh_about(red_between(&red, &dispatched).as_str(), "", ""),
+        gh_about(red_between(&red, &dispatched), "", ""),
         dawdling,
         &[],
         NOTHING_ATTACHED,
@@ -35044,32 +35069,6 @@ fn of_the_stack(number: i64) -> PullRequest {
     }
 }
 
-/// What that `gh` recorded of `XDG_DATA_HOME` on each ask, checked: the check
-/// asked at all, and every ask named a data directory of its own.
-///
-/// **Never `unset`, whether or not this machine has an extension to lay out.**
-/// `gh` reads an extension out of that directory *instead of* the home it is
-/// run under, so the name is the whole of what keeps the answer about a
-/// session: left off, the `gh` here reads `~/.local/share/gh/extensions` under
-/// the home the session environment composes — the server's own, on Linux — and
-/// answers *installed* off an install no session would ever be given. See
-/// `stacks::missing`, where the measurement is.
-///
-/// The directory itself has gone by now, laid out for that one call and dropped
-/// with it, so what is read back is the name and not what was in it.
-fn laid_out_for_every_ask(asked: &Path) {
-    let recorded = std::fs::read_to_string(asked)
-        .unwrap_or_else(|error| panic!("the check ran `gh stack --help` at all: {error}"));
-    let named: Vec<&str> = recorded.lines().collect();
-
-    assert!(!named.is_empty(), "the check asked `gh` once at least");
-    assert!(
-        named.iter().all(|said| said.starts_with('/')),
-        "every ask named a data directory of the check's own rather than \
-         leaving `gh` to read a home: {named:?}",
-    );
-}
-
 /// A conflict low in a three-deep stack sends **one** `addressing` session,
 /// told the whole ordered chain from the bottom and told to sync it — and
 /// nothing else is dispatched beside it.
@@ -35093,7 +35092,6 @@ async fn a_conflict_low_in_a_stack_sends_one_session_told_the_whole_chain() {
     let dispatched = spill.path().join("fix-prompts");
     let released = spill.path().join("released");
     let resolved = spill.path().join("conflict-resolved");
-    let asked = spill.path().join("extension-asked");
 
     let fixture = taking_up_to_fix(
         spill,
@@ -35145,12 +35143,10 @@ async fn a_conflict_low_in_a_stack_sends_one_session_told_the_whole_chain() {
         "one go, counted against the stack as the session was dispatched",
     );
 
-    // And the extension was really asked rather than answered off the
-    // resolution: what says a session can sync a stack is `gh stack --help`
-    // starting, and a `gh-stack` that resolves and will not run is a session
-    // that cannot sync anything. Asked under a data directory of the check's
-    // own, which is what keeps the answer about a session.
-    laid_out_for_every_ask(&asked);
+    // And a session went out at all, which is the extension check answering
+    // *there* off the home this bench's sessions run with: see
+    // `with_the_stack_extension`, and `stacks::laid_out`, where the two
+    // readings that answer is one of are measured.
 
     let worktree = view.worktree.clone().expect("the work is checked out").path;
     let prompt = prompts(&told)[0];
@@ -35368,7 +35364,6 @@ async fn a_sandbox_without_the_stack_extension_stops_before_it_spends_a_go() {
     let batches = spill.path().join("batch-prompts");
     let dispatched = spill.path().join("fix-prompts");
     let resolved = spill.path().join("conflict-resolved");
-    let asked = spill.path().join("extension-asked");
 
     let fixture = taking_up_to_fix(
         spill,
@@ -35432,10 +35427,10 @@ async fn a_sandbox_without_the_stack_extension_stops_before_it_spends_a_go() {
         "and no go was spent on a session that could not have done what it was \
          told",
     );
-    // And the answer came from running the extension rather than from a
-    // resolution alone — under a data directory of the check's own, which on a
-    // machine with nothing to lay out is the empty one a session there gets.
-    laid_out_for_every_ask(&asked);
+    // And the extension check answered *absent* off a home with no extension in
+    // it, which is what nothing being dispatched below says: see
+    // `with_the_stack_extension`, and `stacks::laid_out`, where the two
+    // readings that answer is one of are measured.
 
     assert!(
         !dispatched.exists(),
@@ -38892,10 +38887,9 @@ async fn an_investigate_starts_the_investigating_session_on_the_brief() {
          being on the name Verkstead invented: {prompt:?}",
     );
     assert!(
-        prompt.contains("on **no pull request yet**"),
-        "and with nothing promising one: an investigation never ends on one, and \
-         the forge section says the branch is on none — what forbids opening one \
-         is the skill it was sent to: {prompt:?}",
+        !prompt.contains("pull request"),
+        "and with nothing promising one: an investigation never ends on one: \
+         {prompt:?}",
     );
 }
 
@@ -46885,15 +46879,26 @@ fn gh_alongside_checking(own: impl Into<Rollup>, companion: impl Into<Rollup>) -
     })
 }
 
-/// A rollup answer, as the companion's pull request answers it: the same
-/// checks and whether it merges, on the companion's own pull request rather
-/// than on the work's.
+/// An answer, as the companion's pull request answers it: everything the
+/// question was *about* — the checks and whether it merges, what was said in
+/// the conversation, in the reviews and on the diff — on the companion's own
+/// pull request rather than on the work's.
+///
+/// The identity fields are the companion's and the answer's are the caller's,
+/// which is the whole of what this does. Every field the stand-in answers a
+/// question out of has to be carried: one left behind is a question answered
+/// about the companion with the work's own emptiness in it, and nothing says so
+/// — a rule that never reached the companion's comments reads exactly like a
+/// companion nobody said anything on.
 fn on_the_companion(said: Said, asked: &Asked) -> Said {
     match said {
         Said::About(about) => Said::About(PullRequest {
             checks: about.checks,
             mergeable: about.mergeable,
             head_oid: about.head_oid,
+            comments: about.comments,
+            reviews: about.reviews,
+            on_the_diff: about.on_the_diff,
             ..the_companions_pull_request(asked)
         }),
         said => said,
@@ -46930,15 +46935,20 @@ const RED: &str = r#"{"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename"
 /// between the two markers is exactly one fix session however long the window
 /// turns out to hold open. Which is also what a fix session that worked looks
 /// like from outside, as [`red_until`] says.
-fn red_between(red: &Path, fixed: &Path) -> String {
-    format!(
-        r#"    if [ ! -e {red} ]; then how=IN_PROGRESS; was=
-    elif [ -s {fixed} ]; then how=COMPLETED; was=SUCCESS
-    else how=COMPLETED; was=FAILURE
-    fi
-    printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"%s","conclusion":"%s","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$how" "$was""#,
-        red = quoted(red),
-        fixed = quoted(fixed),
+fn red_between(red: &Path, fixed: &Path) -> Rollup {
+    let red = red.to_owned();
+    let fixed = fixed.to_owned();
+
+    Rollup::reading(
+        move || match (red.exists(), read_if_there(&fixed).is_some()) {
+            // Before the first marker: a suite still running, which nothing is
+            // dispatched about.
+            (false, _) => STILL_RUNNING.to_owned(),
+            // Past the second: the fix session reached this pull request.
+            (true, true) => GREEN.to_owned(),
+            // Between them: the one red window this fixture exists to hold open.
+            (true, false) => RED.to_owned(),
+        },
     )
 }
 

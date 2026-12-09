@@ -613,6 +613,18 @@ pub(crate) struct Suite {
     /// Here rather than in an answer of its own because it rides the same call —
     /// see [`Forge::checks`].
     pub(crate) mergeable: Mergeable,
+
+    /// And where the pull request has got to, which rides that call for the
+    /// same reason and is read for one thing only: a pull request merged or
+    /// closed while a wrap-up is still running is one nothing is waiting on
+    /// any more, so the session it has out is seen out rather than left
+    /// holding the Worktree for nobody.
+    ///
+    /// **Not a wrap-up waiting for a merge**, which is the thing this must not
+    /// become: nothing asks after a landing while wrapping up, and a
+    /// Conversation that waited for one would hold up every stage stacked
+    /// behind it. It is here *because* it costs no question of its own.
+    pub(crate) stands: Stands,
 }
 
 /// One thing said on a pull request, as the wrap-up's comment watcher reads it.

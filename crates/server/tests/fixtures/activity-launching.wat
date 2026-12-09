@@ -10,15 +10,19 @@
 ;; it holds none. A launch refused answers `refused`, and git facts refused
 ;; `unread`, neither of which a block declares.
 ;;
-;; The canonical ABI, as these calls lower: `launch`'s eleven flat parameters
+;; The canonical ABI, as these calls lower: `launch`'s fourteen flat parameters
 ;; and a pointer to where its `result<session, string>` goes (the tag at 0, the
 ;; session at 8); `wait` a session and a pointer to where its `waited` goes
 ;; (sixteen bytes, at 144); `git-facts` a string and a pointer to its
 ;; `result<branch-facts, string>` (the tag at 0, the commits at 12).
+;;
+;; Fourteen rather than eleven because the repository a session is for is an
+;; `option<string>`, which flattens to three: the discriminant and the two
+;; fields of the string behind it, passed as zeros for `none`.
 (module
   (import "verkstead:plugin/host@1.0.0" "launch"
     (func $launch
-      (param i32 i32 i32 i32 i32 i32 i32 i64 i32 i32 i32 i32)))
+      (param i32 i32 i32 i32 i32 i32 i32 i64 i32 i32 i32 i32 i32 i32 i32)))
   (import "verkstead:plugin/host@1.0.0" "wait"
     (func $wait (param i64 i32)))
   (import "verkstead:plugin/host@1.0.0" "git-facts"
@@ -65,13 +69,15 @@
     (i32.const 16))
 
   (func (export "run") (param $facts i32) (result i32)
-    ;; launch(skill, role, prompt, committed-since(0), with-its-work)
+    ;; launch(skill, role, prompt, committed-since(0), with-its-work, none) —
+    ;; the work's own repository, which is what `none` says.
     (call $launch
       (i32.const 256) (i32.const 22)
       (i32.const 288) (i32.const 14)
       (i32.const 320) (i32.const 66)
       (i32.const 1) (i64.const 0) (i32.const 0) (i32.const 0)
       (i32.const 0)
+      (i32.const 0) (i32.const 0) (i32.const 0)
       (i32.const 128))
     (if (i32.load8_u (i32.const 128))
       (then (return (call $answer (i32.const 480) (i32.const 7)))))

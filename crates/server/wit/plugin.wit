@@ -306,12 +306,21 @@ world forge {
   }
 
   /// The checks against a pull request's head, the commit they are about —
-  /// empty where the Forge gave none — and whether it merges, which rides the
-  /// same question.
+  /// empty where the Forge gave none — whether it merges, and where it has got
+  /// to, both of which ride the same question.
+  ///
+  /// **`stands` on this answer and not a question of its own**, because a
+  /// wrap-up that asked where a pull request had got to would be one waiting
+  /// for a merge, and a Conversation that waited for one would hold up every
+  /// stage stacked behind it. What it is for is the other way round: a pull
+  /// request merged or closed while a wrap-up is still running is one nothing
+  /// is waiting on any more, so the session it has out is seen out rather than
+  /// left holding the Worktree for nobody.
   record suite {
     head: string,
     checks: list<check>,
     mergeable: mergeable,
+    stands: stands,
   }
 
   /// One thing said on a pull request: in its conversation, at the top of a
@@ -656,12 +665,14 @@ interface activity-types {
     link: string,
   }
 
-  /// A pull request's checks, the commit they are about, and whether it
-  /// merges.
+  /// A pull request's checks, the commit they are about, whether it merges,
+  /// and where it has got to — all of them off the one question. See the
+  /// forge world's `suite`, which is where that is argued.
   record suite {
     head: string,
     checks: list<check>,
     mergeable: mergeable,
+    stands: pull-request-stands,
   }
 
   /// One thing said on a pull request: in its conversation, at the top of a
@@ -715,8 +726,18 @@ interface host {
   /// prompt the Activity wrote — the host adds what every session is told —
   /// expecting `evidence` of it and ending as `ends` says. Refused, in a
   /// sentence, where it cannot be launched.
-  launch: func(skill: string, role: string, prompt: string, evidence: evidence, ends: ends)
-    -> result<session, string>;
+  ///
+  /// `repo` is which of the Conversation's repositories the session is *for*,
+  /// by the Repo's name, and the Conversation's own where it says none. What
+  /// turns on it is the paragraph the host adds naming the forge: a session
+  /// sent at a Companion's pull request is told about *that* repository's
+  /// pull request and base, not the work's own. The Activity has to say,
+  /// because the host reads the skill and the role and neither of those names
+  /// a repository — and a session told the wrong pull request's number is one
+  /// whose whole prompt is about somebody else's branch. A name that is
+  /// neither the Conversation's repo nor one of its Companions is refused.
+  launch: func(skill: string, role: string, prompt: string, evidence: evidence, ends: ends,
+    repo: option<string>) -> result<session, string>;
 
   /// Wait on a session until something happens to it or the Conversation.
   /// Its Done signal is checked against the `evidence` it was launched

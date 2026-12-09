@@ -699,6 +699,7 @@ impl host::Host for Hosted {
         prompt: String,
         evidence: world::Evidence,
         ends: world::Ends,
+        for_repo: Option<String>,
     ) -> wasmtime::Result<Result<world::Session, String>> {
         if !self.declared.contains(&skill) {
             tracing::error!(
@@ -723,8 +724,16 @@ impl host::Host for Hosted {
             None => self.lent.now(self.building, &self.doing),
         }
 
-        let launched =
-            host::Host::launch(&mut self.lent, skill, role, prompt, evidence, ends).await?;
+        let launched = host::Host::launch(
+            &mut self.lent,
+            skill,
+            role,
+            prompt,
+            evidence,
+            ends,
+            for_repo,
+        )
+        .await?;
 
         match &launched {
             Ok(session) => {

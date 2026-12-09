@@ -283,7 +283,9 @@ pub fn details(remote: &str, number: i64) -> Result<Details, Trouble> {
 /// commit before it is no evidence about what was pushed.
 ///
 /// **And whether it merges rides the same call**, a pull request whose base
-/// has moved under it being as much a reason to wait as a red check is.
+/// has moved under it being as much a reason to wait as a red check is — and
+/// where it has got to with them, so that a wrap-up learns of a merge without
+/// ever asking after one.
 pub fn checks(remote: &str, number: i64) -> Result<Suite, Trouble> {
     let repository = repository(remote)?;
 
@@ -293,7 +295,7 @@ pub fn checks(remote: &str, number: i64) -> Result<Suite, Trouble> {
             "query($owner:String!,$name:String!,$number:Int!){{\
                repository(owner:$owner,name:$name){{\
                  pullRequest(number:$number){{\
-                   headRefOid mergeable {ROLLUP}}}}}}}"
+                   headRefOid mergeable state {ROLLUP}}}}}}}"
         ),
         json!({ "owner": repository.owner, "name": repository.name, "number": number }),
     )?;
@@ -304,6 +306,7 @@ pub fn checks(remote: &str, number: i64) -> Result<Suite, Trouble> {
         head: text(viewed, "headRefOid"),
         checks: rollup(viewed),
         mergeable: mergeable(&text(viewed, "mergeable")),
+        stands: stands(&text(viewed, "state")),
     })
 }
 

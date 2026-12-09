@@ -79,10 +79,24 @@
 //!
 //! **Its Outcomes**: `settled` where everything it waits on is settled, which
 //! is Done, the merge being the human's act rather than a step of the
-//! wrap-up; `merged` where every pull request has been merged and `closed`
-//! where one was closed without it, before then; `given-up` where it or the
-//! host gave up on it, the host holding the stop that says why; and `steered`
-//! where the Conversation went elsewhere or its run stopped.
+//! wrap-up; `given-up` where it or the host gave up on it, the host holding
+//! the stop that says why; and `steered` where the Conversation went elsewhere
+//! or its run stopped.
+//!
+//! **It never asks where the pull request has got to**, and knows all the same.
+//! Whether the Forge *can* merge it and where it has got to both come back on
+//! the same answer as its checks — see the forge world's `suite` — so a
+//! wrap-up learns of a merge off the question it was already asking. Nothing
+//! here waits for one: a Conversation that waited for its pull request to land
+//! would hold up every stage stacked behind it. What the answer is read for is
+//! the pull request that lands while a wrap-up is still running, which is one
+//! nothing is waiting on any more: it ends `merged`, or `closed` where one was
+//! closed unmerged, and the host sees out whatever session it had going.
+//!
+//! **And on a Forge with no checks the standing is asked**, because there is
+//! no checks answer to carry it and on such a Forge whether the pull request
+//! merges is the only thing a wrap-up waits on at all. Asked about those pull
+//! requests alone — see `Watching::look`.
 //!
 //! **Stateless across starts.** Everything it goes by is the host's record
 //! and the Forge's word, asked afresh every round, so a server restarted
@@ -99,8 +113,8 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use verkstead::plugin::activity_types::{
-    Check, Checked, Comment, Ends, Evidence, Mergeable, PullRequest, PullRequestStanding,
-    PullRequestStands, Session, Suite, Unforged, Waited, Watcher, Woke, Wrapped,
+    Check, Checked, Comment, Ends, Evidence, Mergeable, PullRequest, PullRequestStands, Session,
+    Suite, Unforged, Waited, Watcher, Woke, Wrapped,
 };
 use verkstead::plugin::host;
 
@@ -184,16 +198,9 @@ impl Guest for WrapUp {
                 }
             }
 
-            let standings: Vec<Option<PullRequestStanding>> = pull_requests
-                .iter()
-                .map(|pull_request| host::forge_standing(pull_request).ok())
-                .collect();
-
-            if let Some(outcome) = landed(&standings) {
+            if let Some(outcome) = watching.round(&pull_requests) {
                 return outcome.to_owned();
             }
-
-            watching.round(&pull_requests, &standings);
 
             let running: Vec<Session> = watching
                 .running
@@ -302,27 +309,46 @@ impl<'a> Watching<'a> {
     /// and dispatch at most one session — the review, or about the first pull
     /// request that needs one — where none is running and a round has passed
     /// since a fix.
-    fn round(&mut self, pull_requests: &[PullRequest], standings: &[Option<PullRequestStanding>]) {
+    fn round(&mut self, pull_requests: &[PullRequest]) -> Option<&'static str> {
         let held = self.held.clone();
 
-        let looks: Vec<(&PullRequest, Look)> = pull_requests
+        let read: Vec<(&PullRequest, Look, PullRequestStands)> = pull_requests
             .iter()
-            .zip(standings)
-            .filter(|(pull_request, _)| {
+            .filter(|pull_request| {
                 held.as_ref() != Some(&(pull_request.repo.clone(), pull_request.number))
             })
-            .map(|(pull_request, standing)| (pull_request, self.look(pull_request, standing)))
+            .map(|pull_request| {
+                let (look, stands) = self.look(pull_request);
+                (pull_request, look, stands)
+            })
             .collect();
+
+        // Where they have all got to, off the answers just read rather than a
+        // question of its own — see [`landed`]. Before anything is dispatched:
+        // a pull request that has landed is one nothing is waiting on, and a
+        // session sent about it would be sent about work that is over.
+        if let Some(outcome) = landed(
+            &read
+                .iter()
+                .map(|(_, _, stands)| *stands)
+                .collect::<Vec<_>>(),
+            pull_requests.len(),
+        ) {
+            return Some(outcome);
+        }
+
+        let looks: Vec<(&PullRequest, Look)> =
+            read.into_iter().map(|(one, look, _)| (one, look)).collect();
 
         let said = self.reading(pull_requests);
 
         // Nothing dispatched beside a session, nor in the round after a fix.
         if self.running.is_some() || self.held.take().is_some() {
-            return;
+            return None;
         }
 
         if self.review(pull_requests) {
-            return;
+            return None;
         }
 
         // And nothing is dispatched into a wrap-up whose branch nobody has read
@@ -338,7 +364,9 @@ impl<'a> Watching<'a> {
         // which is where the whole of the difference lies: the checks are asked
         // and settled every round regardless, so a suite that has gone green,
         // one that has gone away and a head origin is not holding all read as
-        // they always did. Only the spending waits.
+        // they always did. Only the spending waits. Looking again later costs
+        // the check none of its goes and asks the Forge afresh — see the host's
+        // `review-unread`, and [`crate::review::unread`] on the server side.
         //
         // Asked once a round and only where there is something to hold off, so
         // a wrap-up with nothing wrong asks nothing.
@@ -356,36 +384,15 @@ impl<'a> Watching<'a> {
             };
 
             if dispatched {
-                return;
+                return None;
             }
         }
 
         if let Some((pull_request, fresh)) = said.into_iter().next() {
             self.answer(&pull_request, &fresh);
         }
-    }
 
-    /// Wait on the session this wrap-up dispatched, where one is still
-    /// running, before the Activity leaves the Worktree for good.
-    ///
-    /// **Because a session is nobody else's to see out.** A wait is what has
-    /// the host take a Done signal and end the session that gave it — a fix
-    /// says it is done and then idles rather than exiting, which is what an
-    /// interactive agent does — and the host takes that signal only for a
-    /// session something is waiting on. So an Activity that returned with one
-    /// still running would leave it running for ever: holding the Worktree,
-    /// drawn on the Timeline as working, and refusing every Resume the human
-    /// presses on the strength of it.
-    ///
-    /// Which is the one thing the rounds do not cover. A round waits on what
-    /// is running for a poll at a time and comes back to look again, so a
-    /// session is seen out by the round that finds it over — except on the way
-    /// out, where the poll that read the Conversation elsewhere, or its run
-    /// stopped, is a poll that returns rather than waiting again.
-    fn see_out(&mut self) {
-        if let Some((session, _)) = self.running.take() {
-            host::wait(session);
-        }
+        None
     }
 
     /// See to a session that is over, by what it was dispatched for: the host
@@ -568,6 +575,9 @@ impl<'a> Watching<'a> {
             &told,
             &Evidence::Nothing,
             Ends::WithItsWork,
+            // Every pull request at once, so the work's own is the one to be
+            // told about.
+            None,
         ) else {
             return false;
         };
@@ -582,6 +592,33 @@ impl<'a> Watching<'a> {
         self.reviewed = true;
         self.running = Some((session, Dispatched::Review));
         true
+    }
+
+    /// Wait on the session this wrap-up dispatched, where one is still
+    /// running, before the Activity leaves the Worktree for good.
+    ///
+    /// **Because a session is nobody else's to see out.** A wait is what has
+    /// the host take a Done signal and end the session that gave it — a fix
+    /// says it is done and then idles rather than exiting, which is what an
+    /// interactive agent does — and the host takes that signal only for a
+    /// session something is waiting on. So an Activity that returned with one
+    /// still running would leave it running for ever: holding the Worktree,
+    /// drawn on the Timeline as working, and refusing every Resume the human
+    /// presses on the strength of it.
+    ///
+    /// Which is the one thing the rounds do not cover. A round waits on what
+    /// is running for a poll at a time and comes back to look again, so a
+    /// session is seen out by the round that finds it over — except on the way
+    /// out, where the poll that read the Conversation elsewhere, or its run
+    /// stopped, is a poll that returns rather than waiting again.
+    ///
+    /// Waits as long as it takes, as every wait here does: the host answers it
+    /// when the session ends or says it is done and goes quiet, and it speaks
+    /// to one that does neither.
+    fn see_out(&mut self) {
+        if let Some((session, _)) = self.running.take() {
+            host::wait(session);
+        }
     }
 
     /// Dispatch a batch session about what is outstanding on `pull_request`.
@@ -602,6 +639,7 @@ impl<'a> Watching<'a> {
             &responding(self.facts, &told),
             &Evidence::Nothing,
             Ends::WithItsWork,
+            Some(&pull_request.repo),
         ) else {
             return false;
         };
@@ -617,7 +655,7 @@ impl<'a> Watching<'a> {
 
     /// Ask how `pull_request`'s checks are, and whether it merges, and settle
     /// the wrap-up on both. A Forge that couldn't be asked concludes nothing.
-    fn look(&mut self, pull_request: &PullRequest, standing: &Option<PullRequestStanding>) -> Look {
+    fn look(&mut self, pull_request: &PullRequest) -> (Look, PullRequestStands) {
         let key = (pull_request.repo.clone(), pull_request.number);
         let checks_off = off(self.facts, "checks");
 
@@ -637,17 +675,30 @@ impl<'a> Watching<'a> {
                     self.lacking.insert(key.clone());
                     None
                 }
-                Err(Unforged::Unasked(_)) => return Look::Nothing,
+                Err(Unforged::Unasked(_)) => {
+                    return (Look::Nothing, PullRequestStands::Unknown);
+                }
             },
         };
 
-        // Off the same answer as the checks where they were asked, and off the
-        // pull request's standing where there are none to ask.
-        let mergeable = match &suite {
-            Some(suite) => suite.mergeable,
-            None => standing
-                .as_ref()
-                .map_or(Mergeable::Unknown, |standing| standing.mergeable),
+        // Off the same answer as the checks wherever there were checks to ask,
+        // which is the one question a wrap-up asks about a pull request on a
+        // Forge that has them: the Forge says whether it merges as it says how
+        // the suite is, so nothing else is asked and nothing waits on a merge.
+        //
+        // **And off the pull request's own standing where there are none.** A
+        // Forge that declares no checks answers no such question, and on one of
+        // those whether the pull request merges is the only thing a wrap-up
+        // waits on at all — so a reading that concluded nothing here would be a
+        // wrap-up that never finished. The question is asked about exactly the
+        // pull requests whose checks could not carry the answer, which is none
+        // of them on a Forge that has checks.
+        let (mergeable, stands) = match &suite {
+            Some(suite) => (suite.mergeable, suite.stands),
+            None => host::forge_standing(pull_request).map_or(
+                (Mergeable::Unknown, PullRequestStands::Unknown),
+                |standing| (standing.mergeable, standing.stands),
+            ),
         };
 
         let conflicting = !off(self.facts, "mergeable") && self.merging(pull_request, mergeable);
@@ -657,11 +708,13 @@ impl<'a> Watching<'a> {
             None => Vec::new(),
         };
 
-        match (conflicting, failed.is_empty()) {
+        let look = match (conflicting, failed.is_empty()) {
             (true, _) => Look::Conflicting,
             (false, false) => Look::Failed(failed),
             (false, true) => Look::Nothing,
-        }
+        };
+
+        (look, stands)
     }
 
     /// Settle or unsettle the merge on what the Forge said, and say whether it
@@ -762,7 +815,7 @@ impl<'a> Watching<'a> {
             listed(&fixable),
         );
 
-        let Some(session) = self.dispatch(&feedback) else {
+        let Some(session) = self.dispatch(&pull_request.repo, &feedback) else {
             return false;
         };
 
@@ -807,7 +860,7 @@ impl<'a> Watching<'a> {
             return true;
         };
 
-        let Some(session) = self.dispatch(&told) else {
+        let Some(session) = self.dispatch(&pull_request.repo, &told) else {
             return false;
         };
 
@@ -818,16 +871,22 @@ impl<'a> Watching<'a> {
         true
     }
 
-    /// Launch a session inside the addressing skill about `feedback`, or
-    /// nothing where something else holds the Worktree — or it was refused,
-    /// which the host has said in its log — for the next round to try again.
-    fn dispatch(&self, feedback: &str) -> Option<Session> {
+    /// Launch a session inside the addressing skill about `feedback`, in `repo`
+    /// — or nothing where something else holds the Worktree, or it was refused,
+    /// which the host has said in its log, for the next round to try again.
+    ///
+    /// `repo` is the repository the pull request this is about is in, which is
+    /// what has the host tell the session about *that* pull request rather than
+    /// the work's own: a session sent at a Companion's checks is one whose whole
+    /// prompt is about the Companion's branch.
+    fn dispatch(&self, repo: &str, feedback: &str) -> Option<Session> {
         host::launch(
             ADDRESSING,
             "implementation",
             &addressing(self.facts, feedback),
             &Evidence::Nothing,
             Ends::WithItsWork,
+            Some(repo),
         )
         .ok()
     }
@@ -843,6 +902,7 @@ fn open(prompt: &str, poll: u64) -> Option<String> {
             prompt,
             &Evidence::Nothing,
             Ends::OnAPullRequest,
+            None,
         ) {
             Ok(session) => break session,
             // Whatever is in the Worktree finishes first, as a launch that
@@ -874,25 +934,38 @@ fn open(prompt: &str, poll: u64) -> Option<String> {
     }
 }
 
-/// Whether the pull requests have landed, by their standings: `merged` where
-/// the Forge says every one of them is, `closed` where it says one was closed
-/// unmerged. A pull request it would not answer about concludes nothing.
-fn landed(standings: &[Option<PullRequestStanding>]) -> Option<&'static str> {
-    if standings.is_empty() {
+/// Whether the pull requests have landed, by where this round's answers say
+/// each of them stands: `merged` where every one of the Conversation's is,
+/// `closed` where one was closed unmerged.
+///
+/// **Off the answers already read rather than a question of its own.** Where
+/// each pull request stands rides the same answer as its checks — see the forge
+/// world's `suite` — so noticing a merge costs a wrap-up nothing, and nothing
+/// here waits for one: what this is for is the pull request that lands while a
+/// wrap-up is still running, whose session is then seen out rather than left
+/// holding the Worktree for nobody.
+///
+/// `of` is how many pull requests the Conversation has, against which `stood`
+/// may be short: the one a session is running about is not looked at, and a
+/// round that could not read them all concludes nothing. So `merged` needs
+/// every one of them answered and answered merged, while one `closed` is
+/// enough on its own — a pull request closed unmerged is a wrap-up that cannot
+/// finish however the others are getting on.
+fn landed(stood: &[PullRequestStands], of: usize) -> Option<&'static str> {
+    if of == 0 {
         return None;
     }
 
-    let mut merged = 0;
-
-    for standing in standings.iter().flatten() {
-        match standing.stands {
-            PullRequestStands::Merged => merged += 1,
-            PullRequestStands::Closed => return Some("closed"),
-            PullRequestStands::Open | PullRequestStands::Unknown => {}
-        }
+    if stood.iter().any(|one| *one == PullRequestStands::Closed) {
+        return Some("closed");
     }
 
-    (merged == standings.len()).then_some("merged")
+    let merged = stood
+        .iter()
+        .filter(|one| **one == PullRequestStands::Merged)
+        .count();
+
+    (merged == of).then_some("merged")
 }
 
 /// What a fix or resolution session is started on: the documents the work is

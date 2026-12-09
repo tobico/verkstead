@@ -137,6 +137,7 @@ fn launch(prompt: &str) -> Option<u64> {
         prompt,
         &Evidence::Nothing,
         Ends::WithItsWork,
+        None,
     )
     .ok()
 }

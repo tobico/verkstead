@@ -572,17 +572,36 @@ pub(crate) async fn implementing_again(
                 return backlog_runner(state, conversation_id, driving).await;
             }
 
-            // And a backlog this branch wrote and has worked out is a **finish**
-            // being carried on, which is the one thing left of the run that the
-            // list alone cannot say: a planning that never wrote one and a
-            // finish whose commit took one away are the same empty `.tasks/`,
-            // and the two steps are watched for opposite landings — the
-            // planning's is `.tasks/TODO.md` *arrived* and the finish's is the
-            // same file *gone*. So a planning session carried on as the finish
-            // would be seen out against a rule its own commit makes false. The
-            // branch's own writing is what tells them apart, and it is the
-            // reading [`stage_to_plan`] already turns on, so the two agree
-            // wherever git does. See [`wrote_a_backlog`].
+            // An empty one has one correction in front of it: where a
+            // conversation is standing to be carried on, the launch below is the
+            // session that was cut off resumed, and the readings an empty
+            // backlog would otherwise send it through are readings about what to
+            // do with a run nobody is in the middle of. Each of them decides a
+            // job of its own — plan a stage, wrap a pull request up with no
+            // session in it at all, send one for the pull request that is owed,
+            // give up — and a carried session has its own job in its head
+            // already. See [`carrying_on`], and the Brief's rule that the job
+            // must not change under a resume.
+            //
+            // The **finish** is what it is carried on as, that being what a run
+            // with nothing left in `.tasks/` is in the middle of: every step of
+            // a run ends in a commit and the finish's is the one that takes the
+            // backlog away, so a backlog already gone and a conversation still
+            // standing is a finish part way through. Which is also where every
+            // reading below was trying to get to.
+            //
+            // **And only where the branch has written one**, which is what parts
+            // the finish from the other thing an empty `.tasks/` can be: a step
+            // that has not run yet. A stage whose planning never committed has
+            // an empty backlog too, and the two steps are watched for the
+            // opposite landing — the planning's is `.tasks/TODO.md` **arrived**
+            // and the finish's is the same file **gone** — so a planning session
+            // carried on as the finish would be seen out against a rule its own
+            // commit makes false, and held at its roadmap's join before it was
+            // launched at all. The branch's own writing is what tells them apart,
+            // and it is the reading [`stage_to_plan`] already turns on, so the
+            // two agree wherever git does. See [`wrote_a_backlog`], where
+            // *written* is also the careful answer to a git that will not say.
             if carrying_on(&state, conversation_id).await
                 && wrote_a_backlog(&working_in, base).await
             {
@@ -596,7 +615,7 @@ pub(crate) async fn implementing_again(
                 return working_the_backlog(state, conversation_id, driving, true).await;
             }
 
-            // An empty one is three situations rather than one. A stage whose
+            // Past that it is three situations rather than one. A stage whose
             // planning never landed is answered here, asked before GitHub is:
             // a stage that has planned nothing has pushed nothing and opened
             // nothing, so its empty backlog is a run that has not started —

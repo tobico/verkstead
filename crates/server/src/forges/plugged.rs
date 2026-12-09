@@ -372,6 +372,7 @@ impl Forge for Plugged {
             head: suite.head,
             checks: suite.checks.into_iter().map(check).collect(),
             mergeable: mergeable(suite.mergeable),
+            stands: stands(suite.stands),
         })
     }
 
@@ -595,6 +596,12 @@ fn extensions(tool: &Tool, name: &str, environment: &[(String, OsString)]) -> Ve
             .filter(|path| !path.as_os_str().is_empty())
     };
 
+    // Every data directory the tool would read one out of, and an extension in
+    // any of them is one a session finds. Two of them matter here and they are
+    // two different questions: a caller that names `XDG_DATA_HOME` has laid out
+    // what this machine would *place* in a session's home — see
+    // `crate::stacks::missing` — and the home itself is whatever that home
+    // already holds.
     let mut data: Vec<PathBuf> = Vec::new();
     data.extend(named("XDG_DATA_HOME"));
     data.extend(named("HOME").map(|home| home.join(".local").join("share")));
@@ -685,12 +692,19 @@ fn drawn(check: &Check) -> verkstead_render::PullRequestCheck {
 fn landing(landing: world::Landing) -> Landing {
     Landing {
         mergeable: mergeable(landing.mergeable),
-        stands: match landing.stands {
-            world::Stands::Open => Stands::Open,
-            world::Stands::Merged => Stands::Merged,
-            world::Stands::Closed => Stands::Closed,
-            world::Stands::Unknown => Stands::Unknown,
-        },
+        stands: stands(landing.stands),
+    }
+}
+
+/// Where a pull request has got to, in the host's words — read off a landing
+/// and off a suite alike, the two being the same fact asked at different
+/// times.
+fn stands(stands: world::Stands) -> Stands {
+    match stands {
+        world::Stands::Open => Stands::Open,
+        world::Stands::Merged => Stands::Merged,
+        world::Stands::Closed => Stands::Closed,
+        world::Stands::Unknown => Stands::Unknown,
     }
 }
 

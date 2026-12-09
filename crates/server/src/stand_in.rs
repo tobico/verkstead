@@ -365,6 +365,7 @@ fn about(asking: Asking, pull_request: &PullRequest) -> (u16, String) {
         Asking::Checks => viewed(json!({
             "headRefOid": pull_request.head_oid,
             "mergeable": pull_request.mergeable,
+            "state": pull_request.state,
             "rollup": pull_request.rollup(),
         })),
 

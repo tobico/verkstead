@@ -176,12 +176,7 @@ pub(crate) async fn standing(
 
     Ok(world::PullRequestStanding {
         mergeable: mergeable(landing.mergeable),
-        stands: match landing.stands {
-            Stands::Open => world::PullRequestStands::Open,
-            Stands::Merged => world::PullRequestStands::Merged,
-            Stands::Closed => world::PullRequestStands::Closed,
-            Stands::Unknown => world::PullRequestStands::Unknown,
-        },
+        stands: stands(landing.stands),
     })
 }
 
@@ -241,6 +236,7 @@ pub(crate) async fn checks(
             })
             .collect(),
         mergeable: mergeable(suite.mergeable),
+        stands: stands(suite.stands),
     })
 }
 
@@ -412,5 +408,17 @@ fn mergeable(mergeable: Mergeable) -> world::Mergeable {
         Mergeable::Cleanly => world::Mergeable::Cleanly,
         Mergeable::Conflicting => world::Mergeable::Conflicting,
         Mergeable::Unknown => world::Mergeable::Unknown,
+    }
+}
+
+/// And where it has got to, in the world's words — said on a pull request's
+/// checks and on its standing alike, so the two cannot come to disagree about
+/// what a state means.
+fn stands(stands: Stands) -> world::PullRequestStands {
+    match stands {
+        Stands::Open => world::PullRequestStands::Open,
+        Stands::Merged => world::PullRequestStands::Merged,
+        Stands::Closed => world::PullRequestStands::Closed,
+        Stands::Unknown => world::PullRequestStands::Unknown,
     }
 }

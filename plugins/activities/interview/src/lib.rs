@@ -57,6 +57,7 @@ impl Guest for Interview {
             prompt,
             &Evidence::Picked,
             Ends::WithItsWork,
+            None,
         ) {
             Ok(session) => session,
             Err(why) => {

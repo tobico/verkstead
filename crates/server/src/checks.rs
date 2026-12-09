@@ -926,7 +926,7 @@ fn syncing(
          HEAD` before you move that one. Don't ask `gh {extension} view` any of this — it \
          reports a branch that trails origin as `needsRebase: false`, which reads as \
          healthy.\n\n\
-         With that done, adopt the chain with one command, which reads it off GitHub \
+         With that done, adopt the chain with one command, which reads it off {forge} \
          rather than off this checkout — `gh {extension} checkout {url}`. It creates any \
          branch of the \
          chain this worktree has not got, at origin's commit, and switches to the top. \
