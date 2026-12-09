@@ -607,13 +607,13 @@ impl Harness for Plugged {
     /// Always one: a manifest declares a `default`, so there is no plugged
     /// harness whose model has to be asked of an account — which is what the
     /// trait's `None` means.
-    fn model(&self, role: store::Role) -> Option<&str> {
+    fn model(&self, role: &store::Role) -> Option<&str> {
         Some(
             self.agent
                 .models
                 .roles
                 .iter()
-                .find(|(declared, _)| *declared == role)
+                .find(|(declared, _)| declared == role)
                 .map_or(&self.agent.models.default, |(_, model)| model),
         )
     }

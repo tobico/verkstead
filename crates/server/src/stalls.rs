@@ -39,7 +39,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 use crate::AppState;
-use crate::store::{self, Lifecycle};
+use crate::store::{self, State};
 
 /// How often every Conversation is looked over, as [`crate::Pace`] has it by
 /// default.
@@ -119,13 +119,6 @@ async fn sweep(state: &AppState) {
     let working = state.sessions.working();
 
     for conversation in conversations {
-        // As the resume sweep does: a state word nobody can read is not one to
-        // weigh a stall against. The sidebar carries the row so it can be
-        // ended, and nothing unattended acts on it.
-        let Some(lifecycle) = conversation.state.known() else {
-            continue;
-        };
-
         // And a *Transfer to…* the human pressed, whose session has since ended
         // — which is a Conversation nothing is driving because the thing that
         // was driving it is about to hand it to another machine. Not a stall,
@@ -150,7 +143,23 @@ async fn sweep(state: &AppState) {
             continue;
         }
 
-        if state.drivers.driven(&working, conversation.id, lifecycle) {
+        // Whether its session is what drives it, which is the manifest's to
+        // say: the Interview is the one Activity of Verkstead's whose own
+        // session holds the Conversation up — see
+        // [`crate::drivers::Drivers::driven`].
+        let by_its_session = crate::processes::runs(
+            state,
+            &conversation.process,
+            conversation.state.stored(),
+            crate::processes::INTERVIEW,
+        );
+
+        if state.drivers.driven(
+            &working,
+            conversation.id,
+            &conversation.state,
+            by_its_session,
+        ) {
             continue;
         }
 
@@ -185,7 +194,7 @@ async fn sweep(state: &AppState) {
             continue;
         }
 
-        stalled(state, conversation.id, lifecycle).await;
+        stalled(state, conversation.id, &conversation.state, by_its_session).await;
     }
 }
 
@@ -200,10 +209,10 @@ async fn sweep(state: &AppState) {
 /// decided to stop, a driver went away. What that buys is a restart free to
 /// start the work again without asking — a stop somebody decided is the one
 /// that waits for a press.
-async fn stalled(state: &AppState, conversation_id: i64, lifecycle: Lifecycle) {
+async fn stalled(state: &AppState, conversation_id: i64, standing: &State, by_its_session: bool) {
     tracing::warn!(
         conversation_id,
-        state = ?lifecycle,
+        state = standing.stored(),
         "nothing is driving a Conversation that says it is being worked on",
     );
 
@@ -212,16 +221,19 @@ async fn stalled(state: &AppState, conversation_id: i64, lifecycle: Lifecycle) {
     // a Resume pressed meanwhile has registered by the time it is done. See
     // [`store::stop_undriven`].
     let driven = || {
-        state
-            .drivers
-            .driven(&state.sessions.working(), conversation_id, lifecycle)
+        state.drivers.driven(
+            &state.sessions.working(),
+            conversation_id,
+            standing,
+            by_its_session,
+        )
     };
 
     let stopped = crate::stopping::stall(
         &state.pool,
         &state.nudges,
         conversation_id,
-        driving(lifecycle),
+        driving(standing),
         "Nothing is driving it. No session is running, and nothing is left to start one.",
         said_last(state, conversation_id).await,
         &driven,
@@ -240,26 +252,42 @@ async fn stalled(state: &AppState, conversation_id: i64, lifecycle: Lifecycle) {
 /// What ought to have been happening, in the words the rest of the evidence uses
 /// — the sentence the Timeline draws above how it ended.
 ///
-/// Read off the state, because for a stall the state is the whole of what says
-/// it. Every other stop names a step a session was launched for; this one names
-/// the thing nobody was doing.
+/// **The state it stands in, by the id its Process gives it** (Set 1765, Q29):
+/// for a stall the state is the whole of what says what was not happening, and
+/// what a state is called is the Process's. Every other stop names a step a
+/// session was launched for; this one names the thing nobody was doing.
+///
+/// The id rather than the manifest's `word` because the two places that write
+/// this sentence off the record alone — an account signing out, a window
+/// running out — are watchers inside a session's relay task, which holds the
+/// pool and the Nudges and no register of plugins to read a manifest from. The
+/// engine's own stops read the word instead, see [`crate::processes::doing`].
+///
+/// **And the five states Verkstead ships say what they are for rather than what
+/// they are called**, which is the sentence this has always drawn: *implementing
+/// the work*, not *implementing*. A badge word names a state and this names the
+/// thing nobody was doing, and the two are not the same sentence — see
+/// `docs/copy.md`. Keyed on the id all the same, so nothing here reads a
+/// manifest: a state some other Process declares is named by its id, there
+/// being nothing else to call it from inside a relay task.
 ///
 /// The three states nothing drives never reach here — [`sweep`] leaves them
 /// alone, and [`crate::drivers::Drivers::driven`] is where that is decided — so
-/// what they answer is only ever read by a database somebody has been in by
-/// hand.
+/// the plain sentence is only ever read for a Conversation whose state is one of
+/// Verkstead's own three.
 ///
 /// Shared with [`crate::resume::refused`], which is the same sentence about the
 /// same Conversation: what nobody was doing, said as a startup resume gives up on
 /// starting it.
-pub(crate) fn driving(lifecycle: Lifecycle) -> &'static str {
-    match lifecycle {
-        Lifecycle::Grilling => "grilling the work",
-        Lifecycle::Implementing => "implementing the work",
-        Lifecycle::Wrapping => "wrapping the work up",
-        Lifecycle::FollowUp => "following the work up",
-        Lifecycle::Investigating => "finding out what was asked",
-        Lifecycle::Draft | Lifecycle::Done | Lifecycle::Closed => "driving the conversation",
+pub(crate) fn driving(standing: &State) -> &str {
+    match standing.declared() {
+        None => "driving the conversation",
+        Some("grilling") => "grilling the work",
+        Some("implementing") => "implementing the work",
+        Some("wrapping") => "wrapping the work up",
+        Some("follow-up") => "following the work up",
+        Some("investigating") => "finding out what was asked",
+        Some(declared) => declared,
     }
 }
 
@@ -300,16 +328,18 @@ mod tests {
     /// is only half an answer without what *it* was meant to be doing.
     #[test]
     fn each_driven_state_says_what_nobody_was_doing() {
-        let said: Vec<&str> = [
-            Lifecycle::Grilling,
-            Lifecycle::Implementing,
-            Lifecycle::Wrapping,
-            Lifecycle::FollowUp,
-            Lifecycle::Investigating,
+        let states: Vec<State> = [
+            "grilling",
+            "implementing",
+            "wrapping",
+            "follow-up",
+            "investigating",
         ]
         .into_iter()
-        .map(driving)
+        .map(State::named)
         .collect();
+
+        let said: Vec<&str> = states.iter().map(driving).collect();
 
         assert_eq!(
             said,
@@ -321,5 +351,22 @@ mod tests {
                 "finding out what was asked",
             ],
         );
+    }
+
+    /// And a state some other Process declares says its own id, there being
+    /// nothing else to call it from inside a relay task — rather than the
+    /// plain sentence, which would say nothing about the work at all.
+    #[test]
+    fn a_state_verkstead_does_not_ship_says_its_own_id() {
+        assert_eq!(driving(&State::named("exporting")), "exporting");
+    }
+
+    /// The three states nothing drives have no work to name, and a sweep never
+    /// reaches here for one — see [`sweep`].
+    #[test]
+    fn a_state_nothing_drives_says_the_plain_sentence() {
+        assert_eq!(driving(&State::draft()), "driving the conversation");
+        assert_eq!(driving(&State::done()), "driving the conversation");
+        assert_eq!(driving(&State::closed()), "driving the conversation");
     }
 }

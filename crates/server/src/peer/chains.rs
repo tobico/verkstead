@@ -45,7 +45,8 @@ pub(crate) async fn asked(
     let adopting = asking.adopting.as_ref().and_then(|adopting| {
         adopting
             .state
-            .map(|state| (adopting, crate::ui::state_of(state)))
+            .as_deref()
+            .map(|state| (adopting, crate::store::State::named(state)))
     });
 
     let tombstone =

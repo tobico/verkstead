@@ -2461,17 +2461,17 @@ mod tests {
 
     use super::*;
 
-/// pressing becomes, and the rest are [`Abandoned::beside`]. `roadmap_places` is
-/// what the roadmap's own places are — [`RoadmapPlaces`], read off the same
-/// section of Settings every start the **Stage runner** asks for is held to —
-/// and every stage the record has in flight is already holding one of them, so a
-/// roadmap whose places are all taken has nothing to offer however many of its
-/// lines are ready.
-///
-/// **And in sequence that is one place**, so the press starts the one
-/// lowest-numbered ready stage rather than every ready stage: the press stands
-/// in for whatever would have started them, and what would have started them
-/// one at a time starts one.
+    /// pressing becomes, and the rest are [`Abandoned::beside`]. `roadmap_places` is
+    /// what the roadmap's own places are — [`RoadmapPlaces`], read off the same
+    /// section of Settings every start the **Stage runner** asks for is held to —
+    /// and every stage the record has in flight is already holding one of them, so a
+    /// roadmap whose places are all taken has nothing to offer however many of its
+    /// lines are ready.
+    ///
+    /// **And in sequence that is one place**, so the press starts the one
+    /// lowest-numbered ready stage rather than every ready stage: the press stands
+    /// in for whatever would have started them, and what would have started them
+    /// one at a time starts one.
     /// A roadmap index exactly as `/to-roadmap` writes one.
     const MVP: &str = "\
 # MVP roadmap

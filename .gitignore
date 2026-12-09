@@ -17,7 +17,9 @@
 /plugins/dist
 
 # A crash dumps one of these into the process's working directory, which on a
-# checkout is the repository root. The suite crashes harnesses on purpose, so a
-# `git add -A` has swept a hundred megabytes of core into a commit before.
+# checkout is the repository root, and it is a gigabyte of someone else's
+# memory. The suite crashes harnesses on purpose, so a `git add -A` has swept a
+# hundred megabytes of core into a commit before.
 /core
+/core.*
 core.[0-9]*
