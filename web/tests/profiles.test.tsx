@@ -832,7 +832,7 @@ describe("a member's account that cannot be run from here", () => {
   it("says no device it is bound on is answering, for OpenCode", async () => {
     const free: ProfileEntry = {
       ...MIRROR,
-      account: { agent_type: "OpenCode", home: "/home/them" },
+      account: { agent_type: "OpenCode", paths: { home: "/home/them" } },
       broken: "NoBoundDevice",
     };
 
@@ -873,7 +873,7 @@ describe("a member's account that cannot be run from here", () => {
 
     await waitFor(() => screen.getByText(reads(MIRROR)));
 
-    const said = `The ${AGENT_NAME[MIRROR.account.agent_type]} on this machine is an older release than Verkstead runs. Update it in setup.`;
+    const said = `The ${harnessName(MIRROR.account.agent_type)} on this machine is an older release than Verkstead runs. Update it in setup.`;
 
     expect(marks(theCard(reads(MIRROR)))).toEqual([{ label: said, red: true }]);
   });

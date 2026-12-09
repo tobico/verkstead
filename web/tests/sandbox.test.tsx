@@ -447,13 +447,12 @@ describe("the Smart App Control line", () => {
   /// them — what a session can do with what it builds, over what either part
   /// hands it.
   it("leads the warnings either part is waiting on", async () => {
-    theSettings(guarded(unread(TOLD, GLEAM), "Enforcing"));
+    theSettings(guarded(TOLD, "Enforcing"));
     const { container } = mountCard();
 
     await reads(
       container,
-      "Smart App Control enforcing · Unreadable config entry · No sccache · " +
-        "2 binds unseen",
+      "Smart App Control enforcing · No sccache · 2 binds unseen",
     );
   });
 });

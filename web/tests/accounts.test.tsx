@@ -268,7 +268,7 @@ describe("taking an account on", () => {
       ...PART_WAY,
       accounts: [
         {
-          account: { agent_type: "OpenCode", home: "/home/you" },
+          account: { agent_type: "OpenCode", paths: { home: "/home/you" } },
           harness: true,
         },
       ],
@@ -302,7 +302,7 @@ describe("taking an account on", () => {
       ...PART_WAY,
       accounts: [
         {
-          account: { agent_type: "OpenCode", home: "/home/you" },
+          account: { agent_type: "OpenCode", paths: { home: "/home/you" } },
           harness: true,
         },
       ],

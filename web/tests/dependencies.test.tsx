@@ -1488,7 +1488,7 @@ describe("what each machine is told to run", () => {
   /// does the same.
   it("takes opencode 1 off the machine before installing opencode 2", () => {
     for (const distro of DISTROS) {
-      const opencode = GUIDES[distro].rows.OpenCode;
+      const opencode = GUIDES[distro].harnesses.OpenCode;
 
       // Homebrew's formula is already 2.x and `brew install` upgrades an
       // outdated install, and NixOS installs from its configuration rather

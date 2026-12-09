@@ -8155,7 +8155,12 @@ describe("starting the work", () => {
   /// behind the press needs the commit.
   it("names a branch that has gone its own way, and gives it up on the press after", async () => {
     const fetching = theWorkbenchWith(
-      { process: "FixMergeIssues" },
+      {
+        process: {
+          plugin: "0b4f33da-1f61-46dd-aa82-3983d627e192",
+          id: "fix-merge-issues",
+        },
+      },
       whenever(
         `/api/ui/conversations/${OPEN.id}/take-up`,
         json({
@@ -8205,7 +8210,12 @@ describe("starting the work", () => {
   /// what says to give up whatever the name holds.
   it("names a branch git will not resolve, and gives up the name", async () => {
     const fetching = theWorkbenchWith(
-      { process: "FixMergeIssues" },
+      {
+        process: {
+          plugin: "0b4f33da-1f61-46dd-aa82-3983d627e192",
+          id: "fix-merge-issues",
+        },
+      },
       whenever(
         `/api/ui/conversations/${OPEN.id}/take-up`,
         json({

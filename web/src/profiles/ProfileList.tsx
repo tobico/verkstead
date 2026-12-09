@@ -1119,7 +1119,7 @@ export function ProfileForm(props: {
   /// listing that came back with models, which the ticks already say.
   const listingNote = (): string | null => {
     const said = listing.data;
-    const agent = AGENT_NAME[form().account.agent_type];
+    const agent = harnessName(form().account.agent_type);
 
     if (listing.isFetching) {
       return `Asking ${agent} which models this account can run…`;
