@@ -32,7 +32,6 @@ use verkstead_render::{ModelsListed, ProfileAccount};
 
 use crate::AppState;
 use crate::sandbox::{OPENCODE_CONFIG_INSIDE_HOME, OPENCODE_DATA_INSIDE_HOME};
-use crate::store;
 use crate::unseen::Unseen;
 
 /// How long one listing is waited on before it is given up: **thirty seconds**.
@@ -56,14 +55,21 @@ pub(crate) async fn listed(state: &AppState, account: &ProfileAccount) -> Models
 
     let asked = tokio::task::spawn_blocking(move || {
         let account = crate::profiles::inspect(&account).ok()?;
+        let agent_type = account.agent_type();
 
-        match account {
-            store::Account::OpenCode { home } => Some((
-                machine.found(crate::sessions::binary(store::AgentType::OpenCode))?,
-                home,
-            )),
-            _ => None,
+        // Asked of the harness rather than named here: whether an account of it
+        // can be asked at all is the harness's own word, and a plugged one
+        // answers for itself — see [`crate::harness::Harness::lists_models`].
+        let harness = crate::harness::of(agent_type)?;
+
+        if !harness.lists_models() {
+            return None;
         }
+
+        Some((
+            machine.found(harness.binary())?,
+            account.directory().to_owned(),
+        ))
     })
     .await
     .ok()

@@ -15,13 +15,14 @@
 //! file here runs on threads of the one process under `cargo test`, beside
 //! every other.
 //!
-//! Four modules are not suites: `fixture_repositories` is the git repository a
+//! Five modules are not suites: `fixture_repositories` is the git repository a
 //! test copies rather than makes, for the suites that can reach it, `pace` is
 //! the one ruler the suites judged on wall clock stretch their waits by,
-//! `session_home` is what a session's HOME holds that is a fact about this
-//! machine, asked by every suite that lists one and on every platform they run
-//! on, and `opencode_login` is the login a sandbox test lends and the stand-in
-//! that lends it, asked by `sandbox` and `sandbox_macos` alike.
+//! `stub_harness` is the harness plugin the suites install to launch a session
+//! on one, `session_home` is what a session's HOME holds that is a fact about
+//! this machine, asked by every suite that lists one and on every platform they
+//! run on, and `opencode_login` is the login a sandbox test lends and the
+//! stand-in that lends it, asked by `sandbox` and `sandbox_macos` alike.
 //!
 //! The last two are each here because of the same build failure: a suite of one
 //! platform cannot see what a suite of another keeps, and on the platform that
@@ -92,6 +93,7 @@ mod sets;
 mod settings;
 mod sharing;
 mod skeleton;
+mod stub_harness;
 mod terminal;
 mod terminal_windows;
 mod transcripts;

@@ -137,12 +137,12 @@ const HELD: usize = 4 * 1024;
 /// — which is why it is a question rather than the [`Watch`] itself.
 pub(crate) fn reports(agent_type: store::AgentType) -> bool {
     match agent_type {
-        store::AgentType::OpenCode => true,
+        store::AgentType::OPENCODE => true,
 
-        store::AgentType::Claude
-        | store::AgentType::Codex
-        | store::AgentType::Grok
-        | store::AgentType::Agy => false,
+        // Everything else, a plugin harness included: a plugged session says what
+        // it has to say through its component rather than on its terminal, so
+        // there is no sequence here to look for.
+        _ => false,
     }
 }
 
@@ -311,7 +311,7 @@ mod tests {
         \u{1b}]7501;state=clear:id=ses_dddf2a62cffeBPZywTtkczzkHj\u{1b}\\";
 
     fn watching() -> Watch {
-        Watch::of(store::AgentType::OpenCode).expect("OpenCode is the backend that reports")
+        Watch::of(store::AgentType::OPENCODE).expect("OpenCode is the backend that reports")
     }
 
     /// What a real opencode wrote, read as what it said.
@@ -428,13 +428,13 @@ mod tests {
     /// The backends that leave no sequence are read for none.
     #[test]
     fn only_the_backend_that_reports_is_watched_for_a_report() {
-        assert!(Watch::of(store::AgentType::OpenCode).is_some());
+        assert!(Watch::of(store::AgentType::OPENCODE).is_some());
 
         for agent_type in [
-            store::AgentType::Claude,
-            store::AgentType::Codex,
-            store::AgentType::Grok,
-            store::AgentType::Agy,
+            store::AgentType::CLAUDE,
+            store::AgentType::CODEX,
+            store::AgentType::GROK,
+            store::AgentType::AGY,
         ] {
             assert!(
                 Watch::of(agent_type).is_none(),

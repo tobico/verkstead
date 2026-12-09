@@ -122,7 +122,7 @@ async fn an_opencode_accounts_models_are_what_opencode_lists_for_it() {
     assert_eq!(
         listed(
             &app,
-            serde_json::json!({ "agent_type": "OpenCode", "home": home })
+            serde_json::json!({ "agent_type": "OpenCode", "paths": { "home": home } })
         )
         .await,
         ModelsListed::Listed(vec![
@@ -151,7 +151,7 @@ async fn an_opencode_without_standalone_is_asked_again_without_it() {
     assert_eq!(
         listed(
             &app,
-            serde_json::json!({ "agent_type": "OpenCode", "home": home })
+            serde_json::json!({ "agent_type": "OpenCode", "paths": { "home": home } })
         )
         .await,
         ModelsListed::Listed(vec!["opencode/gpt-5.1-codex".to_owned()]),
@@ -175,7 +175,7 @@ async fn an_opencode_that_cannot_list_says_why() {
     assert_eq!(
         listed(
             &app,
-            serde_json::json!({ "agent_type": "OpenCode", "home": home })
+            serde_json::json!({ "agent_type": "OpenCode", "paths": { "home": home } })
         )
         .await,
         ModelsListed::Refused(
@@ -200,7 +200,7 @@ async fn nothing_is_asked_where_there_is_no_listing_to_ask() {
     assert_eq!(
         listed(
             &app,
-            serde_json::json!({ "agent_type": "Codex", "home": codex })
+            serde_json::json!({ "agent_type": "Codex", "paths": { "home": codex } })
         )
         .await,
         ModelsListed::Unasked,
@@ -210,7 +210,7 @@ async fn nothing_is_asked_where_there_is_no_listing_to_ask() {
     assert_eq!(
         listed(
             &app,
-            serde_json::json!({ "agent_type": "OpenCode", "home": dir.path().join("nowhere") }),
+            serde_json::json!({ "agent_type": "OpenCode", "paths": { "home": dir.path().join("nowhere") } }),
         )
         .await,
         ModelsListed::Unasked,
@@ -224,7 +224,7 @@ async fn nothing_is_asked_where_there_is_no_listing_to_ask() {
     assert_eq!(
         listed(
             &bare,
-            serde_json::json!({ "agent_type": "OpenCode", "home": home })
+            serde_json::json!({ "agent_type": "OpenCode", "paths": { "home": home } })
         )
         .await,
         ModelsListed::Unasked,
