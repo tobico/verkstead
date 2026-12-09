@@ -1217,7 +1217,9 @@ testers.runNixOSTest {
 
         sending = {
             "git_author": stood["git_author"],
-            "github_token": "Keep",
+            # A token is a Forge's now, so what says *touch none of them* is
+            # naming none rather than a word standing in for the one there was.
+            "tokens": [],
             "cleanup": {
                 which: {
                     "enabled": step["enabled"],
@@ -2010,14 +2012,19 @@ testers.runNixOSTest {
             conversation = started["Started"]["id"]
 
             chosen = post(
-                f"/api/ui/conversations/{conversation}/implementation-pairing",
-                {"profile_id": profile_id, "model": model},
+                f"/api/ui/conversations/{conversation}/pairings/implementation",
+                {"pairing": {"profile_id": profile_id, "model": model}},
             )
             assert chosen == '"Chosen"', f"the Pairing was answered {chosen}"
 
             picked = post(
                 f"/api/ui/conversations/{conversation}/process",
-                {"process": "Investigate"},
+                {
+                    "process": {
+                        "plugin": "53f22a43-806b-4019-8798-c014fa9a0239",
+                        "id": "investigate",
+                    }
+                },
             )
             assert picked == '"Picked"', f"the Process was answered {picked}"
 
