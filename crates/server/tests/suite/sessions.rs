@@ -30900,12 +30900,12 @@ async fn a_stage_that_never_planned_is_carried_on_as_its_planning_and_not_as_a_f
          of: {planned:?}",
     );
     assert!(
-        prompts(&planned)[1].contains("/verkstead/skills/next-stage/SKILL.md"),
+        prompts(&planned)[1].contains("/verkstead/skills/verkstead/next-stage/SKILL.md"),
         "in the fork of next-stage as the first was: {planned:?}",
     );
 
     assert!(
-        started.contains("/verkstead/skills/next-task/SKILL.md"),
+        started.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "and the backlog it wrote is worked from there, the planning's own \
          landing having been seen out: {started:?}",
     );
@@ -31050,7 +31050,7 @@ async fn a_stage_planning_cut_off_by_a_sign_out_is_carried_on_to_read_its_answer
     let started = until_written_saying(&worked, "next-task").await;
 
     assert!(
-        started.contains("/verkstead/skills/next-task/SKILL.md"),
+        started.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "the backlog the carried planning wrote is worked from there: {started:?}",
     );
 }
