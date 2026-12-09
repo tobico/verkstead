@@ -9715,7 +9715,7 @@ describe("the mark of the harness a session ran under", () => {
     theGrillingOutput({
       agent_type: "OpenCode",
       profile: "Work",
-      model: "opencode/big-pickle",
+      model: "minimax/minimax-m2.1",
     });
     const { container } = mount(`/conversations/${GRILLING.id}`);
 
@@ -9727,7 +9727,7 @@ describe("the mark of the harness a session ran under", () => {
     );
 
     await waitFor(() => expect(marked(head)).toBe(art(opencodeMarkFile)));
-    expect(head.textContent).toBe("OpenCode Big Pickle · Work");
+    expect(head.textContent).toBe("OpenCode Minimax M2.1 · Work");
   });
 
   /// And the Brief's three pairing facts, which say what each role *will* run

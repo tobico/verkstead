@@ -417,7 +417,10 @@ describe("the Smart App Control line", () => {
     theSettings(quiet(TOLD));
     const { container } = mountPane();
 
-    await waitFor(() => screen.getByRole("checkbox", { name: "Rust" }));
+    // Waited for the binds, which is what this pane still draws: the
+    // languages a wait like this used to settle on are their plugins' own
+    // business now.
+    await waitFor(() => screen.getByLabelText("Add a path"));
     expect(said(container)).toBeNull();
   });
 

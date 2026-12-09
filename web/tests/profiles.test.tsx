@@ -1983,7 +1983,9 @@ describe("the pane the plus opens", () => {
         "OpenCode couldn't list its models: config is not valid JSON.",
       ),
     );
-    expect(screen.getByLabelText(prettify("opencode/big-pickle"))).toBeTruthy();
+    // And the declared models are what is left where the listing could not be
+    // had, which is the one thing still offered to tick.
+    expect(screen.getByLabelText(prettify("minimax/minimax-m2.1"))).toBeTruthy();
   });
 
   /// Each refusal is a different sentence, and each names which of the two paths

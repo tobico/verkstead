@@ -770,10 +770,11 @@ describe("replacing and clearing the token", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    // And the saved token is left standing: a token is a Forge's now, so what
+    // says *touch none of them* is naming none.
     await waitFor(() =>
-      expect((sent(fetching) as { github_token: unknown }).github_token).toBe(
-        "Keep",
-      ),
+      expect((sent(fetching) as { tokens: unknown }).tokens).toEqual([]),
     );
   });
 
