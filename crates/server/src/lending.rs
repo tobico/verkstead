@@ -106,6 +106,15 @@ pub(crate) struct Lent {
     /// How many starts asked for here were weighed, had a place and halted:
     /// places spent, for the rest of the run — see [`crate::continuing::begin`].
     spent: usize,
+
+    /// Whether a stop made over [`STOPPED`] was dropped for being superseded:
+    /// the run was taken up again between the refusal and the stop over it, so
+    /// whatever asked for the stop belongs to the run that had stopped and the
+    /// Conversation is the steer's now. Read back through
+    /// [`Lent::superseded`] by [`crate::activities`], which ends such a run
+    /// where it stands rather than holding what it answered to the outcomes it
+    /// declares — it was answering a question nobody is waiting on.
+    superseded: bool,
 }
 
 /// Whether a launch waits for the Conversation's Turn.
@@ -151,6 +160,16 @@ enum Turn {
 /// What a launch tried for the Turn is refused with where something else holds
 /// it: the Wrap-up component looks again on its next round.
 pub(crate) const BUSY: &str = "Something else is working in the Worktree.";
+
+/// What a launch is refused with where the run has stopped: *nothing new
+/// starts*, said of the moment the session would have been started.
+///
+/// Named because a component has to tell it from the refusals it is to stop the
+/// Conversation over. This one it must not: the stop is on the record already,
+/// and a second one written from here can land after a steer has cleared the
+/// first — leaving the Conversation stopped over a press the human has since
+/// taken back, and refusing the session the steer sent for.
+pub(crate) const STOPPED: &str = "The run was stopped, so nothing new starts.";
 
 /// One session the host is watching, and what its Done signal is checked
 /// against while it is waited on.
@@ -237,6 +256,7 @@ impl Lent {
             brought: Brought::Settle,
             waiting: Vec::new(),
             spent: 0,
+            superseded: false,
         }
     }
 
@@ -396,6 +416,12 @@ impl Lent {
                     .unwrap_or(Ended::Unknown),
             ),
         }
+    }
+
+    /// Whether a stop asked for here was dropped for being superseded — see
+    /// the field, and [`Lent::stop`], which is the only thing that sets it.
+    pub(crate) fn superseded(&self) -> bool {
+        self.superseded
     }
 
     /// How `session` ended, once a wait has seen it end without its Done
@@ -948,7 +974,7 @@ impl host::Host for Lent {
                 let turn = state.sessions.turn(conversation_id).await;
 
                 if crate::stopping::stopped(&state, conversation_id).await {
-                    return Ok(Err("The run was stopped, so nothing new starts.".to_owned()));
+                    return Ok(Err(STOPPED.to_owned()));
                 }
 
                 Some(turn)
@@ -967,7 +993,7 @@ impl host::Host for Lent {
                 };
 
                 if crate::stopping::stopped(&state, conversation_id).await {
-                    return Ok(Err("The run was stopped, so nothing new starts.".to_owned()));
+                    return Ok(Err(STOPPED.to_owned()));
                 }
 
                 Some(turn)
@@ -1349,6 +1375,32 @@ impl host::Host for Lent {
     /// session the human's Resume starts — see [`crate::deferrals`] — as the
     /// runner always left one when it stopped over its step.
     async fn stop(&mut self, reason: String) -> wasmtime::Result<()> {
+        // A stop made over [`STOPPED`] — our own *nothing new starts* — is owed
+        // only while that is still true. A steer landing between the refusal and
+        // here has taken the press back and sent for a session of its own, and
+        // writing the stop again would refuse it: the Conversation would read
+        // stopped over a press the human has since withdrawn. Asked again rather
+        // than carried down from the refusal, because what settles it is the
+        // record at the moment of the write.
+        //
+        // Every other reason is written as it always was, this one included
+        // where the stop does still stand: a wrap-up's watchers end on the poll
+        // that reads it, so dropping it wherever it looked redundant would leave
+        // them polling a Conversation the human has been told stopped. See
+        // `a_resume_refused_over_a_working_session_leaves_the_stop_standing` for
+        // the press that turns on it, and
+        // `a_roadmap_already_written_is_sent_for_its_pull_request_rather_than_carried_on`
+        // for the steer that turns on the other side.
+        if reason == STOPPED && !crate::stopping::stopped(&self.state, self.conversation_id).await {
+            tracing::info!(
+                conversation_id = self.conversation_id,
+                "the run was taken up again between the refusal and the stop over it, \
+                 so the stop is not written",
+            );
+            self.superseded = true;
+            return Ok(());
+        }
+
         if !self.folding {
             crate::activities::follow_up_rounds::left_open(&self.state, self.conversation_id).await;
         }
