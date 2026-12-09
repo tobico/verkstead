@@ -158,7 +158,10 @@ impl Guest for WrapUp {
                 Wrapped::Waiting => {}
                 Wrapped::Settled => return "settled".to_owned(),
                 Wrapped::GivenUp => return "given-up".to_owned(),
-                Wrapped::Over => return "steered".to_owned(),
+                Wrapped::Over => {
+                    watching.see_out();
+                    return "steered".to_owned();
+                }
             }
 
             let pull_requests = host::pull_requests();
@@ -322,9 +325,32 @@ impl<'a> Watching<'a> {
             return;
         }
 
+        // And nothing is dispatched into a wrap-up whose branch nobody has read
+        // yet — not a fix for a red check, nor a resolution for a conflict. A
+        // suite already red when the pull request opened, and a base that has
+        // already moved, are both there from the first poll: the goes would be
+        // spent and the run stopped inside the window the review is still
+        // getting to the queue in, which costs the branch its reading rather
+        // than the check a go. The human would then be told about a red check
+        // instead of about a branch.
+        //
+        // **In front of the dispatch rather than in front of the asking**,
+        // which is where the whole of the difference lies: the checks are asked
+        // and settled every round regardless, so a suite that has gone green,
+        // one that has gone away and a head origin is not holding all read as
+        // they always did. Only the spending waits.
+        //
+        // Asked once a round and only where there is something to hold off, so
+        // a wrap-up with nothing wrong asks nothing.
+        let unread = looks
+            .iter()
+            .any(|(_, look)| matches!(look, Look::Failed(_) | Look::Conflicting))
+            && host::review_unread();
+
         for (pull_request, look) in looks {
             let dispatched = match look {
                 Look::Nothing => continue,
+                _ if unread => continue,
                 Look::Failed(failed) => self.fix(pull_request, &failed),
                 Look::Conflicting => self.resolve(pull_request),
             };
@@ -336,6 +362,29 @@ impl<'a> Watching<'a> {
 
         if let Some((pull_request, fresh)) = said.into_iter().next() {
             self.answer(&pull_request, &fresh);
+        }
+    }
+
+    /// Wait on the session this wrap-up dispatched, where one is still
+    /// running, before the Activity leaves the Worktree for good.
+    ///
+    /// **Because a session is nobody else's to see out.** A wait is what has
+    /// the host take a Done signal and end the session that gave it — a fix
+    /// says it is done and then idles rather than exiting, which is what an
+    /// interactive agent does — and the host takes that signal only for a
+    /// session something is waiting on. So an Activity that returned with one
+    /// still running would leave it running for ever: holding the Worktree,
+    /// drawn on the Timeline as working, and refusing every Resume the human
+    /// presses on the strength of it.
+    ///
+    /// Which is the one thing the rounds do not cover. A round waits on what
+    /// is running for a poll at a time and comes back to look again, so a
+    /// session is seen out by the round that finds it over — except on the way
+    /// out, where the poll that read the Conversation elsewhere, or its run
+    /// stopped, is a poll that returns rather than waiting again.
+    fn see_out(&mut self) {
+        if let Some((session, _)) = self.running.take() {
+            host::wait(session);
         }
     }
 
@@ -577,16 +626,6 @@ impl<'a> Watching<'a> {
         // can be told the checks of.
         if self.lacking.contains(&key) {
             host::settle(&Watcher::Checks(pull_request.clone()));
-        }
-
-        // Nobody has read this branch yet, so the checks are looked at again
-        // next round rather than acted on: a suite already red when the pull
-        // request opened would otherwise spend its goes and stop the run before
-        // the review read a line, and the human would be told about a red check
-        // instead of a branch. Nothing is spent and nothing is written — see
-        // `review-unread`, which is asked in front of the goes for that reason.
-        if !checks_off && host::review_unread() {
-            return Look::Nothing;
         }
 
         let suite = match checks_off || self.lacking.contains(&key) {

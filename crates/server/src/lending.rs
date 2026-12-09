@@ -518,7 +518,7 @@ impl Lent {
         watched.ended = Some(ended.clone());
 
         let Some((direction, tail)) = tail else {
-            return Ok(self.gone(&ended, &Evidence::Nothing).await);
+            return Ok(self.gone(&ended, &Evidence::Nothing, None).await);
         };
 
         // It may have written the artifact as its last act and exited before a
@@ -531,7 +531,7 @@ impl Lent {
 
         // Stopped or steered from outside, which has said so already.
         if ended.on_purpose() {
-            return Ok(self.gone(&ended, &tail.evidence).await);
+            return Ok(self.gone(&ended, &tail.evidence, None).await);
         }
 
         tracing::warn!(
@@ -764,9 +764,11 @@ impl Lent {
             return Ok(world::Woke::Waited((handle, world::Waited::Done)));
         };
 
+        let event_id = self.event_id(handle);
+
         Ok(world::Woke::Waited((
             handle,
-            self.gone(&ended, &evidence).await,
+            self.gone(&ended, &evidence, Some(event_id)).await,
         )))
     }
 
@@ -860,6 +862,32 @@ impl Lent {
 
         Err(why.to_owned())
     }
+
+    /// The same, with the **review's floor** under it: a review that could not
+    /// be launched at all stops the run rather than being tried again next round
+    /// for ever.
+    ///
+    /// The checks are held off until the branch has been read — see
+    /// [`crate::review::unread`] — so a reading that can never happen is the one
+    /// case where that wait has no end: Done waits on the review's settle, the
+    /// stall sweep passes over a Conversation whose watcher is its driver, and
+    /// the red check that used to be the way out is held off like everything
+    /// else. Every other skill is tried again, which is what the component does
+    /// with a refusal.
+    ///
+    /// **Every reason a launch can fail earns the same stop**, which is why this
+    /// stands in for [`Lent::refused`] on every way the review's launch refuses
+    /// rather than only on the start answering no: a Pairing gone, a server with
+    /// no image, a sandbox that will not build and an account that could not be
+    /// fetched all leave the same branch unread. See
+    /// [`crate::review::never_started`].
+    async fn refusing(&self, skill: &str, why: &str) -> Result<world::Session, String> {
+        if skill == crate::review::REVIEWING {
+            crate::review::never_started(&self.state, self.conversation_id).await;
+        }
+
+        self.refused(why)
+    }
 }
 
 impl world::Host for Lent {}
@@ -887,9 +915,12 @@ impl host::Host for Lent {
         let _launching = self.launching.take();
 
         if !named_in_a_pack(&skill) {
-            return Ok(self.refused(&format!(
-                "`{skill}` isn't a skill named as `<pack>/<skill>`."
-            )));
+            return Ok(self
+                .refusing(
+                    &skill,
+                    &format!("`{skill}` isn't a skill named as `<pack>/<skill>`."),
+                )
+                .await);
         }
 
         let Some(role) = role_called(&role) else {
@@ -931,14 +962,42 @@ impl host::Host for Lent {
             }
         };
 
+        // And now the Turn is in hand, what the review's launch is to make good:
+        // a review whose session is gone is carried on rather than started over
+        // (ADR-0030), and what it was idling on is held open for the session
+        // about to resume it rather than locked.
+        //
+        // **Asked here rather than where the component asked for its prompt**,
+        // which is the whole of why it is this late: the reading turns on
+        // whether the Conversation's newest session is the one that put the
+        // findings up, nothing on the record saying what a session was sent
+        // for — and the Worktree stands free between the prompt and this, so a
+        // fix session dispatched at a red check in that window would be the
+        // newest session with no part in this review at all. Carried on as the
+        // review, it would be handed a note naming questions it never asked.
+        // Behind the Turn the window is shut, and a launch that never got the
+        // Turn has read nothing and spent nothing.
+        if skill == crate::review::REVIEWING {
+            let picked = crate::review::standing_for_a_launch(&state, conversation_id).await;
+
+            self.held = picked.held;
+            self.stranded = picked.stranded;
+        }
+
         // Read back every time rather than held: where an agent is about to be
         // let loose is the one thing that must not be guessed at.
         let conversation = match store::load_conversation(&state.pool, conversation_id).await {
             Ok(Some(conversation)) => conversation,
-            Ok(None) => return Ok(self.refused("There is no Conversation left to work in.")),
+            Ok(None) => {
+                return Ok(self
+                    .refusing(&skill, "There is no Conversation left to work in.")
+                    .await);
+            }
             Err(error) => {
                 tracing::error!(error = ?error, conversation_id, "reading the Conversation to work in failed");
-                return Ok(self.refused("The Conversation couldn't be read."));
+                return Ok(self
+                    .refusing(&skill, "The Conversation couldn't be read.")
+                    .await);
             }
         };
 
@@ -952,10 +1011,15 @@ impl host::Host for Lent {
         };
 
         let Some(pairing) = paired else {
-            return Ok(self.refused(&format!(
-                "The Pairing the {} role runs under is gone.",
-                role_named(role)
-            )));
+            return Ok(self
+                .refusing(
+                    &skill,
+                    &format!(
+                        "The Pairing the {} role runs under is gone.",
+                        role_named(role)
+                    ),
+                )
+                .await);
         };
 
         // A pick is listened for from before the session exists, so none on
@@ -968,7 +1032,11 @@ impl host::Host for Lent {
                 Some(evidence) => Expected::Evidence(evidence),
                 None => {
                     return Ok(
-                        self.refused("The Conversation has no Worktree left to land anything in.")
+                        self.refusing(
+                            &skill,
+                            "The Conversation has no Worktree left to land anything in.",
+                        )
+                        .await
                     );
                 }
             },
@@ -1037,7 +1105,9 @@ impl host::Host for Lent {
                     crate::review::never_started(&state, conversation_id).await;
                 }
 
-                Ok(self.refused("The session couldn't be started."))
+                Ok(self
+                    .refusing(&skill, "The session couldn't be started.")
+                    .await)
             }
             Err(error) => {
                 tracing::error!(error = ?error, conversation_id, "a session could not be started");
@@ -1046,7 +1116,9 @@ impl host::Host for Lent {
                     crate::review::never_started(&state, conversation_id).await;
                 }
 
-                Ok(self.refused("The session couldn't be started."))
+                Ok(self
+                    .refusing(&skill, "The session couldn't be started.")
+                    .await)
             }
         }
     }
@@ -1750,16 +1822,12 @@ impl host::Host for Lent {
         &mut self,
         said: Option<String>,
     ) -> wasmtime::Result<Result<String, String>> {
-        // A review whose session is gone is carried on rather than started over
-        // — ADR-0030 — and what it was idling on is held for the session about
-        // to resume it rather than locked. Asked here because this is the one
-        // point the Activity gives the host with the Worktree in hand and the
-        // launch still to come. See [`crate::review::standing_for_a_launch`].
-        let picked = crate::review::standing_for_a_launch(&self.state, self.conversation_id).await;
-
-        self.held = picked.held;
-        self.stranded = picked.stranded;
-
+        // The prompt alone. Whether the review's own session is carried on is
+        // read inside the launch rather than here: the reading turns on which
+        // session is the Conversation's newest, and between this call and the
+        // launch the Worktree stands free for a fix session dispatched at a red
+        // check to become it. See [`Lent::launch`], and
+        // [`crate::review::standing_for_a_launch`].
         Ok(crate::review::prompt(&self.state, self.conversation_id, said).await)
     }
 

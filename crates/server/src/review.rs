@@ -479,10 +479,17 @@ async fn asked_by_the_last_session(state: &AppState, conversation_id: i64, set_i
 /// What a way back in found of this wrap's review, for the launch that is about
 /// to try the resume — see [`picked_up`], whose promise this is what keeps.
 ///
-/// Asked as the review session's prompt is built, which is the one point the
-/// Activity gives the host with the Worktree in hand and the launch still to
-/// come: see [`crate::lending`], which sets what this answers on the launch so
-/// that a Set held is left open across it and a Set stranded is said.
+/// Asked inside the review's own launch, once the Turn is in hand and before
+/// the session is started — see [`crate::lending::Lent::launch`], which sets
+/// what this answers on that launch so that a Set held is left open across it
+/// and a Set stranded is said.
+///
+/// **Behind the Turn rather than where the component asked for its prompt**,
+/// because the reading turns on which session is the Conversation's newest: the
+/// Worktree stands free between the prompt and the launch, and a fix session
+/// dispatched at a red check in that window would be the newest session with no
+/// part in this review — see [`standing_to_be_carried_on`]. A launch that never
+/// got the Turn reads nothing here and so spends nothing.
 pub(crate) async fn standing_for_a_launch(state: &AppState, conversation_id: i64) -> PickedUp {
     match wanted(state, conversation_id).await {
         Wanted::Unattended(set_id) => picked_up(state, conversation_id, set_id).await,

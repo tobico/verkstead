@@ -52,6 +52,13 @@ use super::one_session::asked_for_a_pull_request;
 /// The registration it is handed is held across the component and whatever its
 /// Outcome sets going, as every driver here holds one.
 pub(crate) async fn run(state: AppState, conversation_id: i64, driving: Driving) {
+    running(state, conversation_id, driving, false).await
+}
+
+/// [`run`], told whether this is the follow-up being **picked up again** rather
+/// than opened — which is the one thing that changes what becomes of the
+/// question the session before it left standing. See [`held_open`].
+async fn running(state: AppState, conversation_id: i64, driving: Driving, again: bool) {
     // A server with no skills installed starts no session of any kind, and
     // says so in its log rather than on the Timeline, as every launch here
     // always has: the component would otherwise stop the Conversation over a
@@ -86,13 +93,31 @@ pub(crate) async fn run(state: AppState, conversation_id: i64, driving: Driving)
 
     let mut options = vec![("settled".to_owned(), settled)];
 
+    // Except where a conversation is standing to be carried on: the session the
+    // component is about to launch is the one that was cut off **mid-answer**,
+    // resumed, and the mark it is being told about is the mark on the round that
+    // session is still having. Told of it, the component ends the follow-up at
+    // once and sends for the pull request it owes — over the top of a session
+    // with the human's answer in front of it and the work that answer asked for
+    // still to do. Which is the same correction a run with an emptied backlog
+    // gets, and for the same reason: the readings that decide what to do with a
+    // follow-up nobody is mid-round in do not apply to one somebody is. See
+    // [`crate::runner::carrying_on`], and the Brief's rule that the job must not
+    // change under a resume.
+    //
+    // The mark itself is untouched, and the round it is on is still over: the
+    // carried session acts on the answer, says it is done, and the round after
+    // it finds the mark exactly as this one would have.
+    let carried_on = again && crate::runner::carrying_on(&state, conversation_id).await;
+
     // Said only of a follow-up on no pull request, which is the one whose
     // ending can stand owed: one on a pull request always holds commits past
     // its base, so a marked round there would end it at once — and a restart
     // between the mark and the work that round asked for would carry that work
     // back to the wrap-up undone. Picked up again, it runs another session,
     // which finds the mark and ends on it.
-    if marked(&state, conversation_id, store::Lifecycle::FollowUp).await
+    if !carried_on
+        && marked(&state, conversation_id, store::Lifecycle::FollowUp).await
         && owed_ending(&state, conversation_id).await
     {
         options.push(("marked".to_owned(), "true".to_owned()));
@@ -115,19 +140,31 @@ pub(crate) async fn run(state: AppState, conversation_id: i64, driving: Driving)
         .await;
     };
 
-    let outcome = crate::activities::run(
+    // After every reading that can refuse and immediately before the component
+    // runs, which is where a grilling's is and for its two reasons: nothing is
+    // held for a launch this start may never reach, and what is held has to be
+    // held by the time the launch looks at it.
+    let held = held_open(&state, conversation_id, again).await;
+
+    let (outcome, seen) = crate::activities::run_seeing(
         &state,
         conversation_id,
-        &driving,
         shipped.files(),
         &activity,
         &[],
         options,
-        "following the work up",
-        crate::continuing::Brought::Settle,
+        crate::lending::Lent::new(&state, conversation_id)
+            .doing("following the work up")
+            .brought(crate::continuing::Brought::Settle)
+            .holding(held.clone()),
     )
-    .await
-    .map(|ran| ran.outcome);
+    .await;
+
+    // And a launch that never happened settled nothing, so what was held for it
+    // is made good here instead.
+    if seen.event_id.is_none() {
+        made_good(&state, conversation_id, &held).await;
+    }
 
     let committed = match outcome.as_deref() {
         Some("committed") => true,
@@ -168,6 +205,14 @@ const FOLLOW_UP_ROUNDS: &str = "follow-up-rounds";
 /// starts, which is what a relaunched grilling does with its own. Only here: a
 /// steer that opens a follow-up displaces what it displaces itself.
 ///
+/// **Except where a conversation is standing to be carried on** (ADR-0030),
+/// which is the one case in which the premise does not hold: the reader has not
+/// gone, and the session the component launches is the very one that asked,
+/// resumed. Held open for it and named in the note it is primed with, and
+/// handed to that launch rather than simply skipped — whether the resume can be
+/// made at all is not settled until the launch has looked. See [`held_open`],
+/// which is that whole reversal.
+///
 /// **Nor is this always another round.** A **Tinker** whose rounds are over
 /// sits in Follow-up while the `submitting` session sent for its pull request
 /// runs, and goes on sitting there where that session left none — `gh` logged
@@ -177,9 +222,7 @@ const FOLLOW_UP_ROUNDS: &str = "follow-up-rounds";
 /// [`asked_for_a_pull_request`] makes in its own words: *what they have then is
 /// Resume, and a press is another go through here*.
 pub(crate) async fn again(state: AppState, conversation_id: i64, driving: Driving) {
-    left_open(&state, conversation_id).await;
-
-    run(state, conversation_id, driving).await
+    running(state, conversation_id, driving, true).await
 }
 
 /// The human has said there is nothing else: end the session, and land the
@@ -425,22 +468,17 @@ async fn finished(state: &AppState, conversation_id: i64, driving: Driving) {
 /// investigation's words, any question it left the human holding going off
 /// with it. And one that will not ask is spoken to, the human told where it
 /// will not answer, by the host's wait.
+///
+/// **A round cut off mid-sentence is carried on, with its question held open**
+/// for the session coming back to it rather than locked (ADR-0030) — the
+/// follow-up's reading in the one other state that has a conversation to lose.
+/// See [`held_open`].
 pub(crate) async fn investigating(
     state: AppState,
     conversation_id: i64,
     investigation: Investigation,
     driving: Driving,
 ) {
-    // What the session before this one left standing, where there was one. A
-    // Blocking Ask outlives the session that asked it, and nobody is ever
-    // handed somebody else's — so a question left over from the session that
-    // died is one the human could answer for ever with nothing reading it.
-    // Locked unanswered as the fresh session starts, which is what a relaunched
-    // grilling and a relaunched follow-up both do with their own.
-    if investigation.again {
-        left_open(&state, conversation_id).await;
-    }
-
     let Some(documents) = documents(&state, conversation_id).await else {
         return;
     };
@@ -477,19 +515,29 @@ pub(crate) async fn investigating(
         ("prompt".to_owned(), prompt),
     ];
 
-    let outcome = crate::activities::run(
+    // What the session before this one left standing, where there was one:
+    // locked as the fresh session starts, or held for the one about to be
+    // carried on. The follow-up's reading, and for its reasons — see
+    // [`held_open`].
+    let held = held_open(&state, conversation_id, investigation.again).await;
+
+    let (outcome, seen) = crate::activities::run_seeing(
         &state,
         conversation_id,
-        &driving,
         shipped.files(),
         &activity,
         &[],
         options,
-        INVESTIGATING,
-        crate::continuing::Brought::Settle,
+        crate::lending::Lent::new(&state, conversation_id)
+            .doing(INVESTIGATING)
+            .brought(crate::continuing::Brought::Settle)
+            .holding(held.clone()),
     )
-    .await
-    .map(|ran| ran.outcome);
+    .await;
+
+    if seen.event_id.is_none() {
+        made_good(&state, conversation_id, &held).await;
+    }
 
     // `driving` is held until whatever this writes is written, and handed to
     // the ending, because what the Conversation lands in may be a state
@@ -683,6 +731,93 @@ pub(crate) async fn left_open(state: &AppState, conversation_id: i64) {
     };
 
     if let Some(set_id) = standing {
+        crate::review::closed(state, conversation_id, set_id).await;
+    }
+}
+
+/// The same reading with the other outcome beside it: what the session before
+/// this one left standing is **locked**, or **held** for the resume about to be
+/// tried — and where it is held, it is handed back for the launch to make good.
+///
+/// [`left_open`] is the whole of this where nothing is being carried on, and it
+/// is what runs there. What this adds is the reversal: a conversation standing
+/// to be carried on means the reader has not gone, so the Set it asked is one
+/// the resumed session is coming back for and locking it would throw away a
+/// round the human was part way through. Held, it is named in the note that
+/// session is primed with — see [`crate::sessions::carried_on`], and ADR-0030.
+///
+/// **And the holding is a promise somebody has to keep**, which is why what is
+/// held comes back rather than simply being skipped. Whether the resume can be
+/// made at all is not settled here: it turns on the harness having a resume line
+/// and on its record being where it looks, and neither is known until the launch
+/// has looked. So the component's launch is handed the holding — through
+/// [`crate::lending::Lent::holding`] — and locks it on every way that comes out
+/// *no*, see [`crate::sessions::Held`]; and a run that launched nothing settles
+/// nothing, which is what [`made_good`] is for. Without the hand-over the Set
+/// stays open in front of a fresh session that knows nothing about it: nothing
+/// reads what the human writes into it, the rescue passes over a Conversation
+/// with a question standing, and the follow-up can never end while it stands.
+///
+/// `again` is whether there was a session before this one at all. Empty where
+/// there was not, where nothing is standing, and where the record will not say —
+/// a read that failed is no reason to lock a question and no reason to promise
+/// anybody a resume, so it leaves the Set exactly as it is.
+///
+/// The same shape as a relaunched grilling's, where the reasoning for the
+/// reversal and for its one-launch window is written up: see
+/// [`crate::grillings::held_for_a_resume`].
+async fn held_open(state: &AppState, conversation_id: i64, again: bool) -> Vec<i64> {
+    if !again {
+        return Vec::new();
+    }
+
+    let standing = match store::open_set(&state.pool, conversation_id).await {
+        Ok(standing) => standing,
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id, "reading what the round before this one left open failed, so nothing is held for a resume and nothing is locked against one");
+            return Vec::new();
+        }
+    };
+
+    let Some(set_id) = standing else {
+        return Vec::new();
+    };
+
+    if !crate::runner::carrying_on(state, conversation_id).await {
+        crate::review::closed(state, conversation_id, set_id).await;
+        return Vec::new();
+    }
+
+    tracing::info!(
+        conversation_id,
+        set_id,
+        "a conversation is standing to be carried on here, so the Question Set the round \
+         left open is held for the session coming back to it rather than locked",
+    );
+
+    vec![set_id]
+}
+
+/// Lock what [`held_open`] held, because the launch it was held for never
+/// happened.
+///
+/// The launch is what ordinarily settles it, whichever way its reading of the
+/// resume comes out. A component that was refused before it launched anything —
+/// the Conversation stopped under it, a Pairing gone, a sandbox that would not
+/// build — read nothing and settled nothing, so the holding falls back here and
+/// leaves this exactly where a relaunch that held nothing leaves it: no session,
+/// and no question standing in front of the human with nobody behind it.
+///
+/// Locked the way [`left_open`] locks, that being what this is making good.
+async fn made_good(state: &AppState, conversation_id: i64, held: &[i64]) {
+    for &set_id in held {
+        tracing::info!(
+            conversation_id,
+            set_id,
+            "no session was started to carry the conversation on, so the Question Set held \
+             for it is locked after all",
+        );
+
         crate::review::closed(state, conversation_id, set_id).await;
     }
 }
