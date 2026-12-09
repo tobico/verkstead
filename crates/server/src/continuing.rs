@@ -225,6 +225,12 @@ pub(crate) enum Brought {
     /// settle would say on its Timeline is collected instead, and handed back for
     /// the live copy to say on its own — see [`reported`].
     Report,
+
+    /// A Conversation was **closed**, and this is it — see [`closed`]. The one
+    /// reading that starts nothing: what it asks is which stages the close left
+    /// with nothing to start them, and it says that on the Timeline the human
+    /// has just closed, once.
+    Close,
 }
 
 tokio::task_local! {
@@ -281,7 +287,7 @@ impl Brought {
     /// something to write at a level anybody leaves on.
     async fn not_started(self, state: &AppState, conversation_id: i64, markdown: &str) {
         match self {
-            Self::Settle => say(state, conversation_id, markdown).await,
+            Self::Settle | Self::Close => say(state, conversation_id, markdown).await,
             Self::Report => heard(markdown),
             Self::Look => tracing::debug!(
                 conversation_id,
@@ -294,9 +300,13 @@ impl Brought {
     /// Say on `conversation_id`'s Timeline that a stage has started, which a
     /// settle and a look both say — it happened, and it happens once — and a
     /// report hands back for the live copy to say instead.
+    /// A close starts nothing, so it never reaches this — and says it on the
+    /// Timeline if ever it does, which is where a close says everything.
     async fn started(self, state: &AppState, conversation_id: i64, markdown: &str) {
         match self {
-            Self::Settle | Self::Look => say(state, conversation_id, markdown).await,
+            Self::Settle | Self::Look | Self::Close => {
+                say(state, conversation_id, markdown).await;
+            }
             Self::Report => heard(markdown),
         }
     }
@@ -333,7 +343,7 @@ impl Brought {
         waiting: bool,
     ) {
         match self {
-            Self::Settle => say(state, conversation_id, markdown).await,
+            Self::Settle | Self::Close => say(state, conversation_id, markdown).await,
             Self::Report => heard(markdown),
             Self::Look if waiting && places_full(state) => {
                 say(state, conversation_id, markdown).await;
@@ -493,9 +503,211 @@ pub(crate) async fn reading(state: AppState, conversation_id: i64, brought: Brou
     }
 }
 
+/// Say what closing `conversation_id` leaves with nothing to start it, where it
+/// leaves anything.
+///
+/// A stage held for a place on the server is started by a **look** — see
+/// [`crate::places`] — and a look reads each roadmap from the foot of its chain,
+/// stopping at a foot with no worktree left. Which a closed Conversation is. So
+/// a close is where a roadmap stops being carried on by itself, and the stage
+/// the settle said would start *when a place comes free* would sit waiting for
+/// ever, with that sentence the last word on it.
+///
+/// Said once, on the Conversation being closed: that is the Timeline the waiting
+/// was said on, and the one a look would have said a start on. Nothing is stored
+/// for it — a close happens once, and a Conversation steered back out of Closed
+/// is a foot a look reads again.
+///
+/// **Only where nothing else will carry the roadmap on.** A stage of it in
+/// flight settles in time, and its settle reads the roadmap off its own
+/// Conversation and starts what the places then hold; telling the human a stage
+/// won't start by itself there would be untrue. And a foot that is some other
+/// Conversation with its worktree still there is a foot a look goes on reading,
+/// whatever this close took away.
+///
+/// **And only where this close is what took the last of it away**: the foot, or
+/// the last stage in flight. Which the foot alone is not — a stage closed
+/// part-way through never settled, so it was never the foot, and the close of
+/// the last of those is exactly the close that strands the rest. Nor is every
+/// close on such a roadmap one that took anything from it: a stage that settled
+/// long ago carried nothing, and neither did the roadmap's planning Conversation
+/// once a stage of it had settled. See [`strands`], which is that question.
+///
+/// **What would start is the Stage runner's reading, started to start nothing**
+/// — see the component's `starting` option. One reading of readiness and two
+/// questions asked of it, rather than a second reading out here that could come
+/// to disagree with the one every start is made on. It needs no worktree: the
+/// record is the database's and the declarations are read out of the Repo's own
+/// git directory, which is what lets the one reading answer about a Conversation
+/// that has no checkout left.
+///
+/// Under [`AppState::starting`], as every reading is, so that a look part-way
+/// through a start off this Conversation — one that read it before the close took
+/// its worktree away — has recorded that stage before this reads the record. Run
+/// as a task of its own for the same reason: a start can take a while, and the
+/// close is not what waits for it.
+pub(crate) async fn closed(state: AppState, conversation_id: i64) {
+    let _starting = state.starting.clone().lock_owned().await;
+
+    let Some(conversation) = load(&state, conversation_id).await else {
+        return;
+    };
+
+    // And which stage of the roadmap it is, read here beside the name: what the
+    // record holds that stage under is half of what says this close took the
+    // roadmap's last carrier away — see [`strands`].
+    let (roadmap, stage) = match store::stage_roadmap(&state.pool, conversation_id).await {
+        Ok(Some(store::StageOf { roadmap, stage })) => (roadmap, stage),
+        Ok(None) => return,
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id, "reading which roadmap a closed Conversation is a stage of failed");
+            return;
+        }
+    };
+
+    let driven = store::Driven {
+        repo_id: conversation.repo.id,
+        roadmap,
+    };
+
+    // A roadmap a look reads at all: one in a Repo still registered, and driven
+    // from this device rather than from the home of a stage moved here. See
+    // [`store::driven_roadmaps`], which is exactly the list a look walks.
+    match store::driven_roadmaps(&state.pool, &state.device).await {
+        Ok(driving) if driving.contains(&driven) => {}
+        Ok(_) => return,
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id, "listing the roadmaps a look reads failed");
+            return;
+        }
+    }
+
+    // The Conversation a look reads this roadmap at, and whether this close
+    // leaves it anything to read. A foot with no worktree is one a look stops
+    // at, so a foot that is this Conversation is a look with nowhere to start
+    // from — and so is a foot the human closed before this one, which is what
+    // makes the close of the last stage in flight the close that strands a
+    // roadmap whose foot had already gone.
+    //
+    // Any other foot and the roadmap is carried on without this Conversation,
+    // whatever this close took: the look reads it there as a place comes free.
+    let foot = crate::places::foot(&state, &driven).await;
+
+    if let Some(other) = foot.filter(|foot| *foot != conversation_id)
+        && load(&state, other)
+            .await
+            .is_some_and(|foot| foot.worktree.is_some())
+    {
+        return;
+    }
+
+    let record = match store::stage_standings(&state.pool, conversation.repo.id).await {
+        Ok(record) => record,
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id, "reading what a closed Conversation's roadmap had got to failed");
+            return;
+        }
+    };
+
+    if !strands(
+        &driven.roadmap,
+        &record,
+        conversation_id,
+        stage.as_deref(),
+        foot,
+    ) {
+        return;
+    }
+
+    // The branch the roadmap's declarations are read off, as a settle's reading
+    // is told it — see [`reading`], where the same two options are composed.
+    let planned_on =
+        match store::roadmap_planner(&state.pool, conversation.repo.id, &driven.roadmap).await {
+            Ok(planned) => planned.map(|planned| planned.branch),
+            Err(error) => {
+                tracing::error!(
+                    error = ?error,
+                    conversation_id,
+                    "reading the branch a closed Conversation's roadmap was written on failed",
+                );
+                None
+            }
+        };
+
+    tracing::info!(
+        conversation_id,
+        roadmap = driven.roadmap,
+        "a closed Conversation may have been the last thing its roadmap's waiting stages would have started from",
+    );
+
+    let options = vec![
+        ("roadmap".to_owned(), driven.roadmap.clone()),
+        ("planned-on".to_owned(), planned_on.unwrap_or_default()),
+        (STARTING.to_owned(), NOTHING.to_owned()),
+    ];
+
+    stage_runner(&state, conversation_id, options, Brought::Close).await;
+}
+
+/// Whether closing `conversation_id` is what left `roadmap` with nothing to
+/// carry it on, which is what [`closed`] says its sentence on the strength of.
+///
+/// Two things carry a roadmap on with nobody asked: the **foot** of its chain,
+/// which a look reads it from, and a **stage in flight**, whose settle reads it
+/// off its own Conversation. So a close strands the roadmap where what it closed
+/// was one of those — and a stage the record now calls abandoned is a stage that
+/// was in flight until this close, abandoned being what a Conversation closed
+/// before it ever wrapped up comes to.
+///
+/// Everything else closed on such a roadmap took nothing from it. A stage that
+/// settled long ago is read from only where it is the foot, and the roadmap's
+/// planning Conversation stops being the foot as soon as a stage of it settles:
+/// a roadmap already down to the press was down to the press before this close
+/// as well, and a sentence said at every close of anything on it would be said
+/// again and again.
+///
+/// Whether anything *else* is still carrying it on is split between here and the
+/// reading: no other foot with a worktree left is a row [`closed`] reads, and
+/// nothing in flight is what the Stage runner counts as it reports.
+///
+/// **And nothing of a roadmap the human walked away from.** A roadmap whose own
+/// Conversation was closed before it ever wrapped up is one that was decided
+/// against, and every root of it reads as ready for exactly that reason — the
+/// Stage runner holds a root back only while the roadmap's Conversation is in
+/// flight. So the close of that Conversation is the human saying they want none
+/// of it, and *stages 01 and 02 won't start by themselves now* would be
+/// Verkstead offering the work back at the moment it was dropped. What *Continue
+/// a roadmap* offers standing is the offer, and the notice under the compose box
+/// is where it is made.
+///
+/// `stage` is the label the record holds this Conversation under, and `None` is
+/// the roadmap's own Conversation or a stage started before the labels were
+/// written down — neither of which has a stage's standing to be asked for here.
+fn strands(
+    roadmap: &str,
+    record: &store::StageStandings,
+    conversation_id: i64,
+    stage: Option<&str>,
+    foot: Option<i64>,
+) -> bool {
+    if record.planner(roadmap) == Some(store::StageStanding::Abandoned) {
+        return false;
+    }
+
+    foot == Some(conversation_id)
+        || stage
+            .is_some_and(|stage| record.of(roadmap, stage) == Some(store::StageStanding::Abandoned))
+}
+
 /// The id the **Stage runner** Activity has in the built-in Activities
 /// plugin's manifest.
 const STAGE_RUNNER: &str = "stage-runner";
+
+/// The option that has a Stage runner run **start nothing and say what a close
+/// stranded** instead, and the one word it takes — see the component, where the
+/// reading is, and [`closed`], which is the one caller.
+const STARTING: &str = "starting";
+const NOTHING: &str = "nothing";
 
 /// Run the **Stage runner** over `conversation_id` with `options`, as `brought`
 /// brought it about: whether it answered `finished`, every stage of the roadmap

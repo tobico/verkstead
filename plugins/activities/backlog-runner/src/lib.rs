@@ -53,6 +53,13 @@ const NEXT_STAGE: &str = "verkstead/next-stage";
 /// default branch.
 const STAGE: &str = "stage";
 
+/// The option saying which step the run that stopped here was in the middle of,
+/// where the host knows and the list cannot say — see [`carried_on_finish`].
+const CARRIED_ON: &str = "carried-on";
+
+/// Its one value: the finish.
+const FINISH: &str = "finish";
+
 /// The backlog's directory, and its list inside the Repo.
 const BACKLOG: &str = ".tasks";
 const TODO: &str = ".tasks/TODO.md";
@@ -74,10 +81,11 @@ impl Guest for Backlog {
 
         let repo = &facts.worktree.repo;
         let stage = stage(&facts);
+        let carried_on = carried_on_finish(&facts);
         let prompt = prompt(&skill.path, &facts.brief, facts.handoff.as_deref());
 
         loop {
-            let step = match next(repo, stage.as_ref()) {
+            let step = match next(repo, stage.as_ref(), carried_on) {
                 Ok(step) => step,
                 Err(why) => {
                     host::stop(&why);
@@ -206,11 +214,11 @@ enum Step {
 /// from, has no list until it is planned: that is its first step. The host
 /// starts this over a stage only while it is unplanned or part way through,
 /// never over one whose finish took the list away.
-fn next(repo: &str, stage: Option<&Stage>) -> Result<Step, String> {
+fn next(repo: &str, stage: Option<&Stage>, carried_on: bool) -> Result<Step, String> {
     let list = host::read_file(repo, &Revision::Head, TODO)?
         .map(|list| String::from_utf8_lossy(&list).into_owned());
 
-    step(list.as_deref(), stage, || {
+    step(list.as_deref(), stage, carried_on, || {
         Ok(host::list_directory(repo, &Revision::Head, BACKLOG)?.unwrap_or_default())
     })
 }
@@ -221,9 +229,18 @@ fn next(repo: &str, stage: Option<&Stage>) -> Result<Step, String> {
 fn step(
     list: Option<&str>,
     stage: Option<&Stage>,
+    carried_on: bool,
     files: impl FnOnce() -> Result<Vec<String>, String>,
 ) -> Result<Step, String> {
     let Some(entries) = list.map(parse) else {
+        // A list gone because the finish's own commit took it away, which is
+        // the host's to say — see [`carried_on_finish`]. Asked before the
+        // stage's planning, and it is the host that keeps the two apart: a
+        // stage that never planned is never said to be carrying a finish on.
+        if carried_on {
+            return Ok(Step::Finish);
+        }
+
         return match stage {
             Some(stage) => Ok(Step::Plan {
                 cut_from: stage.cut_from.clone(),
@@ -398,6 +415,21 @@ fn stage(facts: &Facts) -> Option<Stage> {
     })
 }
 
+/// Whether the host started this over a run whose **finish** was cut off part
+/// way through, which is the one thing a gone list cannot say for itself.
+///
+/// `.tasks/TODO.md` is gone in two situations and they want opposite steps: the
+/// finish's own commit took it away, or a stage's planning never wrote it. The
+/// list says nothing either way, so the host — which is what knows there is a
+/// conversation standing to be carried on, and whether this branch ever wrote a
+/// backlog at all — says it here.
+fn carried_on_finish(facts: &Facts) -> bool {
+    facts
+        .options
+        .iter()
+        .any(|(key, what)| key == CARRIED_ON && what == FINISH)
+}
+
 /// Why the run stopped at an entry with no task file: the entry, which is the
 /// line the human has to go and look at.
 fn broken(label: &str) -> String {
@@ -529,7 +561,7 @@ mod tests {
 
     /// The step `list` reads as, its directory holding `files`.
     fn next_step(list: Option<&str>, files: Vec<String>) -> Result<Step, String> {
-        step(list, None, || Ok(files))
+        step(list, None, false, || Ok(files))
     }
 
     fn task(number: u32, label: &str) -> Step {
@@ -583,7 +615,38 @@ mod tests {
     #[test]
     fn the_finish_step_is_what_is_left_once_every_entry_is_ticked() {
         assert_eq!(
-            step(Some(&list(3)), None, || panic!("the finish needs no file")),
+            step(Some(&list(3)), None, false, || {
+                panic!("the finish needs no file")
+            }),
+            Ok(Step::Finish),
+        );
+    }
+
+    /// And a list that is **gone** is the finish too, where the host says the
+    /// run that stopped here was in the middle of one — a conversation standing
+    /// to be carried on over a branch that wrote a backlog and worked it out.
+    /// The list cannot say that for itself: the finish's own commit is what took
+    /// it away.
+    ///
+    /// A stage is handed the same reading, and it still plans nothing: the host
+    /// only says this where the branch has written a backlog already, so a stage
+    /// that never planned never reaches here saying so. See the server's
+    /// `runner::implementing_again`.
+    #[test]
+    fn a_list_the_finish_took_away_is_the_finish_being_carried_on() {
+        assert_eq!(
+            step(None, None, true, || panic!("the finish needs no file")),
+            Ok(Step::Finish),
+        );
+
+        let stage = Stage {
+            cut_from: Some("roadmaps/mvp/01-workbench".to_owned()),
+        };
+
+        assert_eq!(
+            step(None, Some(&stage), true, || panic!(
+                "the finish needs no file"
+            )),
             Ok(Step::Finish),
         );
     }
@@ -599,7 +662,7 @@ mod tests {
         };
 
         assert_eq!(
-            step(None, Some(&stage), || panic!("a plan needs no file")),
+            step(None, Some(&stage), false, || panic!("a plan needs no file")),
             Ok(Step::Plan {
                 cut_from: Some("roadmaps/mvp/01-workbench".to_owned())
             }),

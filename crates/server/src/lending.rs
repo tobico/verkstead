@@ -315,7 +315,30 @@ impl Lent {
     /// still standing is asked about first — the human holding a question is
     /// worth a stop whatever the newest answer said — and both read the safe
     /// way round: a store that will not answer reads as open and not marked.
-    async fn gone(&self, ended: &Ended, evidence: &Evidence) -> world::Waited {
+    /// **And a session the kernel ended for passing its Memory Ceiling is
+    /// `steered`**, which is the one way of going wrong that is not a run to
+    /// stop: the Notice is written and the Conversation is carried on by
+    /// itself, there being somewhere obvious for a session that has just taken
+    /// the box to go next. `steered` as a task placed elsewhere is, and for the
+    /// same reason — see the world's `placed`: this run of the Activity has
+    /// nothing left to do and writes nothing of its own, the carry-on starting
+    /// the Activity again where the Conversation stands.
+    ///
+    /// Asked here because this is the one point every Activity's driver reaches
+    /// with the same thing in hand — a session that has ended, not on purpose,
+    /// with its step not landed — and in front of the one stop each of them
+    /// would otherwise write. See [`crate::memory_kills`], and ADR-0032.
+    ///
+    /// `event_id` is the Timeline Event the session printed into, which the kill
+    /// is read off; `None` is a session waited on for a pick, whose run is
+    /// stopped over a kill rather than carried on, there being no artefact yet
+    /// for a carried session to take up.
+    async fn gone(
+        &self,
+        ended: &Ended,
+        evidence: &Evidence,
+        event_id: Option<i64>,
+    ) -> world::Waited {
         let state = &self.state;
         let conversation_id = self.conversation_id;
 
@@ -328,6 +351,12 @@ impl Lent {
                     world::Waited::Gone(None)
                 }
             };
+        }
+
+        if let Some(event_id) = event_id
+            && crate::memory_kills::carried_on(state, conversation_id, event_id).await
+        {
+            return world::Waited::Steered;
         }
 
         let within = match evidence {
@@ -544,7 +573,7 @@ impl host::Host for Lent {
                 let evidence = watched.evidence.clone();
                 watched.ended = Some(ended.clone());
 
-                Ok(self.gone(&ended, &evidence).await)
+                Ok(self.gone(&ended, &evidence, Some(event_id)).await)
             }
             None => Ok(world::Waited::Done),
         }

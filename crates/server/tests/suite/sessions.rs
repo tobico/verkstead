@@ -49869,6 +49869,12 @@ async fn a_component_starts_a_conversation_and_reads_it_to_done() {
     let fixture = grilling(&under_an_activity("    sleep 300")).await;
     fixture.grilling_printed().await;
 
+    // Side by side, which is what two stages of one roadmap under way at once
+    // needs: a roadmap runs its stages in sequence where nobody has said
+    // otherwise (ADR-0031), and in sequence the second of these waits for the
+    // first however many places the number allows.
+    configure(&fixture, STAGES_SIDE_BY_SIDE);
+
     let running = fixture.starting_stages(vec![
         verkstead_server::plugins::manifest::Capability::Conversations,
     ]);
@@ -49924,7 +49930,13 @@ async fn a_component_starts_a_conversation_and_reads_it_to_done() {
 async fn a_component_start_over_the_limit_waits_for_a_place() {
     let fixture = grilling(&under_an_activity("    sleep 300")).await;
     fixture.grilling_printed().await;
-    configure(&fixture, "at_once:\n  roadmap_stages: 1\n");
+    // Side by side, which is what makes the number the limit: in sequence the
+    // places are one whatever it says, and what a held stage is told is the
+    // sequence rather than the number (ADR-0031).
+    configure(
+        &fixture,
+        "at_once:\n  roadmap_stages: 1\n  stages_side_by_side: true\n",
+    );
 
     let running = fixture.starting_stages(vec![
         verkstead_server::plugins::manifest::Capability::Conversations,

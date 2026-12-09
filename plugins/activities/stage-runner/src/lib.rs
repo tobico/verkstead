@@ -59,6 +59,31 @@ const STACKING: &str = "### Stacking roadmap stages";
 const FINISHED: &str = "finished";
 const CONTINUED: &str = "continued";
 
+/// The option that has this run **start nothing and say what a close
+/// stranded**, and the one word it takes.
+///
+/// One reading of what a roadmap has ready, asked a second question. A close
+/// takes away the Conversation a look would have read the roadmap from, so the
+/// settle's *it starts when a place comes free* stops being true — and what
+/// says which stages that leaves waiting is this same reading, made where
+/// nothing is to be started from it. Re-deriving it host-side would be two
+/// readings of readiness that could come to disagree, which is the whole of
+/// what moving it in here was for.
+///
+/// Nothing is read for a run that starts nothing but the record and the
+/// declarations, neither of which is a worktree's: a closed Conversation has
+/// none, and that is exactly the run this is for.
+const STARTING: &str = "starting";
+const NOTHING: &str = "nothing";
+
+/// A reporting run answers `continued` or `finished` like any other, because
+/// the Outcome is about the roadmap and not about whether this run started
+/// anything: the roadmap it read is complete or it is not. An Outcome of its
+/// own would be one every Process that runs this Activity had to map in its
+/// manifest, the grammar being checked as a plugin loads, for a transition a
+/// reporting run never makes: it is run beside a Conversation rather than as a
+/// state's own, and nothing reads what it answered.
+
 struct Stages;
 
 impl Guest for Stages {
@@ -72,8 +97,18 @@ impl Guest for Stages {
                 .filter(|value| !value.is_empty())
         };
 
+        // Whether this run starts nothing and says what a close stranded — see
+        // [`STARTING`]. Every sentence below but that one is about a start, so
+        // a reporting run says none of them.
+        let reporting = option(STARTING) == Some(NOTHING);
+        let said = |markdown: &str| {
+            if !reporting {
+                host::notice(markdown);
+            }
+        };
+
         let Some(roadmap) = option(ROADMAP) else {
-            host::notice(
+            said(
                 "The stage runner was started without a roadmap to read, so no stage was started.",
             );
             return CONTINUED.to_owned();
@@ -97,16 +132,19 @@ impl Guest for Stages {
 
         let (list, at) = match index(repo, roadmap, &chain, option(PLANNED_ON), branch) {
             Ok(read) => read,
-            Err(why) => return unstartable(&why),
+            Err(why) => return unstartable(reporting, &why),
         };
 
         let entries: Vec<Entry> = list.lines().filter_map(entry).collect();
 
         if entries.is_empty() {
-            return unstartable(&format!(
-                "this conversation is a stage of the `{roadmap}` roadmap, and its `{INDEX}` on \
-                 `{at}` has no stages in it"
-            ));
+            return unstartable(
+                reporting,
+                &format!(
+                    "this conversation is a stage of the `{roadmap}` roadmap, and its `{INDEX}` \
+                     on `{at}` has no stages in it"
+                ),
+            );
         }
 
         let judged = judge(roadmap, &list);
@@ -114,21 +152,37 @@ impl Guest for Stages {
         let ready = match readiness(&entries, &judged, &record, branch) {
             Ready::Stages(ready) => ready,
             Ready::Complete => {
-                host::notice(&format!(
+                said(&format!(
                     "Every stage of the `{roadmap}` roadmap is done, so there's no stage to \
                      start. The roadmap is complete."
                 ));
                 return FINISHED.to_owned();
             }
             Ready::InFlight => {
-                host::notice(&format!(
+                said(&format!(
                     "No stage of the `{roadmap}` roadmap can start yet. Every stage it has left \
                      is in flight or stands on one that is."
                 ));
                 return CONTINUED.to_owned();
             }
-            Ready::Misdeclared(why) => return unstartable(&why),
+            Ready::Misdeclared(why) => return unstartable(reporting, &why),
         };
+
+        // And where nothing is to be started, what the close stranded: these
+        // stages, and the press that starts them.
+        //
+        // **Nothing where a stage of the roadmap is still in flight**, that
+        // stage's own settle being a reading of this roadmap off a Conversation
+        // the close did not touch: a sentence saying these won't start by
+        // themselves would be untrue while something else is about to start
+        // them.
+        if reporting {
+            if !in_flight(&record) {
+                host::notice(&stranded(roadmap, &ready));
+            }
+
+            return CONTINUED.to_owned();
+        }
 
         let stacks = stacks(repo);
 
@@ -191,8 +245,59 @@ impl Guest for Stages {
 
 export!(Stages);
 
-/// Say that nothing of the roadmap could start, and why.
-fn unstartable(why: &str) -> String {
+/// Whether any stage of the roadmap is in flight, which is what the record says
+/// and not what a branch's boxes do — see the reporting run in `run`, the one
+/// caller.
+fn in_flight(record: &Standings) -> bool {
+    record
+        .stages
+        .iter()
+        .any(|stage| stage.standing == Standing::InFlight)
+}
+
+/// What a close stranded: the stages nothing will start by itself now, and the
+/// press that starts them.
+///
+/// The stage's title in the one, which is what tells a human which piece of
+/// work they are being offered back, and the labels alone in the many, a
+/// sentence carrying three titles being one nobody reads to the end.
+fn stranded(roadmap: &str, stages: &[&Entry]) -> String {
+    match stages {
+        [stage] => format!(
+            "Stage {} of the `{roadmap}` roadmap, *{}*, won't start by itself now that this \
+             conversation is closed. Start it with **Continue a roadmap** under **Other \
+             actions**.",
+            stage.label, stage.title,
+        ),
+        _ => format!(
+            "Stages {} of the `{roadmap}` roadmap won't start by themselves now that this \
+             conversation is closed. Start each one with **Continue a roadmap** under **Other \
+             actions**.",
+            listed(stages.iter().map(|stage| stage.label.as_str())),
+        ),
+    }
+}
+
+/// Names read as a human writes them: `01`, `01 and 02`, `01, 02, and 03`.
+fn listed<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let names: Vec<&str> = names.collect();
+
+    match names.split_last() {
+        None => String::new(),
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, [one])) => format!("{one} and {last}"),
+        // The serial comma, which keeps the last two from reading as one.
+        Some((last, rest)) => format!("{}, and {last}", rest.join(", ")),
+    }
+}
+
+/// Say that nothing of the roadmap could start, and why — or nothing at all,
+/// where the run was one that was never going to start anything.
+fn unstartable(reporting: bool, why: &str) -> String {
+    if reporting {
+        return CONTINUED.to_owned();
+    }
+
     host::notice(&format!(
         "No stage of the roadmap could be started. {}",
         sentence(why)

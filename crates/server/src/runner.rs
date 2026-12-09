@@ -586,6 +586,30 @@ pub(crate) async fn implementing_again(
                 return backlog_runner(state, conversation_id, driving).await;
             }
 
+            // And a backlog this branch wrote and has worked out is a **finish**
+            // being carried on, which is the one thing left of the run that the
+            // list alone cannot say: a planning that never wrote one and a
+            // finish whose commit took one away are the same empty `.tasks/`,
+            // and the two steps are watched for opposite landings — the
+            // planning's is `.tasks/TODO.md` *arrived* and the finish's is the
+            // same file *gone*. So a planning session carried on as the finish
+            // would be seen out against a rule its own commit makes false. The
+            // branch's own writing is what tells them apart, and it is the
+            // reading [`stage_to_plan`] already turns on, so the two agree
+            // wherever git does. See [`wrote_a_backlog`].
+            if carrying_on(&state, conversation_id).await
+                && wrote_a_backlog(&working_in, base).await
+            {
+                tracing::info!(
+                    conversation_id,
+                    "a conversation is standing to be carried on here and the backlog this \
+                     branch wrote is worked out, so the finish is carried on rather than what \
+                     is left of the run decided again",
+                );
+
+                return working_the_backlog(state, conversation_id, driving, true).await;
+            }
+
             // An empty one is three situations rather than one. A stage whose
             // planning never landed is answered here, asked before GitHub is:
             // a stage that has planned nothing has pushed nothing and opened
@@ -976,6 +1000,25 @@ pub(crate) async fn backlog_landed(worktree: &Path) -> bool {
 /// The registration it is handed is held across the component and whatever its
 /// Outcome sets going, as every driver here holds one.
 pub(crate) async fn backlog_runner(state: AppState, conversation_id: i64, driving: Driving) {
+    working_the_backlog(state, conversation_id, driving, false).await
+}
+
+/// [`backlog_runner`], told whether the run it is taking up is a **finish being
+/// carried on**: a conversation standing to be carried on over a branch that has
+/// written a backlog and worked it out — see [`implementing_again`], which is the
+/// one reading that can say so.
+///
+/// The component reads its step off `.tasks/` and a list that is gone is no step
+/// at all there, so the one thing it cannot work out for itself is which of the
+/// two gone lists this is: the finish's commit having taken it, or a stage's
+/// planning never having written it. Said as the `carried-on` option, which is
+/// the host's answer to exactly that.
+async fn working_the_backlog(
+    state: AppState,
+    conversation_id: i64,
+    driving: Driving,
+    carrying_the_finish_on: bool,
+) {
     // As every launch here always has: a server with no skills starts no
     // session of any kind, and says so in its log.
     if state.sessions.skills().is_none() {
@@ -1004,7 +1047,12 @@ pub(crate) async fn backlog_runner(state: AppState, conversation_id: i64, drivin
         .await;
     };
 
-    let options = stage(&state, conversation_id).await.into_iter().collect();
+    let mut options: Vec<(String, String)> =
+        stage(&state, conversation_id).await.into_iter().collect();
+
+    if carrying_the_finish_on {
+        options.push(("carried-on".to_owned(), "finish".to_owned()));
+    }
 
     let ran = crate::activities::run(
         &state,
