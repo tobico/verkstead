@@ -2013,12 +2013,19 @@ mod tests {
             .expect("git runs");
         assert!(ran.status.success());
 
+        // Built rather than written out, because the clone URL here is a path
+        // on the machine running the test: a Windows one is full of
+        // backslashes, and every one of them is an escape to whoever reads the
+        // reply — `\U` is no escape at all, so a reply spliced together by
+        // hand is not JSON on Windows and the create is refused for a reply it
+        // cannot read.
         let stood = stood(&[answering(
             "/user/repos",
-            &format!(
-                r#"{{"html_url":"https://github.com/tobico/verkstead","clone_url":"{}"}}"#,
-                bare.display()
-            ),
+            &serde_json::json!({
+                "html_url": "https://github.com/tobico/verkstead",
+                "clone_url": bare.display().to_string(),
+            })
+            .to_string(),
         )])
         .await;
 
