@@ -49,7 +49,7 @@ impl Guest for OneSession {
             _ => Ends::WithItsWork,
         };
 
-        let session = match host::launch(skill, role, prompt, &evidence, ends) {
+        let session = match host::launch(skill, role, prompt, &evidence, ends, None) {
             Ok(session) => session,
             Err(why) => {
                 host::stop(&why);

@@ -144,7 +144,7 @@ function theSettings(standing: SettingsView, ...answers: Array<Answer>) {
 function answering(standing: SettingsView): SettingsSaved {
   return {
     settings: standing,
-    verified: null,
+    verified: [],
     refused: [],
     refused_servers: [],
     tried: [],
@@ -417,7 +417,10 @@ describe("the Smart App Control line", () => {
     theSettings(quiet(TOLD));
     const { container } = mountPane();
 
-    await waitFor(() => screen.getByRole("checkbox", { name: "Rust" }));
+    // Waited for the binds, which is what this pane still draws: the
+    // languages a wait like this used to settle on are their plugins' own
+    // business now.
+    await waitFor(() => screen.getByLabelText("Add a path"));
     expect(said(container)).toBeNull();
   });
 
@@ -447,13 +450,12 @@ describe("the Smart App Control line", () => {
   /// them — what a session can do with what it builds, over what either part
   /// hands it.
   it("leads the warnings either part is waiting on", async () => {
-    theSettings(guarded(unread(TOLD, GLEAM), "Enforcing"));
+    theSettings(guarded(TOLD, "Enforcing"));
     const { container } = mountCard();
 
     await reads(
       container,
-      "Smart App Control enforcing · Unreadable config entry · No sccache · " +
-        "2 binds unseen",
+      "Smart App Control enforcing · No sccache · 2 binds unseen",
     );
   });
 });

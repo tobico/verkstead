@@ -389,8 +389,9 @@ impl Harness for Plugged {
     /// and the manifest's settings, rather than not at all.
     ///
     /// `model` is not written into any of them: a plugged harness takes its
-    /// model on the command line, from the template its manifest declares. A
-    /// file is what a harness whose command line will not carry one gets.
+    /// model on the command line, from the template its manifest declares — see
+    /// [`Harness::line`] and [`crate::harness::MODEL`]. Writing it into a file is
+    /// what a harness whose command line will not carry one does.
     fn configured(
         &self,
         found: Vec<Option<Vec<u8>>>,
@@ -515,8 +516,8 @@ impl Harness for Plugged {
     }
 
     /// What `write-configuration` answers for each of them, handed the
-    /// account's configuration and no servers: what a root built from the
-    /// mirror would hold, and nothing of how the human works beyond it. A file
+    /// account's configuration, no servers and no model: what a root built from
+    /// the mirror would hold, and nothing of how the human works beyond it. A file
     /// the export answers nothing for is none in the mirror.
     fn mirroring(&self, account: &store::Account) -> Vec<Option<Vec<u8>>> {
         let files = self.configured_files();

@@ -158,6 +158,29 @@
       "elsewhere": null,
       "enabled": true,
       "harness": null,
+      "languages": [],
+      "name": "GitHub",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "forge"
+      ],
+      "settings": 1,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "b357e557-3716-4ea6-a3a8-d904c92c5eac",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
       "languages": [
         "Go"
       ],
@@ -426,7 +449,7 @@
       "settings": 0,
       "source": {
         "kind": "Git",
-        "revision": "0b45903081bf9c80ee92d882d4b84df35654516d",
+        "revision": "2ee58b6366234dfb7a2c233beeb5d2ce78515af6",
         "url": "file:///home/you/src/sources/skills"
       },
       "trouble": null,

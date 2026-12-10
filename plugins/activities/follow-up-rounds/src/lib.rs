@@ -108,6 +108,7 @@ impl Guest for Rounds {
             &prompt,
             &evidence,
             Ends::WithItsWork,
+            None,
         ) {
             Ok(session) => session,
             Err(why) => {

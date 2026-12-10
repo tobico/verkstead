@@ -13,7 +13,7 @@
 //! there is nothing in it to read; the chain itself is plain GitHub — an open
 //! pull request's base is another open pull request's head — and one
 //! `gh pr list` is the whole of what it takes to assemble. See
-//! [`crate::github::open_pull_requests`].
+//! [`crate::forges::Forge::open_pull_requests`].
 //!
 //! **The neighbours are recorded without being claimed.** The pull request the
 //! Conversation was pointed at is the one it is on: its head is the branch, its
@@ -79,7 +79,7 @@
 use std::path::Path;
 
 use crate::AppState;
-use crate::github::{self, Numbered};
+use crate::forges::{Numbered, Trouble};
 use crate::{sandbox, store};
 
 /// The `gh` extension a stack is synced with, as `gh` is asked for it and as
@@ -120,11 +120,12 @@ pub(crate) const PROGRAM: &str = sandbox::GH_STACK;
 /// go the human paid for and got nothing from. Two of those and the run would
 /// stop over a conflict nothing had actually tried to resolve.
 ///
-/// **In the environment a session gets rather than the server's own**, which is
+/// **Under the home a session gets rather than the server's own**, which is
 /// the only reason the answer is worth having: an extension lives inside the
-/// home `gh` is run under, and a session's home is Verkstead's own. See
+/// home `gh` would be run under, and a session's home is Verkstead's own. See
 /// [`crate::sessions::Sessions::session_environment`], which composes it, and
-/// [`github::Gh::extension`], which runs it.
+/// [`crate::forges::Forge::tool_extension`], which looks for it under the home
+/// that environment names.
 ///
 /// **And what a session is given rather than what is installed anywhere**,
 /// which is the half that used to be wrong. Nothing installs into a session's
@@ -136,23 +137,20 @@ pub(crate) const PROGRAM: &str = sandbox::GH_STACK;
 /// shape `gh` reads, named to that call alone through
 /// [`sandbox::XDG_DATA_HOME`] and handed to no session.
 ///
-/// **Laid out rather than answered off**, which is the whole of why the real
-/// `gh stack --help` is still run. The question is whether a session could sync
-/// a stack, and a `gh-stack` on the `PATH` that will not start — the wrong
-/// architecture, a truncated download — is a session that cannot however
-/// honestly it was resolved.
+/// **Two places a session could find one, and either is enough.** The laid-out
+/// directory is what this machine would *place* there, which is the answer on a
+/// machine whose `PATH` holds the program; the home the environment names is
+/// what is already in the home `gh` would run under. A session that would find
+/// it either way is one this does not stop, and a session that would find it
+/// neither way is one that cannot sync a stack — see
+/// [`crate::forges::Forge::tool_extension`], which reads both off the
+/// environment it is handed.
 ///
-/// **And laid out whether or not there is anything to lay out**, which is the
-/// half of it a home would otherwise answer. `XDG_DATA_HOME` is where `gh`
-/// reads an extension from *instead of* the home it is run under, measured, so
-/// an empty directory of this call's own is what makes the answer a session's.
-/// Left unset, this `gh` reads `~/.local/share/gh/extensions` under the home
-/// [`crate::sessions::Sessions::session_environment`] composes — which on Linux
-/// is the server's own, and a machine where whoever runs the server has ever
-/// run `gh extension install` would pass this check and then hand its session
-/// nothing. That is the answer this exists to stop giving. So where nothing
-/// resolves the directory is still made and still named, `gh` answers that it
-/// has no such command, and the run stops.
+/// **And the laid-out directory holds an extension only where there is one to
+/// lay out**, which is the half of it that has to be right for the answer to
+/// mean anything: the extension's own directory is what says `gh` has the
+/// command, so making it over an empty machine would answer *installed*
+/// everywhere — see [`laid_out`].
 ///
 /// A server that runs no session answers as though the extension were there:
 /// there is nothing here to equip, so there is nothing for this to be in front
@@ -174,14 +172,14 @@ pub(crate) async fn missing(state: &AppState, conversation_id: i64) -> Option<St
     let author = match store::load_conversation(&state.pool, conversation_id).await {
         Ok(conversation) => conversation.and_then(|conversation| conversation.repo.author),
         Err(error) => {
-            tracing::error!(error = ?error, conversation_id, "reading the Conversation to ask gh about its extension failed");
+            tracing::error!(error = ?error, conversation_id, "reading the Conversation to ask the Forge about its extension failed");
             None
         }
     };
 
-    // Off the runtime's threads, as every other reach for `gh` is: it is a
-    // process, and running one blocks — and the laying out is a directory and a
-    // link, which blocks too.
+    // Off the runtime's threads, as every other reach for the Forge is: this
+    // one is a handful of `stat` calls, and reading a disk blocks — and the
+    // laying out is a directory and a link, which blocks too.
     let asked = tokio::task::spawn_blocking({
         let gh = state.github.as_author(author.as_deref());
 
@@ -195,7 +193,7 @@ pub(crate) async fn missing(state: &AppState, conversation_id: i64) -> Option<St
             // long as the call and taken away by dropping it — what is laid
             // out is for this `gh` and nothing else.
             let Some(laid) = laid_out(extension.as_deref()) else {
-                return Err(github::Trouble::Ours(
+                return Err(Trouble::Ours(
                     "Verkstead couldn't make a temporary directory to ask `gh` in.".to_owned(),
                 ));
             };
@@ -205,7 +203,7 @@ pub(crate) async fn missing(state: &AppState, conversation_id: i64) -> Option<St
                 laid.path().as_os_str().to_owned(),
             ));
 
-            gh.extension(EXTENSION, &environment)
+            gh.tool_extension(EXTENSION, &environment)
         }
     })
     .await;
@@ -214,9 +212,9 @@ pub(crate) async fn missing(state: &AppState, conversation_id: i64) -> Option<St
         Ok(Ok(())) => None,
         Ok(Err(trouble)) => Some(trouble.why()),
         Err(error) => {
-            tracing::error!(error = ?error, conversation_id, "asking gh whether it has the stack extension failed");
+            tracing::error!(error = ?error, conversation_id, "asking the Forge whether it has the stack extension failed");
 
-            Some("Verkstead couldn't run `gh` to find out.".to_owned())
+            Some("Verkstead couldn't ask the Forge to find out.".to_owned())
         }
     }
 }
@@ -227,33 +225,38 @@ pub(crate) async fn missing(state: &AppState, conversation_id: i64) -> Option<St
 /// **The shape a session is given, under a directory of this call's own.** A
 /// session finds the file under its own home, where the sandbox bound it; this
 /// is the same arithmetic — [`sandbox::gh_stack_inside`] — under a temporary
-/// directory named as `XDG_DATA_HOME` to that `gh` alone. Which is what lets the
-/// check run the real extension without a session's home existing and without
-/// anything being written into anybody's.
+/// directory named as `XDG_DATA_HOME` for that one reading alone. Which is what
+/// lets the check read what this machine would place without a session's home
+/// existing and without anything being written into anybody's.
 ///
 /// A link rather than a copy: the file is on the machine's own `PATH` and may be
-/// tens of megabytes of Go, and what is being asked is whether *that* file
-/// starts.
+/// tens of megabytes of Go, and nothing here opens it.
 ///
-/// **`None` for `extension` is a directory all the same, and an empty one.**
-/// That is the whole of what a session on a machine with no `gh-stack` is
-/// given, and naming an empty directory is what has `gh` answer about *that*
-/// rather than about the home it happens to be running under — see [`missing`],
-/// where the measurement is. There is no such thing here as not laying one out.
+/// **`None` for `extension` is a directory all the same, and the extension's
+/// own directory is not in it.** That is the whole of what a session on a
+/// machine with no `gh-stack` is given, and it is the distinction the answer
+/// rests on: what `gh` reads as *the `stack` extension is here* is the
+/// directory named after it, so one made over a machine with nothing to lay out
+/// would have this answer *installed* on every machine there is. The
+/// directories above it are made either way, that being what a data directory
+/// with no extensions in it looks like.
 ///
-/// `None` where the directory could not be made at all, or the link into it
+/// `None` where the directories could not be made at all, or the link into them
 /// failed: a check that then stops the run in Verkstead's own words rather than
-/// asking `gh` a question whose answer would be about somebody's home.
+/// answering off a directory that is not the one it meant to read.
 ///
 /// Blocks: it makes a directory and a link.
 fn laid_out(extension: Option<&Path>) -> Option<tempfile::TempDir> {
     let dir = tempfile::tempdir().ok()?;
     let inside = sandbox::gh_stack_inside(dir.path());
+    let held = inside.parent()?;
 
-    std::fs::create_dir_all(inside.parent()?).ok()?;
-
-    if let Some(extension) = extension {
-        linked(extension, &inside).ok()?;
+    match extension {
+        Some(extension) => {
+            std::fs::create_dir_all(held).ok()?;
+            linked(extension, &inside).ok()?;
+        }
+        None => std::fs::create_dir_all(held.parent()?).ok()?,
     }
 
     Some(dir)
@@ -284,8 +287,8 @@ fn linked(_extension: &Path, _inside: &Path) -> std::io::Result<()> {
 /// what makes the wrap-up wait on them, and that belongs after the take-up's own
 /// pull request is on the record. See [`walk`] and [`record`].
 pub(crate) enum Walked {
-    /// Nothing to walk: a Process that does not walk a chain, or a Conversation
-    /// with no pull request recorded to walk from.
+    /// Nothing to walk: a Process that does not walk a chain, a Conversation
+    /// with no pull request recorded to walk from, or a Forge without stacks.
     Nothing,
 
     /// The chain from the bottom, the pull request walked from included. Fewer
@@ -327,15 +330,26 @@ impl Walked {
 ///
 /// One `gh pr list` is the whole of it: a stack is plain GitHub, an open pull
 /// request's base being another open pull request's head. See
-/// [`github::open_pull_requests`] and [`chain`].
+/// [`crate::forges::Forge::open_pull_requests`] and [`chain`].
+///
+/// **And nothing at all on a Forge without `stacks`**: a chain there is left
+/// to the rebases a roadmap's join already does, so there is no chain to walk
+/// and the pull request taken up is a lone one.
 pub(crate) async fn walk(state: &AppState, repo: &store::Repo, own: i64) -> Walked {
+    if !crate::forges::of(state, &repo.path)
+        .await
+        .has(crate::forges::Capability::Stacks)
+    {
+        return Walked::Nothing;
+    }
+
     // Off the runtime's threads, as every other reach into GitHub is: `gh` is a
     // process, and running one blocks.
     let asked = tokio::task::spawn_blocking({
         let gh = state.github.as_author(repo.author.as_deref());
         let path = repo.path.clone();
 
-        move || github::open_pull_requests(&gh, &path)
+        move || gh.open_pull_requests(&path)
     })
     .await;
 
@@ -353,9 +367,9 @@ pub(crate) async fn walk(state: &AppState, repo: &store::Repo, own: i64) -> Walk
             return Walked::Unread(trouble.why());
         }
         Err(error) => {
-            tracing::error!(error = ?error, repo = repo.name, "asking gh for the Repo's open pull requests failed");
+            tracing::error!(error = ?error, repo = repo.name, "asking the Forge for the Repo's open pull requests failed");
 
-            return Walked::Unread("Verkstead couldn't run `gh` to find out.".to_owned());
+            return Walked::Unread("Verkstead couldn't ask the Forge to find out.".to_owned());
         }
         Ok(Ok(open)) => open,
     };
@@ -595,7 +609,7 @@ struct Whose {
 /// Empty where `from` is not among the open pull requests at all — a number that
 /// has since been merged or closed, or one past the end of the page `gh`
 /// answered with.
-fn chain(open: &[Numbered], from: i64) -> Vec<&Numbered> {
+pub(crate) fn chain(open: &[Numbered], from: i64) -> Vec<&Numbered> {
     // A fork's head is in another repository, so it is not a branch anything
     // here sits on and not one anything here sits under.
     let links: Vec<&Numbered> = open.iter().filter(|listed| !listed.fork).collect();
@@ -939,10 +953,12 @@ mod tests {
     /// The extension is laid out for the check in the shape a session is given
     /// it, and what runs through the layout is the real file — see [`laid_out`].
     ///
-    /// Run rather than stat-ed, because the whole reason the check still calls
-    /// `gh stack --help` is that the question is whether the program *starts*:
-    /// a layout that resolved a path and would not execute through it is one
-    /// that answers *installed* about a session that could not sync anything.
+    /// Run rather than stat-ed, although what the check itself does is read the
+    /// directory: what is laid out is what a session is *given*, so a layout
+    /// that resolved a path and would not execute through it would have this
+    /// answer *installed* about a session that could not sync anything. The
+    /// link is the claim, and running the file is how a link is told from a
+    /// path that merely looks right.
     #[cfg(unix)]
     #[test]
     fn the_extension_the_check_asks_about_is_laid_out_where_gh_reads_one() {
@@ -984,28 +1000,39 @@ mod tests {
     }
 
     /// And a machine with no extension to lay out is laid out all the same, as
-    /// the empty directory a session there is given — see [`laid_out`].
+    /// the data directory holding no extension that a session there is given —
+    /// see [`laid_out`].
     ///
-    /// Which is the whole of what keeps the check off a home. `XDG_DATA_HOME`
-    /// is where `gh` reads an extension from instead of the home it is run
-    /// under, so a directory named and empty is `gh` answering about a session;
-    /// the name left unset is `gh` answering about whoever runs the server, and
-    /// on Linux that home is the one the old check passed on.
+    /// **The directory named after the extension is the claim**, and a machine
+    /// with nothing to lay out has not got one. This asserted the opposite
+    /// while the check ran `gh stack --help`, and was right to: a real `gh`
+    /// handed that directory with no program inside answers *unknown command*,
+    /// so making it cost nothing. Read rather than run — see
+    /// [`crate::forges::Forge::tool_extension`], which asks whether the
+    /// directory is there — that same empty directory answers *installed*, on
+    /// every machine there is, and every stack session goes out on a run that
+    /// cannot sync one.
+    ///
+    /// The directories above it stand either way: a data directory with no
+    /// extensions in it is what a session on such a machine is given, and it
+    /// is not a claim about this one.
     #[test]
     fn a_machine_with_nothing_to_lay_out_is_laid_out_as_the_empty_directory() {
         let laid = laid_out(None).expect("a temporary directory of its own");
         let inside = sandbox::gh_stack_inside(laid.path());
+        let named = inside.parent().expect("the extension's directory");
 
         assert!(
-            inside.parent().expect("the extension's directory").is_dir(),
-            "the shape `gh` reads an extension out of is there to be read: {}",
-            inside.display(),
+            !named.exists(),
+            "nothing is named after the extension, which is what has the check \
+             answer that a session here would be given none: {}",
+            named.display(),
         );
         assert!(
-            !inside.exists(),
-            "and there is no extension in it, which is what `gh` is to answer \
-             about: {}",
-            inside.display(),
+            named.parent().is_some_and(|extensions| extensions.is_dir()),
+            "the directories above it standing, which is what a data directory \
+             holding no extensions looks like: {}",
+            named.display(),
         );
     }
 

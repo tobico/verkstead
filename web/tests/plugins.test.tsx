@@ -127,7 +127,7 @@ describe("a row", () => {
     const row = await theRow("Shared skills");
 
     expect(row.textContent).toContain(
-      "file:///home/you/src/sources/skills at 0b45903",
+      "file:///home/you/src/sources/skills at 2ee58b6",
     );
     expect(row.textContent).toContain("Update");
   });
@@ -239,6 +239,7 @@ describe("the Built-in group", () => {
       "Develop",
       ".NET",
       "Fix merge issues",
+      "GitHub",
       "Go",
       "Investigate",
       "JVM",

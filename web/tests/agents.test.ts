@@ -77,10 +77,10 @@ describe("the reading of who runs a session", () => {
   it("keeps the backend beside a model named after nothing", () => {
     expect(
       reading(
-        { agent: "OpenCode", model: "opencode/big-pickle", profile: "Work" },
+        { agent: "OpenCode", model: "minimax/minimax-m2.1", profile: "Work" },
         [profile("Work", "OpenCode")],
       ),
-    ).toBe("OpenCode Big Pickle");
+    ).toBe("OpenCode Minimax M2.1");
   });
 
   /// A profile picked before a model was paired beside it is half a choice: the
@@ -205,13 +205,13 @@ describe("the reading of who runs a session", () => {
       reading(
         {
           agent: "OpenCode",
-          model: "opencode/big-pickle",
+          model: "minimax/minimax-m2.1",
           profile: "Work",
           release: "2.3.0",
         },
         [profile("Work", "OpenCode"), profile("Home", "OpenCode")],
       ),
-    ).toBe("OpenCode 2.3.0 Big Pickle · Work");
+    ).toBe("OpenCode 2.3.0 Minimax M2.1 · Work");
   });
 
   /// And a pairing, or a backend whose release Verkstead does not read, says

@@ -106,6 +106,15 @@ pub(crate) struct Lent {
     /// How many starts asked for here were weighed, had a place and halted:
     /// places spent, for the rest of the run — see [`crate::continuing::begin`].
     spent: usize,
+
+    /// Whether a stop made over [`STOPPED`] was dropped for being superseded:
+    /// the run was taken up again between the refusal and the stop over it, so
+    /// whatever asked for the stop belongs to the run that had stopped and the
+    /// Conversation is the steer's now. Read back through
+    /// [`Lent::superseded`] by [`crate::activities`], which ends such a run
+    /// where it stands rather than holding what it answered to the outcomes it
+    /// declares — it was answering a question nobody is waiting on.
+    superseded: bool,
 }
 
 /// Whether a launch waits for the Conversation's Turn.
@@ -151,6 +160,16 @@ enum Turn {
 /// What a launch tried for the Turn is refused with where something else holds
 /// it: the Wrap-up component looks again on its next round.
 pub(crate) const BUSY: &str = "Something else is working in the Worktree.";
+
+/// What a launch is refused with where the run has stopped: *nothing new
+/// starts*, said of the moment the session would have been started.
+///
+/// Named because a component has to tell it from the refusals it is to stop the
+/// Conversation over. This one it must not: the stop is on the record already,
+/// and a second one written from here can land after a steer has cleared the
+/// first — leaving the Conversation stopped over a press the human has since
+/// taken back, and refusing the session the steer sent for.
+pub(crate) const STOPPED: &str = "The run was stopped, so nothing new starts.";
 
 /// One session the host is watching, and what its Done signal is checked
 /// against while it is waited on.
@@ -237,6 +256,7 @@ impl Lent {
             brought: Brought::Settle,
             waiting: Vec::new(),
             spent: 0,
+            superseded: false,
         }
     }
 
@@ -362,6 +382,10 @@ impl Lent {
             prompt,
             lent_evidence(&evidence),
             lent_ends(ends),
+            // The Conversation's own repository: every session the host starts
+            // for itself is about the work, a Companion's being an Activity's
+            // to send for.
+            None,
         )
         .await;
 
@@ -392,6 +416,12 @@ impl Lent {
                     .unwrap_or(Ended::Unknown),
             ),
         }
+    }
+
+    /// Whether a stop asked for here was dropped for being superseded — see
+    /// the field, and [`Lent::stop`], which is the only thing that sets it.
+    pub(crate) fn superseded(&self) -> bool {
+        self.superseded
     }
 
     /// How `session` ended, once a wait has seen it end without its Done
@@ -588,6 +618,7 @@ impl Lent {
     /// still standing is asked about first — the human holding a question is
     /// worth a stop whatever the newest answer said — and both read the safe
     /// way round: a store that will not answer reads as open and not marked.
+    ///
     /// **And a session the kernel ended for passing its Memory Ceiling is
     /// `steered`**, which is the one way of going wrong that is not a run to
     /// stop: the Notice is written and the Conversation is carried on by
@@ -603,9 +634,9 @@ impl Lent {
     /// would otherwise write. See [`crate::memory_kills`], and ADR-0032.
     ///
     /// `event_id` is the Timeline Event the session printed into, which the kill
-    /// is read off; `None` is a session waited on for a pick, whose run is
+    /// is read off; `None` is a grilling waited on for its pick, whose run is
     /// stopped over a kill rather than carried on, there being no artefact yet
-    /// for a carried session to take up.
+    /// for a carried session to take up — see [`Lent::wait_for_the_pick`].
     async fn gone(
         &self,
         ended: &Ended,
@@ -915,6 +946,7 @@ impl host::Host for Lent {
         prompt: String,
         evidence: world::Evidence,
         ends: world::Ends,
+        for_repo: Option<String>,
     ) -> wasmtime::Result<Result<world::Session, String>> {
         let state = self.state.clone();
         let conversation_id = self.conversation_id;
@@ -942,7 +974,7 @@ impl host::Host for Lent {
                 let turn = state.sessions.turn(conversation_id).await;
 
                 if crate::stopping::stopped(&state, conversation_id).await {
-                    return Ok(Err("The run was stopped, so nothing new starts.".to_owned()));
+                    return Ok(Err(STOPPED.to_owned()));
                 }
 
                 Some(turn)
@@ -961,7 +993,7 @@ impl host::Host for Lent {
                 };
 
                 if crate::stopping::stopped(&state, conversation_id).await {
-                    return Ok(Err("The run was stopped, so nothing new starts.".to_owned()));
+                    return Ok(Err(STOPPED.to_owned()));
                 }
 
                 Some(turn)
@@ -1007,6 +1039,27 @@ impl host::Host for Lent {
             }
         };
 
+        // And the repository this session is for, where the Activity named one:
+        // refused rather than quietly answered about the work's own, a session
+        // told another repository's pull request being the thing the name is
+        // there to stop — see [`forged_into`].
+        if let Some(named) = &for_repo
+            && *named != conversation.repo.name
+            && !conversation
+                .companions
+                .iter()
+                .any(|companion| companion.repo.name == *named)
+        {
+            return Ok(self
+                .refusing(
+                    &skill,
+                    &format!(
+                        "`{named}` is neither this Conversation's repo nor one of its companions."
+                    ),
+                )
+                .await);
+        }
+
         // Which of the state's roles the word the component launched in names
         // (Set 1765, Q26): a Process declares the roles its states run under,
         // so `implementation` out of an Activity Verkstead ships is whichever
@@ -1039,6 +1092,13 @@ impl host::Host for Lent {
                 .is_some_and(|building| building.name == role.stored())
         });
 
+        // Whether this is an **investigation**, which is the evidence's to say
+        // rather than the state's — see [`crate::done::Evidence::Investigated`].
+        // Read before the evidence is spent below, and used for the one thing
+        // that turns on it out here: an investigation is told nothing about the
+        // forge.
+        let investigating = matches!(evidence, world::Evidence::Investigated);
+
         // A pick is listened for from before the session exists, so none on
         // its proposal can arrive with nothing to hear it.
         let expected = match evidence {
@@ -1048,15 +1108,49 @@ impl host::Host for Lent {
             evidence => match taken_evidence(evidence, conversation.worktree.as_deref()) {
                 Some(evidence) => Expected::Evidence(evidence),
                 None => {
-                    return Ok(
-                        self.refusing(
+                    return Ok(self
+                        .refusing(
                             &skill,
                             "The Conversation has no Worktree left to land anything in.",
                         )
-                        .await
-                    );
+                        .await);
                 }
             },
+        };
+
+        // And which Forge the Repo is on, under whatever the Activity built:
+        // the skills name no forge's own tool, so this is where a session is
+        // told which forge its pull request is opened on, what that forge
+        // calls one, whether the branch is on one already, the branch its work
+        // goes into, and whether a chain of them stacks there. Here rather
+        // than in each prompt builder, for the listings' reason — this is the
+        // one place every session is launched from — and read off the remote
+        // and off the record at the launch, as every other reading of a Repo's
+        // Forge is. See [`crate::skills::forged`].
+        //
+        // The base is the record's, with the Repo's own default branch where
+        // it holds none, which is the rule every other reading of that column
+        // is under — see [`crate::pull_requests`], which opens against the
+        // same branch.
+        //
+        // **Never into an investigation**, which is the one session this has
+        // nothing to tell: it commits nothing and ends on no pull request, so a
+        // paragraph promising it one and naming the command that opens it is a
+        // paragraph about work this session is not doing. Nothing is read for it
+        // either — the record is not asked, the remote is not matched — the
+        // reading being the whole of what the paragraph is.
+        let prompt = match investigating {
+            true => prompt,
+            false => {
+                forged_into(
+                    &state,
+                    conversation_id,
+                    &conversation,
+                    for_repo.as_deref(),
+                    &prompt,
+                )
+                .await
+            }
         };
 
         // And whatever the human has since answered on this Conversation's
@@ -1117,27 +1211,14 @@ impl host::Host for Lent {
                 )))
             }
 
-            // A review that could not be launched **at all** stops the run,
-            // rather than being tried again next round for ever: the checks are
-            // held off until the branch has been read — see
-            // [`crate::review::unread`] — so a reading that can never happen is
-            // the one case where that wait has no end. Every other skill is
-            // tried again, which is what the component does with a refusal.
-            Ok(None) => {
-                if skill == crate::review::REVIEWING {
-                    crate::review::never_started(&state, conversation_id).await;
-                }
-
-                Ok(self
-                    .refusing(&skill, "The session couldn't be started.")
-                    .await)
-            }
+            // The start itself answering no, which is one of the ways a review
+            // can never be read — see [`Lent::refusing`], which is the floor
+            // under every one of them.
+            Ok(None) => Ok(self
+                .refusing(&skill, "The session couldn't be started.")
+                .await),
             Err(error) => {
                 tracing::error!(error = ?error, conversation_id, "a session could not be started");
-
-                if skill == crate::review::REVIEWING {
-                    crate::review::never_started(&state, conversation_id).await;
-                }
 
                 Ok(self
                     .refusing(&skill, "The session couldn't be started.")
@@ -1294,6 +1375,32 @@ impl host::Host for Lent {
     /// session the human's Resume starts — see [`crate::deferrals`] — as the
     /// runner always left one when it stopped over its step.
     async fn stop(&mut self, reason: String) -> wasmtime::Result<()> {
+        // A stop made over [`STOPPED`] — our own *nothing new starts* — is owed
+        // only while that is still true. A steer landing between the refusal and
+        // here has taken the press back and sent for a session of its own, and
+        // writing the stop again would refuse it: the Conversation would read
+        // stopped over a press the human has since withdrawn. Asked again rather
+        // than carried down from the refusal, because what settles it is the
+        // record at the moment of the write.
+        //
+        // Every other reason is written as it always was, this one included
+        // where the stop does still stand: a wrap-up's watchers end on the poll
+        // that reads it, so dropping it wherever it looked redundant would leave
+        // them polling a Conversation the human has been told stopped. See
+        // `a_resume_refused_over_a_working_session_leaves_the_stop_standing` for
+        // the press that turns on it, and
+        // `a_roadmap_already_written_is_sent_for_its_pull_request_rather_than_carried_on`
+        // for the steer that turns on the other side.
+        if reason == STOPPED && !crate::stopping::stopped(&self.state, self.conversation_id).await {
+            tracing::info!(
+                conversation_id = self.conversation_id,
+                "the run was taken up again between the refusal and the stop over it, \
+                 so the stop is not written",
+            );
+            self.superseded = true;
+            return Ok(());
+        }
+
         if !self.folding {
             crate::activities::follow_up_rounds::left_open(&self.state, self.conversation_id).await;
         }
@@ -1797,9 +1904,9 @@ impl host::Host for Lent {
             return Ok(Vec::new());
         };
 
-        let said: Vec<crate::github::Comment> = comments
+        let said: Vec<crate::forges::Comment> = comments
             .into_iter()
-            .map(|comment| crate::github::Comment {
+            .map(|comment| crate::forges::Comment {
                 which: comment.which,
                 author: comment.author,
                 at: comment.at,
@@ -2267,6 +2374,68 @@ async fn next_pick(picks: &mut watch::Receiver<Option<Direction>>) -> Direction 
             return direction;
         }
     }
+}
+
+/// `prompt` with what the session is to be told about the Repo's Forge under
+/// it: which forge its pull request is opened on, what that forge calls one,
+/// whether the branch is on one already, the branch its work goes into, and
+/// whether a chain of them stacks there.
+///
+/// Read off the remote and off the record at the launch, as every other reading
+/// of a Repo's Forge is — and here rather than in each prompt builder, for the
+/// listings' reason: this is the one place every session is launched from. See
+/// [`crate::skills::forged`].
+///
+/// The base is the record's, with the Repo's own default branch where it holds
+/// none, which is the rule every other reading of that column is under — see
+/// [`crate::pull_requests`], which opens against the same branch.
+///
+/// **About the repository the session is for, which is not always the work's
+/// own.** A Conversation ends on a pull request per repository it was worked
+/// in, and a fix or a batch session is sent at one of them — so a paragraph
+/// that always named the Conversation's own would tell a session working a
+/// Companion's branch the wrong pull request's number, the wrong base and the
+/// wrong forge where the two repositories are on different ones. `for_repo` is
+/// the Activity's word for which, by the Repo's name, and `None` is the
+/// Conversation's own: see the world's *launch a session*.
+async fn forged_into(
+    state: &AppState,
+    conversation_id: i64,
+    conversation: &store::Conversation,
+    for_repo: Option<&str>,
+    prompt: &str,
+) -> String {
+    let (repo, base_ref) = match for_repo {
+        Some(named) if named != conversation.repo.name => {
+            match conversation
+                .companions
+                .iter()
+                .find(|companion| companion.repo.name == named)
+            {
+                Some(companion) => (&companion.repo, companion.base_ref.as_deref()),
+                // Refused at the launch, so this is unreachable — and a
+                // paragraph about the work's own repository is the honest
+                // answer if ever it is reached, the alternative being a
+                // session told nothing at all.
+                None => (&conversation.repo, conversation.base_ref.as_deref()),
+            }
+        }
+        _ => (&conversation.repo, conversation.base_ref.as_deref()),
+    };
+
+    let opened = store::pull_request(&state.pool, conversation_id, repo.id)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!(error = ?error, conversation_id, "reading whether the branch is on a pull request to say so failed");
+            None
+        });
+
+    crate::skills::forged(
+        prompt,
+        &crate::forges::of(state, &repo.path).await,
+        base_ref.unwrap_or(&repo.default_branch),
+        opened.as_ref(),
+    )
 }
 
 /// Whether `skill` is named `<pack>/<skill>`, as stage 07 names every skill.

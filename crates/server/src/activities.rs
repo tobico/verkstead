@@ -101,12 +101,12 @@ impl Hosting {
         self.state.followers.declare(conversation_id, offers);
     }
 
-    /// Say that the Forge lacks `capability` from now on — the declaration a
-    /// Forge makes from stage 12, which GitHub, with every capability, never
-    /// does. A watcher asking over it is settled at once: see
-    /// [`crate::forge`].
-    pub fn lacking(&self, capability: crate::forge::Capability) {
-        self.state.forge.lacking(capability);
+    /// Register `declared` as a Forge on this server from now on, ahead of
+    /// every built-in — the suite's Forge declaring what it likes, answered by
+    /// the router's own GitHub stand-in. A watcher asking over a capability it
+    /// does not declare is settled at once: see [`crate::forge`].
+    pub fn registering(&self, declared: crate::forge::Declared) {
+        self.state.forge.register(declared);
     }
 
     /// Start `activity`, whose component is `component`, on
@@ -245,6 +245,15 @@ pub(crate) struct Seen {
     /// failing forgets its request before it writes its stop, and a run that
     /// ended inside that gap would otherwise say the Activity stopped.
     pub(crate) stopped_under: bool,
+
+    /// Whether a stop the component asked for was dropped for being
+    /// superseded — the run taken up again between a launch refused over
+    /// [`crate::lending::STOPPED`] and the stop the component made of it, so
+    /// that the component is finishing a run the steer has already replaced.
+    /// What it answers is nobody's to read: the stop it meant to leave is not
+    /// on the record, and holding its answer to the outcomes it declares would
+    /// stop the Conversation over the very press the steer took back.
+    pub(crate) superseded: bool,
 }
 
 /// [`run`], and what the newest session the component launched came to — lent
@@ -316,8 +325,11 @@ pub(crate) async fn run_seeing(
 
     // Whatever it answered, a stop that landed while it ran is the last word:
     // its own `stop`, or the human's — or a move's, whose stop may still be on
-    // its way when the component it ended has already returned.
-    if seen.stopped_under || already_stopped(state, conversation_id).await {
+    // its way when the component it ended has already returned. And a run
+    // superseded while it ran has no last word at all: it was ending over a
+    // stop that is no longer there, and the steer that took the stop back has
+    // sent for a session of its own.
+    if seen.stopped_under || seen.superseded || already_stopped(state, conversation_id).await {
         return (None, seen);
     }
 
@@ -699,6 +711,7 @@ impl host::Host for Hosted {
         prompt: String,
         evidence: world::Evidence,
         ends: world::Ends,
+        for_repo: Option<String>,
     ) -> wasmtime::Result<Result<world::Session, String>> {
         if !self.declared.contains(&skill) {
             tracing::error!(
@@ -723,8 +736,16 @@ impl host::Host for Hosted {
             None => self.lent.now(self.building, &self.doing),
         }
 
-        let launched =
-            host::Host::launch(&mut self.lent, skill, role, prompt, evidence, ends).await?;
+        let launched = host::Host::launch(
+            &mut self.lent,
+            skill,
+            role,
+            prompt,
+            evidence,
+            ends,
+            for_repo,
+        )
+        .await?;
 
         match &launched {
             Ok(session) => {
@@ -791,7 +812,21 @@ impl host::Host for Hosted {
     }
 
     async fn stop(&mut self, reason: String) -> wasmtime::Result<()> {
-        host::Host::stop(&mut self.lent, reason).await
+        host::Host::stop(&mut self.lent, reason).await?;
+
+        // The one thing the component cannot be told: that the stop it just
+        // asked for was dropped for being superseded. It is going to return
+        // whatever its refused launch left it with — see [`Seen::superseded`] —
+        // and [`run_seeing`] reads this to end the run there rather than hold
+        // that to the outcomes it declares.
+        if self.lent.superseded() {
+            self.seen
+                .lock()
+                .expect("nothing panics holding it")
+                .superseded = true;
+        }
+
+        Ok(())
     }
 
     async fn read_file(

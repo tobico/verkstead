@@ -48,7 +48,6 @@ import {
   heldAtOnce,
   heldAuthor,
   heldCleanup,
-  heldLanguages,
   heldPaths,
 } from "./held";
 import { useSettings } from "./PathEditor";
@@ -116,9 +115,9 @@ export function MemoryCeiling(): JSX.Element {
   const beside = (session_memory_ceiling: string): SettingsEdit => ({
     git_author: heldAuthor(told()),
     // Untouched. This part has no business with the credentials, and a blank
-    // token field read as *clear this* is exactly what `Keep` is here to stop.
-    github_token: "Keep",
-    ...heldLanguages(told()),
+    // token field read as *clear this* is exactly what an empty list is here
+    // to stop: a token is a Forge's now, and none named is none written.
+    tokens: [],
     cleanup: heldCleanup(told()),
     at_once: heldAtOnce(told()),
     conflict_resolution: told()?.conflict_resolution ?? "Merge",

@@ -146,13 +146,14 @@ impl Guest for Backlog {
                 }
             };
 
-            let session = match host::launch(skill, "implementation", &prompt, &evidence, ends) {
-                Ok(session) => session,
-                Err(why) => {
-                    host::stop(&why);
-                    return String::new();
-                }
-            };
+            let session =
+                match host::launch(skill, "implementation", &prompt, &evidence, ends, None) {
+                    Ok(session) => session,
+                    Err(why) => {
+                        host::stop(&why);
+                        return String::new();
+                    }
+                };
 
             let how = match host::wait(session) {
                 Waited::Done | Waited::Picked(_) => None,

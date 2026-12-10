@@ -25,11 +25,11 @@ use axum::body::Body;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-
-use crate::processes;
 use sqlx::SqlitePool;
 use tower::ServiceExt;
 use verkstead_render::{AgentType, Broken, GrillingStarted, ProfileEntry, ProfileTrouble};
+
+use crate::processes;
 use verkstead_server::attachments::Attachments;
 use verkstead_server::build_cache::BuildCache;
 use verkstead_server::handoffs::Handoffs;
@@ -37,7 +37,7 @@ use verkstead_server::platform::Platform;
 use verkstead_server::sandbox::{Executable, Homes, Reachable, SandboxConfig};
 use verkstead_server::settings::Settings;
 use verkstead_server::skills::Skills;
-use verkstead_server::{Agents, Gh, open_database, router_running_sessions, store};
+use verkstead_server::{Agents, open_database, router_running_sessions, store};
 
 /// Where the server would be listening. Nothing here dials it.
 const LISTENING: SocketAddr =
@@ -96,7 +96,7 @@ impl Workbench {
             pool.clone(),
             dir.path().to_owned(),
             agents,
-            Gh::running(vec!["/bin/false".to_owned()]),
+            verkstead_server::stand_in::Forge::unanswerable(),
         );
 
         Workbench {
