@@ -3245,6 +3245,65 @@ echo {token}
         );
     }
 
+    /// And the same on Windows, where what an npm install writes is three files
+    /// and only one of them is a program.
+    ///
+    /// **Which is the whole of what this asks.** `npm install -g` leaves
+    /// `opencode`, `opencode.cmd` and `opencode.ps1` side by side: the first is
+    /// a shell script for a Unix, the last is not on `%PATHEXT%` at all, and
+    /// the `.cmd` is the one the machine would run. So a reading made here has
+    /// to resolve the name the way the machine does and then run a batch file
+    /// and read what it printed — neither of which the Unix arm of this is a
+    /// test of. Read off a real `@opencode/cli` install on Windows, whose
+    /// prefix holds exactly those three names, and three more for `opencode2`
+    /// — the same file under a second name.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_opencode_is_read_off_the_batch_file_npm_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // The two npm writes beside it, neither of which this machine would
+        // run: the shim for a Unix shell, and the PowerShell one that is on no
+        // `%PATHEXT%` this test names.
+        program(&dir.path().join("opencode"), "#!/bin/sh\necho 9.9.9\n");
+        program(&dir.path().join("opencode.ps1"), "Write-Output 9.9.9\n");
+
+        let at = dir.path().join("opencode.CMD");
+        program(&at, "@echo off\r\n@echo 1.19.6\r\n");
+
+        let machine = Machine::stated(
+            Platform::Windows,
+            dir.path().as_os_str().to_owned(),
+            dir.path().as_os_str().to_owned(),
+            Some(OsString::from(".COM;.EXE;.BAT;.CMD")),
+            None,
+            &Environment::default(),
+        )
+        .against(dir.path());
+
+        assert_eq!(
+            machine.harness_row(store::AgentType::OpenCode),
+            DependencyState::Absent {
+                trouble: None,
+                seen: Some(Seen::TooOld {
+                    at: at.to_string_lossy().into_owned(),
+                    version: "1.19.6".to_owned(),
+                }),
+            },
+            "the 1.x install is named by the file the machine would really run",
+        );
+
+        program(&at, "@echo off\r\n@echo opencode v2.4.4\r\n");
+
+        assert_eq!(
+            machine.harness_row(store::AgentType::OpenCode),
+            DependencyState::Present {
+                at: Some(at.to_string_lossy().into_owned()),
+                target: None,
+            },
+        );
+    }
+
     /// And a harness that answers with no version in it is the walk's own
     /// answer and nothing more: this adds the one suspicion it can name and no
     /// others.
