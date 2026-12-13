@@ -21,6 +21,7 @@
 //! — so both are asked here.
 #![cfg(windows)]
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -330,6 +331,296 @@ async fn gone(running: u32) -> bool {
     }
 
     false
+}
+
+/// The real opencode on a real pseudoconsole, saying what it is doing.
+///
+/// **The one thing about the opencode 2 port that only this platform can
+/// show.** What an OpenCode session's at-work reading stands on is an operating
+/// system command numbered 7501 that opencode writes whenever what it is doing
+/// changes — see the server's `escapes`, measured against a pseudo-terminal on
+/// Linux. A pseudoconsole is not a pseudo-terminal: the console host redraws
+/// rather than passes bytes through, and what arrives is chunked its way rather
+/// than the kernel's. So the question here is whether those reports arrive at
+/// all, and arrive whole enough to read.
+///
+/// **Ignored, because it runs the real thing.** It wants an `opencode` on the
+/// `PATH`, a network, and a model's patience — which is what every other test
+/// in this suite is written to avoid needing. It is the Windows pass's own
+/// instrument: run it by hand with
+/// `cargo test -p verkstead-server --test suite -- --ignored the_real_opencode`.
+///
+/// **Read in small bites on purpose.** The buffer is 64 bytes, far under the
+/// length of one report, so a sequence falling across two reads is the ordinary
+/// case here rather than a rare one — which is the half of the reader that a
+/// console's own chunking is most likely to break. What it printed is counted
+/// and said at the end, so a run that happened not to split one says so.
+#[tokio::test]
+#[ignore = "runs the real opencode against a real model: an install, a network and a minute"]
+async fn the_real_opencode_reports_its_state_on_a_pseudoconsole() {
+    let opencode = the_real_opencode();
+    let home = somewhere();
+    let project = a_git_directory(home.path());
+
+    // The model is not on opencode 2's line at all — it is the `model` key of
+    // the configuration the session is given (see the server's `sessions`), so
+    // the one this is driven on goes in the account this probe makes.
+    let config = home.path().join("config").join("opencode");
+    std::fs::create_dir_all(&config).expect("a config directory under a temporary home");
+    std::fs::write(
+        config.join("opencode.json"),
+        format!("{{\n  \"model\": \"{THE_FREE_MODEL}\"\n}}\n"),
+    )
+    .expect("a configuration naming the model");
+
+    let mut running = probing(&opencode.to_string_lossy());
+
+    // The line Verkstead builds for an OpenCode session, and nothing else:
+    // `--standalone` so that it runs a private server rather than reaching the
+    // machine's background service, `--auto` for the approvals, and the Brief
+    // under `--prompt`.
+    running
+        .arg("--standalone")
+        .arg("--auto")
+        .arg("--prompt")
+        .arg("Say hello, then stop.")
+        .starting_in(project.clone());
+
+    // An account of this probe's own, so that nothing of the human's is read or
+    // written: the five XDG names opencode resolves its own directories from,
+    // and the Windows four a program on this platform reads a home out of.
+    for (name, value) in [
+        ("HOME", home.path().to_owned()),
+        ("USERPROFILE", home.path().to_owned()),
+        ("APPDATA", home.path().join("roaming")),
+        ("LOCALAPPDATA", home.path().join("local")),
+        ("TEMP", home.path().join("temp")),
+        ("TMP", home.path().join("temp")),
+        ("XDG_CONFIG_HOME", home.path().join("config")),
+        ("XDG_DATA_HOME", home.path().join("data")),
+        ("XDG_CACHE_HOME", home.path().join("cache")),
+        ("XDG_STATE_HOME", home.path().join("state")),
+    ] {
+        std::fs::create_dir_all(&value).expect("a directory under a temporary home");
+        running.set(name, value);
+    }
+
+    let mut terminal = Terminal::open().expect("this machine has pseudoconsoles");
+    let mut child = terminal
+        .spawn(&running)
+        .expect("the opencode on this machine to start on a pseudoconsole");
+
+    let reports = reported(&terminal).await;
+
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+
+    let states: Vec<&str> = reports
+        .said
+        .iter()
+        .filter_map(|payload| field(payload, "state"))
+        .collect();
+
+    assert!(
+        states.iter().any(|state| *state == "working"),
+        "opencode should have reported itself at work, and it reported: {:?}",
+        reports.said,
+    );
+    assert!(
+        states
+            .iter()
+            .any(|state| *state == "idle" || *state == "clear"),
+        "and then reported itself done, which is what ends a session: {:?}",
+        reports.said,
+    );
+    assert!(
+        reports
+            .said
+            .iter()
+            .any(|payload| field(payload, "id").is_some_and(|id| id.starts_with("ses_"))),
+        "and named the store row it put the session in: {:?}",
+        reports.said,
+    );
+
+    // Not an assertion: a console that happened to hand every report over whole
+    // is a run that proved less than it could, and what says which run this was
+    // is this line.
+    println!(
+        "{} reports off a pseudoconsole, {} of them split across reads",
+        reports.said.len(),
+        reports.split,
+    );
+}
+
+/// What that probe is driven on: the model opencode's own gateway answers for
+/// without a login, measured on 2.4.4 on this machine.
+const THE_FREE_MODEL: &str = "opencode/big-pickle";
+
+/// The opencode this machine has: `%VERKSTEAD_TEST_OPENCODE%` where that names
+/// one, and otherwise the first `opencode` on the `PATH` that is a file.
+///
+/// **`where.exe` is no good here, and why is worth writing down.** Asked for
+/// `opencode.cmd` on a machine whose npm prefix is on the `PATH` it answered
+/// *Could not find files*, and asked to search that directory outright it
+/// answered **Access is denied** — while opening the file by its full path
+/// works and listing the directory works. A session is a local account of
+/// Verkstead's own and what it reaches is what that account was granted, which
+/// here is the one directory and not the human's profile above it: enough to
+/// open a name, not enough for a search that walks down to it. Verkstead's own
+/// resolving never searches — it joins the name and each `%PATHEXT%` extension
+/// onto each entry and asks whether that file is there (see the server's
+/// `sandbox::open`) — so it finds what `where.exe` cannot, and this does the
+/// same crude thing rather than lean on a program that cannot answer.
+///
+/// A machine with no opencode fails here with the line that says so, rather
+/// than timing out on a console with nothing on it.
+fn the_real_opencode() -> PathBuf {
+    if let Some(said) = std::env::var_os(THE_OPENCODE_TO_DRIVE) {
+        let said = PathBuf::from(said);
+
+        assert!(
+            said.is_file(),
+            "{THE_OPENCODE_TO_DRIVE} names {said:?}, and there is no such file",
+        );
+
+        return said;
+    }
+
+    let path = std::env::var_os("PATH").expect("a `PATH` to look along");
+
+    std::env::split_paths(&path)
+        .flat_map(|directory| {
+            // The three spellings npm's own install leaves, in the order this
+            // platform would try them: the batch file is the one it runs, and
+            // the extensionless shim beside it is a script for a Unix shell.
+            [".CMD", ".cmd", ".exe", ""]
+                .into_iter()
+                .map(move |extension| directory.join(format!("opencode{extension}")))
+        })
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "this test runs the real opencode and there is none on the `PATH`: \
+                 install it with `npm install -g @opencode/cli`, or name one in \
+                 {THE_OPENCODE_TO_DRIVE}",
+            )
+        })
+}
+
+/// And the name that says which one to drive, for a machine whose opencode is
+/// not on the `PATH` the tests are run with.
+const THE_OPENCODE_TO_DRIVE: &str = "VERKSTEAD_TEST_OPENCODE";
+
+/// A git repository for it to run in, under `home`.
+///
+/// opencode takes a snapshot of the directory it is started in before it does
+/// anything, and a directory git knows nothing about is one it has nothing to
+/// snapshot.
+fn a_git_directory(home: &Path) -> PathBuf {
+    let project = home.join("project");
+
+    std::fs::create_dir_all(&project).expect("a project directory under a temporary home");
+
+    for args in [
+        vec!["init", "--initial-branch", "main"],
+        vec!["config", "user.email", "tests@verkstead.invalid"],
+        vec!["config", "user.name", "Verkstead Tests"],
+        vec!["commit", "--allow-empty", "-m", "first"],
+    ] {
+        let run = Command::new("git")
+            .current_dir(&project)
+            .args(&args)
+            .output()
+            .expect("git is on the `PATH` of a machine running these tests");
+
+        assert!(run.status.success(), "git {args:?} failed in {project:?}");
+    }
+
+    project
+}
+
+/// A temporary directory that outlives the probe reading from it.
+fn somewhere() -> tempfile::TempDir {
+    tempfile::tempdir().expect("a temporary directory")
+}
+
+/// Every 7501 report a terminal handed over, and how many of them arrived in
+/// pieces.
+struct Reports {
+    /// The payload of each, in the order they arrived: the text between
+    /// `ESC ] 7501 ;` and the terminator.
+    said: Vec<String>,
+
+    /// And how many of those were still being written when a read ended, which
+    /// is what the reader's own held-over buffer is for.
+    split: usize,
+}
+
+/// Read the terminal until opencode says it is done, collecting what it said
+/// about itself on the way.
+///
+/// Sixty-four bytes a read, which is the point: see the test above.
+async fn reported(terminal: &Terminal) -> Reports {
+    const OPENER: &str = "\x1b]7501;";
+
+    let deadline = Instant::now() + THE_MODELS_PATIENCE;
+    let mut buffer = [0u8; 64];
+    let mut held = String::new();
+    let mut reports = Reports {
+        said: Vec::new(),
+        split: 0,
+    };
+
+    loop {
+        let read = match tokio::time::timeout(
+            deadline.saturating_duration_since(Instant::now()),
+            terminal.read(&mut buffer),
+        )
+        .await
+        {
+            Ok(Ok(0)) | Err(_) => break,
+            Ok(Ok(read)) => read,
+            Ok(Err(trouble)) => panic!("the terminal should be readable: {trouble}"),
+        };
+
+        held.push_str(&String::from_utf8_lossy(&buffer[..read]));
+
+        // Every whole report in what is held, taken out of it; what is left is
+        // the beginning of one whose rest has not arrived, which is exactly
+        // what the server's own reader holds across a read.
+        while let Some(at) = held.find(OPENER) {
+            let rest = &held[at + OPENER.len()..];
+
+            let Some(end) = rest.find('\x1b').or_else(|| rest.find('\x07')) else {
+                reports.split += 1;
+                break;
+            };
+
+            reports.said.push(rest[..end].to_owned());
+            held = held[at + OPENER.len() + end..].to_owned();
+        }
+
+        if reports.said.iter().any(|payload| {
+            matches!(field(payload, "state"), Some("idle") | Some("clear"))
+                && payload.contains("id=ses_")
+        }) {
+            break;
+        }
+    }
+
+    reports
+}
+
+/// How long the model has to answer before this gives up on it.
+const THE_MODELS_PATIENCE: Duration = Duration::from_secs(180);
+
+/// One field of a report's payload, which is colon-separated `key=value`.
+fn field<'a>(payload: &'a str, name: &str) -> Option<&'a str> {
+    payload
+        .split(':')
+        .filter_map(|field| field.split_once('='))
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value)
 }
 
 /// And what the server reads off a console to know whether somebody is working
