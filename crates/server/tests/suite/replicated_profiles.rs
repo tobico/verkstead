@@ -1482,12 +1482,22 @@ async fn an_opencode_binding_with_no_login_is_a_source() {
 
     // Landed *with A's binding of it here*, which is what says whether A is a
     // source: the bare record reads as broken until it arrives.
+    //
+    // Waited on together with the note, because a row's two halves are read off
+    // two looks at the bindings: `broken` and `login` off the Profile records,
+    // the device lines off the `bound_where` taken after them. So A's line is
+    // the *later* look having seen the binding land, and the note is still the
+    // earlier one's — a row can draw the line and say in the same breath that
+    // the account has nowhere to be fetched from. The note is the question
+    // here, so the note is what the wait keys on.
     let rows = b
         .profiles_saying(|rows| {
             called(rows, "free").is_some_and(|row| {
-                row.devices
-                    .iter()
-                    .any(|line| line.device.id.as_deref() == Some(A) && line.bound.is_some())
+                row.broken.is_none()
+                    && row
+                        .devices
+                        .iter()
+                        .any(|line| line.device.id.as_deref() == Some(A) && line.bound.is_some())
             })
         })
         .await;
