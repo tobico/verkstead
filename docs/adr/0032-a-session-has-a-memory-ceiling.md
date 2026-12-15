@@ -5,12 +5,16 @@ may *take*. This gives it the second bound: on Linux, each session runs under a
 memory ceiling of its own, and a session that passes it is killed alone,
 reported, and carried on with one sentence saying what happened to it.
 
-It amends [ADR-0030](0030-a-cut-off-session-is-carried-on.md) in exactly one
-place, and that place is the note. A session carried on is told nothing about why
-it stopped, because the stop wrote its own **Notice** and a second telling is the
+It amends [ADR-0030](0030-a-cut-off-session-is-carried-on.md) in two places, and
+the first of them is the note. A session carried on is told nothing about why it
+stopped, because the stop wrote its own **Notice** and a second telling is the
 same bad news twice; a session killed for passing the ceiling is the one
-exception, because the thing it has to know is the thing it did. Everything else
-about a carry-on stands word for word.
+exception, because the thing it has to know is the thing it did. **The second is
+the reading that decides there is a carry-on to put the note on**, and it is
+there so that the first one happens at all: a kill lands before the session has
+written a line of its step, so a run's cut-off read off what the **Worktree**
+holds calls every kill a step that finished and sends no sentence anywhere.
+Everything else about a carry-on stands word for word.
 
 Decided 2026-12-03, out of the incident below. The machine it happened on is an
 **Annex** ([ADR-0024](0024-the-annex.md)), which is where it was always going to

@@ -1131,9 +1131,12 @@ that never holds it, which is a run never stopped for a window at all.
 (ADR-0032). A **Memory Kill** is carried on by the server itself rather than by
 a press, the kill being nobody's decision and the Conversation having nowhere
 else to go — and it is the one carry-on whose note says why the session before
-it ended, naming the ceiling it passed. That is ADR-0032's amendment to the
-rule above, and the only one: a session mid-turn in the thing that killed it is
-the one reader for whom being told nothing is worse than being told. See
+it ended, naming the ceiling it passed. That is one of ADR-0032's two amendments
+to the rule above: a session mid-turn in the thing that killed it is the one
+reader for whom being told nothing is worse than being told. **The other is to
+what a run's cut-off is read off**, written up where that reading is above: a
+kill leaves nothing standing in the **Worktree**, so without it there is no
+carry-on for this note to be sent beside. See
 **Memory Kill** for what a third kill in a row does instead.
 _Avoid_: resumed session (that is ambiguous with Verkstead's **Resume**),
 rehydrate, replay, continuation
@@ -1396,9 +1399,12 @@ than the ending itself.
 the harness's own resume takes that session up the way a **Carried
 Conversation** is taken up anywhere else, and nothing reaches a phone, there
 being nothing anybody is being asked. **And this carried session is told why**,
-which is the one place ADR-0032 amends
+which is one of the two places ADR-0032 amends
 [ADR-0030](docs/adr/0030-a-cut-off-session-is-carried-on.md): one sentence
 naming the ceiling it passed, beside the sentence a carry-on already sends.
+**The other is that a kill reads as part way through wherever there is a
+backlog**, a kill leaving nothing standing in the **Worktree** for the ordinary
+reading to find — see **Carried Conversation**, which is where both are set out.
 Every other carry-on is told nothing about why it stopped, and this one is told
 because what it is mid-turn in is the thing that killed it — told, it narrows
 the work or says it cannot be done here; not told, it runs the same thing again,
