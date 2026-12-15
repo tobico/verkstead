@@ -2562,6 +2562,15 @@ describe("the path a details pane stands at", () => {
     );
   });
 
+  /// The tabs on a strip, which is every button on it but the ghost **+** at
+  /// the end: that one turns to nothing, so it carries no `aria-pressed` and is
+  /// not one of them. What it opens is `devices.test.tsx`'s.
+  function theTabs(strip: Element): HTMLElement[] {
+    return [...strip.querySelectorAll("button")].filter((press) =>
+      press.hasAttribute("aria-pressed"),
+    );
+  }
+
   /// A cold load of a device's tab opens the Devices pane with that tab
   /// showing: `/settings/devices/<device-id>` is one pane asked about one of
   /// the things on it, the way `/settings/plugins/<uuid>` is, and which tab is
@@ -2577,7 +2586,7 @@ describe("the path a details pane stands at", () => {
       '[role="group"][aria-label="The devices of this cluster"]',
     );
 
-    const tabs = [...strip.querySelectorAll("button")];
+    const tabs = theTabs(strip);
 
     expect(tabs).toHaveLength(1 + A_CLUSTER.members.length);
     expect(
@@ -2599,7 +2608,7 @@ describe("the path a details pane stands at", () => {
       '[role="group"][aria-label="The devices of this cluster"]',
     );
 
-    const tabs = [...strip.querySelectorAll("button")];
+    const tabs = theTabs(strip);
 
     expect(
       tabs.map((tab) => tab.getAttribute("aria-pressed")),

@@ -62,18 +62,26 @@
 //! works exactly as a live one's, the machine that is never coming back being
 //! most of what the press is for.
 //!
-//! **And under the strip, the devices nobody has typed an address for** — see
-//! [`Discovered`], which is the list a browse of the LAN and a probe of this
-//! machine's tailnet fill between them. A row there is what another Verkstead
-//! said about itself, over mDNS or when it was asked: its name, the mark for its
-//! OS, the addresses it was found at, and where it was found — *LAN*,
-//! *Tailscale*, or both words where both halves found it, one machine being one
-//! row. So two machines are linked with nothing known about either one's address,
-//! whether they share a network or only a tailnet.
+//! **And a ghost + at the end of the strip, which is where linking is** — see
+//! [`Linking`], the one card both halves of it stand on. The **+** is not a
+//! device and the strip is what it stands in; what it opens is the app's one
+//! modal, holding the [`Discovered`] list with an **Add** on each row and the
+//! box for an address somebody types. Nothing draws either of them anywhere
+//! else.
 //!
-//! **A reading of its own rather than a field of the one above**, and that is
+//! **Both halves together, which is the whole reason that card exists.** A
+//! device on this LAN or this tailnet is a row with one press on it — what
+//! another Verkstead said about itself, over mDNS or when it was asked: its
+//! name, the mark for its OS, the addresses it was found at, and where it was
+//! found, *LAN*, *Tailscale*, or both words where both halves found it, one
+//! machine being one row. A device neither half reaches is an address somebody
+//! types, which is what covers a Windows machine and the WSL on it. They are two
+//! ways of asking one question, and somebody who opened the card came to link a
+//! machine rather than to pick which way to look for one.
+//!
+//! **A reading of its own rather than a field of the membership**, and that is
 //! what keeps the two apart: a browse hears something every few seconds, and the
-//! cluster's own rows are not re-read for any of it — see [`useDiscovered`]. Its
+//! cluster's own tabs are not re-read for any of it — see [`useDiscovered`]. Its
 //! own kind of Nudge carries the rows, so a device turning up draws one without a
 //! reload; and because a browse is cold when it starts, the first answer is empty
 //! however many machines are out there. Which is why the empty list reads as one
@@ -81,40 +89,40 @@
 //! an interval here is the *asking*, which is what tells the server somebody is
 //! still looking — see [`LOOKING`].
 //!
-//! Members are not in it, nor is this device, nor is a device a press has already
-//! been made on — the server leaves all three out, so a device moves from that
-//! list to the strip rather than being drawn in both.
+//! **And the card is what holds the browse open** rather than arranging it: a
+//! browse nothing has read for five minutes is dropped, so the read made as the
+//! card is built starts a fresh one and the asking goes up and down with the
+//! card. Nothing is asked of the server while nobody is looking.
 //!
-//! **And a press on one of those rows is a Join with nothing typed.** It names
-//! the device rather than one of its addresses: the row holds every place this
-//! machine found that device, and the server works down them in the order it
-//! found them. What it leaves is what the box below leaves — a pending row with a
-//! fingerprint on it for two people to compare — and the row it was pressed on
-//! has gone with it. A row that had gone stale — nothing answered at any of the
-//! addresses it was found at — is refused in the words the dial put it in, naming
-//! the device, and dropped from the list: nothing is there to draw. A device that
-//! answered and merely said no keeps its row, because it is exactly where the row
-//! said it was.
+//! Members are not in that list, nor is this device, nor is a device a press has
+//! already been made on — the server leaves all three out, so a device moves from
+//! the list to the strip rather than being drawn in both.
 //!
-//! **And under both lists, the other control on this pane that configures rather
-//! than reads**: Add, against an address somebody types — which is what covers
-//! the devices a browse cannot reach, a Windows machine and the WSL on it among
-//! them — see [`Add`]. Every other thing here is the machine said back, so the
-//! box is the departure the Unlink above makes beside it and Remove on a Repo
-//! made before either. A port is optional: every device answers on the peer port
-//! unless its host was told another.
+//! **And a press on either half is a Join.** A row's names the device rather than
+//! one of its addresses: the row holds every place this machine found that
+//! device, and the server works down them in the order it found them. A typed
+//! address is asked at the port it carries, and at the peer port otherwise —
+//! every device answers there unless its host was told another. A row that had
+//! gone stale — nothing answered at any of the addresses it was found at — is
+//! refused in the words the dial put it in, naming the device, and dropped from
+//! the list: nothing is there to draw. A device that answered and merely said no
+//! keeps its row, because it is exactly where the row said it was.
 //!
-//! What a press leaves is a pending row — see [`Waiting`] — reading *waiting for
-//! confirmation on* the device that answered, with **this device's own
-//! fingerprint** under it and a Cancel. This device's rather than the far end's,
-//! deliberately: the modal over there draws the same string, and the pair exists
-//! for one person reading a phone and another reading a screen to compare by
-//! eye. Nothing has been agreed while that row is drawn, so it is not a member
-//! and does not count as one. A request nobody answered inside ten minutes reads
+//! **And what either press leaves is a tab of its own** — see [`Waiting`] —
+//! reading *waiting for confirmation on* the device that answered, with **this
+//! device's own fingerprint** under it and a Cancel. This device's rather than
+//! the far end's, deliberately: the modal over there draws the same string, and
+//! the pair exists for one person reading a phone and another reading a screen to
+//! compare by eye. Which is also why it is a tab rather than a row inside the
+//! card: that comparison is made while walking to the other machine, and a row
+//! the card took away with it would have gone at exactly that moment. Nothing has
+//! been agreed while such a tab is drawn, so it is not a member and counts for
+//! nothing on the card. A request nobody answered inside ten minutes reads
 //! expired, and one the far end came back and said no to reads refused; both are
-//! dismissed by the same press that cancels a live one. What ends a row the
-//! other way is the far end saying yes, which arrives as a member and takes the
-//! pending row with it.
+//! dismissed by the same press that cancels a live one, and the tab is left
+//! standing rather than taken away — somebody pressed Add and is owed the answer.
+//! What ends it the other way is the far end saying yes, which arrives as a
+//! member and takes the tab with it.
 
 import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import {
@@ -127,11 +135,10 @@ import {
   type JSX,
 } from "solid-js";
 
-import { faChevronDown, faHourglassHalf } from "@fortawesome/free-solid-svg-icons";
+import { faHourglassHalf, faPlus } from "@fortawesome/free-solid-svg-icons";
 
 import { AnnexMark, keeperOf } from "../AnnexMark";
 import { Icon } from "../Icon";
-import { Menu } from "../Menu";
 import { Modal } from "../Modal";
 import { PaneSticky } from "../Panes";
 import {
@@ -212,11 +219,19 @@ const LOOKING = 60 * 1000;
 /// Merged by the device id, like the reading above and for its reason: a browse
 /// that heard one more device leaves the rows it already drew alone. So an
 /// interval that answers the same rows leaves the page exactly as it stands.
+/// **And nothing of it is kept once the card goes**, which is the other half of
+/// the card holding the browse open: a browse nothing has read for five minutes
+/// is dropped, so rows kept from the last visit would be a card drawing a list
+/// of machines against a browse that is no longer running. `gcTime: 0` is what
+/// says so — the reading goes with the card, and the read that builds the next
+/// one starts a browse of its own, which is cold and fills over the seconds
+/// after it exactly as the first was.
 function useDiscovered() {
   return useReading(() => ({
     queryKey: ["discovered"],
     queryFn: loadDiscovered,
     refetchInterval: LOOKING,
+    gcTime: 0,
     freshness: { reconcile: "device" },
   }));
 }
@@ -343,10 +358,10 @@ export function DevicesPane(props: {
 /// exactly as any other's, a machine that is never coming back being most of
 /// what the press is for.
 ///
-/// **And under the strip, the one thing on this pane that is configured rather
-/// than read**: Add, against an address somebody types. Everything else here is
-/// the machine read again — which is what makes the box worth marking out, and
-/// why it stands below the cluster rather than among it.
+/// **And linking is behind the ghost + at the end of the strip** — see
+/// [`Linking`]. Everything else on this pane is the machine read again, and
+/// both halves of the one thing that is typed rather than read stand together
+/// on a card of their own.
 ///
 /// **The asking is this component's**, rather than each tab's, for the reason
 /// the Repos pane keeps it above its list: the card names the device it is
@@ -369,6 +384,32 @@ function Devices(props: {
   const [asking, setAsking] = createSignal<DeviceIdentity | null>(null);
 
   const queries = useQueryClient();
+
+  // Whether the card behind the ghost **+** is up — see [`Linking`]. Held here
+  // rather than inside the card because the **+** is on the strip and every way
+  // out of the card is the card's: one signal is what both ends set.
+  const [linking, setLinking] = createSignal(false);
+
+  /// What either half of the linking answers with: the section read again, the
+  /// card shut, and the pane turned to the tab the press left.
+  ///
+  /// **Turned to it**, because that tab *is* the answer to the press. The row
+  /// this replaced stood on the pane under the box that made it, and a strip
+  /// that merely grew a tab somewhere along it would put the fingerprint two
+  /// people are about to compare one press away. Which join is the new one is
+  /// read off the answer against the reading the press was made from, there
+  /// being nothing else that tells one request from another.
+  const landed = (reading: DevicesView) => {
+    const already = new Set(
+      (devices.data?.pending ?? []).map((join) => join.request),
+    );
+
+    queries.setQueryData(["devices"], reading);
+    setLinking(false);
+
+    const fresh = reading.pending.find((join) => !already.has(join.request));
+    if (fresh !== undefined) props.show(fresh.request);
+  };
 
   // And the press itself, which answers with the section read again — so the
   // tab goes out of this answer rather than out of a second request, the way
@@ -446,6 +487,7 @@ function Devices(props: {
               of={here()}
               showing={props.showing}
               show={props.show}
+              link={() => setLinking(true)}
               restarting
               unlink={setAsking}
               unlinking={drop.isPending}
@@ -464,6 +506,7 @@ function Devices(props: {
               of={here()}
               showing={props.showing}
               show={props.show}
+              link={() => setLinking(true)}
               update={update.ask}
               updating={update.press.isPending}
               updateMember={askUpdate}
@@ -494,12 +537,10 @@ function Devices(props: {
         </ErrorLine>
       </Show>
 
-      {/* And what is out there rather than in the cluster, between the strip
-          and the box: a press here needs nothing typed, and the box below is
-          what is left for the devices a browse cannot reach. */}
-      <Discovered />
-
-      <Add />
+      {/* And both halves of linking, behind the ghost **+** at the end of the
+          strip: what a browse heard, with a press apiece that needs nothing
+          typed, and the box for the devices a browse cannot reach. */}
+      <Linking open={linking()} close={() => setLinking(false)} landed={landed} />
 
       {/* Asked before anything happens, the way Remove on a Repo is: one press
           in a list, on a phone, that cannot be taken back. */}
@@ -768,7 +809,8 @@ function Confirm(props: {
 
 /// The cluster: a strip holding a tab per device, and under it the tab that is
 /// showing — this device's first, then a tab apiece for the devices linked to
-/// it, and last the joins this one has asked for and not been answered on.
+/// it, then the joins this one has asked for and not been answered on, and last
+/// the ghost **+** that opens the linking.
 ///
 /// **This device's tab leads** rather than being sorted among them — it is the
 /// tab somebody opening this pane is looking for, and the only one read off the
@@ -804,15 +846,26 @@ function Confirm(props: {
 /// server refuses the press on both. An Annex's tab says whose it is instead —
 /// see [`keeperOf`].
 ///
-/// The pending joins stay under the strip rather than on a tab of their own —
-/// they are not devices, nothing having been agreed — and they move behind the
-/// **+** with the rest of the linking.
+/// **A join waiting to be answered is a tab too**, after the members: nothing
+/// has been agreed, so it is not a member and counts for nothing on the card —
+/// but the fingerprint on it is compared by eye while somebody walks to the
+/// other machine, and a row inside the **+** card would have gone with the card
+/// at exactly that moment. What the path names such a tab under is the request,
+/// there being no Device Id for a machine nothing has been agreed with.
+///
+/// **And the + is a ghost tab at the end of the strip**, which is the one thing
+/// on it that is not a tab: it turns to nothing, so there is nothing for
+/// `aria-pressed` to say about it, and what it opens is the card both halves of
+/// linking stand on — see [`Linking`].
 function Cluster(props: {
   of: DevicesView;
   /// Which device's tab the path names, or `null` where it names none.
   showing: string | null;
   /// And turning to a tab, which is the whole of what pressing one does.
   show: (device: string) => void;
+  /// And what the ghost **+** at the end of the strip opens, which is the one
+  /// card both halves of linking stand on.
+  link: () => void;
   /// Whether this device's server has stopped answering mid-Update, which its
   /// tab reads as *restarting…* — see [`Devices`].
   restarting?: boolean;
@@ -838,26 +891,36 @@ function Cluster(props: {
   components?: () => void;
 }): JSX.Element {
   /// Every tab there is, in the order the strip draws them: this device, then
-  /// the members as the reading gives them.
-  const tabs = (): DeviceIdentity[] => [
-    props.of.this,
-    ...props.of.members.map((member) => member.identity),
+  /// the members as the reading gives them, then the joins waiting to be
+  /// answered.
+  const tabs = (): Tab[] => [
+    { id: props.of.this.device, name: props.of.this.name, of: props.of.this },
+    ...props.of.members.map((member) => ({
+      id: member.identity.device,
+      name: member.identity.name,
+      of: member.identity,
+    })),
+    ...props.of.pending.map((join) => ({ id: join.request, name: join.name })),
   ];
 
-  /// And which of them is showing: the device the path names, where this
-  /// cluster holds one under that id, and this device's otherwise.
+  /// And which of them is showing: the tab the path names, where the strip
+  /// holds one under that id, and this device's otherwise.
   const showing = (): string => {
     const want = props.showing;
 
-    return want !== null && tabs().some((tab) => tab.device === want)
+    return want !== null && tabs().some((tab) => tab.id === want)
       ? want
       : props.of.this.device;
   };
 
   /// The member whose tab is showing, or `undefined` where it is this
-  /// device's own.
+  /// device's own or a join's.
   const member = (): LinkedDevice | undefined =>
     props.of.members.find((one) => one.identity.device === showing());
+
+  /// And the join whose tab is showing, where it is one of those.
+  const waiting = (): PendingJoin | undefined =>
+    props.of.pending.find((join) => join.request === showing());
 
   return (
     <>
@@ -867,29 +930,48 @@ function Cluster(props: {
         aria-label="The devices of this cluster"
       >
         <For each={tabs()}>
-          {(tab: DeviceIdentity) => (
+          {(tab: Tab) => (
             <button
               type="button"
               class={styles.tab}
-              aria-pressed={showing() === tab.device}
-              onClick={() => props.show(tab.device)}
+              aria-pressed={showing() === tab.id}
+              onClick={() => props.show(tab.id)}
             >
               {/* The mark, which is the half of the label that tells a Windows
-                  machine from the WSL answering to the same hostname. */}
-              <Icon of={osIcon(tab.os)} label={tab.os} class={styles.tabMark} />
+                  machine from the WSL answering to the same hostname — and the
+                  glass on a join, which is the one thing such a tab has to
+                  say. */}
+              <Icon
+                of={tab.of === undefined ? faHourglassHalf : osIcon(tab.of.os)}
+                label={tab.of === undefined ? "waiting" : tab.of.os}
+                class={styles.tabMark}
+              />
               <span class={styles.tabName}>{tab.name}</span>
             </button>
           )}
         </For>
+
+        {/* And the ghost at the end of it, which is not a device: the strip is
+            what it stands in, and what it opens is the card both halves of
+            linking are behind. It turns to nothing, so it says nothing about
+            which tab is showing. */}
+        <button
+          type="button"
+          class={`${styles.tab} ${styles.plus}`}
+          aria-label="Link another device"
+          onClick={() => props.link()}
+        >
+          <Icon of={faPlus} class={styles.tabMark} />
+        </button>
       </div>
 
-      {/* Keyed on the member, the way the list it replaces keyed its rows: the
-          reading is merged by device id, so a device whose reading did not
-          change is the same object and the body under the strip is left
-          standing. */}
-      <Show
-        when={member()}
-        keyed
+      {/* Keyed on whatever the tab showing is about, the way the list this
+          replaced keyed its rows: the reading is merged by device id, so a
+          device whose reading did not change is the same object and the body
+          under the strip is left standing across a re-read. Unkeyed, the props
+          below would be getters called after a tab going away had already torn
+          the branch down. */}
+      <Choose
         fallback={
           <Reading
             of={props.of.this}
@@ -910,61 +992,74 @@ function Cluster(props: {
           />
         }
       >
-        {(one: LinkedDevice) => (
-          <Reading
-            of={one.identity}
-            unreachable={!one.reachable}
-            differs={differs(props.of, one.identity)}
-            newer={one.update_available}
-            install={
-              one.identity.kept_by === null
-                ? (one.identity.install ?? undefined)
-                : undefined
-            }
-            who={one.identity.name}
-            note={memberNote(props.of, one)}
-            progress={memberProgress(one)}
-            update={
-              props.updateMember && offeredMemberUpdate(one)
-                ? () => props.updateMember?.(one)
-                : undefined
-            }
-            trouble={one.trouble}
-            keeper={keeperOf(props.of, one.identity)}
-            components={
-              one.identity.kept_by === props.of.this.device
-                ? props.components
-                : undefined
-            }
-            unlink={
-              unlinkable(props.of, one.identity)
-                ? () => props.unlink(one.identity)
-                : undefined
-            }
-            unlinking={props.unlinking || props.telling}
-          />
-        )}
-      </Show>
+        {/* This device's own fingerprint rather than the far end's, and that is
+            the whole point of it: the modal on the other machine draws the same
+            string, and the two are there for one person reading a phone and
+            another reading a screen to compare by eye. */}
+        <Match when={waiting()} keyed>
+          {(join: PendingJoin) => (
+            <Waiting on={join} fingerprint={props.of.this.fingerprint} />
+          )}
+        </Match>
 
-      {/* And the joins waiting to be answered, under the tab showing. Drawn
-          only where there are any: an empty list is air under the body rather
-          than a list of nothing. */}
-      <Show when={props.of.pending.length > 0}>
-        <ul class={styles.list}>
-          <For each={props.of.pending}>
-            {(join: PendingJoin) => (
-              // This device's own fingerprint rather than the far end's, and
-              // that is the whole point of it: the modal on the other machine
-              // draws the same string, and the two are there for one person
-              // reading a phone and another reading a screen to compare by eye.
-              <Waiting on={join} fingerprint={props.of.this.fingerprint} />
-            )}
-          </For>
-        </ul>
-      </Show>
+        <Match when={member()} keyed>
+          {(one: LinkedDevice) => (
+            <Reading
+              of={one.identity}
+              unreachable={!one.reachable}
+              differs={differs(props.of, one.identity)}
+              newer={one.update_available}
+              install={
+                one.identity.kept_by === null
+                  ? (one.identity.install ?? undefined)
+                  : undefined
+              }
+              who={one.identity.name}
+              note={memberNote(props.of, one)}
+              progress={memberProgress(one)}
+              update={
+                props.updateMember && offeredMemberUpdate(one)
+                  ? () => props.updateMember?.(one)
+                  : undefined
+              }
+              trouble={one.trouble}
+              keeper={keeperOf(props.of, one.identity)}
+              components={
+                one.identity.kept_by === props.of.this.device
+                  ? props.components
+                  : undefined
+              }
+              unlink={
+                unlinkable(props.of, one.identity)
+                  ? () => props.unlink(one.identity)
+                  : undefined
+              }
+              unlinking={props.unlinking || props.telling}
+            />
+          )}
+        </Match>
+      </Choose>
     </>
   );
 }
+
+/// One tab of the strip: a device of this cluster, or a join waiting to be
+/// answered.
+///
+/// The two are one kind of thing on the strip because they are one kind of
+/// thing to turn to — a name under a mark, with a body under it — and what
+/// tells them apart is the one field: a device has an identity, and a join has
+/// nothing but a name and a request, nothing having been agreed with the
+/// machine it was sent to.
+type Tab = {
+  /// What the path names this tab under: a Device Id, or a join's request.
+  id: string;
+  /// And the hostname on it, which is the half of the label that is read.
+  name: string;
+  /// The device it is about, where it is one — the mark comes off its OS word,
+  /// and a join wears the glass instead.
+  of?: DeviceIdentity;
+};
 
 /// The line a member's tab says about updating it where it can't say how by
 /// hand: an Annex follows its Keeper, which re-pins it to its own release at
@@ -1316,18 +1411,24 @@ function ByHand(props: { install: InstallKind; who: string }): JSX.Element {
 /// **Discovered**: the devices out there that this one is not in a cluster with,
 /// each with one press to link it (ADR-0020, *Discovery*).
 ///
-/// **The other half of the box under it.** A device on the same LAN says what it
-/// is over mDNS, a node of the same tailnet says what it is when this one asks,
-/// and a row here is either of those said back — the name, the mark for its OS,
-/// where it was found and how — so that linking two machines needs nobody to know
-/// either one's address. What the typed box is left for is the cases neither half
-/// can cross: a Windows machine and the WSL on it, which is NAT rather than a bug,
-/// a device listening on a port nothing assumes, and whatever else is on a network
-/// of its own.
+/// **The other half of the box beside it**, and the two stand on one card — see
+/// [`Linking`]. A device on the same LAN says what it is over mDNS, a node of
+/// the same tailnet says what it is when this one asks, and a row here is either
+/// of those said back — the name, the mark for its OS, where it was found and
+/// how — so that linking two machines needs nobody to know either one's address.
+/// What the typed box is left for is the cases neither half can cross: a Windows
+/// machine and the WSL on it, which is NAT rather than a bug, a device listening
+/// on a port nothing assumes, and whatever else is on a network of its own.
 ///
-/// **Its own reading rather than a field of the one above**, which is what keeps
-/// the two apart: a browse hears something every few seconds, and the cluster's
-/// own rows are not re-read for any of it — see [`useDiscovered`].
+/// **Its own reading rather than a field of the membership**, which is what
+/// keeps the two apart: a browse hears something every few seconds, and the
+/// cluster's own tabs are not re-read for any of it — see [`useDiscovered`].
+///
+/// **And that reading is what holds the browse open**, which is why this list
+/// is built and torn down with the card it stands on rather than drawn on the
+/// pane: the read made here starts a browse, the interval says somebody is
+/// still looking, and both go when the card does — see [`LOOKING`]. So nothing
+/// is asked of the server while nobody is looking at the answer.
 ///
 /// **Empty reads as looking rather than as nothing there**, because a browse is
 /// cold when it starts: the first answer is empty however many machines are on
@@ -1337,8 +1438,8 @@ function ByHand(props: { install: InstallKind; who: string }): JSX.Element {
 ///
 /// **Members are not here**, nor is this device, nor is one a press has already
 /// been made on — the server leaves all three out, so a device that has just been
-/// pressed moves from this list to the strip above rather than being drawn
-/// twice.
+/// pressed moves from this list to the strip behind the card rather than being
+/// drawn twice.
 ///
 /// **The press is this component's rather than each row's**, for the reason the
 /// asking above the cluster's list is that component's: one thing on the page at
@@ -1346,7 +1447,11 @@ function ByHand(props: { install: InstallKind; who: string }): JSX.Element {
 /// section, and a refusal is drawn once under the list in the words it came back
 /// in — which name the device themselves, a row being stale by the time somebody
 /// presses it being exactly what they are about.
-function Discovered(): JSX.Element {
+function Discovered(props: {
+  /// What a press answers with — see `landed` in [`Devices`], which redraws the
+  /// section, shuts this card and turns to the tab the press left.
+  landed: (reading: DevicesView) => void;
+}): JSX.Element {
   const found = useDiscovered();
   const queries = useQueryClient();
 
@@ -1362,8 +1467,7 @@ function Discovered(): JSX.Element {
     // the server leaves out the device a join is now pending for, and leaves out
     // a row it has forgotten for want of an answer, which is the same re-read
     // either way.
-    onSuccess: (reading: DevicesView) =>
-      queries.setQueryData(["devices"], reading),
+    onSuccess: (reading: DevicesView) => props.landed(reading),
     onSettled: () => void queries.invalidateQueries({ queryKey: ["discovered"] }),
   }));
 
@@ -1483,31 +1587,37 @@ function where(device: DiscoveredDevice): string {
   return device.found.map((on) => WHERE[on]).join(" and ");
 }
 
-/// One join this device has asked for and not been answered on: where it
-/// knocked, who answered, and what the person at the other machine is being
-/// asked to compare.
+/// One join this device has asked for and not been answered on, as the body of
+/// its own tab: where it knocked, who answered, and what the person at the other
+/// machine is being asked to compare.
 ///
-/// **A row that is not a device.** It wears no OS mark and lists no addresses,
+/// **A tab that is not a device.** It wears no OS mark and lists no addresses,
 /// because nothing has been agreed: what is known is that somebody typed an
-/// address, something answered, and a human over there has been asked. The
-/// glass stands where an OS mark stands on a device's own body — the one thing
-/// this row has to say is that it is waiting.
+/// address or pressed a row, something answered, and a human over there has been
+/// asked. The glass stands where an OS mark stands on a device's own body, on
+/// the tab and in here — the one thing such a tab has to say is that it is
+/// waiting.
+///
+/// **A tab rather than a row inside the + card**, which is the whole of why it
+/// is drawn here: the fingerprint under the name is compared by eye while
+/// somebody walks to the other machine, and a row the card took away with it
+/// would have gone at exactly that moment.
 ///
 /// **The fingerprint is this device's own.** The modal on the far end draws the
 /// same string, and the pair exists to be read aloud between two people at two
 /// screens; a row that showed the far end's would be each of them reading the
 /// other's back.
 ///
-/// **Three things a row can say, and two of them are over.** It is waiting; or
-/// the human at the other machine said no, which came back over the link the
-/// join was posted on; or nobody answered inside ten minutes. A refusal outranks
-/// an expiry, because it is the thing that really happened — a request refused
-/// three minutes in stays a refusal however long the row is left up.
+/// **Three things it can say, and two of them are over.** It is waiting; or the
+/// human at the other machine said no, which came back over the link the join
+/// was posted on; or nobody answered inside ten minutes. A refusal outranks an
+/// expiry, because it is the thing that really happened — a request refused
+/// three minutes in stays a refusal however long the tab is left up.
 ///
 /// **Cancel, and Dismiss on one that is over**, which are the same press: the
 /// human is done with a request that came to nothing, and which word it wears is
-/// a fact about the row. A row that is over is left drawn rather than taken away
-/// — somebody pressed Add and is owed the answer.
+/// a fact about the join. A tab that is over is left standing rather than taken
+/// away — somebody pressed Add and is owed the answer.
 function Waiting(props: { on: PendingJoin; fingerprint: string }): JSX.Element {
   const queries = useQueryClient();
 
@@ -1524,7 +1634,7 @@ function Waiting(props: { on: PendingJoin; fingerprint: string }): JSX.Element {
   const over = () => props.on.refused || props.on.expired;
 
   return (
-    <li class={styles.device} classList={{ [styles.unreachable!]: over() }}>
+    <div class={styles.device} classList={{ [styles.unreachable!]: over() }}>
       <Icon of={faHourglassHalf} label="waiting" class={styles.os} />
 
       <div class={styles.about}>
@@ -1567,49 +1677,42 @@ function Waiting(props: { on: PendingJoin; fingerprint: string }): JSX.Element {
           </ErrorLine>
         </Show>
       </div>
-    </li>
+    </div>
   );
 }
 
 /// **Add**: the address of another Verkstead, and the press that asks it.
 ///
-/// **The one control on this pane that configures rather than reads.** Both
-/// lists above it are the machine said back — what devices there are, and what
-/// it has heard of the ones it is not linked to — and this is the one place
-/// somebody types something in. Which is the same departure Unlink makes beside
-/// it, and the one Remove on a Repo made before either.
+/// **The one control on this pane that configures rather than reads.** The list
+/// beside it is the machine said back — what it has heard of the devices it is
+/// not linked to — and this is the one place somebody types something in. Which
+/// is the same departure Unlink makes on a member's tab, and the one Remove on a
+/// Repo made before either.
 ///
 /// **A port is optional and usually absent**: every device answers on the peer
 /// port unless its host was told another, and the human should not have to know
 /// which that is. One typed with a port is asked at it.
 ///
-/// **Behind a dropdown rather than standing open**: the pane reads what the
-/// machine is, and a field under the list for good was the one form on it that
-/// most visits had no use for. So *Link another device* is a link-styled
-/// trigger, and the box, the press and the line about what happens next are a
-/// panel under it — which shuts once the press goes through, the row it asked
-/// for being on the pane by then, and stays down over a refusal, that being the
-/// only place the refusal has to be said in.
+/// **It stands open on the card** — see [`Linking`]. It was behind a dropdown
+/// while it stood on the pane, because a field under the list for good was the
+/// one form most visits had no use for; the card is now the thing that is
+/// hidden, and a dropdown inside it would be the same door asked twice.
 ///
-/// What the press answers with is the section read again, so the pending row
-/// arrives out of this answer rather than out of a second request. A refusal is
-/// drawn in the words the dial put it in: a machine that is off, an address
-/// nobody is at and a Verkstead that would not have it are three different
-/// things to do something about.
-function Add(): JSX.Element {
-  const queries = useQueryClient();
+/// What a press leaves is a tab of its own — see [`Waiting`] — and the card goes
+/// with the answer, the tab it asked for being what the pane turns to. A refusal
+/// is drawn in the words the dial put it in, under the box that made it: a
+/// machine that is off, an address nobody is at and a Verkstead that would not
+/// have it are three different things to do something about.
+function Add(props: {
+  /// What a press answers with — see `landed` in [`Devices`], which redraws the
+  /// section, shuts the card and turns to the tab the press left.
+  landed: (reading: DevicesView) => void;
+}): JSX.Element {
   const [typed, setTyped] = createSignal("");
-
-  // The panel's own way to shut, handed over as it is built.
-  let shut = (): void => {};
 
   const ask = useMutation(() => ({
     mutationFn: (address: string) => addDevice(address),
-    onSuccess: (reading: DevicesView) => {
-      queries.setQueryData(["devices"], reading);
-      setTyped("");
-      shut();
-    },
+    onSuccess: (reading: DevicesView) => props.landed(reading),
   }));
 
   const press = (ev: Event) => {
@@ -1620,56 +1723,92 @@ function Add(): JSX.Element {
   };
 
   return (
-    <Menu
-      panel
-      class={styles.adding!}
-      name="Link another device"
-      closer={(close) => (shut = close)}
-      trigger={
-        <>
-          Link another device
-          {/* Which way the panel comes down, and no part of what the link
-              says. */}
-          <Icon of={faChevronDown} />
-        </>
-      }
+    <form class={styles.linking} onSubmit={press}>
+      <label for="link-address">Address</label>
+
+      <div class={styles.field}>
+        <input
+          id="link-address"
+          type="text"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck={false}
+          placeholder="hostname or address"
+          value={typed()}
+          disabled={ask.isPending}
+          onInput={(ev) => setTyped(ev.currentTarget.value)}
+        />
+        <button
+          type="submit"
+          disabled={ask.isPending || typed().trim().length === 0}
+        >
+          {ask.isPending ? "Asking…" : "Add"}
+        </button>
+      </div>
+
+      <Note>
+        Asks that device to link with this one. Somebody allows it there by
+        comparing the fingerprint shown here.
+      </Note>
+
+      <Show when={ask.isError}>
+        <ErrorLine class={styles.failure}>
+          The device couldn't be asked. {ask.error?.message}
+        </ErrorLine>
+      </Show>
+    </form>
+  );
+}
+
+/// **Linking**: the one card both halves of it stand on, behind the ghost **+**
+/// at the end of the tab strip.
+///
+/// **Both halves together, which is the whole reason the card exists.** A device
+/// on this LAN or this tailnet is a row with one press on it — see
+/// [`Discovered`] — and a device neither half reaches is an address somebody
+/// types, which is what covers a Windows machine and the WSL on it — see
+/// [`Add`]. They are two ways of asking one question, and somebody who opened
+/// this came to link a machine rather than to pick which way to look for one.
+/// Nothing draws either of them anywhere else.
+///
+/// **And the card is what holds the browse open**, rather than arranging it: the
+/// server starts browsing when the list is first read and drops a browse nothing
+/// has read for five minutes, and `Modal` builds its children only while it is
+/// up. So the read [`Discovered`] makes on being built starts a fresh browse,
+/// the interval that says somebody is still looking goes up and down with the
+/// card — see [`LOOKING`] — and nothing is asked of the server while nobody is
+/// looking at the answer.
+///
+/// **The one `Modal`**, as every other card drawn over this page is: the top
+/// layer, the backdrop, Escape and the focus are the platform's, and what is
+/// said here is only what stands on it. Every way out leaves the cluster exactly
+/// as it was, there being nothing on this card that acts until a press is made
+/// on one of its two halves.
+function Linking(props: {
+  /// Whether the card is up.
+  open: boolean;
+  /// The way out, which Escape and a press on the backdrop come to as well.
+  close: () => void;
+  /// And what either half answers with — see `landed` in [`Devices`].
+  landed: (reading: DevicesView) => void;
+}): JSX.Element {
+  // The heading's own id, for the `aria-labelledby` that names the card by it.
+  const id = createUniqueId();
+
+  return (
+    <Modal
+      class={styles.linkingCard!}
+      open={props.open}
+      close={props.close}
+      labelledBy={id}
     >
-      {() => (
-        <form class={styles.linking} onSubmit={press}>
-          <label for="link-address">Address</label>
+      <p id={id} class={styles.linkingTitle}>
+        Link another device
+      </p>
 
-          <div class={styles.field}>
-            <input
-              id="link-address"
-              type="text"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck={false}
-              placeholder="hostname or address"
-              value={typed()}
-              disabled={ask.isPending}
-              onInput={(ev) => setTyped(ev.currentTarget.value)}
-            />
-            <button
-              type="submit"
-              disabled={ask.isPending || typed().trim().length === 0}
-            >
-              {ask.isPending ? "Asking…" : "Add"}
-            </button>
-          </div>
+      <Discovered landed={props.landed} />
 
-          <Note>
-            Asks that device to link with this one. Somebody allows it there by
-            comparing the fingerprint shown here.
-          </Note>
-
-          <Show when={ask.isError}>
-            <ErrorLine class={styles.failure}>
-              The device couldn't be asked. {ask.error?.message}
-            </ErrorLine>
-          </Show>
-        </form>
-      )}
-    </Menu>
+      <Add landed={props.landed} />
+    </Modal>
   );
 }

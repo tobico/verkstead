@@ -11,14 +11,20 @@
 //! Two halves mounted apart, because that is what they are: a card in the
 //! middle pane saying how many devices are linked and whether any of them is
 //! behind the release, and in the details pane it opens a strip of tabs over
-//! the one showing — this device, the members, what a browse has heard, the box
-//! that links one by address, and the joins waiting to be answered.
+//! the one showing — this device, the members, and the joins waiting to be
+//! answered.
 //!
 //! **A tab apiece rather than a row apiece**, which is what the strip is for:
 //! one tab is showing at a time, so a test about a member turns to its tab
 //! before reading it, and a test about the cluster reads the labels the strip
 //! draws. Which tab is showing is read off the path, the way the settings' own
 //! openings are, so the pane is handed it and hands a press back.
+//!
+//! **And linking is behind the ghost + at the end of the strip**, which is why
+//! every test of either half of it opens that card first: the Discovered list
+//! and the box for a typed address are drawn there and nowhere else. The card
+//! is what holds the browse open, so a test of the asking is a test of a card
+//! that is up.
 //!
 //! **It asks nothing of Tailscale.** The list was the third section of the
 //! Remote Access pane and stood on every state of it, because a device identity
@@ -209,9 +215,40 @@ function theStrip(): HTMLElement {
 }
 
 /// The tabs on it, in the order it draws them: this device first, then the
-/// members as the reading gives them.
+/// members as the reading gives them, then the joins waiting to be answered.
+///
+/// The ghost **+** at the end of the strip is left out, as it is on the page: it
+/// turns to nothing, so it carries no `aria-pressed` and is not one of these —
+/// see [`thePlus`].
 function theTabs(): HTMLElement[] {
-  return within(theStrip()).getAllByRole("button");
+  return within(theStrip())
+    .getAllByRole("button")
+    .filter((press) => press.hasAttribute("aria-pressed"));
+}
+
+/// And the ghost at the end of it, which is the one button on the strip that is
+/// not a tab: what it opens is the card both halves of linking stand on.
+function thePlus(): HTMLElement {
+  const plus = within(theStrip()).getAllByRole("button").at(-1);
+
+  expect(plus?.getAttribute("aria-label"), "the ghost stands last").toBe(
+    "Link another device",
+  );
+  expect(
+    plus?.hasAttribute("aria-pressed"),
+    "and says nothing about which tab is showing",
+  ).toBe(false);
+
+  return plus!;
+}
+
+/// Opening that card, which is the only place either half of linking is drawn:
+/// the Discovered list with an Add on each row, and the box for an address
+/// somebody types.
+async function openLinking(): Promise<HTMLElement> {
+  fireEvent.click(await waitFor(() => thePlus()));
+
+  return screen.getByRole("dialog", { name: "Link another device" });
 }
 
 /// What one of them is labelled with, as a screen reader hears it: the word for
@@ -1438,6 +1475,9 @@ describe("the discovered list", () => {
   /// The row of the device named, which is the `li` its name is drawn in: what a
   /// test about one row asks is what that row says, and the list beside it is
   /// somebody else's row.
+  ///
+  /// Every test here opens the card behind the ghost **+** first — see
+  /// [`openLinking`] — the list being drawn there and nowhere else.
   function theRow(name: string): Element {
     const row = screen.getAllByText(name).at(0)?.closest("li");
 
@@ -1453,6 +1493,7 @@ describe("the discovered list", () => {
   /// nothing typed.
   it("draws a row for every device it has heard of", async () => {
     mountPane(DEVICES, HEARD);
+    await openLinking();
 
     await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
 
@@ -1484,6 +1525,7 @@ is the only thing that tells two Verksteads on one machine apart",
   /// shorter road.
   it("says every way a device was found, and draws one found twice once", async () => {
     mountPane(DEVICES, HEARD);
+    await openLinking();
 
     await waitFor(() => expect(screen.getByText("kitchen-mini")).toBeTruthy());
 
@@ -1522,6 +1564,7 @@ the shorter road",
   /// types, which is two ways of asking the same question.
   it("offers Add on every discovered row and on no other", async () => {
     mountPane(LINKED, HEARD);
+    await openLinking();
 
     await waitFor(() =>
       expect(screen.getByText("192.168.1.31:8423, 10.0.0.31:8423")).toBeTruthy(),
@@ -1547,6 +1590,7 @@ is showing, and it carries none",
   /// wrong for the first second of every visit to this pane.
   it("says devices appear as they are found rather than that none was found", async () => {
     mountPane();
+    await openLinking();
 
     await waitFor(() => expect(screen.getByText("Discovered")).toBeTruthy());
 
@@ -1585,7 +1629,9 @@ is showing, and it carries none",
     const listening = listenForNudges(queries);
     stream().opens();
 
-    // The one device this browse had heard when the pane was drawn, and the read
+    await openLinking();
+
+    // The one device this browse had heard when the card was opened, and the read
     // of the membership beside it.
     await waitFor(() =>
       expect(screen.getByText("100.64.0.9:8423")).toBeTruthy(),
@@ -1610,7 +1656,7 @@ and the rows drawn of it are not the browse's to move",
     listening();
   });
 
-  /// The open pane keeps asking for the list, which is what keeps the server
+  /// The open card keeps asking for the list, which is what keeps the server
   /// browsing at all.
   ///
   /// **Not a poll for the rows** — those arrive on a `discovered` Nudge, and the
@@ -1624,7 +1670,7 @@ and the rows drawn of it are not the browse's to move",
   /// **And it asks for that list alone.** The membership is not re-read for it:
   /// nothing about the cluster is in question, and the whole reason the two are
   /// two readings is that one of them moves while somebody watches the other.
-  describe("while the pane sits open", () => {
+  describe("while the card sits open", () => {
     beforeEach(() => {
       vi.useFakeTimers();
     });
@@ -1636,6 +1682,7 @@ and the rows drawn of it are not the browse's to move",
     it("keeps saying it is still looking, and asks for nothing else", async () => {
       const fetching = theMachine(DEVICES, HEARD);
       mountingThePane();
+      await openLinking();
 
       await waitFor(() =>
         expect(askedFor(fetching, "/api/ui/devices/discovered")).toBe(1),
@@ -1677,6 +1724,7 @@ somebody is looking and asks nothing about the membership",
       whenever(ADDING, json(WAITING), "POST"),
     );
     mountingThePane();
+    await openLinking();
 
     await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
 
@@ -1700,10 +1748,11 @@ addresses is dialled is the server's own",
     ).toEqual({});
   });
 
-  /// And the list is read again for it, so the row the press was made on is gone:
-  /// a device a join is pending for is one the server leaves out.
+  /// And the list is read again for it, so the row the press was made on is gone
+  /// when the card is next opened: a device a join is pending for is one the
+  /// server leaves out.
   ///
-  /// **Which is what makes one press one row.** The pending row above is the
+  /// **Which is what makes one press one row.** The pending tab above is the
   /// answer to it, and a discovered row beside that would be a second thing to
   /// press about one device.
   it("re-reads the list after a press, so the row it was made on goes", async () => {
@@ -1713,15 +1762,30 @@ addresses is dialled is the server's own",
       whenever(ADDING, json(WAITING), "POST"),
     );
     mountingThePane();
+    await openLinking();
 
     await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
 
     fireEvent.click(theRow("laptop").querySelector("button")!);
 
-    await waitFor(() => expect(screen.queryByText("laptop")).toBeNull());
+    // The card goes with the press that went through, the tab it asked for being
+    // what the pane turns to.
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).toBeNull(),
+    );
+
+    const card = await openLinking();
+
+    await waitFor(() =>
+      expect(
+        within(card).queryByText("laptop"),
+        "the list is read afresh and the row the press was made on is not in it — \
+the strip behind the card carries that device's waiting tab instead",
+      ).toBeNull(),
+    );
 
     expect(
-      screen.getByText("kitchen-mini"),
+      within(card).getByText("kitchen-mini"),
       "while the rows beside it are exactly where they were",
     ).toBeTruthy();
   });
@@ -1745,6 +1809,7 @@ addresses is dialled is the server's own",
       ),
     );
     mountingThePane();
+    await openLinking();
 
     await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
 
@@ -1755,6 +1820,11 @@ addresses is dialled is the server's own",
         screen.getByText(/laptop answered at none of the addresses/),
       ).toBeTruthy(),
     );
+
+    expect(
+      screen.getByRole("dialog", { name: "Link another device" }),
+      "and the card stays up, which is the only place the refusal has to be said in",
+    ).toBeTruthy();
 
     await waitFor(() =>
       expect(
@@ -1767,34 +1837,42 @@ forgotten it",
 });
 
 describe("adding a device", () => {
-  /// The box and the press, which are the one thing on this pane that is
-  /// configured rather than read — behind the *Link another device* dropdown,
-  /// opened first where it is not open already.
+  /// The box and the press, which are the one thing on this card that is
+  /// configured rather than read — on the card behind the ghost **+**, opened
+  /// first where it is not open already.
+  ///
+  /// It stands open in there: the card is the thing that is hidden, and a
+  /// dropdown inside it would be the same door asked twice.
   function theAddress(): HTMLInputElement {
-    const trigger = screen.getByRole("button", { name: /Link another device/ });
-    if (trigger.getAttribute("aria-expanded") !== "true") {
-      fireEvent.click(trigger);
+    if (screen.queryByRole("dialog", { name: "Link another device" }) === null) {
+      fireEvent.click(thePlus());
     }
     return screen.getByLabelText("Address") as HTMLInputElement;
   }
 
-  /// The form is not on the pane until it is asked for: the pane reads what the
-  /// machine is, and linking another is one dropdown away rather than a field
-  /// standing under the list for good.
-  it("keeps the form behind the dropdown until it is opened", async () => {
-    mountPane();
+  /// Neither half of linking is on the pane until the **+** is pressed, and
+  /// pressing it draws both on one card: the pane reads what the machine is, and
+  /// linking another is what the ghost at the end of the strip is for.
+  it("keeps both halves behind the +, and then draws them together", async () => {
+    mountPane(DEVICES, HEARD);
 
-    const trigger = await waitFor(() =>
-      screen.getByRole("button", { name: /Link another device/ }),
-    );
+    const plus = await waitFor(() => thePlus());
 
     expect(screen.queryByLabelText("Address")).toBeNull();
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      screen.queryByText("Discovered"),
+      "and nothing draws what a browse heard outside the card either",
+    ).toBeNull();
 
-    fireEvent.click(trigger);
+    fireEvent.click(plus);
 
-    expect(screen.getByRole("group", { name: "Link another device" })).toBeTruthy();
-    expect(screen.getByLabelText("Address")).toBeTruthy();
+    const card = screen.getByRole("dialog", { name: "Link another device" });
+
+    expect(
+      within(card).getByText("Discovered"),
+      "both halves on the one card, which is the whole reason it exists",
+    ).toBeTruthy();
+    expect(within(card).getByLabelText("Address")).toBeTruthy();
   });
 
   /// The box stands whether or not the browse heard anything, which is what it
@@ -1807,6 +1885,7 @@ describe("adding a device", () => {
       ["a browse that heard three", HEARD],
     ] satisfies [string, DiscoveredDevice[]][]) {
       const { unmount } = mountPane(DEVICES, heard);
+      await openLinking();
 
       expect(
         await waitFor(() => theAddress()),
@@ -1822,7 +1901,8 @@ describe("adding a device", () => {
   it("will not be pressed on an empty address", async () => {
     mountPane();
 
-    await waitFor(() => theAddress());
+    await waitFor(() => thePlus());
+    theAddress();
     const press = screen.getByText("Add") as HTMLButtonElement;
 
     expect(press.disabled).toBe(true);
@@ -1842,6 +1922,7 @@ describe("adding a device", () => {
       whenever("/api/ui/devices/joins", json(WAITING), "POST"),
     );
     mountingThePane();
+    await openLinking();
 
     await waitFor(() => expect(theAddress()).toBeTruthy());
 
@@ -1866,9 +1947,9 @@ describe("adding a device", () => {
     });
   });
 
-  /// And the dropdown shuts on a press that went through, the row it asked for
-  /// being on the pane under it — and opened again, the box is empty, so the
-  /// next address is typed into an empty one rather than over the last.
+  /// And the card shuts on a press that went through, the tab it asked for being
+  /// what the pane turns to — and opened again, the box is empty, so the next
+  /// address is typed into an empty one rather than over the last.
   it("shuts on a press that went through, and opens again empty", async () => {
     stubbing(
       theDevice(),
@@ -1876,6 +1957,7 @@ describe("adding a device", () => {
       whenever("/api/ui/devices/joins", json(WAITING), "POST"),
     );
     mountingThePane();
+    await openLinking();
 
     await waitFor(() => expect(theAddress()).toBeTruthy());
 
@@ -1883,6 +1965,11 @@ describe("adding a device", () => {
     fireEvent.click(screen.getByText("Add"));
 
     await waitFor(() => expect(screen.queryByLabelText("Address")).toBeNull());
+    expect(
+      screen.queryByRole("dialog"),
+      "the card goes with it, the strip behind it carrying the tab now",
+    ).toBeNull();
+
     expect(theAddress().value).toBe("");
   });
 
@@ -1901,6 +1988,7 @@ describe("adding a device", () => {
       ),
     );
     mountingThePane();
+    await openLinking();
 
     await waitFor(() => expect(theAddress()).toBeTruthy());
 
@@ -1910,26 +1998,72 @@ describe("adding a device", () => {
     await waitFor(() =>
       expect(screen.getByText(/192\.168\.1\.31 answered nothing/)).toBeTruthy(),
     );
+
+    expect(
+      screen.getByRole("dialog", { name: "Link another device" }),
+      "and the card stays up, that being the only place the refusal has to be \
+said in",
+    ).toBeTruthy();
   });
 });
 
+/// **A join waiting to be answered is a tab of its own**, after the members and
+/// before the ghost **+**.
+///
+/// A tab rather than a row inside the **+** card, and that is the whole of why
+/// it is drawn where it is: the fingerprint on it is compared by eye while
+/// somebody walks to the other machine, and a row the card took away with it
+/// would have gone at exactly that moment. Nothing has been agreed while such a
+/// tab is drawn, so it is not a member and counts for nothing on the card.
 describe("a join waiting to be confirmed", () => {
-  /// The row says which device is being waited on and where this one knocked —
-  /// and it is not a member, because nothing has been agreed.
-  it("says which device is being waited on", async () => {
+  /// The three joins the fixture is waiting on, in the order the reading gives
+  /// them: one still inside its ten minutes, one whose ten minutes ran out, and
+  /// one the far end came back and refused.
+  const [LIVE, EXPIRED, REFUSED] = WAITING.pending;
+
+  /// The pane with one join's tab showing, opened by the path the way a device's
+  /// tab is: a join is named by its request, there being no Device Id for a
+  /// machine nothing has been agreed with.
+  async function showing(join = LIVE!) {
+    mountPane(WAITING, [], join.request);
+
+    await drawn(4);
+
+    return theBody();
+  }
+
+  /// A join is a tab beside the devices, wearing the glass where a device's tab
+  /// wears the mark for its OS — the one thing such a tab has to say being that
+  /// it is waiting.
+  it("stands on the strip after the members, wearing the glass", async () => {
     mountPane(WAITING);
 
-    await waitFor(() =>
-      expect(
-        screen.getByText("Waiting for confirmation on laptop."),
-      ).toBeTruthy(),
-    );
+    expect(await drawn(4)).toEqual([
+      "Linux workbench",
+      "waiting laptop",
+      "waiting desk",
+      "waiting studio",
+    ]);
 
-    expect(screen.getByText("laptop.tailnet-name.ts.net")).toBeTruthy();
+    expect(
+      theShowing(),
+      "and this device's is showing until the path says otherwise",
+    ).toBe("Linux workbench");
+  });
+
+  /// And the tab says which device is being waited on and where this one
+  /// knocked.
+  it("says which device is being waited on", async () => {
+    const body = await showing();
+
+    expect(
+      within(body).getByText("Waiting for confirmation on laptop."),
+    ).toBeTruthy();
+    expect(within(body).getByText("laptop.tailnet-name.ts.net")).toBeTruthy();
   });
 
   /// And it counts for nothing on the card: a request is not a membership until
-  /// somebody at the far end presses, so a Verkstead waiting on two of them is
+  /// somebody at the far end presses, so a Verkstead waiting on three of them is
   /// still a Verkstead nothing is linked to.
   it("counts for nothing on the card", async () => {
     mountCard(WAITING);
@@ -1941,83 +2075,273 @@ describe("a join waiting to be confirmed", () => {
   /// drawing one: the modal on the other machine shows the same string, and the
   /// pair exists for two people at two screens to compare by eye.
   it("draws this device's own fingerprint", async () => {
-    mountPane(WAITING);
-
-    const shown = await waitFor(() =>
-      screen.getByText(WAITING.this.fingerprint),
-    );
+    const body = await showing();
 
     expect(
-      shown.closest("li")?.textContent,
-      "on the row that is waiting rather than on this device's own",
-    ).toContain("Waiting for confirmation on laptop.");
+      within(body).getByText(WAITING.this.fingerprint),
+      "on the tab that is waiting rather than on this device's own",
+    ).toBeTruthy();
+    expect(
+      within(body).getByText("Cancel"),
+      "with the press that takes the request back while it is still live",
+    ).toBeTruthy();
   });
 
   /// A request whose ten minutes ran out says so rather than going on reading
   /// *waiting* for ever, and offers Dismiss where the live one offers Cancel.
   it("says when a request expired, and offers Dismiss", async () => {
-    mountPane(WAITING);
+    const body = await showing(EXPIRED!);
 
-    await waitFor(() =>
-      expect(screen.getByText("The request to desk expired.")).toBeTruthy(),
-    );
-
-    expect(screen.getByText("Cancel")).toBeTruthy();
-    expect(screen.getAllByText("Dismiss").length).toBe(2);
+    expect(within(body).getByText("The request to desk expired.")).toBeTruthy();
+    expect(within(body).getByText("Dismiss")).toBeTruthy();
+    expect(within(body).queryByText("Cancel")).toBeNull();
   });
 
   /// And one the far end came back and refused says *that* rather than reading
   /// expired: a human said no, which is a different thing from nobody being
-  /// there, and the row is owed the difference.
+  /// there, and the tab is owed the difference.
   it("says when the far end refused, and offers Dismiss", async () => {
-    mountPane(WAITING);
+    const body = await showing(REFUSED!);
 
-    const said = await waitFor(() =>
-      screen.getByText("studio refused the request."),
-    );
-
+    expect(within(body).getByText("studio refused the request.")).toBeTruthy();
     expect(
-      said.closest("li")?.textContent,
-      "a refused row is over, so it carries Dismiss rather than Cancel",
-    ).toContain("Dismiss");
-
+      within(body).getByText("Dismiss"),
+      "a refused tab is over, so it carries Dismiss rather than Cancel",
+    ).toBeTruthy();
     expect(
-      said.closest("li")?.textContent,
+      body.textContent,
       "and nobody is comparing a fingerprint on a request that is over",
     ).not.toContain(WAITING.this.fingerprint);
   });
 
+  /// And a tab that is over is left standing rather than taken away: somebody
+  /// pressed Add and is owed the answer.
+  it("leaves a tab that is over on the strip", async () => {
+    mountPane(WAITING);
+
+    expect(await drawn(4)).toContain("waiting studio");
+  });
+
   /// And Cancel takes it back, with the section redrawn out of the press's own
-  /// answer.
+  /// answer — so the tab goes with it, and this device's is what is showing
+  /// once the path names a tab the strip no longer holds.
   it("takes a request back on Cancel", async () => {
     const fetching = stubbing(
       theDevice(WAITING),
       theHeard(),
       whenever(
-        "/api/ui/devices/joins/1122334455667788/cancel",
+        `/api/ui/devices/joins/${LIVE!.request}/cancel`,
         json(DEVICES),
         "POST",
       ),
     );
-    mountingThePane();
+    mountingThePane(LIVE!.request);
 
-    await waitFor(() =>
-      expect(
-        screen.getByText("Waiting for confirmation on laptop."),
-      ).toBeTruthy(),
-    );
+    await drawn(4);
 
-    fireEvent.click(screen.getByText("Cancel"));
+    fireEvent.click(within(theBody()).getByText("Cancel"));
 
-    await waitFor(() =>
-      expect(
-        screen.queryByText("Waiting for confirmation on laptop."),
-      ).toBeNull(),
-    );
+    await waitFor(() => expect(theLabels()).toEqual(["Linux workbench"]));
 
     expect(
-      askedFor(fetching, "/api/ui/devices/joins/1122334455667788/cancel"),
+      within(theBody()).getByText("this device"),
+      "and the body falls back to this device's own, the tab the path names \
+being gone",
+    ).toBeTruthy();
+    expect(
+      askedFor(fetching, `/api/ui/devices/joins/${LIVE!.request}/cancel`),
     ).toBe(1);
+  });
+});
+
+/// **The ghost +**, which is where linking is reached from: the one button on
+/// the strip that is not a tab.
+describe("the ghost + at the end of the strip", () => {
+  /// It is there with nothing linked, which is the shape the strip always has:
+  /// one tab and the **+**, so linking is reached from this pane on a device
+  /// that has never linked.
+  it("stands beside the one tab of a cluster of one", async () => {
+    mountPane();
+
+    expect(await drawn(1)).toEqual(["Linux workbench"]);
+    expect(thePlus()).toBeTruthy();
+  });
+
+  /// And one card is what it opens, holding both halves of linking and nothing
+  /// else: the list a browse fills and the box for an address somebody types.
+  it("opens one card holding both halves of linking", async () => {
+    mountPane(LINKED, HEARD);
+
+    await drawn(3);
+    const card = await openLinking();
+
+    expect(within(card).getByText("Discovered")).toBeTruthy();
+    expect(within(card).getByLabelText("Address")).toBeTruthy();
+    expect(
+      screen.getAllByRole("dialog").length,
+      "one card rather than two",
+    ).toBe(1);
+  });
+
+  /// And every way out of it leaves the cluster exactly as it was: nothing on
+  /// the card acts until a press is made on one of its two halves.
+  it("closes on Escape, leaving the strip as it was", async () => {
+    mountPane(LINKED, HEARD);
+
+    await drawn(3);
+    await openLinking();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    expect(theLabels(), "and the strip is untouched").toHaveLength(3);
+    expect(theShowing()).toBe("Linux workbench");
+  });
+
+  /// **The browse runs while the card shows and is dropped when it closes.** The
+  /// server starts browsing when the list is first read and drops a browse
+  /// nothing has read for five minutes, so the read the card makes on opening
+  /// starts a fresh one — and the asking that says somebody is still looking goes
+  /// with the card, nothing being asked of the server while nobody is looking.
+  describe("the browse it holds open", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("asks nothing until the card opens, and nothing once it closes", async () => {
+      const fetching = theMachine(DEVICES, HEARD);
+      mountingThePane();
+
+      await waitFor(() => expect(thePlus()).toBeTruthy());
+
+      expect(
+        askedFor(fetching, "/api/ui/devices/discovered"),
+        "nothing is asked while nobody is looking at the answer",
+      ).toBe(0);
+
+      fireEvent.click(thePlus());
+
+      await waitFor(() =>
+        expect(askedFor(fetching, "/api/ui/devices/discovered")).toBe(1),
+      );
+
+      // Well inside the five minutes the server holds a browse for, so that a
+      // card nobody has touched is one the server is still browsing for.
+      await vi.advanceTimersByTimeAsync(3 * 60 * 1000);
+
+      const held = askedFor(fetching, "/api/ui/devices/discovered");
+
+      expect(
+        held,
+        "and the asking keeps the browse open while the card is up",
+      ).toBeGreaterThan(1);
+
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await vi.advanceTimersByTimeAsync(3 * 60 * 1000);
+
+      expect(
+        askedFor(fetching, "/api/ui/devices/discovered"),
+        "and the asking goes with the card, so the browse is dropped",
+      ).toBe(held);
+    });
+
+  });
+
+  /// And the read the card makes on opening again starts a fresh browse, rather
+  /// than the card standing on what the last one heard: a browse the server
+  /// dropped while nobody was looking is one nothing would restart.
+  it("reads the list afresh each time it opens", async () => {
+    const fetching = theMachine(DEVICES, HEARD);
+    mountingThePane();
+
+    await waitFor(() => expect(thePlus()).toBeTruthy());
+
+    fireEvent.click(thePlus());
+    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(thePlus());
+
+    await waitFor(() =>
+      expect(askedFor(fetching, "/api/ui/devices/discovered")).toBe(2),
+    );
+  });
+
+  /// And what either half's press leaves is a tab, out of the answer the press
+  /// came back with rather than out of a second read — and the pane turns to it,
+  /// that tab being the whole of what the press answered.
+  it("leaves a pending tab out of the answer a press came back with", async () => {
+    for (const [named, mounted] of [
+      [
+        "a press on a discovered row",
+        async () => {
+          stubbing(
+            theDevice(),
+            theHeard(HEARD),
+            whenever(
+              `/api/ui/devices/discovered/${HEARD[0]!.device}/add`,
+              json(WAITING),
+              "POST",
+            ),
+          );
+          mountingThePane();
+          await openLinking();
+
+          await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+          fireEvent.click(
+            screen
+              .getAllByText("laptop")
+              .at(0)!
+              .closest("li")!
+              .querySelector("button")!,
+          );
+        },
+      ],
+      [
+        "a press on the typed address",
+        async () => {
+          stubbing(
+            theDevice(),
+            theHeard(),
+            whenever("/api/ui/devices/joins", json(WAITING), "POST"),
+          );
+          mountingThePane();
+          await openLinking();
+
+          const typed = await waitFor(() => screen.getByLabelText("Address"));
+          fireEvent.input(typed, { target: { value: "laptop" } });
+          fireEvent.click(screen.getByText("Add"));
+        },
+      ],
+    ] satisfies [string, () => Promise<void>][]) {
+      await mounted();
+
+      expect(await drawn(4), `after ${named}`).toEqual([
+        "Linux workbench",
+        "waiting laptop",
+        "waiting desk",
+        "waiting studio",
+      ]);
+
+      expect(
+        theShowing(),
+        `and the pane turns to the tab ${named} left`,
+      ).toBe("waiting laptop");
+      expect(
+        within(theBody()).getByText("Waiting for confirmation on laptop."),
+      ).toBeTruthy();
+
+      cleanup();
+    }
   });
 });
 

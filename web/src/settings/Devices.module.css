@@ -3,8 +3,9 @@
    Two halves in two panes, like every other section of this page: the card says
    how many devices are linked and whether any of them is behind the latest
    release, and the pane beside it is the strip of tabs with the one showing
-   under it — this device and the members, what a browse has heard, the box that
-   links one by address, and the joins waiting to be answered.
+   under it — this device, the members, and the joins waiting to be answered.
+   What a browse has heard and the box that links one by address stand together
+   on the card the ghost + at the end of the strip opens.
 
    What a card *is* is `CardButton.module.css`'s. What is here is only what
    stands on it. */
@@ -105,6 +106,15 @@
   }
 }
 
+/* The ghost at the end of the strip, which is the one thing on it that is not a
+   tab: it opens the card both halves of linking stand on rather than turning to
+   anything, so there is nothing for `aria-pressed` to say about it and nothing
+   for the accent under a tab to mark. A tab's shape with none of its label —
+   the one mark, and the word it is labelled with read aloud. */
+.plus {
+  padding-inline: 0.6rem;
+}
+
 /* The mark on the tab, a shade quieter than the name beside it: what it says is
    which operating system this is, which tells a Windows machine from the WSL
    that answers to the same hostname — worth a glance rather than a read. */
@@ -124,8 +134,8 @@
   text-overflow: ellipsis;
 }
 
-/* The joins waiting to be answered, under the tab showing: one under another
-   with air between them, each being two lines. */
+/* The devices a browse has heard, on the card behind the ghost +: one row under
+   another with air between them, each being two lines. */
 .list {
   display: flex;
   flex-direction: column;
@@ -137,9 +147,10 @@
 
 /* One device's whole reading, which is the body of the tab showing: the mark
    for its operating system, and what it is called with its addresses under it.
-   The same shape a pending join is drawn in, those two being the same three
-   facts said — so the air over the body is the strip's own margin rather than
-   one here, which would put it between every pair of pending rows too. */
+   The same shape a join waiting to be answered is drawn in, and the same shape a
+   discovered row is, those three being the same few facts said — so the air over
+   the body is the strip's own margin rather than one here, which would put it
+   between every pair of discovered rows too. */
 .device {
   display: flex;
   align-items: flex-start;
@@ -252,10 +263,10 @@
   overflow-wrap: anywhere;
 }
 
-/* Taking a pending request back, drawn quietly: the row is a thing that is
+/* Taking a pending request back, drawn quietly: the tab is a thing that is
    happening rather than a thing that went wrong, and Cancel on it is the same
    weight of press as Reset key — a plain word under the line, rather than a
-   filled button competing with Add below it. */
+   filled button on a tab that is waiting for somebody else to press one. */
 .take {
   margin-top: 0.5rem;
   padding: 0;
@@ -396,12 +407,31 @@
   }
 }
 
+/* The card both halves of linking stand on, which is the one modal in the UI —
+   `Modal.module.css` is the card and everything around it, and what is here is
+   only what stands on this one. Nothing of its measure is said: the two lists
+   read in the width every card of this app is drawn to.
+
+   Named for the whole card rather than for the title alone, the way the confirm
+   above is, so that what stands on it is written against one selector. */
+.linkingCard .linkingTitle {
+  margin-top: 0;
+  font-weight: 600;
+}
+
 /* And the devices out there that this one is not in a cluster with, under a word
-   of their own: the strip above is the cluster, and these are what could join it.
-   Set off by the same air the box below it stands in rather than by a rule — one
-   section, two lists — see `Devices.tsx`. */
+   of their own: the box below is what links one neither half of the browse
+   reached. Set off by the same air the box stands in rather than by a rule — one
+   card, two ways of asking — see `Devices.tsx`. */
 .found {
   margin-top: 1.25rem;
+}
+
+/* Save under the card's own title, where the air over it is the title's: the
+   list is the first thing under it rather than something set off from what came
+   before. */
+.linkingCard .found {
+  margin-top: 1rem;
 }
 
 /* The word over them, set as the label over the box below is: this list is read
@@ -450,45 +480,13 @@
   }
 }
 
-/* And the box the whole section is here for, set off from what stands above it
-   by the same rule the section itself stands under: it is the one control on this
-   pane that configures rather than reads, and it reads as a form rather than as
-   another row. */
-.adding {
+/* And the box beside the list, set off from it by the same air the list stands
+   in: it is the one control on this card that configures rather than reads, and
+   it reads as a form rather than as another row. It stands open — the card is
+   the thing that is hidden, and a dropdown inside it would be the same door
+   asked twice. */
+.linking {
   margin-top: 1.25rem;
-}
-
-/* The trigger, drawn as the link it reads as: the accent, the pane's small
-   size, and the chevron saying a panel comes down from it rather than a page
-   being gone to. Everything a button arrives with given up — the chrome's
-   `.trigger` keeps the font and the pointer. */
-.adding > button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0;
-  font-size: 0.9rem;
-  color: var(--accent);
-  background: none;
-  border: 0;
-}
-
-.adding > button svg {
-  font-size: 0.8em;
-}
-
-@media (hover: hover) {
-  .adding > button:hover {
-    text-decoration: underline;
-  }
-}
-
-/* The panel it drops: from the near edge, the trigger standing at the start of
-   its line, and as wide as the form needs without leaving the window. */
-.adding > [role="group"] {
-  right: auto;
-  left: 0;
-  width: min(24rem, calc(100vw - 2.5rem));
 }
 
 .linking label {
