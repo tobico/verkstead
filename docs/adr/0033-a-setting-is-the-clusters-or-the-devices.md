@@ -12,8 +12,10 @@ Listener, the Member Gate, the Relay, the membership and the join flow all
 stand as ADR-0020 set them out; what changes is where a device is drawn and
 which settings belong to whom.
 
-Decided in the grilling of 2026-12-15 (Sets 400 and 402). The roadmap that
-builds it is `docs/roadmaps/devices-section/`.
+Decided in the grilling of 2026-12-15 (Sets 400 and 402), and amended on the
+review of the roadmap that stages it (Set 403), which is where the amendment of
+ADR-0024 and the named exceptions below were settled. The roadmap that builds
+it is `docs/roadmaps/devices-section/`.
 
 ## What was there, and what it cost
 
@@ -82,9 +84,11 @@ turned down.
   stay in `config.yaml`; what changes is who can reach them, not where they
   live.
 
-- **Every setting outside Devices is the cluster's.** That is the invariant
-  the section buys: a fact about one machine lives on that machine's tab, and
-  whatever remains in the sections around it holds everywhere. So the Git
+- **Every work setting outside Devices is the cluster's.** That is the
+  invariant the section buys: a fact about one machine lives on that machine's
+  tab, and every setting about the work holds everywhere, whichever device it
+  was set from. What stands outside it is named in the last decision below
+  rather than left to be discovered. So the Git
   pane's conflict resolution, share on Done and ignored comments, and the
   Cleanup pane's trim and delete, become **Replicated records** under
   ADR-0028's rules — each device's `config.yaml` value taken up once the way
@@ -116,12 +120,34 @@ turned down.
   whole was turned down: the take-up ignores a key written back by hand, so the
   Annex's file would have disagreed with its own records at every boot.
 
-- **The invariant is scoped to the server's settings.** The Desktop section is
-  the app's own, read over the preload bridge of the machine the page is on,
-  and stays as it is. Remote Access is a reading of this machine, and
-  `/api/ui/remote` is one of the four paths the Member Gate keeps to a device
-  itself by design; it stays as it is too. Folding Remote Access into this
-  device's tab was turned down.
+- **The invariant is over the work settings, and the sections outside it are
+  named.** The Desktop section is the app's own, read over the preload bridge
+  of the machine the page is on, and stays as it is. Remote Access is a reading
+  of this machine, and `/api/ui/remote` is one of the four paths the Member
+  Gate keeps to a device itself by design; it stays as it is too. Folding
+  Remote Access into this device's tab was turned down. Three more stand
+  outside the invariant rather than contradicting it, each for a reason of its
+  own:
+
+  - **Repos** is a registry rather than a setting, and a device's own by
+    construction: a row is an absolute path on *that* machine, and a member
+    serves its whole registry so another device can match its own repository
+    against it (ADR-0020, *Repos across devices*). ADR-0024 drew the same line
+    — "what stays the Annex's is what is about its machine: its Repos, its
+    Members, its sandbox binds". Two devices holding different lists is the
+    design and not a disagreement.
+  - **Components** is what this machine has installed beyond the wizard's
+    checks — an install wizard rather than a reading of a linked device, and
+    the one place an Annex's box is kept. Drawn only on a machine that can
+    have one.
+  - **A Plugin's own pane** draws this machine's language cache sizes and a
+    Clear beside them, which are a reading of one disk and an act on it.
+    What a Plugin is told stays the cluster's, as its record already is.
+
+  Drawing each device's Repos on its own tab instead was weighed and turned
+  down: it is a registry with a reach of its own — the compose page's dropdown
+  is what registers, and this page only lists and unregisters — and the
+  invariant is bought without it.
 
 ## What this does not change
 

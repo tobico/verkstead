@@ -32,8 +32,11 @@ no longer disagree.
   kinds are cheapest to add, and quiz if it turns out to matter.
 - **What stays device-local is deliberate**: the binds, the Memory Ceiling and
   the at-once numbers are facts about a machine (stage 02); Desktop is the
-  app's own; Remote Access reads this machine. The invariant this stage
-  completes is scoped to the server's work settings.
+  app's own; Remote Access reads this machine; Repos is a registry of that
+  machine's own paths and Components its install wizard, and a Plugin's pane
+  draws its own disk — the ADR names all five. The invariant this stage
+  completes is over the server's work settings, and nothing here is a reason to
+  go looking at the other sections.
 - **The Keeper's copy-in loses what becomes a record.** ADR-0024 has a Keeper
   write Cleanup, the whole at-once block, the conflict resolution, share on
   Done and the ignored comments into its Annex's `config.yaml` at every boot,

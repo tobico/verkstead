@@ -5,13 +5,16 @@ own: a tab per device of the cluster, each tab holding that device's reading
 and its whole Sandbox configuration — readable and writable from any device
 over the Relay — with linking behind a ghost **+** tab. Behind the move is one
 invariant: **a setting is the cluster's or the device's** — a fact about one
-machine lives on that machine's tab, and every setting outside the Devices
-section holds for the whole cluster, which makes the Git pane's three work
-settings, Cleanup and the side-by-side switch Replicated records. The
-decisions and their why are in
+machine lives on that machine's tab, and every setting about the *work* holds
+for the whole cluster whichever device it was set from, which makes the Git
+pane's three work settings, Cleanup and the side-by-side switch Replicated
+records. What stands outside the invariant, the ADR names: the Desktop section
+is the app's own, Remote Access is a reading of this machine, Repos is a
+registry of that machine's paths, Components is its install wizard, and a
+Plugin's pane draws its own disk. The decisions and their why are in
 [ADR-0033](../../adr/0033-a-setting-is-the-clusters-or-the-devices.md), which
-amends ADR-0020 and extends ADR-0028; CONTEXT.md carries a pointer on each of
-the four terms it changes — **Devices**, **Remote Access**, **Sandbox
+amends ADR-0020 and ADR-0024 and extends ADR-0028; CONTEXT.md carries a pointer
+on each of the terms it changes — **Devices**, **Remote Access**, **Sandbox
 Configuration** and **Memory Ceiling** — and the stage that makes each true
 rewrites the term.
 
