@@ -56,7 +56,7 @@ use verkstead_server::settings::Settings;
 use verkstead_server::skills::Skills;
 use verkstead_server::terminals::ports;
 use verkstead_server::{
-    Agents, Gh, open_database, router_answering_devices_telling,
+    Agents, open_database, router_answering_devices_telling,
     routers_running_sessions_answering_devices, store,
 };
 use verkstead_store::{Linking, record_member};
@@ -210,7 +210,7 @@ impl Verkstead {
                     pool.clone(),
                     dir.path().to_owned(),
                     agents,
-                    Gh::running(vec!["verkstead-no-such-gh".to_owned()]),
+                    verkstead_server::stand_in::Forge::unanswerable(),
                     Devices::of(
                         device.clone(),
                         reading.clone(),
@@ -378,9 +378,16 @@ async fn there(a: &Verkstead, b: &Verkstead) {
         ],
     );
 
-    store::start_grilling(&b.pool, conversation, &base, &worktree, &[])
-        .await
-        .unwrap();
+    store::start_in(
+        &b.pool,
+        conversation,
+        &store::State::named("grilling"),
+        &base,
+        &worktree,
+        &[],
+    )
+    .await
+    .unwrap();
 
     b.linked_to(&a.device, vec![a.at()]).await;
     a.linked_to(&b.device, vec![b.at()]).await;
@@ -430,10 +437,7 @@ async fn paired(on: &Verkstead, root: &Path, conversation: i64) {
         &on.pool,
         &store::ProfileFacts {
             name: Some("tests".to_owned()),
-            account: store::Account::Claude {
-                claude_dir,
-                config_file,
-            },
+            account: store::Account::claude(claude_dir, config_file),
             models: vec!["claude-tests-5".to_owned()],
             memory: false,
         },

@@ -82,6 +82,10 @@
 //! is not. A name kept that long can outlive its declaration, and its chip then
 //! says the server is gone, as the composer's does.
 //!
+//! **The Skill Packs under them are the same again** — the composer's
+//! `PackRows`, picks held by name beside the servers', and put on the
+//! Conversation the press makes straight after them.
+//!
 //! The one thing it reads that a saved composer has no need of is the repo's own
 //! memory of what it was last grilled with — or, for a repo nothing has grilled,
 //! what the server prefills in its place. A draft has that applied to it when
@@ -134,7 +138,7 @@ import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import { For, Show, createEffect, createSignal, type JSX } from "solid-js";
 
 import app from "../App.module.css";
-import { attaching } from "../Attaching";
+import { attaching, type Chip } from "../Attaching";
 import { Icon } from "../Icon";
 import { Menu, Nested } from "../Menu";
 import { PaneSticky, Panes } from "../Panes";
@@ -145,18 +149,20 @@ import {
   listRepos,
   loadRepoPairings,
   loadSettings,
+  loadSkillPacks,
 } from "../api/client";
-import type { Process, RepoEntry } from "../api/types";
+import type { ProcessChoice, RepoEntry } from "../api/types";
 import { useReading } from "../freshness";
 import { Reaching, keyOf, type Device } from "../reaching";
 import { setDraftingOn } from "../remembered";
 import { holding } from "../holding";
+import { nounOf } from "../forges";
 import { ErrorLine, Note } from "../notices";
 import * as pairing from "../pairing";
 import { ShowArchived } from "./Archived";
 import { Conversations } from "./Conversations";
 import { addingServer } from "./AddServer";
-import { ServerRows, clashing } from "./Composer";
+import { PackRows, ServerRows, clashing } from "./Composer";
 import styles from "./Composer.module.css";
 import { PaneHead } from "./PaneHead";
 import { Wordmark } from "./Wordmark";
@@ -174,7 +180,7 @@ import {
   RepoOptions,
   RepoSelect,
   RolePicker,
-  TARGET,
+  targetPlaceholder,
 } from "./Setup";
 import setup from "./Setup.module.css";
 import { AUTOMATIC } from "./naming";
@@ -194,15 +200,8 @@ import {
   type Composed,
 } from "./composing";
 import { pathOf } from "./openings";
-import {
-  away,
-  label,
-  needed,
-  ROLES,
-  targeted,
-  uses,
-  type Role,
-} from "./processes";
+import { away, label, needed, type Role } from "./roles";
+import { defaultChoice, rolesFor, targetedFor } from "./provided";
 import { namesPullRequest, pullRequestRepository } from "./targets";
 import { useZero } from "./zero";
 
@@ -319,6 +318,22 @@ function Compose(props: {
     queryFn: loadSettings,
     enabled: servers().length > 0,
     freshness: { reconcile: "id" } as const,
+  }));
+
+  // And the Skill Packs picked there, held the same way and for the same
+  // reason (see `Composed.packs`).
+  const packs = (): Array<string> => state().packs;
+  const setPacks = (change: (was: Array<string>) => Array<string>) =>
+    setState((was) => ({ ...was, packs: change(was.packs) }));
+
+  // And what the work's device offers, read only while one is held, so a
+  // kept name whose plugin has since gone can say so — the reading the menu's
+  // rows make, on the device the page is drafting onto.
+  const offered = useReading(() => ({
+    queryKey: keyOf(device(), "skill-packs"),
+    queryFn: () => loadSkillPacks(device()),
+    enabled: packs().length > 0,
+    freshness: { reconcile: "name" } as const,
   }));
 
   // And written back whenever it moves. Every keystroke, which is what makes
@@ -464,8 +479,8 @@ function Compose(props: {
   /// simply reads another memory, and a role the human did touch stands through
   /// it.
   const showing = (role: Role): string => {
-    const picked = state()[role];
-    if (picked !== null) {
+    const picked = state().pairings[role];
+    if (picked !== undefined) {
       return picked;
     }
 
@@ -474,21 +489,29 @@ function Compose(props: {
       return "";
     }
 
-    // The review is the one role whose memory can say *no session at all*; the
-    // other two are an account or nothing.
-    return role === "review"
-      ? pairing.settled(prefill.review)
-      : pairing.chosen(prefill[role]);
+    // Whichever the memory holds, by the role's name, and read as what was
+    // picked: a Pairing, the row that runs no session at all, or nothing.
+    const remembers = prefill.roles.find((one) => one.role === role);
+
+    return remembers === undefined
+      ? ""
+      : pairing.settled(remembers.picked);
   };
 
-  /// What kind of work this page is composing: what the picker was moved to, and
-  /// Develop until it is moved at all.
+  /// What kind of work this page is composing: what the picker was moved to,
+  /// and the row an untouched picker stands on until it is moved at all —
+  /// Develop while its tick stands, and the first Process still offered where
+  /// it does not, which is what the server prefills a new Draft with. See
+  /// [`defaultChoice`].
   ///
   /// The one reading the row is drawn off, the way [`on`] is the one reading of
   /// the repo: which pickers stand in it, what the press waits on, and what an
-  /// inert press says it is waiting on all come off this and the table it
-  /// indexes.
-  const process = (): Process => state().process ?? "Develop";
+  /// inert press says it is waiting on all come off this and the roles its
+  /// manifest declares.
+  const chosen = (): ProcessChoice | null =>
+    state().process === null
+      ? defaultChoice()
+      : { process: state().process! };
 
   /// Whether there is anything to create at all, which is the repo and nothing
   /// else: everything else on this page may stay empty, as it always may while
@@ -518,13 +541,17 @@ function Compose(props: {
   /// own base along, and a branch's base is what its pull request will be
   /// opened against.
   const onAPullRequest = () =>
-    targeted(process()) && namesPullRequest(state().target);
+    targetedFor(chosen()) && namesPullRequest(state().target);
+
+  /// The roles the Process picked declares, in the order their pickers are
+  /// drawn — its manifest's, read off the list the server sends.
+  const roles = () => rolesFor(chosen());
 
   const startable = () =>
     ready() &&
     (adopting() !== null || state().brief.trim() !== "") &&
-    (!targeted(process()) || state().target.trim() !== "") &&
-    ROLES[process()].uses.every((role) => showing(role) !== "");
+    (!targetedFor(chosen()) || state().target.trim() !== "") &&
+    roles().every((role) => showing(role.role) !== "");
 
   /// What starting is waiting on, in the words the composer's own start says
   /// them in — the brief left out where a roadmap answers for it, and the roles
@@ -535,9 +562,9 @@ function Compose(props: {
   /// or not anybody wanted it is the page explaining itself unasked — see the
   /// composer's own start, where the same words moved for the same reason.
   const waiting = () =>
-    `Starting needs ${needed(process(), {
+    `Starting needs ${needed(roles().length, {
       brief: adopting() === null,
-      target: true,
+      target: targetedFor(chosen()),
     })}.`;
 
   const [gone, setGone] = createSignal(false);
@@ -599,8 +626,8 @@ function Compose(props: {
         // and the files are on their way up.
         removing: make.isPending,
       })),
-    chips: () =>
-      servers().map((name) => ({
+    chips: (): Array<Chip> => [
+      ...servers().map((name) => ({
         name,
         // Gone only once the settings have been read and say so: a chip is
         // not drawn as missing on the strength of a read still in flight.
@@ -613,6 +640,18 @@ function Compose(props: {
         remove: () => setServers((was) => was.filter((one) => one !== name)),
         removing: make.isPending,
       })),
+      ...packs().map((name) => ({
+        name,
+        kind: "pack" as const,
+        // Gone on the same terms as a server's chip: only once the read has
+        // landed and says so.
+        gone:
+          offered.data !== undefined &&
+          !offered.data.some((one) => one.name === name),
+        remove: () => setPacks((was) => was.filter((one) => one !== name)),
+        removing: make.isPending,
+      })),
+    ],
     add: files.add,
     // Not offered while a roadmap is loaded: the box is locked to a card then,
     // and there is nothing being written for a file to be handed over with.
@@ -622,21 +661,30 @@ function Compose(props: {
     // list of names either way. A pick lands in the page rather than on a
     // record: there is no Conversation yet for the chip to come back off.
     offering: (shut) => (
-      <ServerRows
-        attached={servers()}
-        attach={(name) => {
-          // The menu first, because the press has done its work: the row that
-          // was pressed is about to go, and a card still hanging under the
-          // trigger would be a list rearranging itself under the hand that had
-          // finished with it.
-          shut();
-          setServers((was) => [...was, name]);
-        }}
-        add={() => {
-          shut();
-          adding.open();
-        }}
-      />
+      <>
+        <ServerRows
+          attached={servers()}
+          attach={(name) => {
+            // The menu first, because the press has done its work: the row
+            // that was pressed is about to go, and a card still hanging under
+            // the trigger would be a list rearranging itself under the hand
+            // that had finished with it.
+            shut();
+            setServers((was) => [...was, name]);
+          }}
+          add={() => {
+            shut();
+            adding.open();
+          }}
+        />
+        <PackRows
+          attached={packs()}
+          attach={(name) => {
+            shut();
+            setPacks((was) => [...was, name]);
+          }}
+        />
+      </>
     ),
   });
 
@@ -891,7 +939,7 @@ function Compose(props: {
                       </RepoChoice>
 
                       <Show when={repo()}>
-                        {(chosen) => (
+                        {(registered) => (
                           <>
                             {/* Neither is asked of a page adopting a roadmap: a
                                 stage is worked on its own slug, and the base went
@@ -908,18 +956,20 @@ function Compose(props: {
                               />
 
                               {/* And what the work is pointed at, for the
-                                  Processes that are pointed at work already
-                                  somewhere else — `processes.ts`'s list, so a
+                                  Processes whose manifest says they are
+                                  pointed at work already somewhere else, so a
                                   Process that gains a target gains the field
                                   here without a line changing. Held on the
                                   device like everything else in this panel, and
                                   filled from the box while it is empty. */}
-                              <Show when={targeted(process())}>
+                              <Show when={targetedFor(chosen())}>
                                 <BranchField
                                   id="target"
                                   label="Target"
                                   class={setup.target!}
-                                  placeholder={TARGET}
+                                  placeholder={targetPlaceholder(
+                                    nounOf(repo()),
+                                  )}
                                   value={state().target}
                                   set={(target) => change({ target })}
                                 />
@@ -934,7 +984,7 @@ function Compose(props: {
                                 <BasePicker
                                   id="base-branch"
                                   label="Base branch"
-                                  repo={chosen()}
+                                  repo={registered()}
                                   chosen={state().base ?? RULE}
                                   pick={(branch) => change({ base: branch })}
                                 />
@@ -985,21 +1035,24 @@ function Compose(props: {
                   field in this row that is *not* remembered per repo: the
                   pairings are the same answer most of the time, and a Process is
                   the one thing about a Conversation likeliest to differ from the
-                  last. So it stands on Develop for every repo, and a picker left
-                  on it sends nothing when this is created. */}
+                  last. So it stands on the first Process offered for every repo,
+                  and a picker left on it sends nothing when this is created —
+                  the server prefills the same row where Develop is unticked.
+                  */}
               <ProcessPicker
-                chosen={process()}
+                chosen={chosen()}
                 disabled={make.isPending}
-                pick={(picked) => change({ process: picked })}
+                pick={(picked) => change({ process: picked.process })}
               />
 
               {/* And who runs it, which is one control: a picker per role the
-                  Process uses, in the shape the Process asks for — a panel behind
-                  one trigger where there are several, and the one picker itself
-                  where there is one. Both of those are [`ROLES`]'s to say and not
-                  this page's. The composer's own option drawn over what this
-                  device is holding rather than over a record, so the two pages
-                  cannot come to ask this question in two shapes.
+                  Process declares, in the shape the count of them asks for — a
+                  panel behind one trigger where there are several, and the one
+                  picker itself where there is one. Both of those are the
+                  manifest's to say and not this page's. The composer's own
+                  option drawn over what this device is holding rather than over
+                  a record, so the two pages cannot come to ask this question in
+                  two shapes.
 
                   Each picker stands on what the repo was last grilled with (or
                   its prefill, where nothing has grilled it) until it is touched,
@@ -1009,53 +1062,40 @@ function Compose(props: {
               <ProfileChoices>
                 {(saved) => (
                   <AgentOptions
-                    process={process()}
+                    roles={roles()}
                     saved={saved()}
                     // Composed off what the pickers are showing rather than off
                     // what the device is holding, so the trigger and the panel
                     // read as one thing: a page whose repo memory has not landed
                     // reads *Not chosen* until it does, and switching repos simply
                     // reads another memory.
-                    picked={{
-                      grilling: showing("grilling"),
-                      implementation: showing("implementation"),
-                      review: showing("review"),
-                    }}
+                    picked={Object.fromEntries(
+                      roles().map((role) => [role.role, showing(role.role)]),
+                    )}
                   >
                     {() => (
-                      <>
-                        {/* Drawn by the table rather than by a test for a Process:
-                            a Review has no round for a grilling to open, and it is
-                            the table that says so. */}
-                        <Show when={uses(process(), "grilling")}>
+                      <For each={roles()}>
+                        {/* Drawn by the manifest rather than by a test for a
+                            Process: a Review has no round for a grilling to
+                            open, and it is the manifest that says so. */}
+                        {(role) => (
                           <RolePicker
                             saved={saved()}
-                            role="grilling"
-                            label={label(process(), "grilling")}
-                            chosen={showing("grilling")}
-                            pick={(picked) => change({ grilling: picked })}
+                            role={role.role}
+                            label={label(roles().length, role)}
+                            away={away(role)}
+                            chosen={showing(role.role)}
+                            pick={(picked) =>
+                              change({
+                                pairings: {
+                                  ...state().pairings,
+                                  [role.role]: picked,
+                                },
+                              })
+                            }
                           />
-                        </Show>
-                        <Show when={uses(process(), "implementation")}>
-                          <RolePicker
-                            saved={saved()}
-                            role="implementation"
-                            label={label(process(), "implementation")}
-                            chosen={showing("implementation")}
-                            pick={(picked) => change({ implementation: picked })}
-                          />
-                        </Show>
-                        <Show when={uses(process(), "review")}>
-                          <RolePicker
-                            saved={saved()}
-                            role="review"
-                            label={label(process(), "review")}
-                            away={away(process(), "review")}
-                            chosen={showing("review")}
-                            pick={(picked) => change({ review: picked })}
-                          />
-                        </Show>
-                      </>
+                        )}
+                      </For>
                     )}
                   </AgentOptions>
                 )}

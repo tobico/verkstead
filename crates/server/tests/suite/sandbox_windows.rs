@@ -81,7 +81,7 @@ use verkstead_server::sandbox::{Bind, Executable, Homes, Reachable, Sandbox, off
 use verkstead_server::settings::Settings;
 use verkstead_server::skills::Skills;
 use verkstead_server::store;
-use verkstead_server::store::Lifecycle;
+use verkstead_server::store::State;
 
 /// The device every Conversation started here is ranked by, named the way a
 /// cluster names one (ADR-0020, *Ranks*).
@@ -464,9 +464,16 @@ impl Grilling {
 
         std::fs::write(worktree.join(MARKER), SAID).unwrap();
 
-        store::start_grilling(&self.pool, id, &commit, &worktree, &[])
-            .await
-            .unwrap();
+        store::start_in(
+            &self.pool,
+            id,
+            &store::State::named("grilling"),
+            &commit,
+            &worktree,
+            &[],
+        )
+        .await
+        .unwrap();
 
         self.made.lock().unwrap().push(id);
 
@@ -628,7 +635,7 @@ impl Grilling {
             &self.pool,
             &store::ProfileFacts {
                 name: Some("codex".to_owned()),
-                account: store::Account::Codex { home: codex },
+                account: store::Account::home(store::AgentType::CODEX, codex),
                 models: vec!["gpt-5-codex".to_owned()],
                 memory,
             },
@@ -678,7 +685,7 @@ impl Grilling {
             &self.pool,
             &store::ProfileFacts {
                 name: Some("opencode".to_owned()),
-                account: store::Account::OpenCode { home },
+                account: store::Account::home(store::AgentType::OPENCODE, home),
                 models: vec!["opencode/big-pickle".to_owned()],
                 memory,
             },
@@ -741,7 +748,7 @@ impl Grilling {
             &self.pool,
             &store::ProfileFacts {
                 name: Some("grok".to_owned()),
-                account: store::Account::Grok { home: grok },
+                account: store::Account::home(store::AgentType::GROK, grok),
                 models: vec!["grok-4.6".to_owned()],
                 memory,
             },
@@ -798,7 +805,7 @@ impl Grilling {
             &self.pool,
             &store::ProfileFacts {
                 name: Some("agy".to_owned()),
-                account: store::Account::Agy { home: gemini },
+                account: store::Account::home(store::AgentType::AGY, gemini),
                 models: vec!["gemini-3.8-flash-medium".to_owned()],
                 memory,
             },
@@ -845,7 +852,9 @@ impl Grilling {
         granted.extend(self.joined_entries());
         granted.extend([
             self.claude_dir().join(CREDENTIALS),
-            self.skills.path().to_owned(),
+            // The shipped pack, which is granted a pack at a time rather than
+            // as the whole skills directory.
+            self.skills.path().join("verkstead"),
             self.verkstead.path().to_owned(),
             self.writable.clone(),
             self.readable.clone(),
@@ -1022,10 +1031,7 @@ async fn grilling() -> Grilling {
         &pool,
         &store::ProfileFacts {
             name: Some("work".to_owned()),
-            account: store::Account::Claude {
-                claude_dir,
-                config_file,
-            },
+            account: store::Account::claude(claude_dir, config_file),
             models: vec!["claude-opus-5".to_owned()],
             memory: true,
         },
@@ -1059,9 +1065,16 @@ async fn grilling() -> Grilling {
         ],
     );
 
-    store::start_grilling(&pool, id, &commit, &worktree, &[])
-        .await
-        .unwrap();
+    store::start_in(
+        &pool,
+        id,
+        &store::State::named("grilling"),
+        &commit,
+        &worktree,
+        &[],
+    )
+    .await
+    .unwrap();
 
     let conversation = store::load_conversation(&pool, id)
         .await
@@ -1277,7 +1290,7 @@ async fn every_access_kind_is_classified_as_the_description_said() {
         file("config", profile.join(".claude.json")),
         directory("handoffs", fixture.handoffs_inside()),
         directory("bind", &fixture.writable),
-        directory("skills", fixture.skills.path()),
+        directory("skills", fixture.skills.path().join("verkstead")),
         directory("attachments", fixture.attachments_dir()),
         directory("readable-bind", &fixture.readable),
         file("verkstead", fixture.verkstead.path()),
@@ -2869,7 +2882,7 @@ async fn the_entries_a_crash_left_behind_are_swept_at_the_next_startup() {
 
     let granted = fixture.granted();
 
-    store::set_state(&fixture.pool, fixture.conversation.id, Lifecycle::Done)
+    store::set_state(&fixture.pool, fixture.conversation.id, "done")
         .await
         .expect("the Conversation to have finished");
 

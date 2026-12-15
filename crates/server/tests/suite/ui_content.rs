@@ -15,12 +15,13 @@
 //! viewer that draws the wrong thing.
 //!
 //! That fixture half is the one thing here that is not built everywhere: the
-//! settings fixture wants a `gh` to answer, and the stand-in for one is a shell
-//! script — see [`told_app`]. Everything the rest of this file asks is about
-//! what the server made of an agent's markup, which is the same answer on any
-//! machine. So the fixture test is left out on Windows and the long tail of
-//! helpers only it uses goes unused there, which is what this says rather than
-//! `cfg`-gating twenty of them one at a time.
+//! files it writes are committed, and they are committed from a Unix run — so a
+//! Windows one would only be a second machine writing the same bytes.
+//! Everything the rest of this file asks is about what the server made of an
+//! agent's markup, which is the same answer on any machine. So the fixture test
+//! is left out on Windows and the long tail of helpers only it uses goes unused
+//! there, which is what this says rather than `cfg`-gating twenty of them one
+//! at a time.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use std::path::Path;
@@ -46,8 +47,9 @@ use verkstead_server::peer::Members;
 use verkstead_server::peer::joining::Joins;
 use verkstead_server::platform::Platform;
 use verkstead_server::remote::Tailscale;
+use verkstead_server::stand_in::{Forge, GitHub, Said};
 use verkstead_server::{
-    Gh, open_database, router, router_answering_devices, router_asking_github, router_keeping,
+    open_database, router, router_answering_devices, router_asking_github, router_keeping,
     router_reading_tailscale, store,
 };
 
@@ -1076,15 +1078,17 @@ async fn where_the_ask_came_from_travels_with_it_and_nothing_does_when_there_is_
 #[tokio::test]
 async fn only_a_follow_ups_and_an_investigations_sets_carry_the_option() {
     for state in [
-        store::Lifecycle::Draft,
-        store::Lifecycle::Grilling,
-        store::Lifecycle::Implementing,
-        store::Lifecycle::Wrapping,
-        store::Lifecycle::Done,
-        store::Lifecycle::Closed,
+        store::State::draft(),
+        store::State::named("grilling"),
+        store::State::named("implementing"),
+        store::State::named("wrapping"),
+        store::State::done(),
+        store::State::closed(),
     ] {
         let (_dir, pool, app) = fresh_app().await;
-        store::set_state(&pool, ASKING_FROM, state).await.unwrap();
+        store::set_state(&pool, ASKING_FROM, state.clone())
+            .await
+            .unwrap();
 
         let (view, _) = set_json(&app, &pool, &full_grammar_set()).await;
         assert_eq!(
@@ -1095,16 +1099,18 @@ async fn only_a_follow_ups_and_an_investigations_sets_carry_the_option() {
 
     for (state, ending) in [
         (
-            store::Lifecycle::FollowUp,
+            store::State::named("follow-up"),
             verkstead_render::Ending::FollowUp,
         ),
         (
-            store::Lifecycle::Investigating,
+            store::State::named("investigating"),
             verkstead_render::Ending::Investigation,
         ),
     ] {
         let (_dir, pool, app) = fresh_app().await;
-        store::set_state(&pool, ASKING_FROM, state).await.unwrap();
+        store::set_state(&pool, ASKING_FROM, state.clone())
+            .await
+            .unwrap();
 
         let (view, _) = set_json(&app, &pool, &full_grammar_set()).await;
         assert_eq!(
@@ -1122,7 +1128,7 @@ async fn only_a_follow_ups_and_an_investigations_sets_carry_the_option() {
 #[tokio::test]
 async fn nothing_about_the_option_reaches_the_stored_set() {
     let (_dir, pool, app) = fresh_app().await;
-    store::set_state(&pool, ASKING_FROM, store::Lifecycle::FollowUp)
+    store::set_state(&pool, ASKING_FROM, store::State::named("follow-up"))
         .await
         .unwrap();
 
@@ -1650,6 +1656,7 @@ fn wrap_up_proposal() -> QuestionSet {
                         - **A roadmap** is more ceremony than two days of work needs\n"
                 .to_owned(),
             wants: Vec::new(),
+            offers: Vec::new(),
         }),
         project: Some("verkstead".to_owned()),
         branch: Some("usage-limits".to_owned()),
@@ -1768,10 +1775,9 @@ const FIXTURES: &str = "../../web/tests/fixtures";
 /// a run next week write the same bytes: every settling stamp is overwritten
 /// with a stated minute after the fact, and it is the viewer that words one.
 ///
-/// Written where the `gh` it needs can be a shell script — see [`told_app`] —
-/// which is both Unixes. The files are committed and the viewer's own job reads
-/// them, so what a Windows run would add is a second machine writing the same
-/// bytes.
+/// Written on both Unixes, which is where the files it writes are committed
+/// from. The viewer's own job reads them, so what a Windows run would add is a
+/// second machine writing the same bytes.
 #[cfg(unix)]
 #[tokio::test]
 async fn the_viewers_own_tests_are_fed_from_here() {
@@ -1870,7 +1876,7 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     // while it is answered, which is why this one is asked from a steered
     // Conversation rather than built differently.
     let (_dir, pool, app) = fresh_app().await;
-    store::set_state(&pool, ASKING_FROM, store::Lifecycle::FollowUp)
+    store::set_state(&pool, ASKING_FROM, store::State::named("follow-up"))
         .await
         .unwrap();
     let (_, json) = set_json(&app, &pool, &follow_up_round()).await;
@@ -1880,7 +1886,7 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     // other ending, so the page has both wordings to draw from the payload rather
     // than one of them and a guess.
     let (_dir, pool, app) = fresh_app().await;
-    store::set_state(&pool, ASKING_FROM, store::Lifecycle::Investigating)
+    store::set_state(&pool, ASKING_FROM, store::State::named("investigating"))
         .await
         .unwrap();
     let (_, json) = set_json(&app, &pool, &follow_up_round()).await;
@@ -1900,7 +1906,10 @@ async fn the_viewers_own_tests_are_fed_from_here() {
             .unwrap()
             .unwrap();
     }
-    write("repos.json", &get(&app, "/api/ui/repos").await);
+    write(
+        "repos.json",
+        &pin_origins(&get(&app, "/api/ui/repos").await),
+    );
 
     // The abandoned roadmaps: what a registered Repo holds that nothing is
     // driving, drawn as a notice under the new-conversation box.
@@ -2134,10 +2143,10 @@ async fn the_viewers_own_tests_are_fed_from_here() {
                 &pool,
                 &store::ProfileFacts {
                     name: Some(name.to_owned()),
-                    account: store::Account::Claude {
-                        claude_dir: std::path::PathBuf::from(format!("{home}/.claude")),
-                        config_file: std::path::PathBuf::from(format!("{home}/.claude.json")),
-                    },
+                    account: store::Account::claude(
+                        std::path::PathBuf::from(format!("{home}/.claude")),
+                        std::path::PathBuf::from(format!("{home}/.claude.json")),
+                    ),
                     models: models.iter().map(|model| (*model).to_owned()).collect(),
                     memory: true,
                 },
@@ -2152,6 +2161,10 @@ async fn the_viewers_own_tests_are_fed_from_here() {
         "profiles.json",
         &pin_health(&get(&app, "/api/ui/profiles").await),
     );
+
+    // And the harnesses the server can run, which every name, mark and path
+    // field the viewer draws is read off.
+    write("harnesses.json", &get(&app, "/api/ui/harnesses").await);
 
     let drafting =
         store::start_conversation(&pool, repos[0].id, "rate-limiting", THIS_DEVICE, None)
@@ -2274,9 +2287,10 @@ async fn the_viewers_own_tests_are_fed_from_here() {
         .await
         .unwrap();
 
-    store::start_grilling(
+    store::start_in(
         &pool,
         grilling,
+        &store::State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         std::path::Path::new("/var/lib/verkstead/worktrees/verkstead-outbound-retries"),
         &[],
@@ -2454,9 +2468,10 @@ async fn the_viewers_own_tests_are_fed_from_here() {
             .unwrap();
     }
 
-    store::start_grilling(
+    store::start_in(
         &pool,
         directing,
+        &store::State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         std::path::Path::new("/var/lib/verkstead/worktrees/verkstead-usage-limits"),
         &[store::CompanionWorktree {
@@ -2523,7 +2538,14 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     )
     .await
     .unwrap();
-    store::start_implementing(&pool, directing).await.unwrap();
+    store::transition(
+        &pool,
+        directing,
+        &store::State::named("grilling"),
+        &store::State::named("implementing"),
+    )
+    .await
+    .unwrap();
 
     // And the commits on its branch, which is what a session leaves behind
     // besides its output. Recorded here rather than made, exactly as the
@@ -2708,9 +2730,10 @@ async fn the_viewers_own_tests_are_fed_from_here() {
         std::fs::write(backlog.join(still_to_do), "# a task\n").unwrap();
     }
 
-    store::start_grilling(
+    store::start_in(
         &pool,
         tasked,
+        &store::State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         &worktree,
         &[],
@@ -2752,7 +2775,14 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     // handed over a second time.
     store::record_backlog(&pool, tasked).await.unwrap();
 
-    store::start_implementing(&pool, tasked).await.unwrap();
+    store::transition(
+        &pool,
+        tasked,
+        &store::State::named("grilling"),
+        &store::State::named("implementing"),
+    )
+    .await
+    .unwrap();
 
     write(
         "conversations.json",
@@ -2882,16 +2912,24 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     let worktree = _dir.path().join("worktrees/verkstead-deferred-asks");
     std::fs::create_dir_all(&worktree).unwrap();
 
-    store::start_grilling(
+    store::start_in(
         &pool,
         waiting,
+        &store::State::named("grilling"),
         "9e6cb584eeb157fd49f0c36e00bf87783fa2bfab",
         &worktree,
         &[],
     )
     .await
     .unwrap();
-    store::start_implementing(&pool, waiting).await.unwrap();
+    store::transition(
+        &pool,
+        waiting,
+        &store::State::named("grilling"),
+        &store::State::named("implementing"),
+    )
+    .await
+    .unwrap();
 
     let printed = "Usage limit reached · continuing automatically at 3pm · esc to cancel";
 
@@ -2972,9 +3010,10 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     )
     .await
     .unwrap();
-    store::start_grilling(
+    store::start_in(
         &pool,
         wrapping,
+        &store::State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         std::path::Path::new("/var/lib/verkstead/worktrees/verkstead-rate-limiting"),
         &[],
@@ -2984,7 +3023,14 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     store::pick_direction(&pool, wrapping, verkstead_schema::Direction::TaskList)
         .await
         .unwrap();
-    store::start_implementing(&pool, wrapping).await.unwrap();
+    store::transition(
+        &pool,
+        wrapping,
+        &store::State::named("grilling"),
+        &store::State::named("implementing"),
+    )
+    .await
+    .unwrap();
 
     store::record_commit(
         &pool,
@@ -3017,6 +3063,7 @@ async fn the_viewers_own_tests_are_fed_from_here() {
             base: None,
             repo: None,
         },
+        &store::State::named("wrapping"),
     )
     .await
     .unwrap();
@@ -3089,7 +3136,9 @@ async fn the_viewers_own_tests_are_fed_from_here() {
             .await
             .unwrap();
     }
-    store::finish_wrap_up(&pool, wrapping).await.unwrap();
+    store::finish_wrap_up(&pool, wrapping, &store::State::named("wrapping"))
+        .await
+        .unwrap();
 
     // The suite went green on the way, which is what settling the checks above
     // means: the last thing the watcher wrote down before it stopped watching,
@@ -3102,7 +3151,9 @@ async fn the_viewers_own_tests_are_fed_from_here() {
         &pool,
         wrapping,
         verkstead_store::Steer {
-            target: store::Lifecycle::Grilling,
+            target: store::State::named("grilling"),
+            opens_a_round: false,
+            wraps_up: false,
             pairings: &[],
             brief: Some("# Rate limiting, per account\n\n"),
             instruction: None,
@@ -3191,9 +3242,16 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     // A roadmap pick records the direction and moves nothing: the grilling
     // session writes the roadmap itself, so the Conversation says it is grilling
     // until the pull request that follows the roadmap is recorded.
-    store::start_grilling(&pool, staged, &base, &worktree, &[])
-        .await
-        .unwrap();
+    store::start_in(
+        &pool,
+        staged,
+        &store::State::named("grilling"),
+        &base,
+        &worktree,
+        &[],
+    )
+    .await
+    .unwrap();
     store::pick_direction(&pool, staged, verkstead_schema::Direction::Roadmap)
         .await
         .unwrap();
@@ -3302,16 +3360,10 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     write("settings-unset.json", &get(&app, "/api/ui/settings").await);
 
     // And a language an installer wrote a descriptor for, hand-edited into the
-    // file the way one really is — there being no editor for it here. What the
-    // page draws of it is its label and its box, which is what the fixture the
-    // viewer's tests read has to carry: Rust alone would prove only that the
-    // page can draw the language it was written around.
-    //
-    // **With a size on it**, which is the key the page draws no field for here:
-    // nothing reads this one's size, its descriptor naming no sccache
-    // capability, and a save still has to put it back. So the fixture carries a
-    // size somebody configured that the pane never shows — see `held.ts`, which
-    // is what sends it.
+    // file the way one really is — there being no editor for it here. It is a
+    // Language plugin of its own on the Plugins page, its size taken up into
+    // that plugin's record; the settings still list it beside the built-ins,
+    // which is what the Sandbox card's sccache line reads.
     std::fs::write(
         told_dir.path().join("config.yaml"),
         "languages:\n  gleam:\n    label: Gleam\n    size: 8G\n    detect:\n      \
@@ -3319,6 +3371,19 @@ async fn the_viewers_own_tests_are_fed_from_here() {
          authors:\n  - id: 3f2c9a4e-8d1b-4c7a-9e2f-5b6d7c8e9f01\n",
     )
     .unwrap();
+
+    // And Rust's size, which is its plugin's `size` setting, saved on the Rust
+    // & C/C++ pane: a store an sccache bounds with a size somebody typed. The
+    // save holds the plugins' records too, so the read below is of them
+    // whenever the router's own load of them lands.
+    post(
+        &app,
+        "/api/ui/plugins/795515ae-96cd-4d7c-8071-e6753b3f4624/settings",
+        &serde_json::json!({ "fields": [
+            { "key": "size", "value": { "kind": "Size", "value": "50G" } },
+        ] }),
+    )
+    .await;
 
     // And of one that has been told both — about the one Author, which is
     // there already so that its uuid is pinned rather than minted. The token goes in through the endpoint
@@ -3334,17 +3399,10 @@ async fn the_viewers_own_tests_are_fed_from_here() {
                 "name": "Ada Lovelace",
                 "email": "ada@example.com",
             },
-            "github_token": { "Set": { "token": "ghp_0123456789abcdef" } },
-            // Every language the page was given, which is how it saves: the
-            // switch and the size of each, and the size of **every** one of them
-            // whether the pane drew a field for it or not — see `held.ts`'s
-            // `asEdit`. So the fixture carries a size the human typed on Rust,
-            // whose store an sccache bounds, a size on an installer's own
-            // language, and `settings-unset.json` above for the defaults.
-            "languages": [
-                { "name": "rust", "enabled": true, "size": "50G" },
-                { "name": "gleam", "enabled": true, "size": "8G" },
-            ],
+            "tokens": [{
+                "forge": verkstead_server::plugins::built_in::GITHUB,
+                "token": { "Set": { "token": "ghp_0123456789abcdef" } },
+            }],
             // And a Cleanup somebody has been through: both durations typed and
             // the delete turned on, for the reason the size above is typed —
             // this is the fixture of a Verkstead that has been told everything,
@@ -4381,10 +4439,10 @@ async fn a_shared_profiles_app() -> (tempfile::TempDir, Router) {
                 &pool,
                 &store::ProfileFacts {
                     name: Some(name.to_owned()),
-                    account: store::Account::Claude {
-                        claude_dir: std::path::PathBuf::from(format!("{home}/.claude")),
-                        config_file: std::path::PathBuf::from(format!("{home}/.claude.json")),
-                    },
+                    account: store::Account::claude(
+                        std::path::PathBuf::from(format!("{home}/.claude")),
+                        std::path::PathBuf::from(format!("{home}/.claude.json")),
+                    ),
                     models: models.iter().map(|model| (*model).to_owned()).collect(),
                     memory: true,
                 },
@@ -4421,10 +4479,10 @@ async fn a_shared_profiles_app() -> (tempfile::TempDir, Router) {
         A_MEMBER,
         &store::ProfileFacts {
             name: Some("personal".to_owned()),
-            account: store::Account::Claude {
-                claude_dir: std::path::PathBuf::from("/home/you/accounts/personal/.claude"),
-                config_file: std::path::PathBuf::from("/home/you/accounts/personal/.claude.json"),
-            },
+            account: store::Account::claude(
+                std::path::PathBuf::from("/home/you/accounts/personal/.claude"),
+                std::path::PathBuf::from("/home/you/accounts/personal/.claude.json"),
+            ),
             models: vec!["claude-opus-5".to_owned()],
             memory: true,
         },
@@ -4817,15 +4875,13 @@ fn pin_under(json: &str, made: &Path, at: &str) -> String {
     json.replace(made, at)
 }
 
-/// A server keeping settings files of its own, whose `gh` answers `gh api user`
-/// as one stated account.
+/// A server keeping settings files of its own, whose GitHub answers `/user` as
+/// one stated account.
 ///
-/// The stub is what lets a fixture carry a verified token without a network or
-/// somebody's credentials — what a token really verifies as is
-/// `tests/suite/settings.rs`'s subject, and this is only the shape of the answer.
-///
-/// A `/bin/sh` script, which is what keeps it and its one caller off Windows.
-#[cfg(unix)]
+/// The stand-in is what lets a fixture carry a verified token without a network
+/// or somebody's credentials — what a token really verifies as is
+/// `tests/suite/settings.rs`'s subject, and this is only the shape of the
+/// answer.
 async fn told_app() -> (tempfile::TempDir, Router) {
     let dir = tempfile::tempdir().unwrap();
     let pool = open_database(&dir.path().join("verkstead.db"))
@@ -4833,16 +4889,12 @@ async fn told_app() -> (tempfile::TempDir, Router) {
         .unwrap();
     let data_dir = dir.path().to_owned();
 
-    let gh = Gh::running(vec![
-        "/bin/sh".to_owned(),
-        "-c".to_owned(),
-        r#"printf '{"login":"ada"}'"#.to_owned(),
-        // `sh -c` gives `$0` the script's own name, so what Verkstead passes
-        // lands in `$1` onwards.
-        "gh".to_owned(),
-    ]);
+    let github = GitHub::saying(Said::This(r#"{"login":"ada"}"#.to_owned())).await;
 
-    (dir, router_asking_github(pool, data_dir, gh))
+    (
+        dir,
+        router_asking_github(pool, data_dir, Forge::standing_in(&github)),
+    )
 }
 
 /// Pin when `secrets.yaml` was written, which is the file's own modification
@@ -4860,16 +4912,20 @@ fn pin_written_at(json: &str, under: &str) -> String {
     };
 
     assert!(
-        settings["github_token"].get("at").is_some(),
+        settings["tokens"]
+            .as_array()
+            .is_some_and(|tokens| !tokens.is_empty()),
         "no saved token here to pin:\n{settings}"
     );
-    settings["github_token"]["at"] = "2026-08-03T09:07:11.000Z".into();
+    for token in settings["tokens"].as_array_mut().into_iter().flatten() {
+        token["saved"]["at"] = "2026-08-03T09:07:11.000Z".into();
+    }
 
     // And every Author's in the list, which is the same stamp read off the
     // same file.
     for author in settings["authors"].as_array_mut().into_iter().flatten() {
-        if author["github_token"].get("at").is_some() {
-            author["github_token"]["at"] = "2026-08-03T09:07:11.000Z".into();
+        for token in author["tokens"].as_array_mut().into_iter().flatten() {
+            token["saved"]["at"] = "2026-08-03T09:07:11.000Z".into();
         }
     }
 
@@ -4988,37 +5044,38 @@ async fn numbered(pool: &SqlitePool, profiles: Vec<store::Profile>) -> Vec<store
 /// Readiness is pinned to what it would be with the pairs mended rather than to
 /// `true`: it turns on the Conversation still drafting as well, and a
 /// Conversation that has started is not ready to start again.
+///
+/// **The Pairings are read as the view sends them** — one row per role the
+/// Conversation's Process declares, each carrying what was picked for it
+/// (ADR-0030, *Process*). So is the state, which is the word the record holds
+/// rather than a variant: a payload read against the three role fields and the
+/// spelling `Draft` is a payload nothing is pinned in, which is a fixture of
+/// broken accounts that is never ready to start.
 fn pin_health(json: &str) -> String {
     let mut payload: serde_json::Value = serde_json::from_str(json).unwrap();
 
-    // A list of Profiles, or one Conversation carrying the three Pairings it
-    // has chosen — whose Profile half is the one the filesystem has an opinion
-    // of.
+    // A list of Profiles, or one Conversation carrying a Pairing per role —
+    // whose Profile half is the one the filesystem has an opinion of.
     match payload.as_array_mut() {
         Some(rows) => rows.iter_mut().for_each(mend),
         None => {
-            let mut ready = payload["state"] == "Draft";
+            let mut ready = payload["state"] == store::State::DRAFT;
 
-            for role in [
-                "grilling_pairing",
-                "implementation_pairing",
-                "review_pairing",
-            ] {
-                match payload.get_mut(role) {
-                    // The row that runs no session, which the grilling role has
-                    // one of: a choice made, so readiness stands, and nothing
-                    // the filesystem has an opinion of.
-                    Some(picked) if *picked == "Skipped" => {}
+            for role in payload["pairings"].as_array_mut().into_iter().flatten() {
+                let picked = &mut role["picked"];
 
-                    // A Pairing under such a role, which arrives wrapped in
-                    // which of the three rows was picked.
-                    Some(picked) if picked.get("Under").is_some() => {
-                        mend(&mut picked["Under"]["profile"])
+                // What `profiles::every_role_settled` asks of each row, with
+                // the one thing the filesystem decides mended first: a row that
+                // runs no session at all is settled, a Pairing is settled once
+                // it names a model and its account is where it was left, and a
+                // role nothing was picked for is what a Start waits on.
+                match picked {
+                    _ if *picked == "Skipped" => {}
+
+                    _ if picked.get("Under").is_some() => {
+                        mend(&mut picked["Under"]["profile"]);
+                        ready &= !picked["Under"]["model"].is_null();
                     }
-
-                    // And one under a role with no such row, which is the
-                    // Pairing on its own.
-                    Some(picked) if picked.is_object() => mend(&mut picked["profile"]),
 
                     // Nothing picked, however it is spelled.
                     _ => ready = false,
@@ -5212,9 +5269,10 @@ async fn coded(pool: &SqlitePool, under: &Path) -> i64 {
         ],
     );
 
-    store::start_grilling(
+    store::start_in(
         pool,
         conversation,
+        &store::State::named("grilling"),
         &base,
         &worktree,
         &[store::CompanionWorktree {
@@ -5284,6 +5342,37 @@ fn mend(profile: &mut serde_json::Value) {
     );
     profile["broken"] = serde_json::Value::Null;
     profile["login"] = true.into();
+}
+
+/// Pin the GitHub repository each Repo row's origin names, which is the other
+/// thing in these fixtures a filesystem decides.
+///
+/// The Repo list asks `git remote get-url origin` in each Repo's own directory
+/// — the one read no other page makes — and these two are paths under
+/// `/srv/repos` that nothing is at. Nothing, that is, except on a box that
+/// keeps its checkouts there: `/srv/repos/verkstead` is this very repository on
+/// one of those, and the row came out naming its origin. A fixture written on
+/// such a machine says *tobico/verkstead* and one written on a runner says
+/// nothing, and whichever is committed, the drift check fails on the other kind
+/// of box.
+///
+/// So the answer is stated, and it is the one every other payload here already
+/// gives: no Repo in these fixtures has an origin, these being paths nothing is
+/// at. What a Repo with one looks like is `tests/suite/repos.rs`'s subject,
+/// over repositories it makes.
+fn pin_origins(json: &str) -> String {
+    let mut payload: serde_json::Value = serde_json::from_str(json).unwrap();
+
+    for row in payload.as_array_mut().unwrap() {
+        assert!(
+            row.get("github").is_some(),
+            "no Repo row here to pin:\n{row}"
+        );
+
+        row["github"] = serde_json::Value::Null;
+    }
+
+    serde_json::to_string(&payload).unwrap()
 }
 
 /// Pin the times a Conversation's Timeline carries, so the fixture does not

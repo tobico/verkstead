@@ -44,20 +44,21 @@ use verkstead_render::{
     ConversationSteered, ConversationStopped, ConversationUnarchived, ConversationView, Creation,
     Cursor, DevicesView, DiskUse, DroppedRow, Eviction, FileDeleted, FileDeleting, FileListsView,
     FileMade, FileMaking, FileReading, FileRenamed, FileRenaming, FileRootsView, FileStatusView,
-    FileWrite, FileWritten, FolderListing, GrillingStarted, HeaderEdit, IgnoreRule,
-    IgnoredCommentsEdit, InstallPress, InstructionsEdit, LanguageCleared, LanguageEdit,
-    LanguageView, Lifecycle, Locked, McpHeader, McpServer, McpServerEdit, McpServersEdit,
+    FileWrite, FileWritten, FolderListing, ForgeToken, ForgeTokenEdit, ForgeVerified,
+    GrillingStarted, HeaderEdit, IgnoreRule, IgnoredCommentsEdit, InstallPress, InstructionsEdit,
+    LanguageCleared, LanguageView, Locked, McpHeader, McpServer, McpServerEdit, McpServersEdit,
     MemoryCeilingView, Merging, MissedOut, NewAdoption, NewAnnex, NewCompanion, NewConversation,
-    NewJoin, NewRank, OpenTerminal, PairingView, Parked, PendingSteerView, Permitting, Picking,
-    Process, ProcessChoice, ProcessPicked, ProfileChoice, ProfileEdit, ProfileEntry, PushKey,
-    Registration, RemoteBanner, RemoteView, RepoChoice, RepoEntry, RepoSwitched, Resolved, Resumed,
-    RoleChoice, RuleField, RuleRefused, Running, RunningOn, ServeEdit, ServePress, ServerAttached,
-    ServerField, ServerRefused, ServerRemoved, SetReading, SetView, SettingsEdit, SettingsSaved,
-    SettingsView, ShareCommented, SharePublished, SharedCommit, SharedConversation, ShowArchived,
-    ShowingArchived, SizeRefused, Standing, SteerCancelled, SteerForm, SteerOpened,
-    SteerPairingView, SteerSaved, SteerSubmission, StoreView, Submitted, Subscribed, Subscription,
-    TakenUp, TargetNamed, TargetRecorded, TerminalOpened, TimelineEvent, TokenEdit, TokenSaved,
-    TransferredTo, Transferring, UnreadEntry, UnreadableSet, Unsubscribe, UpdateNotice, Verified,
+    NewJoin, NewRank, OfferedPack, OpenTerminal, PackAttached, PackRemoved, PairingView, Parked,
+    PendingSteerView, Permitting, Picking, ProcessChoice, ProcessEntry, ProcessPicked, ProfileEdit,
+    ProfileEntry, ProvidedProcess, PushKey, Registration, RemoteBanner, RemoteView, RepoChoice,
+    RepoEntry, RepoSwitched, Resolved, Resumed, RoleChoice, RuleField, RuleRefused, Running,
+    ServeEdit, ServePress, ServerAttached, ServerField, ServerRefused, ServerRemoved, SetReading,
+    SetView, SettingsEdit, SettingsSaved, SettingsView, ShareCommented, SharePublished,
+    SharedCommit, SharedConversation, ShowArchived, ShowingArchived, Standing, SteerCancelled,
+    SteerForm, SteerOpened, SteerPairingView, SteerSaved, SteerSubmission, StoreView, Submitted,
+    Subscribed, Subscription, TakenUp, TargetNamed, TargetRecorded, TerminalOpened, TimelineEvent,
+    TokenEdit, TokenForge, TokenSaved, TransferredTo, Transferring, UnreadableSet, Unsubscribe,
+    UpdateNotice, Verified,
 };
 use verkstead_schema::{ApiError, Nudge, Response};
 
@@ -471,6 +472,20 @@ pub(crate) fn routes() -> axum::Router<AppState> {
             "/api/ui/conversations/{id}/mcp-servers/{name}/remove",
             post(detach_server),
         )
+        // And the Skill Packs, the third thing the one Attach control puts
+        // on the work — by name in the path, for the servers' reason, and
+        // frozen with the Brief the same way.
+        .route(
+            "/api/ui/conversations/{id}/skill-packs/{name}",
+            post(attach_pack),
+        )
+        .route(
+            "/api/ui/conversations/{id}/skill-packs/{name}/remove",
+            post(detach_pack),
+        )
+        // And which packs the menu offers: those the installed plugins
+        // loaded on this device, read as the menu is drawn.
+        .route("/api/ui/skill-packs", get(skill_packs))
         // And which Repo the work is in at all, which is the first thing the
         // Repo panel asks and the one the branch and the base below it are
         // facts about. Refused from the moment there is a checkout, like both
@@ -644,18 +659,15 @@ pub(crate) fn routes() -> axum::Router<AppState> {
             "/api/ui/conversations/{id}/steer/submit",
             post(steer_submit),
         )
+        // One route for every role, named by the role: which roles a
+        // Conversation has is its Process's to say, so three routes would be
+        // three of the roles Verkstead happens to know.
         .route(
-            "/api/ui/conversations/{id}/grilling-pairing",
-            post(choose_grilling_pairing),
+            "/api/ui/conversations/{id}/pairings/{role}",
+            post(choose_pairing),
         )
-        .route(
-            "/api/ui/conversations/{id}/implementation-pairing",
-            post(choose_implementation_pairing),
-        )
-        .route(
-            "/api/ui/conversations/{id}/review-pairing",
-            post(choose_review_pairing),
-        )
+        .route("/api/ui/harnesses", get(harnesses))
+        .route("/api/ui/processes", get(processes))
         .route("/api/ui/profiles", get(profiles).post(create_profile))
         // What an account the form names can run, asked of its harness — see
         // [`crate::models`].
@@ -872,6 +884,10 @@ pub(crate) fn routes() -> axum::Router<AppState> {
             "/api/ui/devices/members/{device}/unlink",
             post(unlink_device),
         )
+        // And the Plugins section: the installed list, the consent card read
+        // off a path, Install, Update and the checkbox — see
+        // [`crate::plugins::installed`].
+        .merge(crate::plugins::installed::routes())
 }
 
 /// `GET /api/ui/sets/{id}` — one Set, rendered, with where it stands.
@@ -973,26 +989,27 @@ pub(crate) async fn set_reading(
     );
 
     // Whether the closing section carries the Nothing-else option, and which
-    // ending it would bring about — a fact about the Conversation rather than
-    // about the Set: a follow-up's rounds and an investigation's are both
-    // ordinary Sets, and what makes one either is where the work stands while it
-    // is being answered. A Conversation that cannot be read draws no option,
-    // which is what every state but those two gets anyway.
-    let lifecycle = match store::state(&state.pool, conversation).await {
-        Ok(state) => state,
+    // ending it would bring about — a fact about what is *running* rather than
+    // about the Set or about what the state is called: a follow-up's rounds and
+    // an investigation's are both ordinary Sets asked from the one Follow-up
+    // rounds Activity, and its options are what say which (Set 1765, Q29). A
+    // Conversation that cannot be read draws no option, which is what every
+    // state running something else gets anyway.
+    let ending = crate::processes::ending(state, conversation).await;
+
+    // And whether the Conversation has been closed, which is what strikes an
+    // addition nothing is ever going to apply — a word of Verkstead's own
+    // whatever the Process, so it is read as one.
+    let closed = match store::state(&state.pool, conversation).await {
+        Ok(state) => state.is_some_and(|state| state == store::State::CLOSED),
         Err(error) => {
             tracing::error!(
                 error = ?error,
                 conversation,
-                "reading where a Set's Conversation stands failed"
+                "reading whether a Set's Conversation is closed failed"
             );
-            None
+            false
         }
-    };
-    let ending = match lifecycle {
-        Some(store::Lifecycle::FollowUp) => Some(verkstead_render::Ending::FollowUp),
-        Some(store::Lifecycle::Investigating) => Some(verkstead_render::Ending::Investigation),
-        _ => None,
     };
 
     // And the files the human put on its Answers, which the sheet draws under
@@ -1021,9 +1038,9 @@ pub(crate) async fn set_reading(
     };
     // What a lock, or the Conversation closing, left unapplied is struck on the
     // record: nothing is ever going to put it on.
-    let additions = match (&standing, lifecycle) {
+    let additions = match (&standing, closed) {
         (verkstead_render::Standing::LockedUnanswered(_), _)
-        | (verkstead_render::Standing::Waiting(_), Some(store::Lifecycle::Closed)) => {
+        | (verkstead_render::Standing::Waiting(_), true) => {
             crate::answer_additions::unapplied(additions)
         }
         _ => additions,
@@ -1032,6 +1049,13 @@ pub(crate) async fn set_reading(
         Ok(servers) => servers,
         Err(error) => {
             tracing::error!(error = ?error, set_id = id, "reading a Set's Conversation's servers failed");
+            return Err(unavailable("The question set couldn't be read."));
+        }
+    };
+    let packs = match store::skill_packs(&state.pool, conversation).await {
+        Ok(packs) => packs,
+        Err(error) => {
+            tracing::error!(error = ?error, set_id = id, "reading a Set's Conversation's skill packs failed");
             return Err(unavailable("The question set couldn't be read."));
         }
     };
@@ -1086,6 +1110,7 @@ pub(crate) async fn set_reading(
 
     let view: SetView = match view {
         Ok(view) => SetView {
+            packs,
             by_verkstead,
             lock_line,
             ..view
@@ -1146,11 +1171,16 @@ async fn submit_response(
     };
 
     // Every question before anything is stored: a server gone from the settings
-    // since it was picked refuses the Submit by name. See
-    // [`crate::answer_additions::undeclared`].
+    // since it was picked, or a pack no longer installed, refuses the Submit by
+    // name. See [`crate::answer_additions::undeclared`].
     match crate::answer_additions::undeclared(&state, id).await {
         Ok(None) => {}
-        Ok(Some(name)) => return Json(Submitted::ServerGone(name)).into_response(),
+        Ok(Some(crate::answer_additions::Gone::Server(name))) => {
+            return Json(Submitted::ServerGone(name)).into_response();
+        }
+        Ok(Some(crate::answer_additions::Gone::Pack(name))) => {
+            return Json(Submitted::PackGone(name)).into_response();
+        }
         Err(error) => {
             tracing::error!(error = ?error, set_id = id, "reading what was picked on a Set failed");
             return unavailable("The response couldn't be taken.");
@@ -1242,10 +1272,17 @@ async fn repos(State(state): State<AppState>) -> HttpResponse {
     // Each row asks git for its origin, so the list is read off the runtime's
     // own threads.
     let authors = state.settings.config().authors().to_vec();
+    let enabled = match crate::forges::enabled(&state).await {
+        Ok(enabled) => enabled,
+        Err(error) => {
+            tracing::error!(error = ?error, "reading which forges are enabled failed");
+            return unavailable("The registered repos couldn't be read.");
+        }
+    };
     let rows = tokio::task::spawn_blocking(move || {
         repos
             .into_iter()
-            .map(|repo| crate::repos::listed(repo, &authors))
+            .map(|repo| crate::repos::listed(repo, &authors, &*state.github, &enabled))
             .collect::<Vec<RepoEntry>>()
     })
     .await;
@@ -1359,6 +1396,7 @@ async fn register_repo(
 ) -> HttpResponse {
     match crate::repos::register(
         &state.pool,
+        &crate::forges::enabled_now(&state).await,
         &state.settings.config(),
         &registration.path,
         registration.author.as_deref(),
@@ -1387,7 +1425,7 @@ async fn register_repo(
 /// The author is read at the moment of the call rather than held from startup,
 /// the way a publish reads it: somebody filling the settings in and coming
 /// straight back has an author. The token the `gh` authenticates as is read the
-/// same way and for the same reason — see [`crate::github`].
+/// same way and for the same reason — see [`crate::forges`].
 async fn create_repo(
     State(state): State<AppState>,
     Json(creation): Json<Creation>,
@@ -1396,8 +1434,9 @@ async fn create_repo(
 
     match crate::repos::create(
         &state.pool,
+        &crate::forges::enabled_now(&state).await,
         &config,
-        &state.github,
+        &*state.github,
         &creation,
         // What the Repo pane this comes back with says is waiting in it, which is
         // bounded by the same section of Settings the notice is — see
@@ -1426,7 +1465,9 @@ async fn create_repo(
 async fn clone_repo(State(state): State<AppState>, Json(cloning): Json<Cloning>) -> HttpResponse {
     let config = state.settings.config();
 
-    match crate::repos::clone(&state.pool, &config, &state.github, &cloning).await {
+    let enabled = crate::forges::enabled_now(&state).await;
+
+    match crate::repos::clone(&state.pool, &enabled, &config, &*state.github, &cloning).await {
         Ok(outcome) => Json(outcome).into_response(),
         Err(error) => {
             tracing::error!(error = ?error, "cloning a Repo failed");
@@ -1485,6 +1526,7 @@ async fn edit_author(
 ) -> HttpResponse {
     let settings = state.settings.clone();
     let gh = state.github.clone();
+    let forges = crate::forges::taking_tokens(&state).await;
 
     let saved = async {
         let author = crate::settings::Author::of(
@@ -1502,25 +1544,33 @@ async fn edit_author(
             return Ok::<_, anyhow::Error>(AuthorEdited::NoSuchAuthor);
         }
 
-        // The token into `secrets.yaml` first, so that the record written
-        // after it says whether the file holds one — the two together, so the
+        // What each Forge makes of a token set, before anything is written —
+        // a token short of its Forge's scopes is refused and never written.
+        let (writes, verified) = {
+            let gh = gh.clone();
+            let forges = forges.clone();
+            let tokens = edit.tokens.clone();
+
+            tokio::task::spawn_blocking(move || token_verdicts(&*gh, &forges, &tokens)).await?
+        };
+
+        // The tokens into `secrets.yaml` first, so that the record written
+        // after it says whether the file holds them — the two together, so the
         // copying never reads one without the other.
         let _writing = crate::replicating::authors::writing_held().await;
 
-        let token = match &edit.github_token {
-            TokenEdit::Keep => None,
-            TokenEdit::Set { token } => Some(Some(token.clone())),
-            TokenEdit::Clear => Some(None),
-        };
+        let token_moved = !writes.is_empty();
 
-        let token_moved = token.is_some();
-
-        if let Some(token) = token {
+        if token_moved {
             let settings = settings.clone();
             let id = id.clone();
 
-            tokio::task::spawn_blocking(move || settings.setting_author_token(&id, token))
-                .await??;
+            tokio::task::spawn_blocking(move || {
+                writes.into_iter().try_for_each(|(forge, token)| {
+                    settings.setting_author_token_on(&id, &forge, token)
+                })
+            })
+            .await??;
         }
 
         let written = crate::replicating::authors::edited(
@@ -1537,24 +1587,6 @@ async fn edit_author(
         if matches!(written, Written::Absent | Written::Removed) {
             return Ok(AuthorEdited::NoSuchAuthor);
         }
-
-        // Read back off the file rather than taken from the request, for the
-        // settings save's reason: a token of whitespace is nothing configured.
-        let verified = match &edit.github_token {
-            TokenEdit::Set { .. } => {
-                let settings = settings.clone();
-                let id = id.clone();
-
-                tokio::task::spawn_blocking(move || {
-                    settings
-                        .secrets()
-                        .author_token(&id)
-                        .map(|token| verifying(&gh, token))
-                })
-                .await?
-            }
-            TokenEdit::Keep | TokenEdit::Clear => None,
-        };
 
         Ok(AuthorEdited::Saved { verified })
     }
@@ -1658,6 +1690,7 @@ async fn repoint_repo(
 
     match crate::repos::repoint(
         &state.pool,
+        &crate::forges::enabled_now(&state).await,
         &state.settings.config(),
         id,
         &repointing.author,
@@ -1802,7 +1835,13 @@ async fn conversations(
                 branch_named: conversation.branch_named,
                 naming: conversation.naming,
                 repo: conversation.repo,
-                state: row_state(conversation.id, conversation.state),
+                state: conversation.state.stored().to_owned(),
+                // And which Process to read that word against, as the plugin
+                // providing it: a plugin's names itself, and one of
+                // Verkstead's own is the built-in plugin that holds it. The
+                // row's word is read off that Process's manifest either way
+                // (Set 1765, Q29).
+                process: provided(&conversation.process),
                 working,
                 // Idle is a thing a running session is, and the two sets are
                 // read a moment apart — so the pair is made consistent here
@@ -2035,6 +2074,9 @@ pub(crate) async fn conversation_view(
         }
     };
 
+    // Where the Steer form may send it, out of its Process's steer marks.
+    let steer_rows = crate::steering::rows(state, &conversation);
+
     // Which of this Conversation's output Events is still being written into,
     // which is a question about a process rather than about the record: a
     // restarted server has no sessions, and every Capture it holds is of one
@@ -2108,37 +2150,33 @@ pub(crate) async fn conversation_view(
 
     // The Pairings are read as rows rather than as ids: what the pane says
     // about a Profile, and whether it can still be run under, is the same
-    // reading the Profile list gets.
-    let grilling_pairing = match crate::profiles::pairing(state, conversation.grilling_pairing)
+    // reading the Profile list gets. One per role the Process declares, in the
+    // order its manifest writes them, which is the order the Agent control
+    // draws their pickers in.
+    let mut pairings: Vec<verkstead_render::RolePairingView> = Vec::new();
+
+    for role in crate::processes::roles(state, &conversation.process) {
+        let picked = match crate::profiles::picked(
+            state,
+            crate::conversations::picked_for(&conversation, &store::Role::named(&role.name)),
+        )
         .await
-    {
-        Ok(pairing) => pairing,
-        Err(error) => {
-            tracing::error!(error = ?error, conversation_id = id, "reading a grilling Pairing failed");
-            return Err(unavailable("The conversation couldn't be read."));
-        }
-    };
+        {
+            Ok(picked) => picked,
+            Err(error) => {
+                tracing::error!(error = ?error, conversation_id = id, role = role.name, "reading a Pairing failed");
+                return Err(unavailable("The conversation couldn't be read."));
+            }
+        };
 
-    let implementation_pairing = match crate::profiles::pairing(
-        state,
-        conversation.implementation_pairing,
-    )
-    .await
-    {
-        Ok(pairing) => pairing,
-        Err(error) => {
-            tracing::error!(error = ?error, conversation_id = id, "reading an implementation Pairing failed");
-            return Err(unavailable("The conversation couldn't be read."));
-        }
-    };
-
-    let review_pairing = match crate::profiles::picked(state, conversation.review_pairing).await {
-        Ok(pairing) => pairing,
-        Err(error) => {
-            tracing::error!(error = ?error, conversation_id = id, "reading a review Pairing failed");
-            return Err(unavailable("The conversation couldn't be read."));
-        }
-    };
+        pairings.push(verkstead_render::RolePairingView {
+            role: role.name,
+            label: role.label,
+            building: role.building,
+            away: role.away,
+            picked,
+        });
+    }
 
     // What the worktree holds rather than what the record remembers: the
     // backlog, as `.tasks/` stands right now. Read off the filesystem for the
@@ -2356,13 +2394,11 @@ pub(crate) async fn conversation_view(
         .unwrap_or_default();
 
     let ready_to_grill = crate::conversations::ready_to_grill(
-        conversation.state,
-        conversation.process,
-        grilling_pairing.as_ref(),
-        implementation_pairing.as_ref(),
-        &review_pairing,
+        &conversation.state,
+        &pairings,
         brief,
         conversation.target.as_deref(),
+        crate::conversations::takes_a_target(state, &conversation.process),
     );
 
     // And whether this Repo is one the missing sccache costs anything — see
@@ -2402,7 +2438,7 @@ pub(crate) async fn conversation_view(
         })
         .collect();
 
-    let open_brief = (conversation.state == store::Lifecycle::Draft)
+    let open_brief = (conversation.state == store::State::DRAFT)
         .then(|| briefs.last().copied())
         .flatten()
         .filter(|open| !(conversation.adopting.is_some() && briefs.first() == Some(open)));
@@ -2450,14 +2486,20 @@ pub(crate) async fn conversation_view(
     // fact about the other end of the ladder: the Conversation says it is being
     // worked on and nothing is working on it. Asked of the running server as
     // much as of the record — see [`crate::resume::ready`].
-    let ready_to_resume = crate::resume::ready(state, id, conversation.state, stopped.is_some());
+    let ready_to_resume = crate::resume::ready(
+        state,
+        id,
+        &conversation.process,
+        &conversation.state,
+        stopped.is_some(),
+    );
 
     // And whether there is driving to stop, which is the same fact read the
     // other way: a Conversation that says it is being worked on and has not
     // stopped is one the human may pull the brake on. Nothing about the register
     // here — a run between two steps is as much a run to stop as a busy one. See
     // [`crate::stops::ready`].
-    let ready_to_stop = crate::stops::ready(conversation.state, stopped.is_some());
+    let ready_to_stop = crate::stops::ready(&conversation.state, stopped.is_some());
 
     // And whether the press has already been made and is waiting for the step
     // the run is on to finish, which is what takes Stop off the menu: the
@@ -2502,7 +2544,7 @@ pub(crate) async fn conversation_view(
     // is history, and the Notice it points at is still on the Timeline.
     let marked = stopped
         .as_ref()
-        .filter(|_| conversation.state != store::Lifecycle::Closed);
+        .filter(|_| conversation.state != store::State::CLOSED);
 
     // And the mark points at the stop's own Notice, whatever wrote it: a run
     // that has stopped is stopped, and a mark with nowhere to go would be one
@@ -2512,8 +2554,8 @@ pub(crate) async fn conversation_view(
     // not a stop, but the one thing on the record the human is waiting on the
     // session over. A read that fails reads as none, which leaves the page
     // quiet. See [`crate::rescues`].
-    let escalated = match (&marked, conversation.state) {
-        (None, lifecycle) if lifecycle != store::Lifecycle::Closed => {
+    let escalated = match (&marked, &conversation.state) {
+        (None, standing) if *standing != store::State::CLOSED => {
             store::escalated(&state.pool, id).await.unwrap_or_else(|error| {
                 tracing::error!(error = ?error, conversation_id = id, "reading whether a Conversation was escalated over failed");
                 None
@@ -2677,6 +2719,16 @@ pub(crate) async fn conversation_view(
         }
     };
 
+    // And the Skill Packs, chips in that same row for the same reason, read
+    // against the plugins loaded here — and none where the read fails.
+    let packs = match crate::conversations::attached_packs(state, id).await {
+        Ok(packs) => packs,
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id = id, "reading the skill packs attached to a Conversation failed");
+            Vec::new()
+        }
+    };
+
     // And the steer somebody has started on it and not yet decided, which the
     // Timeline draws as its last item and the details pane draws the form of.
     // Read the way the archive mark is: a row beside the Conversation rather
@@ -2791,16 +2843,24 @@ pub(crate) async fn conversation_view(
     // if they were read at different times.
     let now = OffsetDateTime::now_utc();
 
+    // And what its Repo's `origin` remote is, read now — the Forge it is on,
+    // which is what the card says *No forge for* where a pull request would
+    // have been.
+    let forge = crate::forges::drawn_of(state, &conversation.repo.path).await;
+
     let view = ConversationView {
         id: conversation.id,
-        repo: crate::repos::entry(conversation.repo, config.authors()),
-        process: process(conversation.process),
+        repo: RepoEntry {
+            forge: Some(forge),
+            ..crate::repos::entry(conversation.repo, config.authors())
+        },
+        process: provided(&conversation.process),
         branch: conversation.branch,
         branch_named: conversation.branch_named,
         naming: conversation.naming,
         base_commit: conversation.base_commit,
         companions,
-        state: lifecycle(conversation.state),
+        state: conversation.state.stored().to_owned(),
         ready_to_grill,
         compiles_uncached,
         ready_to_resume,
@@ -2809,9 +2869,7 @@ pub(crate) async fn conversation_view(
         ready_to_continue,
         adopting,
         target: conversation.target,
-        grilling_pairing,
-        implementation_pairing,
-        review_pairing,
+        pairings,
         worktree,
         direction: conversation.direction,
         pinned,
@@ -2838,7 +2896,9 @@ pub(crate) async fn conversation_view(
         shared,
         attachments: attached,
         mcp_servers: servers,
+        skill_packs: packs,
         pending_steer,
+        steer_rows,
         previews,
         // And where the live record is, where this copy is not it: what takes
         // the page off a tombstone and onto the device doing the work — see
@@ -2885,7 +2945,7 @@ pub(crate) async fn conversation_view(
                         Some(event.id) != open_brief,
                     ),
                     store::Event::Moved(state) => {
-                        verkstead_render::moved_event(event.id, event.at, lifecycle(state))
+                        verkstead_render::moved_event(event.id, event.at, state.stored().to_owned())
                     }
                     // The summary and not the Capture: a Timeline is read every
                     // time an open page hears the world moved, and a session's
@@ -3032,7 +3092,11 @@ pub(crate) async fn conversation_view(
                         verkstead_render::steer_event(
                             event.id,
                             event.at,
-                            lifecycle(target),
+                            // The word the record holds, which is what the
+                            // card's word is read off: a plugin's Process
+                            // names its own states, and Verkstead's five name
+                            // theirs with the words the record holds.
+                            target.stored().to_owned(),
                             instruction.as_deref(),
                             // And the rest of the form that press filled, where
                             // the record has it: the pane this Event opens
@@ -3262,9 +3326,10 @@ pub(crate) async fn commented(
 
     // One blocking hop for the lot: a `gh` per pull request, and a Conversation
     // ends on one per repository it was worked in.
-    let landings =
-        tokio::task::spawn_blocking(move || crate::commenting::on_each(&gh, &token, &pulls, &body))
-            .await;
+    let landings = tokio::task::spawn_blocking(move || {
+        crate::commenting::on_each(&*gh, &token, &pulls, &body)
+    })
+    .await;
 
     let landings = match landings {
         Ok(landings) => landings,
@@ -3352,6 +3417,29 @@ async fn publishing(
 ) -> Result<Published, Unpublished> {
     let conversation_id = bundle.conversation.id;
 
+    // On no Forge there is nowhere to publish to, nor on one that declares no
+    // `publish`, and nothing is asked.
+    match store::load_conversation(&state.pool, conversation_id).await {
+        Ok(Some(conversation)) => match crate::forges::of(state, &conversation.repo.path).await {
+            crate::forges::Matched::Unmatched { host } => {
+                return Err(Unpublished::Refused(SharePublished::NoForge { host }));
+            }
+            crate::forges::Matched::On(forge) if !forge.has(crate::forges::Capability::Publish) => {
+                return Err(Unpublished::Refused(SharePublished::NoPublish {
+                    forge: forge.name,
+                }));
+            }
+            crate::forges::Matched::On(_) => {}
+        },
+        Ok(None) => {}
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id, "reading the Conversation to publish failed");
+            return Err(Unpublished::Broken(
+                "The share couldn't be published.".to_owned(),
+            ));
+        }
+    }
+
     let (name, file) = document(bundle).map_err(Unpublished::Broken)?;
 
     // What the gist is called on GitHub's own pages. Readable by whoever holds
@@ -3371,7 +3459,7 @@ async fn publishing(
     // runtime's threads.
     let published = tokio::task::spawn_blocking(move || {
         crate::publishing::publish_as(
-            &gh,
+            &*gh,
             &settings,
             recorded.as_deref(),
             &description,
@@ -3562,11 +3650,24 @@ async fn shared(state: &AppState, id: &str) -> Result<SharedConversation, HttpRe
 
     let commits = shared_commits(state, &view).await?;
 
+    // And the harnesses withheld here, so that a session run under a disabled
+    // plugin's harness is drawn under its name.
+    let withheld = crate::profiles::withheld(state).await.map_err(|error| {
+        tracing::error!(error = ?error, "listing the harnesses for a share failed");
+        unavailable("The harnesses couldn't be listed.")
+    })?;
+
     let taken = OffsetDateTime::now_utc()
         .format(&Rfc3339)
         .unwrap_or_default();
 
-    Ok(verkstead_render::shared(view, sets, commits, taken))
+    Ok(verkstead_render::shared(
+        view,
+        sets,
+        commits,
+        taken,
+        crate::profiles::harnesses(&state.plugins.harnesses(), &withheld),
+    ))
 }
 
 /// What a share's Set sheets read their pictures out of: the repositories the
@@ -4812,7 +4913,7 @@ async fn pull_request(
     let asked = {
         let path = repo.path.clone();
 
-        tokio::task::spawn_blocking(move || crate::github::details(&gh, &path, number)).await
+        tokio::task::spawn_blocking(move || gh.details(&path, number)).await
     };
 
     match asked {
@@ -4840,13 +4941,13 @@ async fn pull_request(
                 conversation_id = id,
                 event_id = event,
                 why = trouble.why(),
-                "a pull request could not be read through the host gh",
+                "a pull request could not be read through the Forge",
             );
 
             refused(StatusCode::BAD_GATEWAY, ApiError::new(trouble.why()))
         }
         Err(error) => {
-            tracing::error!(error = ?error, conversation_id = id, event_id = event, "asking gh about a pull request failed");
+            tracing::error!(error = ?error, conversation_id = id, event_id = event, "asking the Forge about a pull request failed");
             unavailable("The pull request couldn't be read.")
         }
     }
@@ -4863,7 +4964,9 @@ async fn save_brief(
     };
 
     let config = state.settings.config();
-    match crate::conversations::save_brief(&state.pool, &config, id, &edit.markdown).await {
+    match crate::conversations::save_brief(&state.pool, &config, &state.github, id, &edit.markdown)
+        .await
+    {
         Ok(outcome) => Json(outcome).into_response(),
         Err(error) => {
             tracing::error!(error = ?error, conversation_id = id, "saving a Brief failed");
@@ -5186,6 +5289,49 @@ async fn detach_server(
     }
 }
 
+/// `POST /api/ui/conversations/{id}/skill-packs/{name}` — give a Conversation
+/// an installed Skill Pack for its sessions to be given.
+async fn attach_pack(
+    State(state): State<AppState>,
+    Path((id, name)): Path<(String, String)>,
+) -> HttpResponse {
+    let Ok(id) = id.parse::<i64>() else {
+        return Json(PackAttached::NoSuchConversation).into_response();
+    };
+
+    match crate::conversations::attach_pack(&state, id, &name).await {
+        Ok(outcome) => Json(outcome).into_response(),
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id = id, name = %name, "attaching a skill pack failed");
+            unavailable("The skill pack couldn't be attached.")
+        }
+    }
+}
+
+/// `POST /api/ui/conversations/{id}/skill-packs/{name}/remove` — and take one
+/// off again.
+async fn detach_pack(
+    State(state): State<AppState>,
+    Path((id, name)): Path<(String, String)>,
+) -> HttpResponse {
+    let Ok(id) = id.parse::<i64>() else {
+        return Json(PackRemoved::NoSuchConversation).into_response();
+    };
+
+    match crate::conversations::detach_pack(&state, id, &name).await {
+        Ok(outcome) => Json(outcome).into_response(),
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id = id, name = %name, "removing a skill pack failed");
+            unavailable("The skill pack couldn't be removed.")
+        }
+    }
+}
+
+/// `GET /api/ui/skill-packs` — the Skill Packs the Attach menu offers.
+async fn skill_packs(State(state): State<AppState>) -> Json<Vec<OfferedPack>> {
+    Json(crate::conversations::offered_packs(&state))
+}
+
 /// `POST /api/ui/sets/{id}/answers/{label}/attachments/{name}` — put a file on
 /// one of a Set's Answers.
 ///
@@ -5343,7 +5489,7 @@ async fn pick_process(
         return Json(ProcessPicked::NoSuchConversation).into_response();
     };
 
-    match crate::conversations::pick_process(&state.pool, id, choice.process).await {
+    match crate::conversations::pick_process(&state, id, choice).await {
         Ok(outcome) => Json(outcome).into_response(),
         Err(error) => {
             tracing::error!(error = ?error, conversation_id = id, "picking a conversation's Process failed");
@@ -5813,6 +5959,10 @@ async fn preflight(
         &state.pool,
         &state.settings.config(),
         &conversation,
+        &crate::processes::labels(&state, &conversation.process),
+        crate::processes::of(&state, &conversation.process)
+            .map(|loaded| loaded.process.name)
+            .as_deref(),
         &device,
     )
     .await
@@ -6130,63 +6280,58 @@ async fn show_archived(
     }
 }
 
-/// `POST /api/ui/conversations/{id}/grilling-pairing` — which account and model
-/// the grilling session runs under.
-async fn choose_grilling_pairing(
+/// `POST /api/ui/conversations/{id}/pairings/{role}` — which account and model
+/// the sessions of one of the Conversation's roles run under, or the row that
+/// says there is to be no session for it at all.
+///
+/// The role by name, whichever its Process declares (Set 1765, Q26): the
+/// grilling, the implementation and the review come through here, and so does a
+/// role a plugin's Process named itself.
+async fn choose_pairing(
     State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(choice): Json<ProfileChoice>,
-) -> HttpResponse {
-    let Ok(id) = id.parse::<i64>() else {
-        return Json(verkstead_render::ProfileChosen::NoSuchConversation).into_response();
-    };
-
-    match crate::profiles::choose_grilling(&state.pool, id, &choice).await {
-        Ok(outcome) => Json(outcome).into_response(),
-        Err(error) => {
-            tracing::error!(error = ?error, conversation_id = id, "choosing a grilling Pairing failed");
-            unavailable("The grilling pairing couldn't be chosen.")
-        }
-    }
-}
-
-/// `POST /api/ui/conversations/{id}/implementation-pairing` — and the one the
-/// implementation runs under, which is a separate choice.
-async fn choose_implementation_pairing(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(choice): Json<ProfileChoice>,
-) -> HttpResponse {
-    let Ok(id) = id.parse::<i64>() else {
-        return Json(verkstead_render::ProfileChosen::NoSuchConversation).into_response();
-    };
-
-    match crate::profiles::choose_implementation(&state.pool, id, &choice).await {
-        Ok(outcome) => Json(outcome).into_response(),
-        Err(error) => {
-            tracing::error!(error = ?error, conversation_id = id, "choosing an implementation Pairing failed");
-            unavailable("The implementation pairing couldn't be chosen.")
-        }
-    }
-}
-
-/// `POST /api/ui/conversations/{id}/review-pairing` — and the one the wrap-up's
-/// review runs under, which is a third separate choice: a Pairing, or the row
-/// that says there is to be no review at all.
-async fn choose_review_pairing(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
+    Path((id, role)): Path<(String, String)>,
     Json(choice): Json<RoleChoice>,
 ) -> HttpResponse {
     let Ok(id) = id.parse::<i64>() else {
         return Json(verkstead_render::ProfileChosen::NoSuchConversation).into_response();
     };
 
-    match crate::profiles::choose_review(&state.pool, id, &choice).await {
+    match crate::profiles::choose_for(&state.pool, id, &store::Role::named(&role), &choice).await {
         Ok(outcome) => Json(outcome).into_response(),
         Err(error) => {
-            tracing::error!(error = ?error, conversation_id = id, "choosing a review Pairing failed");
-            unavailable("The review pairing couldn't be chosen.")
+            tracing::error!(error = ?error, conversation_id = id, role, "choosing a Pairing failed");
+            unavailable("The pairing couldn't be chosen.")
+        }
+    }
+}
+
+/// `GET /api/ui/processes` — every Process the built-in plugins provide, then
+/// those the plugins loaded here provide in the order they were installed:
+/// what the picker offers, and what a Conversation on one is worded from. An
+/// unticked plugin's are listed, not offered, while Conversations on them run
+/// to the end.
+async fn processes(State(state): State<AppState>) -> Json<Vec<ProcessEntry>> {
+    Json(
+        crate::processes::listed(&state)
+            .await
+            .iter()
+            .map(crate::processes::Loaded::entry)
+            .collect(),
+    )
+}
+
+/// `GET /api/ui/harnesses` — every harness this server can run a session on,
+/// with what the Profile form, the cards and the pickers draw of each.
+async fn harnesses(State(state): State<AppState>) -> HttpResponse {
+    match crate::profiles::withheld(&state).await {
+        Ok(withheld) => Json(crate::profiles::harnesses(
+            &state.plugins.harnesses(),
+            &withheld,
+        ))
+        .into_response(),
+        Err(error) => {
+            tracing::error!(error = ?error, "listing the harnesses failed");
+            unavailable("The harnesses couldn't be listed.")
         }
     }
 }
@@ -6592,33 +6737,6 @@ fn session(
     }
 }
 
-/// A sidebar row's state as the viewer receives it, including the row whose
-/// stored word this Verkstead has never heard of.
-///
-/// Such a row is drawn as a **Draft**, and the word it really held goes in the
-/// log. Draft rather than anything else because of what the row is *for* here:
-/// it is the way to the Conversation's own page, and the page's own read still
-/// refuses a word it cannot parse — so what the human lands on is the pane's
-/// error state and the escape hatch in it. That hatch offers Archive on a state
-/// of Closed and Close-and-archive on anything else, and Archive on a row like
-/// this would answer `NotClosed` and go nowhere. So the fallback has to read as
-/// *not closed*, and Draft is the one that does while drawing harmlessly.
-fn row_state(id: i64, state: store::RowState) -> Lifecycle {
-    match state {
-        store::RowState::Known(state) => lifecycle(state),
-        store::RowState::Unknown(word) => {
-            tracing::warn!(
-                conversation_id = id,
-                state = word,
-                "a Conversation's stored state is a word this Verkstead does not know, so its \
-                 row is drawn as a draft"
-            );
-
-            Lifecycle::Draft
-        }
-    }
-}
-
 /// The register's reading of a session sitting there without asking, as the
 /// viewer receives it — see [`crate::sessions::Parked`].
 ///
@@ -6633,62 +6751,25 @@ fn parked(sitting: &crate::sessions::Parked) -> Parked {
     }
 }
 
-/// The store's lifecycle state as the viewer receives it. One word either side,
-/// and this is where the two vocabularies are held to each other.
-pub(crate) fn lifecycle(state: store::Lifecycle) -> Lifecycle {
-    match state {
-        store::Lifecycle::Draft => Lifecycle::Draft,
-        store::Lifecycle::Grilling => Lifecycle::Grilling,
-        store::Lifecycle::Implementing => Lifecycle::Implementing,
-        store::Lifecycle::Wrapping => Lifecycle::Wrapping,
-        store::Lifecycle::FollowUp => Lifecycle::FollowUp,
-        store::Lifecycle::Investigating => Lifecycle::Investigating,
-        store::Lifecycle::Done => Lifecycle::Done,
-        store::Lifecycle::Closed => Lifecycle::Closed,
-    }
-}
-
-/// And the store's Process as the viewer receives it. One word either side, and
-/// this is where those two vocabularies are held to each other — the pair
-/// [`lifecycle`] above is, for the fact beside it.
-pub(crate) fn process(process: store::Process) -> Process {
-    match process {
-        store::Process::Develop => Process::Develop,
-        store::Process::Investigate => Process::Investigate,
-        store::Process::Review => Process::Review,
-        store::Process::Tinker => Process::Tinker,
-        store::Process::FixMergeIssues => Process::FixMergeIssues,
+/// Which Process the record holds, as the viewer receives it: the plugin
+/// providing it and its id there, whichever Process it is.
+///
+/// No table of words beside it, and none for the state either: a Process is a
+/// reference to a manifest on both sides of the wire, a state is the word the
+/// column holds, and what either of them is called is read off the Process
+/// list — see [`processes`] (Set 1765, Q29).
+pub(crate) fn provided(process: &store::Process) -> ProvidedProcess {
+    ProvidedProcess {
+        plugin: process.plugin.clone(),
+        id: process.id.clone(),
     }
 }
 
 /// And back the other way, for the one press that writes one.
-pub(crate) fn picked_process(process: Process) -> store::Process {
-    match process {
-        Process::Develop => store::Process::Develop,
-        Process::Investigate => store::Process::Investigate,
-        Process::Review => store::Process::Review,
-        Process::Tinker => store::Process::Tinker,
-        Process::FixMergeIssues => store::Process::FixMergeIssues,
-    }
-}
-
-/// And the same word read the other way, which is what a Conversation arriving
-/// from another device is written down as.
-///
-/// Beside its opposite number rather than where it is used, because the two
-/// vocabularies are held to each other in one place or in none: a state added to
-/// the ladder is two arms here, and a build that added one to only this one
-/// would land somebody's work in the wrong state.
-pub(crate) fn state_of(lifecycle: Lifecycle) -> store::Lifecycle {
-    match lifecycle {
-        Lifecycle::Draft => store::Lifecycle::Draft,
-        Lifecycle::Grilling => store::Lifecycle::Grilling,
-        Lifecycle::Implementing => store::Lifecycle::Implementing,
-        Lifecycle::Wrapping => store::Lifecycle::Wrapping,
-        Lifecycle::FollowUp => store::Lifecycle::FollowUp,
-        Lifecycle::Investigating => store::Lifecycle::Investigating,
-        Lifecycle::Done => store::Lifecycle::Done,
-        Lifecycle::Closed => store::Lifecycle::Closed,
+pub(crate) fn picked_process(choice: ProcessChoice) -> store::Process {
+    store::Process {
+        plugin: choice.process.plugin,
+        id: choice.process.id,
     }
 }
 
@@ -6763,15 +6844,16 @@ async fn unsubscribe(
 /// the two said it and whether the server can see what it names — see
 /// [`crate::paths`].
 async fn settings(State(state): State<AppState>) -> HttpResponse {
+    let forges = crate::forges::taking_tokens(&state).await;
+
     Json(as_told(
         &state.settings,
         state.sessions.caches_compiles(),
-        &state.disk_use,
-        &state.sweeps,
         &state.binds,
         taken(&state),
         running(&state),
         state.onboarding.machine().app_control(),
+        forges,
     ))
     .into_response()
 }
@@ -6845,12 +6927,11 @@ async fn clear_language(State(state): State<AppState>, Path(name): Path<String>)
                 settings: Box::new(as_told(
                     &state.settings,
                     state.sessions.caches_compiles(),
-                    &state.disk_use,
-                    &state.sweeps,
                     &state.binds,
                     taken(&state),
                     running(&state),
                     state.onboarding.machine().app_control(),
+                    crate::forges::taking_tokens(&state).await,
                 )),
             })
             .into_response()
@@ -6878,7 +6959,7 @@ fn taken(state: &AppState) -> usize {
 /// the Language support pane draws beside each Clear and a Clear is refused
 /// over — those still starting included, because they hold the stores before
 /// they are on either register, and a refusal over one has to name it.
-fn running(state: &AppState) -> Running {
+pub(crate) fn running(state: &AppState) -> Running {
     Running {
         sessions: state.sessions.running_or_launching(),
         terminals: state.terminals.running(),
@@ -6956,19 +7037,19 @@ async fn save_settings(
     // And whether it set or cleared a token, which the rows above cannot show:
     // a rotation leaves an Author holding one, and every member's copy of it is
     // what the news is for.
-    let token_moved = !matches!(edit.github_token, TokenEdit::Keep);
+    let token_moved = edit
+        .tokens
+        .iter()
+        .any(|edit| !matches!(edit.token, TokenEdit::Keep));
+
+    // And the Forges a token is asked for, which is what a token set is
+    // verified against and what the view that rides back draws.
+    let forges = crate::forges::taking_tokens(&state).await;
 
     // One blocking hop for the whole save: two files written and, where a token
     // was set, a `gh` run. Everything here is the filesystem or a process, and
     // none of it belongs on the runtime's threads.
     let caches_compiles = state.sessions.caches_compiles();
-
-    // And the stores' disk use as last measured, which is a register rather
-    // than a file and costs a lock to read — see [`crate::disk_use`].
-    let disk_use = state.disk_use.clone();
-
-    // And when each store was last swept, which is the same.
-    let sweeps = state.sweeps.clone();
 
     // And what the installation configured, for the read that rides back with
     // the save: the page draws both sources, and this is not anything a save
@@ -7060,12 +7141,7 @@ async fn save_settings(
             }
         };
 
-        // And the sizes, which are values like everything else the page writes
-        // and refused like the two lists above: a word Verkstead cannot read as
-        // a size is a store nothing could hold to it.
-        let refused_sizes = size_refusals(&settings.config().languages(), &edit.languages);
-
-        if !refused.is_empty() || !refused_servers.is_empty() || !refused_sizes.is_empty() {
+        if !refused.is_empty() || !refused_servers.is_empty() {
             return Ok((
                 SettingsSaved {
                     // How things stand, which is how they stood: nothing was
@@ -7074,17 +7150,15 @@ async fn save_settings(
                     settings: as_told(
                         &settings,
                         caches_compiles,
-                        &disk_use,
-                        &sweeps,
                         &installed,
                         taking,
                         running,
                         app_control,
+                        forges,
                     ),
-                    verified: None,
+                    verified: Vec::new(),
                     refused,
                     refused_servers,
-                    refused_sizes,
                     // And nothing was spoken to. A refusal is the whole request
                     // refused, so there is no declaration written down to try.
                     tried: Vec::new(),
@@ -7106,7 +7180,9 @@ async fn save_settings(
         let said = [&drawn.display_name, &drawn.name, &drawn.email]
             .iter()
             .any(|field| !field.trim().is_empty())
-            || matches!(&edit.github_token, TokenEdit::Set { token } if !token.trim().is_empty());
+            || edit.tokens.iter().any(
+                |edit| matches!(&edit.token, TokenEdit::Set { token } if !token.trim().is_empty()),
+            );
         let id = match drawn.id.or_else(|| {
             settings
                 .config()
@@ -7135,17 +7211,6 @@ async fn save_settings(
         settings.save_config(
             &Config::of(
                 author.clone(),
-                // The two keys the page writes, per language it drew: the
-                // switch as it stands, and the size as it was typed with an
-                // empty field meaning nothing configured — clearing it is how
-                // the human asks for the default back, and a size of nothing is
-                // not a size. Everything else in a descriptor is an installer's
-                // and is kept from the file below.
-                crate::languages::Languages::of_page(
-                    edit.languages
-                        .into_iter()
-                        .map(|language| (language.name, language.enabled, language.size)),
-                ),
                 // And the Cleanup's two rows, each a switch and a duration as it
                 // was typed — an empty field is the default asked for back, and so
                 // is anything that is not a whole number of days. Nothing here is
@@ -7251,6 +7316,15 @@ async fn save_settings(
             }
         };
 
+        // What each Forge makes of a token set, asked before anything is
+        // written and outside the lock below — it is a call over the network —
+        // so that a token short of its Forge's scopes is refused and never
+        // written. No uuid is no Author, and nothing to keep a token under.
+        let (token_writes, verified) = match &id {
+            Some(_) => token_verdicts(&*gh, &forges, &edit.tokens),
+            None => (Vec::new(), Vec::new()),
+        };
+
         // And the Author's token and record written together, so the copying
         // of the members' tokens never reads one without the other — see
         // [`crate::replicating::authors::copied`].
@@ -7267,30 +7341,14 @@ async fn save_settings(
             writing = true;
         }
 
-        // Under the uuid of the Author the fields were about, which leaves
-        // every other Author's token where it was. No uuid is no Author, and
-        // nothing to keep a token under: the save said nothing that would make
-        // one, so the token's half said nothing either.
-        let verifying = match (&edit.github_token, &id) {
-            (TokenEdit::Keep, _) | (_, None) => None,
-            (TokenEdit::Set { token }, Some(id)) => {
-                secrets = secrets.with_author_token(id, Some(token.clone()));
+        // Under the uuid of the Author the fields were about and the Forge
+        // each is for, which leaves every other token where it was.
+        if let Some(id) = &id {
+            for (forge, token) in token_writes {
+                secrets = secrets.with_author_token_on(id, &forge, token);
                 writing = true;
-
-                // Read back off the secrets that are to be written rather than
-                // taken from the request: a token that was only whitespace is
-                // nothing configured, and verifying what was typed would
-                // announce an account for a token no session will ever be
-                // given.
-                secrets.author_token(id).map(str::to_owned)
             }
-            (TokenEdit::Clear, Some(id)) => {
-                secrets = secrets.with_author_token(id, None);
-                writing = true;
-
-                None
-            }
-        };
+        }
 
         if writing {
             settings.save_secrets(&secrets)?;
@@ -7340,13 +7398,6 @@ async fn save_settings(
                 .map_err(std::io::Error::other)?,
         };
 
-        // What GitHub made of it: whose it is, and what it may do. The second
-        // half is here because a token that authenticates perfectly and cannot
-        // write a gist is a token whose failure would otherwise be found by a
-        // human pressing Share — and the answer to it is on this page, which is
-        // where they already are.
-        let verified = verifying.map(|token| self::verifying(&gh, &token));
-
         // And the declarations this save wrote down, each with the header values
         // just written beside it — which is what is spoken to below. Read back
         // off the two files rather than built out of what came in, the way the
@@ -7375,19 +7426,17 @@ async fn save_settings(
                 settings: as_told(
                     &settings,
                     caches_compiles,
-                    &disk_use,
-                    &sweeps,
                     &installed,
                     taking,
                     running,
                     app_control,
+                    forges,
                 ),
                 verified,
                 // Nothing turned down: a save that got this far was one there was
                 // nothing wrong with — of either list.
                 refused: Vec::new(),
                 refused_servers: Vec::new(),
-                refused_sizes: Vec::new(),
                 // Filled in below, off the runtime rather than off this thread:
                 // trying a server is a request over the network, which is the one
                 // thing in this handler that is neither a file nor a process.
@@ -7444,32 +7493,91 @@ async fn save_settings(
     }
 }
 
-/// What GitHub made of a token just saved: whose it is, and what it may do.
-fn verifying(gh: &crate::github::Gh, token: &str) -> Verified {
-    match crate::github::authenticates_as(gh, token) {
-        Ok(account) => Verified::Account {
-            login: account.login,
-            missing: needed(&account.scopes),
+/// What `forge` made of `token`: whose it is, and whether it carries every
+/// scope the Forge's manifest declares it needs — see
+/// [`crate::forges::Account::short_of`].
+///
+/// Asked through the Forge's verify operation. **Only the built-in GitHub has
+/// one to ask yet**, in-process; a token for a Forge whose component cannot be
+/// asked is written down unverified, the way one is when GitHub cannot be
+/// reached.
+fn verifying(gh: &dyn crate::forges::Forge, forge: &TokenForge, token: &str) -> Verified {
+    if forge.uuid != crate::plugins::built_in::GITHUB {
+        return Verified::Refused {
+            why: format!(
+                "{} can't be asked about a token yet, so it was saved unchecked.",
+                forge.name
+            ),
+        };
+    }
+
+    match gh.verify(token) {
+        Ok(account) => match account.short_of(&forge.scopes) {
+            missing if missing.is_empty() => Verified::Account {
+                login: account.login,
+            },
+            missing => Verified::Short {
+                login: account.login,
+                missing,
+            },
         },
         Err(trouble) => Verified::Refused { why: trouble.why() },
     }
 }
 
-/// The scopes Verkstead needs that this token has not been given.
+/// What is to become of each of an Author's tokens that `edits` sets or
+/// clears, decided against its Forge among `forges`: each token to write — a
+/// token, or `None` to take one away — and what each Forge made of a token
+/// set.
 ///
-/// One question rather than a sweep: publishing a share writes a secret gist,
-/// which needs `gist`, and that is the whole of what this server asks a token
-/// for on its own account. The scopes a *session* spends inside a sandbox are
-/// the repository's review process rather than anything checked here.
+/// **A token short of the scopes its Forge declares is refused**: not
+/// written, its verdict naming what is missing. Verified before anything is
+/// written, so a refusal leaves the token that was there. A token of
+/// whitespace is a clear, and an edit for a Forge that is not among `forges`
+/// is nothing — no token is kept under a uuid no enabled Forge has.
 ///
-/// Empty where GitHub said nothing about scopes at all — see
-/// [`crate::github::Scopes`], where a fine-grained token's silence is kept
-/// apart from a classic one's answer.
-fn needed(scopes: &crate::github::Scopes) -> Vec<String> {
-    match scopes.known_to_lack(crate::github::GIST) {
-        true => vec![crate::github::GIST.to_owned()],
-        false => Vec::new(),
+/// Blocks: a token set for GitHub is a `gh` run.
+fn token_verdicts(
+    gh: &dyn crate::forges::Forge,
+    forges: &[TokenForge],
+    edits: &[ForgeTokenEdit],
+) -> (Vec<(String, Option<String>)>, Vec<ForgeVerified>) {
+    let mut writes = Vec::new();
+    let mut verified = Vec::new();
+
+    for edit in edits {
+        let Some(forge) = forges.iter().find(|forge| forge.uuid == edit.forge) else {
+            continue;
+        };
+
+        match &edit.token {
+            TokenEdit::Keep => {}
+            TokenEdit::Clear => writes.push((forge.uuid.clone(), None)),
+            TokenEdit::Set { token } => {
+                // Read as the file would hold it rather than as typed: a token
+                // of whitespace is nothing configured, and verifying what was
+                // typed would announce an account for a token no session will
+                // ever be given.
+                let Some(token) = crate::settings::blank_is_nothing(token.clone()) else {
+                    writes.push((forge.uuid.clone(), None));
+                    continue;
+                };
+
+                let said = verifying(gh, forge, &token);
+
+                if !matches!(said, Verified::Short { .. }) {
+                    writes.push((forge.uuid.clone(), Some(token)));
+                }
+
+                verified.push(ForgeVerified {
+                    forge: forge.uuid.clone(),
+                    verified: said,
+                });
+            }
+        }
     }
+
+    (writes, verified)
 }
 
 /// Whether a session's compiling is cached, and where it is not, why not — see
@@ -7481,7 +7589,7 @@ fn needed(scopes: &crate::github::Scopes) -> Vec<String> {
 /// [`crate::build_cache::compiles_through_an_sccache`], which is what stops one
 /// being looked for at all. Every platform reaches one, so what is left is the
 /// machine: an sccache installed where the server can see it, or none.
-fn compile_caching(cached: bool) -> CompileCaching {
+pub(crate) fn compile_caching(cached: bool) -> CompileCaching {
     match cached {
         true => CompileCaching::Cached,
         false => CompileCaching::NoSccache,
@@ -7489,105 +7597,64 @@ fn compile_caching(cached: bool) -> CompileCaching {
 }
 
 /// Every loaded descriptor as the settings page draws it, in the order the
-/// descriptors were written.
-///
-/// What is drawn of one is the three things a page can say about a language it
-/// has never heard of — what to call it, whether it is on, and how big its
-/// store may grow — because that is exactly what a descriptor is: there is no
-/// editor here, and an installer who wants more writes `config.yaml`.
-///
-/// The label falls back to the name the file keys it by, so the page always has
-/// a word to draw. **The size is every language's**, because it is a key of
-/// every entry and a save puts both of the page's keys back for all of them:
-/// a size only the file knows about would be a size the next save emptied.
-/// Whether there is a field for it is whether the language has a store of its
-/// own. What `compiling` says is whether the language names the sccache
-/// capability and, where it does, whether that compiling is really being
-/// cached, which is the server's own environment and the same answer for every
-/// language that asks.
-///
-/// And a language whose entry in `config.yaml` would not load is on the list
-/// like any other, carrying the reason and what it is running on instead — see
-/// [`UnreadEntry`]. On the list rather than left off it, because the language is
-/// still there: it is running on the descriptor Verkstead ships, or off until
-/// the entry is fixed, and either is something for whoever wrote that file to
-/// see.
-fn languages(
-    loaded: &crate::languages::Languages,
-    caches_compiles: bool,
-    disk_use: &crate::disk_use::DiskUse,
-    sweeps: &crate::eviction::Sweeps,
-) -> Vec<LanguageView> {
+/// descriptors were written: what to call it, whether it is on, and whether
+/// its compiling is cached — which is what the **Build caches** part's line
+/// about the sccache is drawn from. The rest of a language is its plugin's
+/// pane's — see `plugins/settings.rs`.
+fn languages(loaded: &crate::languages::Languages, caches_compiles: bool) -> Vec<LanguageView> {
     loaded
         .iter()
         .map(|(name, descriptor)| LanguageView {
             name: name.to_owned(),
             label: descriptor.label().unwrap_or(name).to_owned(),
             enabled: descriptor.enabled(),
-            // What is written down, as written, where somebody wrote one — it is
-            // what a save puts back — and the default where nobody did, with the
-            // flag beside it saying which of the two this is. The default rides
-            // along on its own: a field showing a value nobody chose should say
-            // so, and it says so as a placeholder.
-            size: descriptor
-                .size_configured()
-                .unwrap_or(crate::languages::default_size(name))
-                .to_owned(),
-            size_configured: descriptor.size_configured().is_some(),
-            default_size: crate::languages::default_size(name).to_owned(),
-            // And why what is written down is not what the store is held to,
-            // where it is not — only a hand-edit can make that so.
-            size_unread: descriptor.size_unread(),
-            store: descriptor.has_store(),
-            // And what that store holds, as last measured: never measured
-            // here, because a walk of a store is not something a read waits
-            // on — see [`crate::disk_use`].
-            disk_use: match (descriptor.names_a_store(), disk_use.of(name)) {
-                (false, _) => DiskUse::NoStore,
-                (true, None) => DiskUse::NotMeasured,
-                (true, Some(held)) => DiskUse::Measured {
-                    bytes: held.bytes,
-                    in_units: held.in_units,
-                },
-            },
-            // And how each of its directories is held to that size, which is
-            // the descriptor's to say: by its tool, by the sweep, or not at
-            // all — said on the page so a store nothing bounds is never a
-            // surprise.
-            stores: descriptor
-                .store_names()
-                .map(|store| StoreView {
-                    name: store.to_owned(),
-                    eviction: match descriptor.bounded(store) {
-                        crate::languages::Bounded::ByItsTool => Eviction::ByItsTool,
-                        crate::languages::Bounded::ByUnit(_) => Eviction::ByUnit,
-                        crate::languages::Bounded::NotAtAll => Eviction::NotSwept,
-                    },
-                })
-                .collect(),
-            // And when the sweep last brought those of them it keeps under the
-            // size there — see [`crate::eviction`].
-            swept: sweeps.of(name).and_then(|at| at.format(&Rfc3339).ok()),
-            // And whether anything reads that size. Not out of the files at
-            // all where something does: this is the server's own environment
-            // and its own platform, and the one thing on this page the human
-            // cannot set.
+            // Not out of the files at all: this is the server's own
+            // environment and its own platform, and the one thing here the
+            // human cannot set.
             compiling: descriptor
                 .names(crate::languages::SCCACHE)
                 .then(|| compile_caching(caches_compiles)),
-            // And why this language's entry in `config.yaml` was not used,
-            // where it was not — with what it is running on meanwhile, which is
-            // whether anything is actually broken. Asked of the built-ins
-            // rather than carried along from the merge: what says a language
-            // has something to fall back to is that Verkstead ships a
-            // descriptor of that name, and that is the list.
-            unread: descriptor.unread().map(|why| UnreadEntry {
-                why: why.to_owned(),
-                running_on: match crate::languages::built_in().get(name).is_some() {
-                    true => RunningOn::BuiltIn,
-                    false => RunningOn::Nothing,
-                },
-            }),
+        })
+        .collect()
+}
+
+/// What a language's store holds, as last measured — never measured here,
+/// because a walk of a store is not something a read waits on: see
+/// [`crate::disk_use`]. The settings page and a Language plugin's pane read it
+/// alike.
+pub(crate) fn disk_use_of(
+    name: &str,
+    descriptor: &crate::languages::Descriptor,
+    disk_use: &crate::disk_use::DiskUse,
+) -> DiskUse {
+    match (descriptor.names_a_store(), disk_use.of(name)) {
+        (false, _) => DiskUse::NoStore,
+        (true, None) => DiskUse::NotMeasured,
+        (true, Some(held)) => DiskUse::Measured {
+            bytes: held.bytes,
+            in_units: held.in_units,
+        },
+    }
+}
+
+/// When the sweep last brought `name`'s stores under the size, RFC 3339 —
+/// nothing where it has not since the server started.
+pub(crate) fn swept_of(name: &str, sweeps: &crate::eviction::Sweeps) -> Option<String> {
+    sweeps.of(name).and_then(|at| at.format(&Rfc3339).ok())
+}
+
+/// Each directory of a language's store, and how the descriptor says it is
+/// held to the size: by its tool, by the sweep, or not at all.
+pub(crate) fn stores_of(descriptor: &crate::languages::Descriptor) -> Vec<StoreView> {
+    descriptor
+        .store_names()
+        .map(|store| StoreView {
+            name: store.to_owned(),
+            eviction: match descriptor.bounded(store) {
+                crate::languages::Bounded::ByItsTool => Eviction::ByItsTool,
+                crate::languages::Bounded::ByUnit(_) => Eviction::ByUnit,
+                crate::languages::Bounded::NotAtAll => Eviction::NotSwept,
+            },
         })
         .collect()
 }
@@ -7660,12 +7727,11 @@ fn memory_ceiling(
 fn as_told(
     settings: &crate::settings::Settings,
     caches_compiles: bool,
-    disk_use: &crate::disk_use::DiskUse,
-    sweeps: &crate::eviction::Sweeps,
     binds: &crate::sandbox::SandboxConfig,
     taking: usize,
     running: Running,
     app_control: Option<AppControl>,
+    forges: Vec<TokenForge>,
 ) -> SettingsView {
     let secrets = settings.secrets();
     let config = settings.config();
@@ -7697,12 +7763,7 @@ fn as_told(
         // see [`crate::languages::configured`]. So a language an installer
         // wrote a descriptor for has a box on this page without anything here
         // knowing its name.
-        languages: languages(
-            &crate::languages::configured(&config),
-            caches_compiles,
-            disk_use,
-            sweeps,
-        ),
+        languages: languages(&crate::languages::configured(&config), caches_compiles),
         // And the Cleanup's two rows, each read the way the size above is: the
         // days configured where somebody typed them, and the fallback with the
         // flag beside it saying so, because a value nobody chose should be
@@ -7787,7 +7848,11 @@ fn as_told(
         instructions: config.instructions().to_owned(),
         // And what is running, which is no file's either.
         running,
-        github_token: author.and_then(|author| token_saved(settings, &secrets, author)),
+        tokens: author
+            .map(|author| tokens_saved(settings, &secrets, author))
+            .unwrap_or_default(),
+        // And the Forges a token is asked for under each Author.
+        forges,
         // And every Author with its token's standing, the first included: the
         // Git section draws the one it is about out of this list, and offers
         // the whole of it once there are two.
@@ -7799,7 +7864,7 @@ fn as_told(
                 display_name: author.display_name().unwrap_or_default().to_owned(),
                 name: author.name().unwrap_or_default().to_owned(),
                 email: author.email().unwrap_or_default().to_owned(),
-                github_token: token_saved(settings, &secrets, author),
+                tokens: tokens_saved(settings, &secrets, author),
             })
             .collect(),
     }
@@ -7834,21 +7899,31 @@ async fn recording_the_only_author(state: &AppState, drawn: Option<&str>) -> any
     store::record_the_repo_authors(&state.pool, only.id()).await
 }
 
-/// What can be said about an Author's token, which is everything but the
-/// token: its last four characters and when the secrets file was written — the
-/// file's, there being one file for every Author's token.
-fn token_saved(
+/// What can be said about each of an Author's tokens, which is everything but
+/// the token: its last four characters and when the secrets file was written —
+/// the file's, there being one file for every Author's token. One per Forge it
+/// holds one for, by the Forge's uuid.
+fn tokens_saved(
     settings: &crate::settings::Settings,
     secrets: &crate::settings::Secrets,
     author: &crate::settings::Author,
-) -> Option<TokenSaved> {
-    secrets.author_token(author.id()).map(|token| TokenSaved {
-        last_four: last_four(token),
-        at: settings
-            .secrets_written_at()
-            .and_then(|at| at.format(&Rfc3339).ok())
-            .unwrap_or_default(),
-    })
+) -> Vec<ForgeToken> {
+    let at = settings
+        .secrets_written_at()
+        .and_then(|at| at.format(&Rfc3339).ok())
+        .unwrap_or_default();
+
+    secrets
+        .author_tokens_of(author.id())
+        .into_iter()
+        .map(|(forge, token)| ForgeToken {
+            forge,
+            saved: TokenSaved {
+                last_four: last_four(&token),
+                at: at.clone(),
+            },
+        })
+        .collect()
 }
 
 /// One ignore rule as the settings file holds it, out of what the page sent:
@@ -7999,46 +8074,6 @@ fn server_refusals(
         .collect()
 }
 
-/// The sizes a save is asking for that are not sizes, one entry per language at
-/// fault, and empty where there is nothing wrong with any of them.
-///
-/// **Only a size that changed.** A word already in `config.yaml` that is not a
-/// size is a hand-edit's, and the page sends it back as it stands on every save
-/// about something else — so refusing it would turn down a tick over a field
-/// nobody touched. The pane says what is wrong with that one instead, and the
-/// store is held to its default meanwhile — see
-/// [`crate::languages::Descriptor::size`].
-///
-/// A blank is nothing configured rather than a size of nothing, so it is never
-/// refused: clearing the field is how the default is asked for back.
-fn size_refusals(written: &crate::languages::Languages, sent: &[LanguageEdit]) -> Vec<SizeRefused> {
-    sent.iter()
-        .filter_map(|language| {
-            let size = language.size.trim();
-
-            if size.is_empty() {
-                return None;
-            }
-
-            let unchanged = written
-                .get(&language.name)
-                .and_then(crate::languages::Descriptor::size_configured)
-                == Some(size);
-
-            if unchanged {
-                return None;
-            }
-
-            let why = crate::languages::bytes(size).err()?;
-
-            Some(SizeRefused {
-                language: language.name.clone(),
-                why,
-            })
-        })
-        .collect()
-}
-
 /// What is wrong with the rules a save is asking for, one entry per row at
 /// fault, and empty where there is nothing wrong with any of them.
 ///
@@ -8154,7 +8189,11 @@ async fn directories(
 /// is not a reading at all. See [`crate::onboarding`], where the whole of that
 /// difference is written down.
 async fn onboarding(State(state): State<AppState>) -> HttpResponse {
-    match state.onboarding.read(&state.pool, &state.settings).await {
+    match state
+        .onboarding
+        .read(&state.pool, &state.settings, &state.plugins.harnesses())
+        .await
+    {
         Ok(reading) => Json(reading).into_response(),
         Err(error) => {
             tracing::error!(error = ?error, "reading the onboarding objective failed");
@@ -8173,11 +8212,7 @@ async fn onboarding(State(state): State<AppState>) -> HttpResponse {
 /// every start. A field Verkstead already holds a value for is not prefilled at
 /// all, which is what keeps a configured token out of this entirely.
 async fn onboarding_git(State(state): State<AppState>) -> HttpResponse {
-    match state
-        .onboarding
-        .prefill(&state.settings, &state.github)
-        .await
-    {
+    match state.onboarding.prefill(&state.settings).await {
         Ok(prefill) => Json(prefill).into_response(),
         Err(error) => {
             tracing::error!(error = ?error, "reading what the git step could be prefilled with failed");
@@ -8209,7 +8244,12 @@ async fn onboarding_install(
     // is booted and linked by.
     match state
         .onboarding
-        .install(&state.settings, press.dependencies, state.devices.as_ref())
+        .install(
+            &state.settings,
+            press.dependencies,
+            &state.plugins.harnesses(),
+            state.devices.as_ref(),
+        )
         .await
     {
         Ok(()) => onboarding(State(state)).await,
@@ -9080,9 +9120,11 @@ async fn running_here(state: &AppState) -> (Vec<String>, u32) {
         .into_iter()
         .filter(|conversation| working.contains(&conversation.id))
     {
-        let state = row_state(conversation.id, conversation.state);
-
-        match crate::merging::settled(conversation.branch_named, state, conversation.naming) {
+        match crate::merging::settled(
+            conversation.branch_named,
+            conversation.state.stored(),
+            conversation.naming,
+        ) {
             true => named.push(conversation.branch),
             false => drafts += 1,
         }
@@ -9358,29 +9400,20 @@ mod tests {
 
         sweeps.swept(&[String::from("go")], at);
 
-        let drawn = languages(
-            crate::languages::built_in(),
-            false,
-            &crate::disk_use::DiskUse::default(),
-            &sweeps,
+        assert_eq!(
+            swept_of("go", &sweeps).as_deref(),
+            Some("2026-10-01T09:30:00Z")
         );
-        let of = |name: &str| {
-            drawn
-                .iter()
-                .find(|language| language.name == name)
-                .unwrap()
-                .swept
-                .clone()
-        };
-
-        assert_eq!(of("go").as_deref(), Some("2026-10-01T09:30:00Z"));
-        assert_eq!(of("node"), None);
+        assert_eq!(swept_of("node", &sweeps), None);
     }
 
-    /// The settings page's languages are drawn from the disk use as last
-    /// measured, and drawing them while a measurement is held up part way
-    /// answers at once: Rust's figure, measured, and every language after it
-    /// not measured yet — never a read that waits for the walk.
+    /// A language's cache is drawn from the disk use as last measured, and
+    /// drawing it while a measurement is held up part way answers at once:
+    /// the first store's figure, measured, and every one after it not
+    /// measured yet — never a read that waits for the walk.
+    ///
+    /// Read while the walk is held, and asserted once it has been let go, so
+    /// a wrong answer fails rather than leaving the walk blocked.
     #[test]
     fn the_languages_are_drawn_without_waiting_on_a_measurement() {
         use std::sync::mpsc;
@@ -9393,12 +9426,13 @@ mod tests {
             .filter(|(_, descriptor)| descriptor.names_a_store())
             .map(|(name, _)| (name.to_owned(), ()))
             .collect();
+        let first = stores[0].0.clone();
 
         let (started, starting) = mpsc::channel();
         let (release, released) = mpsc::channel::<()>();
         let released = std::sync::Mutex::new(released);
 
-        std::thread::scope(|scope| {
+        let drawn: Vec<(String, DiskUse)> = std::thread::scope(|scope| {
             scope.spawn(|| {
                 disk_use.measuring_with(&stores, |_| {
                     started.send(()).unwrap();
@@ -9407,45 +9441,48 @@ mod tests {
                 });
             });
 
-            // Rust measured, and Go's walk held up where it is.
+            // The first measured, and the second's walk held up where it is.
             starting.recv().unwrap();
             release.send(()).unwrap();
             starting.recv().unwrap();
 
-            let drawn = languages(
-                loaded,
-                false,
-                &disk_use,
-                &crate::eviction::Sweeps::default(),
-            );
-            let of = |name: &str| {
-                drawn
-                    .iter()
-                    .find(|language| language.name == name)
-                    .unwrap()
-                    .disk_use
-            };
+            let drawn = loaded
+                .iter()
+                .map(|(name, descriptor)| {
+                    (name.to_owned(), disk_use_of(name, descriptor, &disk_use))
+                })
+                .collect();
 
-            assert_eq!(
-                of("rust"),
-                DiskUse::Measured {
-                    bytes: 2048,
-                    in_units: None
-                }
-            );
-            assert_eq!(of("go"), DiskUse::NotMeasured);
-            assert_eq!(of("jvm"), DiskUse::NotMeasured);
-            assert_eq!(
-                of("cpp"),
-                DiskUse::NoStore,
-                "C/C++ names no store, so there is nothing of it to measure",
-            );
-
-            // And let the rest of the pass go: Go's walk and every one after
-            // it, none of which waits on anything but this.
+            // And let the rest of the pass go: the second's walk and every
+            // one after it, none of which waits on anything but this.
             for _ in 1..stores.len() {
                 release.send(()).unwrap();
             }
+
+            drawn
         });
+        let of = |name: &str| {
+            drawn
+                .iter()
+                .find(|(drawn, _)| drawn == name)
+                .map(|(_, disk_use)| *disk_use)
+                .unwrap()
+        };
+
+        assert_eq!(
+            of(&first),
+            DiskUse::Measured {
+                bytes: 2048,
+                in_units: None
+            }
+        );
+        for (name, _) in &stores[1..] {
+            assert_eq!(of(name), DiskUse::NotMeasured, "{name}");
+        }
+        assert_eq!(
+            of("cpp"),
+            DiskUse::NoStore,
+            "C/C++ names no store, so there is nothing of it to measure",
+        );
     }
 }

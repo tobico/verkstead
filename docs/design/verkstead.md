@@ -21,7 +21,7 @@ flowchart LR
   ORC --> WT[Worktree in bwrap sandbox]
   WT --> AG[claude session]
   AG -- askance CLI --> SRV
-  SRV -- host gh --> GH[GitHub PRs and CI]
+  SRV -- github plugin --> GH[GitHub PRs and CI]
 ```
 
 ## Product decisions
@@ -116,11 +116,13 @@ flowchart LR
   is closed — *corrected 2026-08-20, building stage 02*: this said "archived",
   and there is no archive action on a conversation. Closing is what the teardown
   hangs off, and it leaves the branch alone.
-- **Lifecycle:** Draft → Grilling → Direction → Implementing → Wrapping →
-  Done — or straight from Draft to Implementing where the human picked **No
-  grilling**, the brief being the whole of the plan and an inline
-  implementation what it goes to (*refined 2026-08-29, building
-  optional-steps-and-auto-branch*).
+- **States:** Draft → Grilling → Direction → Implementing → Wrapping → Done
+  is **Develop**'s ladder, and a ladder is now a Process's to declare rather
+  than a shared enum — *corrected 2026-11-23, building stage 11*: this said
+  *Lifecycle*, and there is no such enum. A state is the word the
+  `conversations.state` column holds, read against the manifest of the Process
+  the Conversation is on (ADR-0030, *Process*); Draft, Done and Closed are
+  Verkstead's own, which no Process declares and none returns to.
   *Blocked on you* is a badge on any active state, not a state. Closing
   is possible from any state, and **Closed** is a state of its own — off the
   ladder rather than on it, since every other state is somewhere the work has
@@ -679,8 +681,8 @@ flowchart LR
     no author git's own "tell me who you are" stands. Both files are read and
     written through `/api/ui/settings` as well as by hand — the token
     write-only, coming back as its last four characters and the moment
-    `secrets.yaml` was written, and a saved one verified against GitHub through
-    the host `gh` so the answer names the account it authenticates as, or says
+    `secrets.yaml` was written, and a saved one verified against the Forge
+    through its plugin so the answer names the account it authenticates as, or says
     in words why nobody could be asked. The save lands either way: a token is
     pasted once out of a page that will not show it again (*refined 2026-08-23,
     building intentional-credentials*). *Refined 2026-10-16, grilling authors*:
@@ -773,6 +775,17 @@ flowchart LR
     The compile server writes each object where the compile names it, so a
     build directory outside the Worktree, or a compiler reached only through
     one Conversation's own binds, fails the compile rather than missing.)
+    (*revised 2026-11-19, plugins stage 02;
+    [ADR 0030](../adr/0030-plugins.md)*: a descriptor is a **Language
+    plugin's** `language` entry, the seven shipping as six built-in plugins,
+    Rust and C/C++ one plugin for their one compile server. The switch is that
+    plugin's tick on the Plugins page and the size its `size` setting, and
+    both are the cluster's record rather than a device's `config.yaml` key:
+    each device's `enabled` and `size` — `rust_build_cache`'s too — were taken
+    up once, on winning and the larger size winning, and are not read again;
+    the settings page writes no key of a `languages:` entry. An installer's
+    entry still merges over the language of its name, and one naming a
+    language no plugin provides is drawn as a plugin of its own.)
 
     **Compile caching is off on Windows, and the downloads are not** (*settled
     2026-09-06, the AppContainer stage's probe;
@@ -901,14 +914,40 @@ flowchart LR
   file is the human's own words to every session of every conversation and
   never a place for Verkstead to say which skill this one is running, and the
   host's own is not bound in at all, so the prompt is still where a session is
-  sent into a skill.
-- **Verkstead itself reaches GitHub through host `gh`** (CI status, PR commit
-  lists and comments), authenticating as the same configured token the sessions
-  get — `GH_TOKEN` in the environment of each call, read from `secrets.yaml` at
-  the moment of the call so a rotation applies without a restart, and unset
-  where nothing is configured so the host's own login still stands (*refined
-  2026-08-23, building intentional-credentials*). Agents keep using `gh` inside
-  the sandbox for push/PR as today.
+  sent into a skill. *Refined 2026-11-18, building plugins/07-skill-packs*: the
+  thirteen are one Skill Pack named `verkstead`, installed under
+  `skills/verkstead/` and named `<pack>/<skill>` — a session is sent to
+  `/verkstead/skills/verkstead/grilling/SKILL.md` — so the mount holds a
+  directory per pack ([ADR-0030](../adr/0030-plugins.md), *Skill packs*). The
+  pack is the built-in plugin `plugins/verkstead/`, read through the manifest
+  reader an installed plugin's pack is; an installed plugin's pack is written
+  out beside it, under `skills/<pack>/`, while that plugin is loaded. A
+  session is bound the shipped pack and the packs its Conversation attached, a
+  directory each, rather than the whole of `skills/`: a pack written out for
+  one Conversation is not in another's sandbox, and the attached ones are
+  listed under `# Skill packs` in its prompt beside `# MCP servers`. A pack is
+  also one of the things an answer can add (ADR-0028), picked beside the
+  servers and, like them, a change to the sandbox that carries the session
+  waiting on that set on.
+- **Verkstead itself reaches GitHub through the built-in GitHub plugin's wasm
+  component** (CI status, PR commit lists and comments), which speaks REST and
+  GraphQL to the one outbound host its manifest asks for — a component per
+  call, authenticating as the same configured token the sessions get, set in
+  `GH_TOKEN` in that call's environment and read from `secrets.yaml` at the
+  moment of the call so a rotation applies without a restart (*refined
+  2026-08-23, building intentional-credentials; crossed the plugin boundary
+  2026-11-22, Set 1768, Q36*). Where the Repo's Author holds
+  no token for its Forge, the Forge is not asked at all and the work is treated
+  as the Forge being out of reach — the host's own login no longer stands in
+  (*refined 2026-11-22, Set 1878, Q3*). One token per Forge per Author, the
+  Author record carrying a digest of each beside the GitHub one older members
+  read. **And `gh` is gone from the server** (*2026-11-22, roadmap stage
+  plugins/12*): it is no program Verkstead runs, the suites stand an HTTP
+  stand-in behind GitHub's own component rather than a script where `gh` went,
+  and whether a session would find a `gh` extension is read off the directory
+  it would be in under that session's home. Sessions keep using `gh` inside the
+  sandbox — it is the Forge's declared tool — for pushing and for `gh stack`,
+  with the pull request itself opened by `verkstead pull-request open`.
 - **Full Captures** are stored per session; the timeline event summarizes (turn
   count, and what the run was launched under), the details pane shows
   everything. The turns are the session's own Transcript, counted as the pane
@@ -1539,7 +1578,13 @@ Timeline events:
   hung under every box, which was the same four sentences six times over and a
   line per directory each claiming the size the directories are held to
   together; the sccache warning that stood at the pane's foot is in the Rust and
-  C/C++ panels now, and still on the card) (*revised
+  C/C++ panels now, and still on the card) (*revised 2026-11-18, building
+  plugins stage 02*: a built-in language's row went, its tick, size, cache
+  usage and Clear being its Language plugin's, on the Plugins page and in that
+  plugin's pane; the part keeps the line saying there is no sccache, at its
+  head, and the rows of a language no plugin provides; *and then those*: an
+  installer's own language is a Language plugin of its own under Installed, so
+  the part draws no language at all, and the card counts binds alone) (*revised
   2026-09-15, building settings-ui-tidy*: it was **Rust build cache** at
   `/settings/build-cache`, whose card said how the cache stood in a sentence and
   whose pane held a switch, a paragraph about it and the size; the old slug is no
@@ -1577,15 +1622,16 @@ Timeline events:
   the server cannot see is what the warning on it is drawn from: a bind that has
   quietly stopped resolving is what nobody goes looking for. **Every section's
   card is one line** — its name at the near end and how it stands at the far one
-  in a few words, `2 build caches · 3 binds`, cut with an ellipsis rather than
+  in a few words, `3 binds`, cut with an ellipsis rather than
   wrapped, and in the stopped colour where the section is waiting on the human:
   `No GitHub token`, `No sccache`, `1 bind unseen` (*revised 2026-10-12, building
   compose-page-ui-fixes*: each card said how its section stood in a sentence or
   two, which was read once and read past forever after). What is on a card is
   what a list is scanned for and the rest is in the pane — a Profile's account
-  paths, the models it lists, its agent type as a field and Remove; the Build
-  caches' checkbox per language and, behind the link beside it, each store's
-  size and Clear. **A Profile's card is one line: the harness's mark, the harness's name,
+  paths, the models it lists, its agent type as a field and Remove; a Language
+  plugin's size and, under it, each of its stores and Clear (*revised
+  2026-11-19, building plugins stage 02*: the Build caches' checkbox per
+  language, and behind the link beside it each store's size and Clear). **A Profile's card is one line: the harness's mark, the harness's name,
   and the Profile's own name after an em dash** — "Claude Code — Personal", and
   "Claude Code" for the one nobody named, there being nothing for a name to tell
   it apart from — and at the far end which machine the account is on, where

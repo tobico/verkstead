@@ -26,6 +26,16 @@ desktop app runs on — and every tool the language descriptors' proofs in
 `crates/server/tests/suite/package_stores.rs` install or build with, a JDK,
 Maven and Gradle among them.
 
+**The Rust is not nixpkgs'.** It is a prebuilt release taken through
+[rust-overlay](https://github.com/oxalica/rust-overlay) — `rustToolchain` in
+`flake.nix` — pinned to the exact patch version every
+`dtolnay/rust-toolchain` in `.github/workflows` installs, so the shell, CI and
+a release all compile with one rustc. It carries the standard library for
+`wasm32-wasip2` as well as the host's, which is what a plugin's component is
+built for and what nixpkgs' rustc is built without. Moving the pin is three
+edits that go together: the flake, the workflows, and the workspace's
+`rust-version` in `Cargo.toml`.
+
 ### 2. Build the viewer and start the server (terminal 1)
 
 ```console
@@ -537,9 +547,9 @@ a size.
 
 **None of those variable names are Rust's by name in the server.** A language
 is a **descriptor** — data, in one grammar — and the seven Verkstead ships are
-`crates/server/languages.yaml`, embedded in the binary and read by
-`crates/server/src/languages.rs`, which is the module's documentation as well
-as its data: Rust and C/C++, which compile, the four package stores — Go,
+the `language` entries of six built-in plugins under `plugins/` (Rust and C/C++
+share one), embedded in the binary like every built-in and read by
+`crates/server/src/languages.rs`: Rust and C/C++, which compile, the four package stores — Go,
 Node, Python and .NET —
 whose eleven tools download into this directory the same way, and the JVM,
 whose `jvm` entry moves Maven's local repository and Gradle's whole home into it
@@ -554,8 +564,9 @@ again as each session is spawned, so a descriptor hand-edited in between the two
 is one the next session really starts with. A key the grammar does not have is
 refused like a refused variable, so a misspelled one falls back to the built-in
 with a reason rather than silently setting nothing. The grammar
-is [ADR-0021](adr/0021-language-descriptors.md)'s, and the built-ins in
-`crates/server/languages.yaml` are its worked examples.
+is [ADR-0021](adr/0021-language-descriptors.md)'s, written down in
+[Plugins](plugins.md#language), and the built-ins' `plugin.yaml` files are its
+worked examples.
 
 The sccache **server** is Verkstead's own, not the sessions'. It comes up as a
 child of the running server the first time a session starts while a language
@@ -615,29 +626,28 @@ A session's GitHub auth and the author of its commits are two of those settings
 rather than anything found in a home directory. Who you are is an **Author**,
 keyed by a uuid and kept in the database as a **Replicated record**
 ([ADR-0028](adr/0028-records-are-the-clusters.md)) — added, edited and removed
-on the settings page rather than in a file — and its token is in `secrets.yaml`
-beside the database under that uuid:
+on the settings page rather than in a file — and its tokens are in
+`secrets.yaml` beside the database under that uuid, one per Forge, keyed by the
+Forge plugin's uuid (the built-in GitHub's below). A file from before held the
+one token alone under the Author, which reads as GitHub's:
 
 ```yaml
 # secrets.yaml
 author_tokens:
-  3f2c9a4e-8d1b-4c7a-9e2f-5b6d7c8e9f01: ghp_...
+  3f2c9a4e-8d1b-4c7a-9e2f-5b6d7c8e9f01:
+    b357e557-3716-4ea6-a3a8-d904c92c5eac: ghp_...
 ```
+
+An Author with no token for a Repo's Forge leaves that Forge unasked: nothing
+falls back to a login the machine happens to hold, and the onboarding wizard
+prefills the token from `GH_TOKEN` or `GITHUB_TOKEN` alone.
 
 ```yaml
 # config.yaml
 languages:
-  rust:
-    enabled: true
-    size: 30G
   go:
-    enabled: true
-  node:
-    enabled: true
-  python:
-    enabled: true
-  dotnet:
-    enabled: false
+    env:
+      GOFLAGS: -mod=mod
   gleam:
     label: Gleam
     detect:
@@ -658,16 +668,17 @@ sandbox_binds:
   - /var/cache/verkstead-cargo
 ```
 
-`languages` is one entry per language, merged key by key over the descriptors
-embedded in the binary — the seven Verkstead ships are Rust, C/C++, the four
-package stores and the JVM, and a save from the settings page writes an entry for each: `enabled`
-and `size` are the two the page writes, and everything else in an entry is the
-installer's. `dotnet: enabled: false` above is a machine that builds no .NET and
-would rather not have NuGet's three variables in every session. `gleam` is a
-language Verkstead has never heard of and works all the same. `rust_build_cache`
-is where Rust's two used to be said, and is still read as Rust's — the map wins
-where both say something, and the first save from the settings page carries it
-into the map and leaves the old key out of the file.
+`languages` is the installer's alone: one entry per language, merged key by key
+over the language of its name as its plugin provides it — the seven Verkstead
+ships are Rust, C/C++, the four package stores and the JVM, as six built-in
+Language plugins. `go` above adds one variable to Go's and keeps the rest.
+`gleam` is a language no plugin provides, and is drawn on the Plugins page as
+a plugin of its own. The settings page writes no key of any entry: whether
+sessions get a language is its plugin's tick and how big its stores grow is its
+plugin's `size` setting, both the cluster's. An entry's `enabled` and `size`,
+and `rust_build_cache`, where Rust's two used to be said, were taken up into
+those plugins' records at the first start that had them, and are not read
+again.
 
 A Data Directory from before the list said `git_author:` in `config.yaml` and
 `github_token:` in `secrets.yaml`. The first start moves the two into the list
@@ -691,16 +702,18 @@ what the server goes by is the union of this file and the installation's own
 flags.
 
 Every session started after that gets the token as `GH_TOKEN`, which `gh`
-honours without being told to — as does the server's own `gh`, the one that
-reads a pull request's checks, commits and comments onto a Timeline — and gets
+honours without being told to — and so does the GitHub plugin's own component,
+the thing that reads a pull request's checks, commits and comments onto a
+Timeline, which the host sets it in the environment of for that one call. The
+server runs no `gh` of its own. A session also gets
 git configured through the
 environment — the author, `gh auth git-credential` as the credential helper for
 GitHub, and SSH GitHub remotes rewritten to HTTPS so a `git push` inside
 authenticates with the token. There is no file to write and nothing to log in
 to inside a sandbox. With no token — no file, an empty one, one that will not
 parse — sessions start anyway and `gh` inside says it is not logged in, and the
-server's own `gh` falls back to whatever login the host has; with no author, git
-inside asks to be told who you are.
+Forge is not asked at all rather than asked as somebody else; with no author,
+git inside asks to be told who you are.
 
 Either file can be written through the viewer's API instead of by hand, which is
 what the settings page saves through:
@@ -1700,3 +1713,120 @@ against a newer server; `web/tests/nudging.test.tsx` sweeps the generated
 fixture and fails on a kind the table has forgotten. Nothing polls: what stands
 behind a Nudge that never landed is the catch-up on reconnect and on the page
 becoming visible again.
+
+## Built-in plugins
+
+The **Plugins** Verkstead ships are directories under [`plugins/`](../plugins),
+each a `plugin.yaml` and, where it has code, a crate built as its wasm
+component for `wasm32-wasip2` — the crate in `plugins/<name>/` names its
+`[lib]` `<name>`, and its manifest's `component:` is `<name>.wasm`. They are a
+workspace of their own, never built for the host, and
+[`crates/server/build.rs`](../crates/server/build.rs) embeds every one in the
+server, where the start loads them through the same loader an installed plugin
+goes through ([ADR-0030](adr/0030-plugins.md)). Every file in a built-in's
+directory is embedded, but a component crate's own `Cargo.toml` and `src/`.
+**Each `activity` block names a component of its own**, so a built-in may hold
+a crate in a directory just inside its own, `plugins/<name>/<block>/`, whose
+`[lib]` is `<block>`: it is a member of the workspace, it is embedded as
+`<block>.wasm` at the top of the built-in's files, which is what the block's
+`component:` names, and none of its own files are embedded.
+Today there are four:
+
+- **`verkstead`**, the skills every session is told to read: one Skill Pack
+  named `verkstead`, its thirteen skills under
+  [`plugins/verkstead/skills/`](../plugins/verkstead/skills), each a
+  `<skill>/SKILL.md`. Pure data, with no component, and the first row of the
+  Plugins page's Built-in group. **A debug build reads it off the checkout**
+  rather than out of the binary, the way the viewer is read, so a skill edited
+  there is what a running `cargo run -p verkstead-cli -- serve` installs at its
+  next start, with no recompile. A release embeds it.
+- **`activities`**, the Activities Verkstead runs through the same host
+  functions a stranger's would: a block per Activity, each a component built
+  from the crate beside it — today *Follow-up rounds*, from
+  [`plugins/activities/follow-up-rounds/`](../plugins/activities/follow-up-rounds),
+  which an investigation's rounds run under too, configured with the
+  investigating skill and evidence, the *Backlog runner*, from
+  [`plugins/activities/backlog-runner/`](../plugins/activities/backlog-runner),
+  the *Stage runner*, from
+  [`plugins/activities/stage-runner/`](../plugins/activities/stage-runner),
+  which is why the plugin declares `conversations: start`, *One session*, from
+  [`plugins/activities/one-session/`](../plugins/activities/one-session), which
+  the inline build, the `submitting` step and an `instruction` steer each run
+  under with options of their own, the *Interview*, from
+  [`plugins/activities/interview/`](../plugins/activities/interview), which
+  every grilling session runs under, and the *Wrap-up*, from
+  [`plugins/activities/wrap-up/`](../plugins/activities/wrap-up), which every
+  wrap-up runs under — the checks, comments and review still watched by the
+  host beside it until they move in.
+  It depends on the `verkstead` pack's plugin for the skills its sessions run
+  under, and is the Built-in group's second row. Its directory holds the
+  components' sources rather than their bytes, so `verkstead plugin check`
+  passes on it once each `<block>.wasm` is beside `plugin.yaml` — which
+  `crates/cli/tests/suite/plugin.rs` checks with the bytes the server embeds.
+- the **fixture**, which provides nothing, exports nothing and is listed
+  nowhere: it is the proof that the component path works on every platform.
+- **`codex`**, Codex as a harness plugin: its `plugin.yaml` says what about
+  Codex is data, and the crate beside it is the component that finds and
+  reads its rollouts and writes its `config.toml`. It is the harness every
+  Codex Profile runs on, stood up the first time any harness is asked for
+  (`harness::EMBEDDED`), and listed under Built-in with a tick that is the
+  one switch for Codex. **The first built-in with dependencies**: `toml` is
+  held at the server's own version, and `plugins/Cargo.lock` at the server's
+  versions of what `toml` brings, so the `config.toml` it writes is the bytes
+  the in-process harness wrote. The packaged build vendors that lockfile
+  beside the server's — see `nix/verkstead.nix`.
+
+The build script looks for the components in `plugins/dist/` first, which is
+where the release and CI workflows put the one build of them every leg
+embeds. Where they are not there it builds them itself, into its own
+`OUT_DIR`, so a plain `cargo build` needs nothing done first — the dev shell's
+toolchain has `wasm32-wasip2`. A toolchain without it refuses the build
+naming `rustup target add wasm32-wasip2`, or the two commands that leave the
+components where the script looks:
+
+```console
+$ cargo build --release --target wasm32-wasip2 --manifest-path plugins/Cargo.toml
+$ cargo build --release --target wasm32-wasip2 --target-dir plugins/target \
+    --manifest-path plugins/tests/stub-harness/Cargo.toml
+$ cargo build --release --target wasm32-wasip2 --target-dir plugins/target \
+    --manifest-path plugins/tests/activity-fixture/Cargo.toml
+$ mkdir -p plugins/dist && cp plugins/target/wasm32-wasip2/release/*.wasm plugins/dist/
+```
+
+`plugins/dist/` is gitignored and wins whenever it is there, so delete it after
+changing a component's source, or the server goes on embedding the old build.
+
+**The components' own tests run natively**, not as wasm: what a component
+decides without the host — the step a backlog is at, which stages of a roadmap
+are ready, what each session is told — is plain Rust, and CI's *Built-in
+plugins* job runs it:
+
+```console
+$ cargo test --manifest-path plugins/Cargo.toml --workspace
+```
+
+**Components that are no built-in's** are under `plugins/tests/`, each a
+workspace of its own: the server's suites install them as plugins of their
+own. Apart, because the packaged build (`nix/`) vendors only what the
+server's `Cargo.lock` and the built-ins' name; it leaves `plugins/tests/` out of
+its source, and compiles no test. Today those
+are the **stub harness**, whose component the suites write a `plugin.yaml`
+beside and install from a directory to launch sessions on a harness a plugin
+declares — see `crates/server/tests/suite/stub_harness.rs`. The build script
+builds it from its own workspace where `plugins/dist/` has none, embeds it
+nowhere, and hands the tests its path in `VERKSTEAD_STUB_HARNESS_WASM`. And
+the **activity fixture**, an Activity reaching every host function a wrap-up
+needs — waiting on several sessions and a timeout, the Forge, the wrap-up's
+records — whose path is in `VERKSTEAD_ACTIVITY_FIXTURE_WASM`.
+
+**And one fixture plugin that is no component at all**: `plugins/tests/design`,
+the human's design Process written as data — a manifest, a Skill Pack of two
+skills, and nothing else. It names three of the Activities Verkstead ships and
+runs its drawing rounds under its own pack, which is stage 11's proof that a
+Process needs no code. Nothing embeds it and the build script knows nothing of
+it: `crates/cli/tests/suite/plugin.rs` runs `verkstead plugin check` over the
+directory as it stands, and the server's suite installs it from the checkout
+the way a human installs a local plugin — see
+`a_conversation_on_the_design_process_draws_exports_and_wraps_up_to_done` in
+`crates/server/tests/suite/sessions.rs`. Edit the manifest or a skill and both
+read the edit; there is nothing to build.

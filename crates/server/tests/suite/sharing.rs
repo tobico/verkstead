@@ -24,6 +24,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
@@ -34,11 +35,9 @@ use sqlx::SqlitePool;
 use tower::ServiceExt;
 use verkstead_render::{SharedConversation, TimelineEvent};
 use verkstead_schema::QuestionSet;
+use verkstead_server::router_asking_github;
+use verkstead_server::stand_in::{Forge, GitHub, Said};
 use verkstead_server::{open_database, router, router_keeping, store};
-// The `gh` half, which the six tests that reach GitHub want — see
-// [`app_asking_github`] for what keeps them, and these, off Windows.
-#[cfg(unix)]
-use verkstead_server::{Gh, router_asking_github};
 
 /// The device every Conversation started here is ranked by, named the way a
 /// cluster names one (ADR-0020, *Ranks*).
@@ -55,41 +54,34 @@ async fn app() -> (tempfile::TempDir, SqlitePool, Router) {
     (dir, pool.clone(), router(pool))
 }
 
-/// The same, reaching GitHub through a `gh` that answers nothing and writes down
-/// every call it was asked to make.
+/// The same, reaching GitHub through a stand-in that answers nothing and
+/// records every call it was asked to make.
 ///
 /// For the presses that write: what they are being asked here is whether GitHub
-/// was reached at all, and a script that records what it was asked is what can
-/// say so. The directory it writes in is the one the router keeps its settings
-/// in, which holds no token — so nothing here could publish even if it tried.
+/// was reached at all, and a stand-in that remembers what it was asked is what
+/// can say so. The Data Directory the router keeps its settings in holds no
+/// token — so nothing here could publish even if it tried.
 ///
-/// The script is a `/bin/sh` one, which is what leaves this and the six tests
-/// that ask for it off Windows: a stand-in that is a shell script is a stand-in
-/// for a machine with a shell at that path. What they are about — which presses
-/// reach GitHub — is nothing a platform changes, and the rest of this file is
-/// asked wherever the suite runs.
+/// **On the Unixes**, which is where the six tests that ask for it have been
+/// run: nothing about them is platform-specific now that the stand-in is an
+/// HTTP listener rather than a shell script, and lifting the gate is a Windows
+/// run nobody has made.
 #[cfg(unix)]
-async fn app_asking_github() -> (tempfile::TempDir, SqlitePool, Router) {
+async fn app_asking_github() -> (tempfile::TempDir, SqlitePool, Router, Arc<GitHub>) {
     let dir = tempfile::tempdir().unwrap();
     let pool = open_database(&dir.path().join("verkstead.db"))
         .await
         .unwrap();
 
-    let gh = Gh::running(vec![
-        "/bin/sh".to_owned(),
-        "-c".to_owned(),
-        format!(
-            r#"printf '%s\n' "$*" >> "{}/asked"; exit 1"#,
-            dir.path().display(),
-        ),
-        // `sh -c` gives `$0` the script's own name, so what Verkstead passes
-        // lands in `$1` onwards.
-        "gh".to_owned(),
-    ]);
-
+    let github = GitHub::saying(Said::Nothing).await;
     let data_dir = dir.path().to_owned();
 
-    (dir, pool.clone(), router_asking_github(pool, data_dir, gh))
+    (
+        dir,
+        pool.clone(),
+        router_asking_github(pool, data_dir, Forge::standing_in(&github)),
+        github,
+    )
 }
 
 /// Verkstead's own hosted **share viewer**, which is where every published
@@ -275,9 +267,10 @@ async fn everything(pool: &SqlitePool) -> i64 {
     .unwrap()
     .unwrap();
 
-    store::start_grilling(
+    store::start_in(
         pool,
         id,
+        &store::State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         std::path::Path::new("/var/lib/verkstead/worktrees/verkstead-sharing"),
         &[],
@@ -293,7 +286,14 @@ async fn everything(pool: &SqlitePool) -> i64 {
         .await
         .unwrap();
     store::record_backlog(pool, id).await.unwrap();
-    store::start_implementing(pool, id).await.unwrap();
+    store::transition(
+        pool,
+        id,
+        &store::State::named("grilling"),
+        &store::State::named("implementing"),
+    )
+    .await
+    .unwrap();
 
     store::record_commit(
         pool,
@@ -326,6 +326,7 @@ async fn everything(pool: &SqlitePool) -> i64 {
             base: None,
             repo: None,
         },
+        &store::State::named("wrapping"),
     )
     .await
     .unwrap();
@@ -350,7 +351,9 @@ async fn everything(pool: &SqlitePool) -> i64 {
         pool,
         id,
         verkstead_store::Steer {
-            target: store::Lifecycle::Implementing,
+            target: store::State::named("implementing"),
+            opens_a_round: false,
+            wraps_up: false,
             pairings: &[],
             brief: None,
             instruction: Some("Take the diffs out of the bundle and see what it weighs."),
@@ -600,10 +603,7 @@ async fn a_share_has_nothing_left_on_it_to_act_on() {
     // which repository it was done in.
     assert_eq!(conversation.branch, "sharing");
     assert_eq!(conversation.repo.name, "verkstead");
-    assert_eq!(
-        conversation.state,
-        verkstead_render::Lifecycle::Implementing
-    );
+    assert_eq!(conversation.state, "implementing");
 
     // And the moment it was taken, which is what makes it a snapshot rather
     // than a window.
@@ -652,10 +652,10 @@ async fn a_share_says_nothing_about_the_machine_it_was_taken_on() {
         &pool,
         &store::ProfileFacts {
             name: Some("fable".to_owned()),
-            account: store::Account::Claude {
-                claude_dir: PathBuf::from("/srv/accounts/fable/.claude"),
-                config_file: PathBuf::from("/srv/accounts/fable/.claude.json"),
-            },
+            account: store::Account::claude(
+                PathBuf::from("/srv/accounts/fable/.claude"),
+                PathBuf::from("/srv/accounts/fable/.claude.json"),
+            ),
             models: vec!["claude-fable-5".to_owned()],
             memory: true,
         },
@@ -670,9 +670,10 @@ async fn a_share_says_nothing_about_the_machine_it_was_taken_on() {
 
     // And the checkouts, which is what puts a path on the Conversation and on
     // the companion beside it.
-    store::start_grilling(
+    store::start_in(
         &pool,
         id,
+        &store::State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         &dir.path().join("worktrees/verkstead-sharing"),
         &[store::CompanionWorktree {
@@ -704,10 +705,10 @@ async fn a_share_says_nothing_about_the_machine_it_was_taken_on() {
     assert_eq!(companions[0].repo.path, "");
 
     // And which account wrote it.
-    assert_eq!(conversation.grilling_pairing, None);
-    assert!(conversation.implementation_pairing.is_none());
+    assert_eq!(conversation.under("grilling"), None);
+    assert!(conversation.under("implementation").is_none());
     assert_eq!(
-        conversation.review_pairing,
+        conversation.paired("review"),
         verkstead_render::PickedView::Nothing,
     );
 
@@ -1528,11 +1529,10 @@ async fn a_commit_the_repository_has_lost_says_so_rather_than_stopping_the_expor
 /// The gist's own URL travels beside it, because the Share pane draws both: the
 /// viewer's link is what a reader is sent, and the gist is where the file is and
 /// the only place a share can be deleted.
-// The `gh` behind this one is a shell script — see `app_asking_github`.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_published_share_is_on_the_conversation_the_workbench_draws() {
-    let (_dir, pool, app) = app_asking_github().await;
+    let (_dir, pool, app, _github) = app_asking_github().await;
     let id = everything(&pool).await;
 
     let before: verkstead_render::ConversationView =
@@ -1564,11 +1564,10 @@ async fn a_published_share_is_on_the_conversation_the_workbench_draws() {
 /// somebody *now* — one link at a time rather than a history of them. What was
 /// already sent goes on standing at its own URL; this is only what the next
 /// comment is written from.
-// The `gh` behind this one is a shell script — see `app_asking_github`.
 #[cfg(unix)]
 #[tokio::test]
 async fn publishing_again_replaces_the_link_the_workbench_draws() {
-    let (_dir, pool, app) = app_asking_github().await;
+    let (_dir, pool, app, _github) = app_asking_github().await;
     let id = everything(&pool).await;
 
     store::record_share(&pool, id, "https://gist.github.com/tobico/9f1")
@@ -1614,11 +1613,10 @@ async fn a_share_does_not_carry_the_link_to_a_share() {
 /// automatic share is gated on: the fact says a comment *landed*, and a press
 /// that left none anywhere leaves the next settle free to try — see
 /// `share_to_pull_requests` in `crates/server/src/settling.rs`.
-// The `gh` behind this one is a shell script — see `app_asking_github`.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_conversation_on_no_pull_request_is_not_published_at_all() {
-    let (dir, pool, app) = app_asking_github().await;
+    let (_dir, pool, app, github) = app_asking_github().await;
     let id = drafting(&pool).await;
 
     let outcome: verkstead_render::ShareCommented =
@@ -1627,9 +1625,9 @@ async fn a_conversation_on_no_pull_request_is_not_published_at_all() {
     assert_eq!(outcome, verkstead_render::ShareCommented::NoPullRequest);
 
     assert!(
-        !dir.path().join("asked").exists(),
+        github.asked().is_empty(),
         "GitHub was asked something: {:?}",
-        std::fs::read_to_string(dir.path().join("asked")).ok(),
+        github.asked(),
     );
 
     assert!(
@@ -1640,11 +1638,10 @@ async fn a_conversation_on_no_pull_request_is_not_published_at_all() {
 
 /// And an id that names no Conversation is the same 404 every other reading of
 /// one is: there is nothing to compose a share of, let alone comment.
-// The `gh` behind this one is a shell script — see `app_asking_github`.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_conversation_that_is_not_there_is_a_miss() {
-    let (_dir, _pool, app) = app_asking_github().await;
+    let (_dir, _pool, app, _github) = app_asking_github().await;
 
     let response = app
         .oneshot(
@@ -1678,7 +1675,7 @@ async fn a_pending_steer_never_boards_a_share() {
         &pool,
         id,
         &store::PendingForm {
-            target: Some(store::Lifecycle::Implementing),
+            target: Some(store::State::named("implementing")),
             instruction: Some("Take the counter out of the process".to_owned()),
             ..store::PendingForm::default()
         },
@@ -1730,10 +1727,7 @@ async fn a_steer_that_boards_carries_no_path_to_the_account_it_picked() {
         &pool,
         &store::ProfileFacts {
             name: Some("steering".to_owned()),
-            account: store::Account::Claude {
-                claude_dir: account.clone(),
-                config_file: config.clone(),
-            },
+            account: store::Account::claude(account.clone(), config.clone()),
             models: vec!["claude-opus-5".to_owned()],
             memory: true,
         },
@@ -1746,7 +1740,9 @@ async fn a_steer_that_boards_carries_no_path_to_the_account_it_picked() {
         &pool,
         id,
         verkstead_store::Steer {
-            target: store::Lifecycle::Wrapping,
+            target: store::State::named("wrapping"),
+            opens_a_round: false,
+            wraps_up: false,
             pairings: &[],
             brief: None,
             instruction: None,
@@ -1792,16 +1788,18 @@ async fn a_steer_that_boards_carries_no_path_to_the_account_it_picked() {
     assert_eq!(under.profile.name.as_deref(), Some("steering"));
     assert_eq!(under.model.as_deref(), Some("claude-opus-5"));
 
-    let verkstead_render::ProfileAccount::Claude {
-        claude_dir,
-        config_file,
-    } = &under.profile.account
-    else {
-        panic!("the type's own mark stays, it being what the row is read by");
-    };
+    let shared = &under.profile.account;
 
-    assert_eq!(claude_dir, "", "where the account is kept does not board");
-    assert_eq!(config_file, "");
+    assert_eq!(
+        shared.agent_type,
+        verkstead_render::AgentType::CLAUDE,
+        "the type's own mark stays, it being what the row is read by"
+    );
+    assert_eq!(
+        shared.paths["claude_dir"], "",
+        "where the account is kept does not board"
+    );
+    assert_eq!(shared.paths["config_file"], "");
 
     // And said of the payload whole, which is what a reader actually receives:
     // a field blanked in one place and copied in another would pass everything

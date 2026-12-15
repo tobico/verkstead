@@ -121,18 +121,21 @@ import type {
   ConversationView,
   GrillingStarted,
   HandoffEvent,
-  Lifecycle,
   ManualTaskEvent,
   MemoEvent,
   MovedEvent,
   NoticeEvent,
   OtherAuthor,
   PendingSteerView,
+  SteerForm,
+  SteerRow,
+  ProvidedProcess,
   PinnedEvent,
   ProfileEntry,
   ProfileTrouble,
   PullRequestEvent,
   QuestionSetEvent,
+  RoleWanted,
   StageEntry,
   StageListEvent,
   StageListReached,
@@ -173,9 +176,11 @@ import { StatusButton } from "./StatusButton";
 import styles from "./Timeline.module.css";
 import { titled } from "./naming";
 import { inFlight, settled, stageState } from "./stages";
-import { STATE } from "./states";
+import { away } from "./roles";
+import { stateWord } from "./provided";
 import { opensRoadmap, type Opening } from "./openings";
 import { windowed } from "./windowing";
+import { headed, nounOf, opening, unforged } from "../forges";
 
 /// How much of a commit's hash the timeline shows.
 ///
@@ -205,13 +210,9 @@ const GRILL_REFUSAL: Record<Extract<GrillingStarted, string>, string> = {
   Started: "",
   NoSuchConversation: "This conversation is gone.",
   NotDrafting: "This conversation has already been started.",
-  NoGrillingProfile:
-    "Choose a grilling profile and model on the brief first.",
-  NoImplementationProfile:
-    "Choose an implementation profile and model on the brief first.",
-  NoReviewProfile:
-    "Pick a review profile and model, or No review, on the brief first.",
   EmptyBrief: "Write the brief first. The work starts from it.",
+  ProcessNotOffered:
+    "This process's plugin is switched off or in trouble. Pick another process, or fix the plugin in Settings.",
   NoGitAuthor:
     "No git author is set, so Verkstead can't commit on the branch. Set one in Settings first.",
   FetchFailed:
@@ -254,6 +255,19 @@ export function companionRefusal(why: CompanionRefusal): string {
   return COMPANION_REFUSAL[why];
 }
 
+/// What a press says about a role it is waiting on a pairing for, whichever
+/// press it was: the role named as its own picker is labelled, so the sentence
+/// sends the human to the control they would go and change.
+///
+/// Exported because every press that waits on one says it: starting a grilling,
+/// adopting a stage and taking a pull request up — see
+/// [`Adoption`](./Adoption.tsx) and [`TakeUp`](./TakeUp.tsx).
+export function pairingWanted(role: RoleWanted): string {
+  return role.away
+    ? `Pick a profile and model for ${role.label}, or ${away(role)}, on the brief first.`
+    : `Choose a profile and model for ${role.label} on the brief first.`;
+}
+
 /// What to say about a start that was refused.
 ///
 /// A companion's refusal names the repository, because that is the whole of
@@ -261,6 +275,10 @@ export function companionRefusal(why: CompanionRefusal): string {
 /// thing to go and look at is one of several repos rather than the obvious one.
 export function grillRefusal(outcome: GrillingStarted): string {
   if (typeof outcome === "object") {
+    if ("NoPairing" in outcome) {
+      return pairingWanted(outcome.NoPairing);
+    }
+
     if ("ProfileBroken" in outcome) {
       return profileRefusal(outcome.ProfileBroken);
     }
@@ -346,14 +364,20 @@ export function profileRefusal(why: ProfileTrouble): string {
 ///
 /// A move records only the state it went to, so the other half of the
 /// transition is the Timeline's own to work out by reading back up itself.
-function movedFrom(timeline: TimelineEvent[], index: number): Lifecycle {
+///
+/// The move itself rather than its state, so that a declared state it went to
+/// is said in its own word; `null` is the Draft.
+function movedFrom(
+  timeline: TimelineEvent[],
+  index: number,
+): MovedEvent | null {
   for (const event of timeline.slice(0, index).reverse()) {
     if ("Moved" in event) {
-      return event.Moved.state;
+      return event.Moved;
     }
   }
 
-  return "Draft";
+  return null;
 }
 
 /// How many lines of a document a card shows before it is cut off.
@@ -838,6 +862,7 @@ export function Timeline(props: {
                     <Moved
                       from={movedFrom(props.conversation.timeline, index())}
                       moved={moved()}
+                      process={props.conversation.process}
                     />
                   )}
                 </Match>
@@ -845,6 +870,7 @@ export function Timeline(props: {
                   {(steer) => (
                     <Steered
                       steer={steer()}
+                      process={props.conversation.process}
                       selected={props.selected === steer().id}
                       open={() => {
                         props.select(steer().id);
@@ -957,6 +983,7 @@ export function Timeline(props: {
                   {(opened) => (
                     <PullRequest
                       opened={opened()}
+                      noun={nounOf(props.conversation.repo)}
                       selected={props.selected === opened().id}
                       open={() => {
                         props.select(opened().id);
@@ -1042,6 +1069,7 @@ export function Timeline(props: {
               <li ref={item} class={styles.timelineEvent}>
                 <PendingSteer
                   pending={pending()}
+                  rows={props.conversation.steer_rows}
                   selected={props.selected === "steer"}
                   open={() => {
                     props.select("steer");
@@ -1095,13 +1123,21 @@ function Pinned(props: {
   go?: (conversation: number) => void;
 }): JSX.Element {
   return (
-    <Show when={props.conversation.pinned.length > 0}>
-      <div class={styles.pinned}>
+    <>
+      {/* Where a pull request's card would have been, on a Repo whose remote
+          no forge answers for: said once, quietly, so a Done with nothing
+          pinned reads as the Repo's fact rather than as something missing. */}
+      <Show when={unforged(props.conversation.repo)}>
+        {(said) => <p class={styles.unforged}>{said()}</p>}
+      </Show>
+      <Show when={props.conversation.pinned.length > 0}>
+        <div class={styles.pinned}>
         <Show
           when={props.conversation.pinned.length > 1}
           fallback={
             <Card
               event={props.conversation.pinned[0]!}
+              noun={nounOf(props.conversation.repo)}
               profiles={props.profiles}
               selected={props.selected}
               select={props.select}
@@ -1119,8 +1155,9 @@ function Pinned(props: {
             go={props.go}
           />
         </Show>
-      </div>
-    </Show>
+        </div>
+      </Show>
+    </>
   );
 }
 
@@ -1286,7 +1323,7 @@ function Carousel(props: {
             <li>
               <button
                 type="button"
-                aria-label={named(card)}
+                aria-label={named(card, nounOf(props.conversation.repo))}
                 aria-current={showing() === index() ? "true" : undefined}
                 onClick={() => turn(index())}
               />
@@ -1320,6 +1357,7 @@ function Carousel(props: {
                 <div class={parting(pane)}>
                   <Card
                     event={card()}
+                    noun={nounOf(props.conversation.repo)}
                     profiles={props.profiles}
                     selected={props.selected}
                     select={props.select}
@@ -1404,7 +1442,7 @@ function fronting(conversation: ConversationView): number {
 /// reading "Pull request" would be two cards a reader who cannot see them could
 /// not tell apart. The work's own stays unlabelled, by the rule the card itself
 /// follows.
-function named(event: PinnedEvent): string {
+function named(event: PinnedEvent, noun = "pull request"): string {
   if ("AgentOutput" in event) {
     return "Agent run";
   }
@@ -1415,9 +1453,9 @@ function named(event: PinnedEvent): string {
     return "Roadmap";
   }
   if ("PullRequest" in event && event.PullRequest.repo) {
-    return `Pull request in ${event.PullRequest.repo}`;
+    return `${opening(noun)} in ${event.PullRequest.repo}`;
   }
-  return "Pull request";
+  return opening(noun);
 }
 
 /// One pinned card, whichever of the four kinds it is.
@@ -1431,6 +1469,8 @@ function named(event: PinnedEvent): string {
 /// and the card drawn there is this same card — see the module docs.
 function Card(props: {
   event: PinnedEvent;
+  /// What the Repo's Forge calls a pull request, which its card is headed with.
+  noun: string;
   /// For the session's card, which is the one of the four that reads them —
   /// see [`Pinned`].
   profiles: ProfileEntry[] | undefined;
@@ -1490,6 +1530,7 @@ function Card(props: {
         {(opened) => (
           <PullRequest
             opened={opened()}
+            noun={props.noun}
             selected={props.selected === opened().id}
             open={() => {
               props.select(opened().id);
@@ -1528,6 +1569,8 @@ function Card(props: {
 /// opens the one details pane, and both read as selected while it is open.
 function PullRequest(props: {
   opened: PullRequestEvent;
+  /// What the Repo's Forge calls one — see [`nounOf`].
+  noun: string;
   selected: boolean;
   open: () => void;
 }): JSX.Element {
@@ -1538,7 +1581,7 @@ function PullRequest(props: {
       open={props.open}
     >
       <div class={styles.eventHead}>
-        <h2>Pull Request</h2>
+        <h2>{headed(props.noun)}</h2>
         <span class={styles.number}>#{props.opened.number}</span>
         <Show when={props.opened.repo}>
           {(repo) => <span class={styles.repo}>{repo()}</span>}
@@ -2069,13 +2112,25 @@ function ManualTask(props: { manual: ManualTaskEvent }): JSX.Element {
 /// that was moved to: where the work has got to is a step from somewhere, and a
 /// line saying only where it arrived leaves the reader to remember where it
 /// was. The state it came from is [`movedFrom`]'s to say.
-function Moved(props: { from: Lifecycle; moved: MovedEvent }): JSX.Element {
+///
+/// Every state is said in the word its Process's manifest gives it, read off
+/// the Conversation's Process — see `provided.ts`. The three that are
+/// Verkstead's own, Draft among them, are worded there.
+function Moved(props: {
+  from: MovedEvent | null;
+  moved: MovedEvent;
+  process: ProvidedProcess;
+}): JSX.Element {
+  const word = (moved: MovedEvent | null) =>
+    stateWord(props.process, moved?.state ?? "draft");
+  const tone = () => styles[props.moved.state.toLowerCase()];
+
   return (
     <p
       class={styles.moved}
-      classList={{ [styles[props.moved.state.toLowerCase()]!]: true }}
+      classList={tone() === undefined ? {} : { [tone()!]: true }}
     >
-      {STATE[props.from]} → {STATE[props.moved.state]}
+      {word(props.from)} → {word(props.moved)}
     </p>
   );
 }
@@ -2105,9 +2160,14 @@ function Moved(props: { from: Lifecycle; moved: MovedEvent }): JSX.Element {
 /// lines here, whole in the details pane.
 function Steered(props: {
   steer: SteerEvent;
+  process: ProvidedProcess;
   selected: boolean;
   open: () => void;
 }): JSX.Element {
+  // Asked for by name, as the move below it is, and a target the module has no
+  // class for — a state a plugin's process declares — is drawn without one.
+  const tone = () => styles[props.steer.target.toLowerCase()];
+
   return (
     <Openable
       kind={styles.steeredWith!}
@@ -2116,15 +2176,29 @@ function Steered(props: {
     >
       <p
         class={styles.steered}
-        classList={{ [styles[props.steer.target.toLowerCase()]!]: true }}
+        classList={tone() === undefined ? {} : { [tone()!]: true }}
       >
-        You steered this into {STATE[props.steer.target]}.
+        You steered this into{" "}
+        {stateWord(props.process, props.steer.target)}
+        .
       </p>
       <Show when={props.steer.html}>
         {(html) => <Clamped class={styles.steerBody!} html={html()} />}
       </Show>
     </Openable>
   );
+}
+
+/// The word for where a half-written steer is going: the row its picker is on,
+/// as the Steer form draws it.
+function steeringInto(form: SteerForm, rows: SteerRow[]): string {
+  const row = rows.find(
+    (one) =>
+      one.target === form.target &&
+      (one.target !== "Declared" || one.state === form.state),
+  );
+
+  return row?.word ?? form.state ?? form.target ?? "";
 }
 
 /// The steer being written: the one item on this pane that has not happened
@@ -2148,6 +2222,7 @@ function Steered(props: {
 /// human ever moved the radio.
 function PendingSteer(props: {
   pending: PendingSteerView;
+  rows: SteerRow[];
   selected: boolean;
   open: () => void;
 }): JSX.Element {
@@ -2160,7 +2235,7 @@ function PendingSteer(props: {
       <p class={styles.pendingSteerLine}>
         {props.pending.form.target === null
           ? "Steer"
-          : `Steering into ${STATE[props.pending.form.target]}`}
+          : `Steering into ${steeringInto(props.pending.form, props.rows)}`}
       </p>
       <p class={styles.pendingSteerNote}>
         The run has stopped while you decide.
@@ -2405,7 +2480,8 @@ function QuestionSet(props: {
 }
 
 /// What a question set's answer added to the work, in a sentence per kind: the
-/// MCP servers, the repos and the devices the agent may move it to (ADR-0028).
+/// MCP servers, the skill packs, the repos and the devices the agent may move
+/// it to (ADR-0028).
 /// `null` where it added nothing, which is nearly every set. And where the
 /// session waiting on it was ended to be carried on with them, a last sentence
 /// saying so.
@@ -2416,6 +2492,7 @@ export function addedWith(
   const servers = added.flatMap((one) =>
     "Server" in one ? [one.Server.name] : [],
   );
+  const packs = added.flatMap((one) => ("Pack" in one ? [one.Pack.name] : []));
   const repos = added.flatMap((one) => {
     if ("Companion" in one) {
       const { name, repo_id, mode, branch } = one.Companion;
@@ -2442,6 +2519,9 @@ export function addedWith(
     servers.length === 0
       ? null
       : `You added the ${listed(servers)} MCP server${servers.length === 1 ? "" : "s"}.`,
+    packs.length === 0
+      ? null
+      : `You added the ${listed(packs)} skill pack${packs.length === 1 ? "" : "s"}.`,
     repos.length === 0 ? null : `You added ${listed(repos)}.`,
     devices.length === 0
       ? null

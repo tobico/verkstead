@@ -37,13 +37,13 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use tokio::sync::watch;
-use verkstead_schema::ApiError;
+use verkstead_schema::{ApiError, Direction};
 
 use crate::AppState;
 use crate::memos::Building;
 use crate::reply::yaml;
 use crate::runner::Landing;
-use crate::store::{self, Lifecycle};
+use crate::store;
 
 /// What each Conversation's running session is being seen out for, where a
 /// driver is seeing one out on the Done signal.
@@ -98,9 +98,10 @@ pub(crate) enum Evidence {
 
     /// A follow-up, whose end is the human's to say rather than the session's:
     /// the newest round they answered carries the Nothing-else mark — see
-    /// [`crate::runner::marked`]. What it commits is theirs to have asked for,
-    /// and a round that was a question and an answer commits nothing at all, so
-    /// there is nothing on the branch to read instead.
+    /// [`crate::activities::follow_up_rounds::marked`]. What it commits is
+    /// theirs to have asked for, and a round that was a question and an answer
+    /// commits nothing at all, so there is nothing on the branch to read
+    /// instead.
     NothingElse,
 
     /// An investigation, which is the same mark read in Investigating's own
@@ -122,26 +123,24 @@ pub(crate) enum Evidence {
 }
 
 impl Evidence {
-    /// Which state's Nothing-else mark bears a signal of this kind out, and what
-    /// one given without it is refused with — or `None` where what says the work
-    /// is done is on the branch rather than in the human's hands.
+    /// What a signal of this kind is refused with where the human has not said
+    /// there is nothing else — or `None` where what says the work is done is on
+    /// the branch rather than in their hands.
     ///
     /// Two kinds are the human's to end and each is refused in its own words: a
     /// follow-up is not over, and an investigation has more to find out. The
     /// mechanism is one and the sentences are two, because an agent acts on the
     /// sentence.
-    fn mark(&self) -> Option<(Lifecycle, &'static str)> {
+    fn unmarked(&self) -> Option<&'static str> {
         match self {
-            Evidence::NothingElse => Some((
-                Lifecycle::FollowUp,
+            Evidence::NothingElse => Some(
                 "the human has not said there is nothing else, so this follow-up is not over: \
                  put the next round to them as a Set with `verkstead ask`",
-            )),
-            Evidence::Investigated => Some((
-                Lifecycle::Investigating,
+            ),
+            Evidence::Investigated => Some(
                 "the human has not said there is nothing else, so there is more they want found \
                  out: put the next round to them as a Set with `verkstead ask`",
-            )),
+            ),
             Evidence::Landed { .. } | Evidence::Committed { .. } | Evidence::Nothing => None,
         }
     }
@@ -348,8 +347,8 @@ async fn verdict(state: &AppState, conversation_id: i64) -> Verdict {
     // Set. Read inside the window of the state the kind is had in, because a
     // Conversation can have been through more than one of them — see
     // [`Evidence::mark`].
-    if let Some((within, unmarked)) = evidence.mark()
-        && !crate::runner::marked(state, conversation_id, within).await
+    if let Some(unmarked) = evidence.unmarked()
+        && !crate::activities::follow_up_rounds::marked(state, conversation_id).await
     {
         return Verdict::Refused(unmarked.to_owned());
     }
@@ -630,7 +629,7 @@ fn listed(paths: &[String]) -> String {
 /// name the branch was pushed as, so that in a stack it is this branch's own
 /// pull request that is asked about.
 ///
-/// **GitHub out of reach reads as accepted.** No `gh`, no account, no remote, a
+/// **GitHub out of reach reads as accepted.** No account, no remote, a
 /// rate limit or an answer nobody can read: none of them is GitHub saying there
 /// is no pull request, and a session is not to be held hostage by somebody
 /// else's outage. What comes after the session asks again either way.
@@ -646,7 +645,10 @@ async fn unopened(state: &AppState, conversation_id: i64) -> Option<String> {
 
     match found {
         Ok(_) => None,
-        Err(crate::github::Trouble::NoPullRequest) => Some(format!(
+        // A Repo on no Forge has no pull request to open, so the signal is
+        // taken as it stands.
+        Err(crate::forges::Trouble::NoForge(_)) => None,
+        Err(crate::forges::Trouble::NoPullRequest) => Some(format!(
             "this session is not done yet: the branch `{branch}` has no open pull request. Push \
              it and open one the way the repository's own review process says, then run \
              `verkstead done` again"
@@ -699,20 +701,26 @@ async fn uncovered(state: &AppState, conversation_id: i64) -> Option<String> {
     let mut missing = Vec::new();
 
     for companion in committed {
+        // On no Forge, there is no pull request to hold the signal for.
+        if let crate::forges::Matched::Unmatched { .. } =
+            crate::forges::of(state, &companion.path).await
+        {
+            continue;
+        }
+
         let asked = {
             let gh = state.github.as_author(companion.author.as_deref());
             let repo = companion.path.clone();
             let head = companion.head.clone();
 
-            // Off the runtime's threads: `gh` is a process, and one that goes to
+            // Off the runtime's threads: a Forge call blocks, and one that goes to
             // the network.
-            tokio::task::spawn_blocking(move || crate::github::pull_request(&gh, &repo, &head))
-                .await
+            tokio::task::spawn_blocking(move || gh.pull_request(&repo, &head)).await
         };
 
         match asked {
             Ok(Ok(_)) => {}
-            Ok(Err(crate::github::Trouble::NoPullRequest)) => missing.push(format!(
+            Ok(Err(crate::forges::Trouble::NoPullRequest)) => missing.push(format!(
                 "`{}`, where the branch is `{}`",
                 companion.name, companion.head
             )),
@@ -728,7 +736,7 @@ async fn uncovered(state: &AppState, conversation_id: i64) -> Option<String> {
                 error = ?error,
                 conversation_id,
                 repo = companion.name,
-                "asking gh for a companion's pull request failed, so the Done signal is taken \
+                "asking the Forge for a companion's pull request failed, so the Done signal is taken \
                  without it"
             ),
         }
@@ -784,12 +792,11 @@ async fn abandoned(state: &AppState, conversation_id: i64, event_id: i64) {
 ///
 /// A grilling that has not been picked on is the one said by name: it has no
 /// artifact to have finished, and the move that gives it one is the human's. A
-/// Direction picked a moment ago is the watcher not yet armed, and says so.
+/// Direction picked a moment ago is the interview's wait not yet moved onto its
+/// artifact, and says so — unless it is one the interview does not offer, which
+/// it never moves onto, and that is said with what it does offer.
 async fn unexpected(state: &AppState, conversation_id: i64) -> String {
-    let grilling = matches!(
-        store::state(&state.pool, conversation_id).await,
-        Ok(Some(Lifecycle::Grilling))
-    );
+    let grilling = crate::processes::interviewing(state, conversation_id).await;
 
     if !grilling {
         return "Verkstead ends this session by itself once its work is there, so there is \
@@ -797,7 +804,23 @@ async fn unexpected(state: &AppState, conversation_id: i64) -> String {
             .to_owned();
     }
 
+    let offered = state
+        .followers
+        .offered(conversation_id)
+        .unwrap_or_else(|| Direction::ALL.to_vec());
+
     match store::picked_direction(&state.pool, conversation_id).await {
+        // A Direction the interview does not offer is never taken up, so there
+        // is no artifact of it to have finished — which is said, with what is.
+        Ok(Some(picked)) if !offered.contains(&picked) => {
+            format!(
+                "`{}` was picked, but this interview offers only {}, so there is nothing \
+                 of it for this session to have finished — propose one of those with \
+                 `verkstead ask`",
+                picked.word(),
+                Direction::listed(&offered),
+            )
+        }
         Ok(Some(_)) => "the Direction the human picked is still being taken up, so run \
                         `verkstead done` again in a moment"
             .to_owned(),

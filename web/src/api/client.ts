@@ -14,6 +14,7 @@
 //! place a path learns about it, so that no caller anywhere composes one.
 
 import type {
+  HarnessEntry,
   AbandonedRepo,
   AdditionMade,
   AdditionRemoved,
@@ -43,6 +44,13 @@ import type {
   CompanionModeChosen,
   CompanionRemoved,
   ComponentsView,
+  PluginCapability,
+  PluginConsent,
+  PluginFieldEdit,
+  PluginSettingsSaved,
+  PluginSettingsView,
+  PluginUpdated,
+  PluginsView,
   Confirming,
   ConversationArchived,
   ConversationClosed,
@@ -78,19 +86,22 @@ import type {
   MemoPressed,
   MergedRow,
   ModelsListed,
+  OfferedPack,
   OnboardingView,
   OpenTerminal,
+  PackAttached,
+  PackRemoved,
   Preflight,
   PrefillView,
-  Process,
+  ProcessEntry,
   ProcessPicked,
   ProfileAccount,
-  ProfileChoice,
   ProfileChosen,
   ProfileDeleted,
   ProfileEdit,
   ProfileEntry,
   ProfileSaved,
+  ProvidedProcess,
   PullRequestDetails,
   PushKey,
   Registered,
@@ -1291,6 +1302,51 @@ export function removeServer(
   );
 }
 
+/// Give a Conversation an installed Skill Pack, for its sessions to be launched
+/// with mounted.
+///
+/// [`attachServer`] said of a pack: the name in the path and no body, a pack
+/// being referred to by name as a declaration is, and encoded on the way out
+/// for the same reason.
+export function attachPack(
+  device: Device,
+  id: number,
+  name: string,
+): Promise<PackAttached> {
+  return post<PackAttached>(
+    on(
+      device,
+      `/api/ui/conversations/${id}/skill-packs/${encodeURIComponent(name)}`,
+    ),
+  );
+}
+
+/// And take one off again, by that same name.
+export function removePack(
+  device: Device,
+  id: number,
+  name: string,
+): Promise<PackRemoved> {
+  return post<PackRemoved>(
+    on(
+      device,
+      `/api/ui/conversations/${id}/skill-packs/${encodeURIComponent(name)}/remove`,
+    ),
+  );
+}
+
+/// The Skill Packs the Attach menu offers: every enabled installed plugin's,
+/// as loaded on the device the Conversation is on — never the built-in
+/// `verkstead`, which every session has already.
+///
+/// Addressed by device where the settings are not, because what a device has
+/// loaded is that device's own: a plugin is installed and enabled once for the
+/// cluster, and loaded — or in trouble — on each machine apart. The pack a
+/// menu offers is one the device the Conversation is on would take.
+export function loadSkillPacks(device: Device): Promise<OfferedPack[]> {
+  return get<OfferedPack[]>(on(device, "/api/ui/skill-packs"));
+}
+
 /// Put a file on one of a waiting Set's Answers, under the label of the
 /// Question it answers.
 ///
@@ -1456,14 +1512,24 @@ export function switchRepo(
 /// nothing else. Whether that Process can be started yet is the server's list to
 /// keep — a picker offering only the landed ones is a courtesy, and this route
 /// is reachable without one — so a refusal is another outcome to read here too.
+///
+/// Which Process is the plugin providing it and its id there, whichever Process
+/// it is.
 export function pickProcess(
   device: Device,
   id: number,
-  process: Process,
+  process: ProvidedProcess,
 ): Promise<ProcessPicked> {
   return post<ProcessPicked>(
-    on(device, `/api/ui/conversations/${id}/process`), { process },
+    on(device, `/api/ui/conversations/${id}/process`),
+    { process },
   );
+}
+
+/// Every Process the plugins loaded on this server provide — see
+/// `processes.ts`.
+export function listProcesses(): Promise<ProcessEntry[]> {
+  return get<ProcessEntry[]>("/api/ui/processes");
 }
 
 /// Name the branch the work will be done on. Whether git would take the name is
@@ -1938,6 +2004,11 @@ export function forceStopConversation(
   );
 }
 
+/// The harnesses this server can run a session on — see `../harnesses.ts`.
+export function listHarnesses(): Promise<HarnessEntry[]> {
+  return get<HarnessEntry[]>("/api/ui/harnesses");
+}
+
 /// The Agent Profiles a session can be run under, by name.
 ///
 /// Each says whether its pair is still where it was left, which the server
@@ -2013,46 +2084,25 @@ export async function closeLogin(profile: string, viewer: string): Promise<void>
   await refused(at, await sent(at, { viewer }));
 }
 
-/// Choose which account and model a conversation's grilling session runs under.
+/// Choose which account and model the sessions of one of a conversation's roles
+/// run under.
 ///
-/// An account and nothing else: the picker has no row that is not one, *No
-/// grilling* having retired in favour of the Tinker process.
-export function chooseGrillingPairing(
-  device: Device,
-  id: number,
-  pairing: ProfileChoice,
-): Promise<ProfileChosen> {
-  return post<ProfileChosen>(
-    on(device, `/api/ui/conversations/${id}/grilling-pairing`),
-    pairing,
-  );
-}
-
-/// And the one its implementation runs under, which is a separate choice: the
-/// implementation session cannot simply carry the grilling one on.
-export function chooseImplementationPairing(
-  device: Device,
-  id: number,
-  pairing: ProfileChoice,
-): Promise<ProfileChosen> {
-  return post<ProfileChosen>(
-    on(device, `/api/ui/conversations/${id}/implementation-pairing`),
-    pairing,
-  );
-}
-
-/// And the one the wrap-up's review runs under, which is a third separate
-/// choice: reviewing is a fresh set of eyes on what was built.
+/// One press for every role, named by the role: which roles a conversation has
+/// is its process's to say (ADR-0030, *Process*), so the grilling, the
+/// implementation and the review go through here, and so does a role a plugin's
+/// process named itself.
 ///
-/// `null` is the picker's own "No review" row, which is a choice like any
-/// other rather than the absence of one.
-export function chooseReviewPairing(
+/// `null` is the picker's own row that is no account at all — "No review", and
+/// whatever a plugin's own role calls it — which is a choice like any other
+/// rather than the absence of one.
+export function choosePairing(
   device: Device,
   id: number,
+  role: string,
   choice: RoleChoice,
 ): Promise<ProfileChosen> {
   return post<ProfileChosen>(
-    on(device, `/api/ui/conversations/${id}/review-pairing`),
+    on(device, `/api/ui/conversations/${id}/pairings/${role}`),
     choice,
   );
 }
@@ -2120,6 +2170,77 @@ export function updateAll(): Promise<DevicesView> {
 /// disk a file's size on this machine.
 export function loadComponents(): Promise<ComponentsView> {
   return get<ComponentsView>("/api/ui/components");
+}
+
+/// The Plugins section: the installed above the built-in, each with its trouble
+/// where it didn't load on this device.
+export function loadPlugins(): Promise<PluginsView> {
+  return get<PluginsView>("/api/ui/plugins");
+}
+
+/// The consent card for the plugin at `source` — a directory's path, or a git
+/// URL the server clones and takes back once it is read — with nothing
+/// written: who it is, what it provides and every capability it asks for.
+/// Refused where it isn't a plugin, can't be cloned, or its uuid is taken.
+export function readPlugin(source: string): Promise<PluginConsent> {
+  return post<PluginConsent>("/api/ui/plugins/read", { source });
+}
+
+/// **Install**: the plugin at `source`, granted what its card showed.
+export function installPlugin(
+  source: string,
+  granted: PluginCapability[],
+): Promise<PluginsView> {
+  return post<PluginsView>("/api/ui/plugins", { source, granted });
+}
+
+/// **Update** on a row: a local plugin's manifest read again, a git plugin's
+/// default branch pulled. Answered with the consent card
+/// where it now asks for more than was granted, and the press made again with
+/// what that card showed lands it.
+export function updatePlugin(
+  uuid: string,
+  granted: PluginCapability[] | null,
+): Promise<PluginUpdated> {
+  return post<PluginUpdated>(`/api/ui/plugins/${uuid}/update`, { granted });
+}
+
+/// A row's checkbox, which is the cluster's.
+export function enablePlugin(
+  uuid: string,
+  enabled: boolean,
+): Promise<PluginsView> {
+  return post<PluginsView>(`/api/ui/plugins/${uuid}/enabled`, { enabled });
+}
+
+/// **Remove** on an installed row: its record taken off the cluster, and every
+/// device's clone of a git one deleted. Refused, counting and naming them,
+/// while installed plugins depend on it.
+export function removePlugin(uuid: string): Promise<PluginsView> {
+  return post<PluginsView>(`/api/ui/plugins/${uuid}/remove`);
+}
+
+/// **Install** on an Agent plugin's row: the wizard's install run, started for
+/// the binary of the harness it provides.
+export function installPluginHarness(uuid: string): Promise<PluginsView> {
+  return post<PluginsView>(`/api/ui/plugins/${uuid}/harness`);
+}
+
+/// A plugin's settings pane: the fields its manifest declares, each with the
+/// cluster's value, and only whether a secret is set.
+export function loadPluginSettings(uuid: string): Promise<PluginSettingsView> {
+  return get<PluginSettingsView>(`/api/ui/plugins/${uuid}/settings`);
+}
+
+/// A save of a plugin's pane: the fields it changed. Refused fields come back
+/// in the answer, by key, and nothing is written where any is.
+export function savePluginSettings(
+  uuid: string,
+  fields: PluginFieldEdit[],
+): Promise<PluginSettingsSaved> {
+  return post<PluginSettingsSaved>(`/api/ui/plugins/${uuid}/settings`, {
+    fields,
+  });
 }
 
 /// **Install** on the Components pane's Annex row: the wizard's install run

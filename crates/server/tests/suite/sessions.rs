@@ -68,17 +68,21 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use tower::ServiceExt;
+
+use crate::processes;
+use crate::stub_harness::{self, StubHarness};
 use verkstead_render::{
     Adopted, AgentOutputEvent, AnswerAttached, Attached, BaseRecorded, BriefSaved, Capture,
     CommitEvent, CommitPane, CompanionAdded, CompanionMode, CompanionModeChosen, CompanionView,
     ConversationClosed, ConversationSteered, ConversationStopped, ConversationView, DevicesView,
-    GrillingStarted, InstallKind, Lifecycle, NoticeEvent, PickedView, PinnedEvent, Process,
-    ProcessPicked, ProfileDeleted, ProfileSaved, PullRequestEvent, Registered, Resolved, Resumed,
+    GrillingStarted, InstallKind, NoticeEvent, PickedView, PinnedEvent, ProcessPicked,
+    ProfileDeleted, ProfileSaved, ProvidedProcess, PullRequestEvent, Registered, Resolved, Resumed,
     ServerAttached, SetReading, SetView, Shown, Size, StageListReached, StageState, Started,
     SteerOpened, Submitted, TargetRecorded, TaskListEvent, TaskListReached, TerminalClosed,
     TerminalOpened, TerminalView, TerminalsView, TimelineEvent, TranscriptView, Turn, Watching,
 };
 use verkstead_schema::{Direction, Nudge};
+use verkstead_server::activities::Hosting;
 use verkstead_server::attachments::Attachments;
 use verkstead_server::build_cache::BuildCache;
 use verkstead_server::device::Devices;
@@ -91,13 +95,13 @@ use verkstead_server::remote::Tailscale;
 use verkstead_server::sandbox::{Executable, Homes, Reachable, SandboxConfig};
 use verkstead_server::settings::Settings;
 use verkstead_server::skills::Skills;
+use verkstead_server::stand_in::{Asked, Asking, Forge, GitHub, PullRequest, Said};
 use verkstead_server::{
-    Agents, Gh, Pace, open_database, router_running_sessions,
+    Agents, Pace, open_database, router_hosting_activities, router_running_sessions,
     router_running_sessions_answering_devices,
 };
 use verkstead_store::{
-    Decision, Lifecycle as State, StageOf, continue_on_arrival, nothing_else, stage_roadmap,
-    the_last_session,
+    Decision, StageOf, State, continue_on_arrival, nothing_else, stage_roadmap, the_last_session,
 };
 
 /// The device every Conversation started here is ranked by, named the way a
@@ -186,6 +190,10 @@ struct Grilling {
     /// The stand-in for `verkstead done` — see [`signalling`]. Stopped when the
     /// fixture goes.
     _signalling: Signalling,
+
+    /// What starts an Activity on this Conversation, where the bench's server
+    /// hands one out — see [`Grilling::activity`].
+    hosting: Option<Hosting>,
 
     /// This fixture's place in the suite — see [`ROOM`]. Last, so that it is
     /// handed back only once everything above has been let go of.
@@ -407,14 +415,21 @@ impl Grilling {
     ///
     /// The caller holds on to what comes back — dropping the Router is the second
     /// server going away again.
-    async fn restarted(&self, stub: &str, gh: &str) -> Router {
+    async fn restarted(&self, stub: &str, gh: Github) -> Router {
         self.restarted_at_pace(stub, gh, *BRISKLY).await
     }
 
     /// And the same at a pace of the caller's choosing, for the tests where what
     /// the second server does is something the first one was not doing: a sweep
     /// the first server's pace had switched off.
-    async fn restarted_at_pace(&self, stub: &str, gh: &str, pace: Pace) -> Router {
+    async fn restarted_at_pace(&self, stub: &str, gh: Github, pace: Pace) -> Router {
+        let github = GitHub::answering({
+            let gh = gh.clone();
+
+            move |asked| gh(asked)
+        })
+        .await;
+
         router_running_sessions(
             open_database(&self.database).await.unwrap(),
             self.state.path().to_owned(),
@@ -438,7 +453,7 @@ impl Grilling {
                 Settings::in_data_dir(self.state.path()),
             )
             .at_pace(pace),
-            gh_stub(gh),
+            Forge::standing_in(&github),
         )
     }
 
@@ -1243,16 +1258,14 @@ static UNRESCUED: LazyLock<Pace> = LazyLock::new(|| Pace {
     ..*BRISKLY
 });
 
-/// What stands where the host's `gh` goes: a branch with a pull request on it,
-/// and nothing said on it yet.
+/// What stands where GitHub goes: a branch with a pull request on it, and
+/// nothing said on it yet.
 ///
-/// A script rather than the real thing, for the reason the agent is one: what
-/// these ask is what Verkstead does with the answer, and asking GitHub itself
-/// would be a test that needed a network, an account and a pull request.
-///
-/// It tells the questions apart by the fields being asked for, because that is
-/// what tells them apart on the command line — except the comments left on the
-/// lines of the diff, which are `gh api`'s and so are told by `$1`.
+/// A stand-in rather than the real thing, for the reason the agent is one:
+/// what these ask is what Verkstead does with the answer, and asking GitHub
+/// itself would be a test that needed a network, an account and a pull
+/// request. What answers is GitHub's own component all the same — see
+/// [`verkstead_server::stand_in`].
 ///
 /// The checks are on the details pane's question and on nothing else here: the
 /// watcher asks about them on their own and this answers that with the pull
@@ -1267,149 +1280,142 @@ static UNRESCUED: LazyLock<Pace> = LazyLock::new(|| Pace {
 /// is the one of the three nothing else here writes down, which is what makes
 /// that freshening visible.
 ///
-/// That one answer carries the `mergeable` the same watcher reads, because a
-/// wrap-up waits on that as much as on the checks: a pull request nothing has
-/// said merges is one Verkstead is still waiting to hear about, and every
-/// fixture here that reaches Done would sit in Wrapping for ever. The pull
-/// request lookup ignores the extra field, as every `gh` answer ignores the
-/// fields nobody asked it for.
-const PULL_REQUEST: &str = r#"
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then printf '[]'; exit 0; fi
-case "$5" in
-*commits*)
-    printf '{"commits":[{"oid":"c0ffee1","messageHeadline":"feat: count the requests"}],"comments":[{"author":{"login":"tobico"},"body":"Looks **good**.","createdAt":"2026-08-21T09:00:00Z"}],"statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}],"mergeable":"MERGEABLE","state":"OPEN"}'
-    ;;
-*comments*)
-    printf '{"comments":[],"reviews":[]}'
-    ;;
-*)
-    printf '{"mergeable":"MERGEABLE","number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}'
-    ;;
-esac
-"#;
+/// Every other answer carries the `mergeable` the same watcher reads, because
+/// a wrap-up waits on that as much as on the checks: a pull request nothing
+/// has said merges is one Verkstead is still waiting to hear about, and every
+/// fixture here that reaches Done would sit in Wrapping for ever.
+fn gh_pull_request() -> Github {
+    answering(|asked| match asked.asking {
+        Asking::Details => Said::About(PullRequest {
+            commits: entries_of(
+                r#"{"oid":"c0ffee1","messageHeadline":"feat: count the requests"}"#,
+            ),
+            comments: entries_of(
+                r#"{"author":{"login":"tobico"},"body":"Looks **good**.","createdAt":"2026-08-21T09:00:00Z"}"#,
+            ),
+            checks: entries_of(GREEN_CHECK),
+            ..merging()
+        }),
+        Asking::Comments => Said::About(merging()),
+        Asking::Open | Asking::OnTheDiff => Said::Nothing,
+        _ => Said::About(merging()),
+    })
+}
 
-/// A `gh` whose pull request has one check on it, concluded as `how` — the word
-/// GitHub puts in a check run's `conclusion` column. Shell text rather than a
-/// literal, so a caller can hand it something that changes mid-test.
+/// A GitHub whose pull request has one check on it, concluded as `how` — the
+/// word GitHub puts in a check run's `conclusion` column.
 ///
-/// Everything else it answers is [`PULL_REQUEST`]'s, because a wrap-up needs the
-/// pull request found before it has any checks to ask about.
-fn gh_checking(how: &str) -> String {
-    format!(
-        r#"
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then printf '[]'; exit 0; fi
-case "$5" in
-*statusCheckRollup*)
-    printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "{how}"
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[]}}'
-    ;;
-*comments*)
-    printf '{{"comments":[],"reviews":[]}}'
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#
+/// Everything else it answers is [`gh_pull_request`]'s, because a wrap-up needs
+/// the pull request found before it has any checks to ask about.
+fn gh_checking(how: &str) -> Github {
+    let how = concluded(how);
+
+    answering(move |asked| match asked.asking {
+        Asking::Checks => how.said(),
+        _ => usually(asked),
+    })
+}
+
+/// A green suite whose one check concluded as `how`.
+fn concluded(how: &str) -> Rollup {
+    Rollup::from(
+        format!(
+            r#"{{"mergeable":"MERGEABLE","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"{how}","detailsUrl":"{CHECK_LINK}"}}]}}"#
+        )
+        .as_str(),
     )
 }
 
-/// A `gh` whose pull request answers `rollup` about its checks, carries `said`
-/// in its conversation and `on_the_diff` on the lines of its diff — each of them
-/// the entries of the answer, so a test can hand it however many it needs and
-/// none at all.
-///
-/// The comments on the diff are told by `$1`, because they are `gh api`'s rather
-/// than `gh pr view`'s. The rest are told by the fields being asked for, in the
-/// order the field lists have to be told apart in: the details pane asks for
-/// `commits,comments` and the comment watcher asks for `comments,reviews`, and
-/// only the first of those contains `commits`.
-fn gh_about(rollup: &str, said: &str, on_the_diff: &str) -> String {
-    format!(
-        r#"
-if [ "$1" = api ]; then printf '[{on_the_diff}]'; exit 0; fi
-case "$5" in
-*statusCheckRollup*)
-{rollup}
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[]}}'
-    ;;
-*comments*)
-    printf '{{"comments":[{said}],"reviews":[]}}'
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#
-    )
+/// A GitHub whose pull request answers `rollup` about its checks, carries
+/// `said` in its conversation and `on_the_diff` on the lines of its diff —
+/// each of the last two the entries of the answer, so a test can hand it
+/// however many it needs and none at all.
+fn gh_about(rollup: impl Into<Rollup>, in_conversation: &str, on_the_diff: &str) -> Github {
+    let rollup = rollup.into();
+    let (in_conversation, on_the_diff) = (entries_of(in_conversation), entries_of(on_the_diff));
+
+    answering(move |asked| match asked.asking {
+        Asking::Checks => rollup.said(),
+        Asking::Comments => Said::About(PullRequest {
+            comments: in_conversation.clone(),
+            ..the_pull_request()
+        }),
+        Asking::OnTheDiff => Said::About(PullRequest {
+            on_the_diff: on_the_diff.clone(),
+            ..the_pull_request()
+        }),
+        _ => usually(asked),
+    })
 }
 
-/// The same, with the details pane's own question answered beside the watchers'.
+/// The same, with the details pane's own question answered beside the
+/// watchers'.
 ///
-/// The pane asks for `commits` and the rollup together, so its question has to be
-/// matched before the checks watcher's — the watcher's own field is in both, and
-/// a stub that cannot be asked about the checks would otherwise refuse the pane
-/// as well. What it answers with is the same comments the watcher is given, which
-/// is the point: the pane draws what is on the pull request, whatever a rule has
-/// taken out of what an agent is sent about.
-fn gh_about_with_a_pane(rollup: &str, said: &str, on_the_diff: &str) -> String {
-    format!(
-        r#"
-if [ "$1" = api ]; then printf '[{on_the_diff}]'; exit 0; fi
-case "$5" in
-*commits*)
-    printf '{{"commits":[],"comments":[{said}],"statusCheckRollup":[],"mergeable":"MERGEABLE","state":"OPEN"}}'
-    ;;
-*statusCheckRollup*)
-{rollup}
-    ;;
-*comments*)
-    printf '{{"comments":[{said}],"reviews":[]}}'
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#
-    )
+/// What it answers the pane with is the same comments the watcher is given,
+/// which is the point: the pane draws what is on the pull request, whatever a
+/// rule has taken out of what an agent is sent about.
+fn gh_about_with_a_pane(
+    rollup: impl Into<Rollup>,
+    in_conversation: &str,
+    on_the_diff: &str,
+) -> Github {
+    let rollup = rollup.into();
+    let (in_conversation, on_the_diff) = (entries_of(in_conversation), entries_of(on_the_diff));
+
+    answering(move |asked| match asked.asking {
+        Asking::Checks => rollup.said(),
+        Asking::Details | Asking::Comments => Said::About(PullRequest {
+            comments: in_conversation.clone(),
+            ..merging()
+        }),
+        Asking::OnTheDiff => Said::About(PullRequest {
+            on_the_diff: on_the_diff.clone(),
+            ..the_pull_request()
+        }),
+        _ => usually(asked),
+    })
 }
 
-/// The same, except that nothing has been said on the pull request until `after`
-/// is there with something in it.
+/// The same, except that nothing has been said on the pull request until
+/// `after` is there with something in it.
 ///
-/// Which is how a test says *when* a comment landed. Everything already on a pull
-/// request when a wrap-up's review starts is the review's to propose about, so a
-/// test about what a batch session does has to put the comment there afterwards —
-/// and the file the review session writes its prompt into is exactly the moment
-/// it started.
-fn gh_about_once(rollup: &str, after: &Path, said: &str, on_the_diff: &str) -> String {
-    format!(
-        r#"
-if [ -s {after} ]; then said='{said}'; on_the_diff='{on_the_diff}'; else said=; on_the_diff=; fi
-if [ "$1" = api ]; then printf '[%s]' "$on_the_diff"; exit 0; fi
-case "$5" in
-*statusCheckRollup*)
-{rollup}
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[]}}'
-    ;;
-*comments*)
-    printf '{{"comments":[%s],"reviews":[]}}' "$said"
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#,
-        after = quoted(after),
-    )
+/// Which is how a test says *when* a comment landed. Everything already on a
+/// pull request when a wrap-up's review starts is the review's to propose
+/// about, so a test about what a batch session does has to put the comment
+/// there afterwards — and the file the review session writes its prompt into
+/// is exactly the moment it started.
+fn gh_about_once(
+    rollup: impl Into<Rollup>,
+    after: &Path,
+    in_conversation: &str,
+    on_the_diff: &str,
+) -> Github {
+    let rollup = rollup.into();
+    let (in_conversation, on_the_diff) = (entries_of(in_conversation), entries_of(on_the_diff));
+    let after = after.to_owned();
+
+    answering(move |asked| {
+        let yet = std::fs::metadata(&after).is_ok_and(|read| read.len() > 0);
+
+        match asked.asking {
+            Asking::Checks => rollup.said(),
+            Asking::Comments => Said::About(PullRequest {
+                comments: match yet {
+                    true => in_conversation.clone(),
+                    false => Vec::new(),
+                },
+                ..the_pull_request()
+            }),
+            Asking::OnTheDiff => Said::About(PullRequest {
+                on_the_diff: match yet {
+                    true => on_the_diff.clone(),
+                    false => Vec::new(),
+                },
+                ..the_pull_request()
+            }),
+            _ => usually(asked),
+        }
+    })
 }
 
 /// A `gh` for the sweep that watches a pull request after the work on it is
@@ -1429,33 +1435,57 @@ esac
 /// An empty `landing` is a pull request that is open and merges, which is what
 /// every one of these starts as: the file is how a test says GitHub has come to
 /// say something else.
-fn gh_landing(asked: &Path, landing: &Path) -> String {
-    format!(
-        r#"
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then printf '[]'; exit 0; fi
-case "$5" in
-mergeable,state)
-    printf '%s\n' "$5" >> {asked}
-    if [ -s {landing} ]; then cat {landing}; else printf '{{"mergeable":"MERGEABLE","state":"OPEN"}}'; fi
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[],"mergeable":"MERGEABLE","state":"OPEN"}}'
-    ;;
-*statusCheckRollup*)
-{GREEN}
-    ;;
-*comments*)
-    printf '{{"comments":[],"reviews":[]}}'
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#,
-        asked = quoted(asked),
-        landing = quoted(landing),
-    )
+fn gh_landing(asked: &Path, landing: &Path) -> Github {
+    let (asked_in, landing) = (asked.to_owned(), landing.to_owned());
+    let green = Rollup::from(GREEN);
+
+    // Where the pull request has got to, off the file the test writes, or
+    // nothing written yet.
+    let written = move || -> Option<(String, String)> {
+        let said = std::fs::read_to_string(&landing).ok()?;
+
+        (!said.trim().is_empty()).then(|| {
+            let read: serde_json::Value = serde_json::from_str(&said).expect("a landing is JSON");
+
+            (text(&read, "mergeable"), text(&read, "state"))
+        })
+    };
+
+    answering(move |asked| match asked.asking {
+        Asking::Landing => {
+            noted(&asked_in, "mergeable,state");
+
+            match written() {
+                Some((mergeable, state)) => Said::About(PullRequest {
+                    mergeable,
+                    state,
+                    ..the_pull_request()
+                }),
+                None => Said::About(merging()),
+            }
+        }
+        Asking::Details => Said::About(merging()),
+        // The state rides the checks, as the Forge's own answer now carries
+        // it: a wrap-up learns of a merge off the question it was already
+        // asking rather than by asking after one — see the forge world's
+        // `suite`. So the same file answers both, and what tells the two
+        // questions apart is only that this one carries the suite with it.
+        Asking::Checks => {
+            let Said::About(green) = green.said() else {
+                unreachable!("a rollup is always about a pull request");
+            };
+
+            match written() {
+                Some((mergeable, state)) => Said::About(PullRequest {
+                    mergeable,
+                    state,
+                    ..green
+                }),
+                None => Said::About(green),
+            }
+        }
+        _ => usually(asked),
+    })
 }
 
 /// How many times the sweep has asked GitHub about the pull request — read off
@@ -1536,37 +1566,38 @@ async fn until_swept(asked: &Path) {
 /// work is carried to Done on; `conflicting` is the base moving under it
 /// afterwards, and `resolved` — which the resolution session writes as it
 /// commits — is the merge that puts it right.
-fn gh_conflicting_between(conflicting: &Path, resolved: &Path) -> String {
-    format!(
-        r#"
-if [ -e {conflicting} ] && [ ! -e {resolved} ]; then merges=CONFLICTING; else merges=MERGEABLE; fi
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then printf '[]'; exit 0; fi
-case "$5" in
-mergeable,state)
-    printf '{{"mergeable":"%s","state":"OPEN"}}' "$merges"
-    ;;
-*statusCheckRollup*)
-    printf '{{"mergeable":"%s","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$merges"
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[],"mergeable":"%s","state":"OPEN"}}' "$merges"
-    ;;
-*comments*)
-    printf '{{"comments":[],"reviews":[]}}'
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#,
-        conflicting = quoted(conflicting),
-        resolved = quoted(resolved),
-    )
+fn gh_conflicting_between(conflicting: &Path, resolved: &Path) -> Github {
+    let (conflicting, resolved) = (conflicting.to_owned(), resolved.to_owned());
+
+    answering(move |asked| {
+        let merges = match conflicting.exists() && !resolved.exists() {
+            true => "CONFLICTING",
+            false => "MERGEABLE",
+        };
+        let pull_request = PullRequest {
+            mergeable: merges.to_owned(),
+            ..the_pull_request()
+        };
+
+        match asked.asking {
+            Asking::Landing | Asking::Details => Said::About(pull_request),
+            Asking::Checks => Said::About(PullRequest {
+                checks: entries_of(GREEN_CHECK),
+                ..pull_request
+            }),
+            _ => usually(asked),
+        }
+    })
 }
 
+/// Where a check's own page is, which every one of these names.
+const CHECK_LINK: &str = "https://github.com/tobico/verkstead/actions/runs/1/job/2";
+
+/// One check that passed, as a rollup carries one.
+const GREEN_CHECK: &str = r#"{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}"#;
+
 /// A green suite, as [`gh_about`]'s answer about the checks.
-const GREEN: &str = r#"    printf '{"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}]}'"#;
+const GREEN: &str = r#"{"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}]}"#;
 
 /// And a suite that never finishes, which is how a test holds a wrap-up down to
 /// its checks for as long as it cares to look: nothing is red, so nothing is
@@ -1575,7 +1606,7 @@ const GREEN: &str = r#"    printf '{"mergeable":"MERGEABLE","statusCheckRollup":
 /// The pull request merges throughout, that being another of the things a
 /// wrap-up waits on: one GitHub said nothing about would be a wrap-up waiting on
 /// more than its suite, which is not the condition these are about.
-const STILL_RUNNING: &str = r#"    printf '{"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"IN_PROGRESS","conclusion":"","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}]}'"#;
+const STILL_RUNNING: &str = r#"{"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"IN_PROGRESS","conclusion":"","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}]}"#;
 
 /// The branch every one of these `gh` stubs names as its pull request's head.
 ///
@@ -1591,15 +1622,24 @@ const HEAD_BRANCH: &str = "rate-limiting";
 /// Which is how a test says *what commit GitHub thinks it is talking about*. The
 /// checks and the head come back together because they are one answer, and a
 /// wrap-up holds one against the other — see the tests below.
-fn green_for(head: &Path) -> String {
-    format!(
-        r#"    if [ -s {head} ]; then
-        printf '{{"mergeable":"MERGEABLE","headRefOid":"%s","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$(cat {head})"
-    else
-        printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"IN_PROGRESS","conclusion":"","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}'
-    fi"#,
-        head = quoted(head),
-    )
+fn green_for(head: &Path) -> Rollup {
+    let head = head.to_owned();
+
+    Rollup::reading(move || match read_if_there(&head) {
+        Some(oid) => format!(
+            r#"{{"mergeable":"MERGEABLE","headRefOid":"{oid}","statusCheckRollup":[{GREEN_CHECK}]}}"#
+        ),
+        None => STILL_RUNNING.to_owned(),
+    })
+}
+
+/// What `path` holds, where it is there with something in it — which is how
+/// every one of these fixtures says *this has happened now*.
+fn read_if_there(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|said| said.trim().to_owned())
+        .filter(|said| !said.is_empty())
 }
 
 /// A suite that is green until `landed` is there, and a pull request reporting
@@ -1609,26 +1649,31 @@ fn green_for(head: &Path) -> String {
 /// that had a suite a moment ago and has none now is a push whose run has not
 /// appeared — the same answer a repository with no CI gives, and not the same
 /// fact.
-fn green_until_nothing_is_reported(landed: &Path) -> String {
-    format!(
-        r#"    if [ -e {landed} ]; then
-        printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[]}}'
-    else
-{GREEN}
-    fi"#,
-        landed = quoted(landed),
-    )
+fn green_until_nothing_is_reported(landed: &Path) -> Rollup {
+    let landed = landed.to_owned();
+
+    Rollup::reading(move || match landed.exists() {
+        true => r#"{"mergeable":"MERGEABLE","statusCheckRollup":[]}"#.to_owned(),
+        false => GREEN.to_owned(),
+    })
 }
 
 /// One that has gone back to running once `landed` is there — which is what a
 /// commit pushed to the pull request does to it, GitHub starting a whole new run
 /// against the new head.
-fn green_until(landed: &Path) -> String {
-    format!(
-        r#"    if [ -e {landed} ]; then how=IN_PROGRESS; else how=COMPLETED; fi
-    printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"%s","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$how""#,
-        landed = quoted(landed),
-    )
+fn green_until(landed: &Path) -> Rollup {
+    let landed = landed.to_owned();
+
+    Rollup::reading(move || {
+        let how = match landed.exists() {
+            true => "IN_PROGRESS",
+            false => "COMPLETED",
+        };
+
+        format!(
+            r#"{{"mergeable":"MERGEABLE","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"{how}","conclusion":"SUCCESS","detailsUrl":"{CHECK_LINK}"}}]}}"#
+        )
+    })
 }
 
 /// A green suite on a pull request GitHub will not merge until `resolved` is
@@ -1638,22 +1683,27 @@ fn green_until(landed: &Path) -> String {
 /// and the merge come back in one answer because they are one answer — the
 /// watcher asks for both in the same call — so a suite that is green throughout
 /// leaves the conflict as the only thing between the wrap-up and Done.
-fn green_but_conflicting_until(resolved: &Path) -> String {
-    format!(
-        r#"    if [ -e {resolved} ]; then merges=MERGEABLE; else merges=CONFLICTING; fi
-    printf '{{"mergeable":"%s","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$merges""#,
-        resolved = quoted(resolved),
-    )
+fn green_but_conflicting_until(resolved: &Path) -> Rollup {
+    let resolved = resolved.to_owned();
+
+    Rollup::reading(move || {
+        let merges = match resolved.exists() {
+            true => "MERGEABLE",
+            false => "CONFLICTING",
+        };
+
+        format!(r#"{{"mergeable":"{merges}","statusCheckRollup":[{GREEN_CHECK}]}}"#)
+    })
 }
 
 /// A green suite on a pull request GitHub will never merge, which is how a test
 /// spends a pull request's goes at a conflict nothing resolves.
-const GREEN_BUT_CONFLICTING: &str = r#"    printf '{"mergeable":"CONFLICTING","statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}]}'"#;
+const GREEN_BUT_CONFLICTING: &str = r#"{"mergeable":"CONFLICTING","statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}]}"#;
 
 /// And a green suite on a pull request GitHub has not worked out whether it can
 /// merge — which is what it says for a while after every push, and is neither a
 /// conflict nor a clean merge.
-const GREEN_BUT_UNKNOWN: &str = r#"    printf '{"mergeable":"UNKNOWN","statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}]}'"#;
+const GREEN_BUT_UNKNOWN: &str = r#"{"mergeable":"UNKNOWN","statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}]}"#;
 
 /// The same, until `merges` is there — after which GitHub will merge it.
 ///
@@ -1663,30 +1713,37 @@ const GREEN_BUT_UNKNOWN: &str = r#"    printf '{"mergeable":"UNKNOWN","statusChe
 /// and the merge is the one thing left — see
 /// [`a_merge_github_has_not_worked_out_dispatches_nothing`]. The marker is how the
 /// test lets it go.
-fn unknown_until(merges: &Path) -> String {
-    format!(
-        r#"    if [ -e {merges} ]; then how=MERGEABLE; else how=UNKNOWN; fi
-    printf '{{"mergeable":"%s","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$how""#,
-        merges = quoted(merges),
-    )
+fn unknown_until(merges: &Path) -> Rollup {
+    let merges = merges.to_owned();
+
+    Rollup::reading(move || {
+        let how = match merges.exists() {
+            true => "MERGEABLE",
+            false => "UNKNOWN",
+        };
+
+        format!(r#"{{"mergeable":"{how}","statusCheckRollup":[{GREEN_CHECK}]}}"#)
+    })
 }
 
 /// One whose suite is still running until `started` is there and green once it
 /// is, which is how a test keeps the checks out of the way until the thing it is
 /// about has begun — and then lets them settle, so that what stops the wrap-up
 /// finishing is the thing being asked about and nothing else.
-fn green_after(started: &Path) -> String {
-    format!(
-        r#"    if [ -s {started} ]; then status=COMPLETED; how=SUCCESS; else status=IN_PROGRESS; how=; fi
-    printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"%s","conclusion":"%s","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$status" "$how""#,
-        started = quoted(started),
-    )
+fn green_after(started: &Path) -> Rollup {
+    let started = started.to_owned();
+
+    Rollup::reading(move || match read_if_there(&started).is_some() {
+        true => GREEN.to_owned(),
+        false => STILL_RUNNING.to_owned(),
+    })
 }
 
 /// And one that cannot be asked about the checks at all, which is how a test
 /// keeps a wrap-up from settling while it watches what the comments do.
-const CHECKS_UNANSWERABLE: &str = r#"    printf 'gh: To use GitHub CLI, run: gh auth login\n' >&2
-    exit 1"#;
+fn checks_unanswerable() -> Rollup {
+    Rollup::of(Said::not_logged_in)
+}
 
 /// Three comments said in the space of a minute in the pull request's
 /// conversation, which is one human making one point rather than three.
@@ -1762,177 +1819,287 @@ const TWO_ON_THE_DIFF: &str = r#"{"node_id":"PRRC_1","user":{"login":"tobico"},"
 /// turns red only once the file the review session writes its prompt into is
 /// there — which is that session inside its sandbox, and so the Worktree already
 /// taken.
-fn gh_checking_after(started: &Path) -> String {
-    format!(
-        r#"
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then printf '[]'; exit 0; fi
-if [ -s {started} ]; then status=COMPLETED; how=FAILURE; else status=IN_PROGRESS; how=; fi
-case "$5" in
-*statusCheckRollup*)
-    printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"%s","conclusion":"%s","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$status" "$how"
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[]}}'
-    ;;
-*comments*)
-    printf '{{"comments":[],"reviews":[]}}'
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#,
-        started = quoted(started),
-    )
+fn gh_checking_after(started: &Path) -> Github {
+    let red_once = {
+        let started = started.to_owned();
+
+        Rollup::reading(move || match read_if_there(&started).is_some() {
+            true => RED.to_owned(),
+            false => STILL_RUNNING.to_owned(),
+        })
+    };
+
+    answering(move |asked| match asked.asking {
+        Asking::Checks => red_once.said(),
+        _ => usually(asked),
+    })
 }
 
 /// And one that can find the pull request but cannot say anything about its
 /// checks — an account whose login has expired, which is the ordinary way this
 /// goes wrong on a machine nobody is sitting at.
-const CHECKS_UNASKABLE: &str = r#"
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then printf '[]'; exit 0; fi
-case "$5" in
-*statusCheckRollup*)
-    printf 'gh: To use GitHub CLI, run: gh auth login\n' >&2
-    exit 1
-    ;;
-*commits*)
-    printf '{"commits":[],"comments":[]}'
-    ;;
-*comments*)
-    printf '{"comments":[],"reviews":[]}'
-    ;;
-*)
-    printf '{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}'
-    ;;
-esac
-"#;
+fn checks_unaskable() -> Github {
+    answering(|asked| match asked.asking {
+        Asking::Checks => Said::not_logged_in(),
+        _ => usually(asked),
+    })
+}
 
-/// And a `gh` that answers for a branch nothing was opened on, in the words the
-/// real one uses.
-const NO_PULL_REQUEST: &str = r#"
-printf 'no pull requests found for branch "%s"\n' "$3" >&2
-exit 1
-"#;
+/// And a GitHub that answers for a branch nothing was opened on.
+fn no_pull_request() -> Github {
+    answering(|_| Said::Nothing)
+}
 
 /// And one that finds none until `opened` is there, and finds one once it is —
 /// the human going to GitHub and opening the pull request by hand, which is
 /// what a halt over a missing one tells them they can do.
 ///
-/// Everything it answers once there is one is [`PULL_REQUEST`]'s, because
+/// Everything it answers once there is one is [`gh_pull_request`]'s, because
 /// finding it is what starts a wrap-up and a wrap-up asks about the rest.
-fn gh_opened_by_hand(opened: &Path) -> String {
-    format!(
-        r#"
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then printf '[]'; exit 0; fi
-if [ ! -f {opened} ]; then
-    printf 'no pull requests found for branch "%s"\n' "$3" >&2
-    exit 1
-fi
-case "$5" in
-*statusCheckRollup*)
-    printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[]}}'
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[]}}'
-    ;;
-*comments*)
-    printf '{{"comments":[],"reviews":[]}}'
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#,
-        opened = quoted(opened),
-    )
+fn gh_opened_by_hand(opened: &Path) -> Github {
+    let opened = opened.to_owned();
+
+    answering(move |asked| match opened.is_file() {
+        false => Said::Nothing,
+        true => match asked.asking {
+            Asking::Checks => Said::About(merging()),
+            _ => usually(asked),
+        },
+    })
 }
 
-/// And a `gh` that cannot answer anything at all, in the words the real one
-/// uses: an account that was never logged in, which is the ordinary way this
-/// goes wrong on a machine nobody is sitting at.
+/// And a GitHub that cannot answer anything at all: an account that was never
+/// logged in, which is the ordinary way this goes wrong on a machine nobody is
+/// sitting at.
 ///
-/// Different in kind from [`NO_PULL_REQUEST`], and that is the point of it:
+/// Different in kind from [`no_pull_request`], and that is the point of it:
 /// GitHub has not said there is no pull request, it has not been asked.
-const NOTHING_ASKABLE: &str = r#"
-printf 'gh: To use GitHub CLI, run: gh auth login\n' >&2
-exit 1
-"#;
+fn nothing_askable() -> Github {
+    answering(|_| Said::not_logged_in())
+}
 
-/// A `gh` that answers for two repositories at once: the Conversation's own,
+/// A GitHub that answers for two repositories at once: the Conversation's own,
 /// and the companion beside it.
 ///
-/// Told apart by the directory the call is made in, which is how the real one
-/// tells them apart too — Verkstead runs `gh` in the repository it is asking
-/// about, `#41` meaning something else entirely in another one. `companion` is
-/// the whole of what it does when it is asked in `askance`.
+/// Told apart by the repository the question names, which is how the real one
+/// tells them apart too — `#41` means something else entirely in another
+/// repository. `companion` is the whole of what it does when it is asked about
+/// `askance`.
 ///
 /// The Conversation's own pull request is green and nothing has been said on
 /// it, so what a wrap-up is left waiting on is the companion and nothing else.
-fn gh_alongside(companion: &str) -> String {
-    format!(
-        r#"
-case "$(pwd -P)" in
-*/askance)
-{companion}
-    ;;
-esac
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then printf '[]'; exit 0; fi
-case "$5" in
-*statusCheckRollup*)
-{green}
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[]}}'
-    ;;
-*comments*)
-    printf '{{"comments":[],"reviews":[]}}'
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#,
-        green = GREEN,
-    )
+fn gh_alongside(companion: Companion) -> Github {
+    let green = Rollup::from(GREEN);
+
+    answering(move |asked| match asked.repository.as_str() {
+        COMPANION => companion(asked),
+        _ => match asked.asking {
+            Asking::Checks => green.said(),
+            _ => usually(asked),
+        },
+    })
 }
 
-/// What that companion says when the finish opened a pull request in it.
-const COMPANION_PULL_REQUEST: &str = r#"    printf '{"mergeable":"MERGEABLE","number":7,"title":"The other half","url":"https://github.com/tobico/askance/pull/7","headRefName":"%s"}' "$3"
-    exit 0"#;
+/// What a bench's GitHub answers about the companion repository.
+type Companion = Arc<dyn Fn(&Asked) -> Said + Send + Sync>;
 
-/// And what it says when the finish left it without one, in the words the real
-/// `gh` uses.
-const COMPANION_NO_PULL_REQUEST: &str = r#"    printf 'no pull requests found for branch "%s"\n' "$3" >&2
-    exit 1"#;
+/// One of those.
+fn on_the_companion_of(said: impl Fn(&Asked) -> Said + Send + Sync + 'static) -> Companion {
+    Arc::new(said)
+}
+
+/// What the companion repository of every one of these fixtures is called.
+const COMPANION: &str = "askance";
+
+/// What that companion says when the finish opened a pull request in it.
+fn the_companion_has_one() -> Companion {
+    on_the_companion_of(|asked| Said::About(the_companions_pull_request(asked)))
+}
+
+/// Its pull request, on whatever branch was asked about — which is the
+/// companion's own branch, and not the Conversation's.
+fn the_companions_pull_request(asked: &Asked) -> PullRequest {
+    PullRequest {
+        number: 7,
+        title: "The other half".to_owned(),
+        url: "https://github.com/tobico/askance/pull/7".to_owned(),
+        head: asked.branch.clone().unwrap_or_default(),
+        base: String::new(),
+        state: "OPEN".to_owned(),
+        mergeable: "MERGEABLE".to_owned(),
+        ..PullRequest::default()
+    }
+}
+
+/// And what it says when the finish left it without one.
+fn companion_no_pull_request() -> Companion {
+    on_the_companion_of(|_| Said::Nothing)
+}
 
 /// And what it says when the finish left it without one until `opened` is there
 /// — the session going back and opening it, which is what a refused signal asks
 /// of it.
-fn companion_opened_once_refused(opened: &Path) -> String {
-    format!(
-        r#"    if [ ! -f {opened} ]; then
-        printf 'no pull requests found for branch "%s"\n' "$3" >&2
-        exit 1
-    fi
-{COMPANION_PULL_REQUEST}"#,
-        opened = quoted(opened),
-    )
+fn companion_opened_once_refused(opened: &Path) -> Companion {
+    let opened = opened.to_owned();
+
+    on_the_companion_of(move |asked| match opened.is_file() {
+        true => Said::About(the_companions_pull_request(asked)),
+        false => Said::Nothing,
+    })
 }
 
-/// One of those scripts as a `gh` the server can run: `sh -c` gives `$0` the
-/// program's own name, so what Verkstead passes lands in `$1` onwards.
-fn gh_stub(script: &str) -> Gh {
-    Gh::running(vec![
-        "/bin/sh".to_owned(),
-        "-c".to_owned(),
-        script.to_owned(),
-        "gh".to_owned(),
-    ])
+/// What a bench's GitHub answers, as a fixture says it.
+///
+/// One closure, asked afresh at every question — which is what lets a fixture
+/// say *when* something changed: a suite that goes green once a session has
+/// pushed is one of these looking at the file that session wrote.
+type Github = Arc<dyn Fn(&Asked) -> Said + Send + Sync>;
+
+/// One of those.
+fn answering(said: impl Fn(&Asked) -> Said + Send + Sync + 'static) -> Github {
+    Arc::new(said)
+}
+
+/// GitHub's stand-in answering `gh`, listening on a port of its own — what a
+/// test that stands a second server up for itself builds.
+async fn standing_in(gh: Github) -> Arc<GitHub> {
+    GitHub::answering(move |asked| gh(asked)).await
+}
+
+/// The pull request every one of these fixtures is about: #41, on
+/// [`HEAD_BRANCH`], against `main`, open, with nothing on it.
+///
+/// **Nothing about whether it merges**, which is the `*)` arm of every one of
+/// the stubs this replaced: a fixture that is about the merge says so, and one
+/// that is not leaves GitHub not having said — which is what holds a wrap-up
+/// in Wrapping, and is the condition several of these are about.
+fn the_pull_request() -> PullRequest {
+    PullRequest {
+        number: 41,
+        title: "Rate limiting".to_owned(),
+        url: "https://github.com/tobico/verkstead/pull/41".to_owned(),
+        head: HEAD_BRANCH.to_owned(),
+        base: "main".to_owned(),
+        state: "OPEN".to_owned(),
+        mergeable: String::new(),
+        ..PullRequest::default()
+    }
+}
+
+/// And the same, which GitHub says it will merge.
+fn merging() -> PullRequest {
+    PullRequest {
+        mergeable: "MERGEABLE".to_owned(),
+        ..the_pull_request()
+    }
+}
+
+/// What a bench's GitHub answers where the fixture says nothing else: the one
+/// pull request above, nothing open beside it, and nothing on its diff.
+fn usually(asked: &Asked) -> Said {
+    match asked.asking {
+        Asking::Open | Asking::OnTheDiff => Said::Nothing,
+        _ => Said::About(the_pull_request()),
+    }
+}
+
+/// What a bench's GitHub answers the one question the wrap-up's checks watcher
+/// asks: whether its pull request merges, which commit GitHub's record of it
+/// is at, and the checks against that commit.
+///
+/// Written as the JSON GitHub answers those three in — `mergeable`,
+/// `headRefOid` and `statusCheckRollup`, the spelling the scripts this
+/// replaced printed — and read afresh at every question, so a fixture whose
+/// answer changes part way through is a closure rather than two benches.
+#[derive(Clone)]
+struct Rollup(Arc<dyn Fn() -> Said + Send + Sync>);
+
+impl Rollup {
+    /// One that says whatever `said` says, asked now.
+    fn of(said: impl Fn() -> Said + Send + Sync + 'static) -> Rollup {
+        Rollup(Arc::new(said))
+    }
+
+    /// And one that answers the JSON `said` builds, read now.
+    fn reading(said: impl Fn() -> String + Send + Sync + 'static) -> Rollup {
+        Rollup::of(move || rolled(&said()))
+    }
+
+    fn said(&self) -> Said {
+        (self.0)()
+    }
+}
+
+/// The same JSON every time, which is what a `const` rollup is.
+impl From<&str> for Rollup {
+    fn from(said: &str) -> Rollup {
+        let said = said.to_owned();
+
+        Rollup::of(move || rolled(&said))
+    }
+}
+
+/// The pull request a rollup answer describes: its three fields written on to
+/// the one pull request these fixtures are about.
+fn rolled(said: &str) -> Said {
+    let read: serde_json::Value =
+        serde_json::from_str(said).unwrap_or_else(|error| panic!("a rollup is JSON: {error}"));
+
+    Said::About(PullRequest {
+        mergeable: text(&read, "mergeable"),
+        head_oid: text(&read, "headRefOid"),
+        checks: entries(&read, "statusCheckRollup"),
+        ..the_pull_request()
+    })
+}
+
+/// The string at `key`, or empty where there is none.
+fn text(said: &serde_json::Value, key: &str) -> String {
+    said.get(key)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// And the array at `key`, or none.
+fn entries(said: &serde_json::Value, key: &str) -> Vec<serde_json::Value> {
+    said.get(key)
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The entries `fragments` are: the comments and the diff comments these
+/// fixtures are written as, which are the commas-between of a JSON array
+/// without its brackets.
+fn entries_of(fragments: &str) -> Vec<serde_json::Value> {
+    match fragments.trim().is_empty() {
+        true => Vec::new(),
+        false => serde_json::from_str(&format!("[{fragments}]"))
+            .unwrap_or_else(|error| panic!("what was said is JSON: {error}\n{fragments}")),
+    }
+}
+
+/// And one comment at a time, for the fixtures that write one.
+fn one_said(fragment: &str) -> serde_json::Value {
+    entries_of(fragment)
+        .into_iter()
+        .next()
+        .expect("a fragment holding one comment")
+}
+
+/// Write `line` into `path`, which is how the fixtures that count what GitHub
+/// was asked count it.
+fn noted(path: &Path, line: &str) {
+    use std::io::Write;
+
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .expect("a file to note what GitHub was asked in");
+
+    writeln!(file, "{line}").expect("noting what GitHub was asked");
 }
 
 /// What a fixture that puts no file on the Conversation hands
@@ -1946,7 +2113,7 @@ const NOTHING_ATTACHED: &[(&str, &str)] = &[];
 /// Stand a workbench up with `stub` where claude goes, and press *start
 /// grilling*.
 async fn grilling(stub: &str) -> Grilling {
-    grilling_spilling(tempfile::tempdir().unwrap(), stub, PULL_REQUEST).await
+    grilling_spilling(tempfile::tempdir().unwrap(), stub, gh_pull_request()).await
 }
 
 /// And the same on a Claude account whose memory is switched off, so that a
@@ -1955,7 +2122,7 @@ async fn grilling_forgetting(stub: &str) -> Grilling {
     grilling_however_started(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         NOTHING_ATTACHED,
@@ -1977,7 +2144,7 @@ async fn grilling_on_codex(stub: &str) -> Grilling {
     grilling_however_started(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         NOTHING_ATTACHED,
@@ -1995,7 +2162,7 @@ async fn grilling_on_codex_forgetting(stub: &str) -> Grilling {
     grilling_however_started(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         NOTHING_ATTACHED,
@@ -2010,7 +2177,7 @@ async fn grilling_on_codex_forgetting(stub: &str) -> Grilling {
 /// The same with every role on that Profile, spilling what its sessions were
 /// told somewhere that outlives their worktrees and with a `gh` of the caller's
 /// choosing — which is what a wrap-up on the second backend needs.
-async fn grilling_spilling_on_codex(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn grilling_spilling_on_codex(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     grilling_however_started(
         spill,
         stub,
@@ -2043,7 +2210,7 @@ async fn grilling_drawing(stub: &str, signature: &str) -> Grilling {
     grilling_however_started(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         NOTHING_ATTACHED,
@@ -2067,7 +2234,7 @@ async fn grilling_at_work(stub: &str) -> Grilling {
     grilling_however_started(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         NOTHING_ATTACHED,
@@ -2090,7 +2257,7 @@ async fn grilling_on_grok(stub: &str) -> Grilling {
     grilling_however_started(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         NOTHING_ATTACHED,
@@ -2108,7 +2275,7 @@ async fn grilling_on_grok_forgetting(stub: &str) -> Grilling {
     grilling_however_started(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         NOTHING_ATTACHED,
@@ -2132,7 +2299,7 @@ async fn grilling_on_opencode(stub: &str) -> Grilling {
     grilling_however_started(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         NOTHING_ATTACHED,
@@ -2152,7 +2319,7 @@ async fn grilling_spilling_on_opencode(spill: tempfile::TempDir, stub: &str) -> 
     grilling_however_started(
         spill,
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         NOTHING_ATTACHED,
@@ -2173,7 +2340,7 @@ async fn grilling_spilling_on_opencode_forgetting(
     grilling_however_started(
         spill,
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         NOTHING_ATTACHED,
@@ -2191,11 +2358,45 @@ async fn grilling_on_agy(stub: &str) -> Grilling {
     grilling_however_started(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         NOTHING_ATTACHED,
         Pickers::EverythingOnAgy,
+        Origin::None,
+        Seeded::Nothing,
+        None,
+    )
+    .await
+}
+
+/// And the same with every role on a harness a plugin declares — see
+/// [`Bench::everything_on_a_plugin`].
+async fn grilling_on_a_plugin(harness: StubHarness, stub: &str) -> Grilling {
+    grilling_spilling_on_a_plugin(
+        tempfile::tempdir().unwrap(),
+        harness,
+        stub,
+        gh_pull_request(),
+    )
+    .await
+}
+
+/// The same, spilling into `spill` and opening its pull request through `gh`.
+async fn grilling_spilling_on_a_plugin(
+    spill: tempfile::TempDir,
+    harness: StubHarness,
+    stub: &str,
+    gh: Github,
+) -> Grilling {
+    grilling_however_started(
+        spill,
+        stub,
+        gh,
+        *BRISKLY,
+        &[],
+        NOTHING_ATTACHED,
+        Pickers::EverythingOnAPlugin(harness),
         Origin::None,
         Seeded::Nothing,
         None,
@@ -2253,7 +2454,7 @@ async fn grilling_alongside(stub: &str, companion: &str) -> Grilling {
     grilling_at_pace(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[(companion, CompanionMode::ReadOnly)],
     )
@@ -2266,7 +2467,7 @@ async fn grilling_with_a_file_attached(stub: &str, name: &str, contents: &str) -
     grilling_however_started(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         &[(name, contents)],
@@ -2284,7 +2485,7 @@ async fn grilling_with_a_server_attached(stub: &str, name: &str, url: &str) -> G
     grilling_however_started_serving(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[],
         &[],
@@ -2304,7 +2505,7 @@ async fn grilling_building_in(stub: &str, companion: &str) -> Grilling {
     grilling_at_pace(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         &[(companion, CompanionMode::ReadWrite)],
     )
@@ -2313,7 +2514,7 @@ async fn grilling_building_in(stub: &str, companion: &str) -> Grilling {
 
 /// The same with the companion in the mode one is added in — read-only — and a
 /// `gh` of the caller's choosing.
-async fn grilling_alongside_asking(stub: &str, companion: &str, gh: &str) -> Grilling {
+async fn grilling_alongside_asking(stub: &str, companion: &str, gh: Github) -> Grilling {
     grilling_at_pace(
         tempfile::tempdir().unwrap(),
         stub,
@@ -2326,7 +2527,7 @@ async fn grilling_alongside_asking(stub: &str, companion: &str, gh: &str) -> Gri
 
 /// And the same again with something else where `gh` goes, for the tests about
 /// what a wrap-up makes of the pull requests a finish opened in the companion.
-async fn grilling_building_in_asking(stub: &str, companion: &str, gh: &str) -> Grilling {
+async fn grilling_building_in_asking(stub: &str, companion: &str, gh: Github) -> Grilling {
     grilling_building_in_spilling(tempfile::tempdir().unwrap(), stub, companion, gh).await
 }
 
@@ -2337,7 +2538,7 @@ async fn grilling_building_in_spilling(
     spill: tempfile::TempDir,
     stub: &str,
     companion: &str,
-    gh: &str,
+    gh: Github,
 ) -> Grilling {
     grilling_at_pace(
         spill,
@@ -2351,7 +2552,7 @@ async fn grilling_building_in_spilling(
 
 /// The same, with something else where `gh` goes — for the tests about what
 /// Verkstead does when GitHub cannot be asked.
-async fn grilling_asking(stub: &str, gh: &str) -> Grilling {
+async fn grilling_asking(stub: &str, gh: Github) -> Grilling {
     grilling_spilling(tempfile::tempdir().unwrap(), stub, gh).await
 }
 
@@ -2361,7 +2562,7 @@ async fn grilling_swept(stub: &str) -> Grilling {
     grilling_at_pace(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *SWEEPING,
         &[],
     )
@@ -2370,7 +2571,7 @@ async fn grilling_swept(stub: &str) -> Grilling {
 
 /// The same, on a server that sweeps a Done Conversation's pull requests briskly
 /// enough to watch it do so — see [`LANDING`].
-async fn grilling_landing(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn grilling_landing(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     grilling_at_pace(spill, stub, gh, *LANDING, &[]).await
 }
 
@@ -2380,7 +2581,7 @@ async fn grilling_unspoken(stub: &str) -> Grilling {
     grilling_at_pace(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *UNSPOKEN,
         &[],
     )
@@ -2390,14 +2591,14 @@ async fn grilling_unspoken(stub: &str) -> Grilling {
 /// The same, over a directory the caller already has the name of — which is
 /// what a stub that has to write somewhere the worktree is not needs, the
 /// script naming the path being written before there is a fixture to ask.
-async fn grilling_spilling(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn grilling_spilling(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     grilling_at_pace(spill, stub, gh, *BRISKLY, &[]).await
 }
 
 /// And the same on a server whose rescue speaks to nothing at all — for the
 /// tests that go all the way through a wrap-up and read what the Conversation
 /// had to say about itself afterwards. See [`UNRESCUED`].
-async fn grilling_unrescued(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn grilling_unrescued(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     grilling_at_pace(spill, stub, gh, *UNRESCUED, &[]).await
 }
 
@@ -2409,13 +2610,13 @@ async fn grilling_unrescued(spill: tempfile::TempDir, stub: &str, gh: &str) -> G
 /// picker is drawn for one — and the Process picked before the Brief is written,
 /// which is the order the composer sends its fields in.
 async fn tinkering(spill: tempfile::TempDir, stub: &str) -> Grilling {
-    tinkering_asking(spill, stub, PULL_REQUEST).await
+    tinkering_asking(spill, stub, gh_pull_request()).await
 }
 
 /// The same, with something else where `gh` goes — for the tests about a
 /// Tinker's ending, which turns on the branch being on no pull request until
 /// the session sent for one has opened it.
-async fn tinkering_asking(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn tinkering_asking(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     tinkering_alongside(spill, stub, gh, &[]).await
 }
 
@@ -2423,14 +2624,39 @@ async fn tinkering_asking(spill: tempfile::TempDir, stub: &str, gh: &str) -> Gri
 /// test about a Tinker that commits in one and nowhere else needs: its own branch
 /// stays exactly as the press cut it, so the companion is the whole of what the
 /// ending has to find.
+/// The same, with somewhere to push to — for the test about a session opening
+/// its own pull request, which is refused until the branch is on origin.
+async fn tinkering_pushing(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
+    tinkering_however(spill, stub, gh, &[], Origin::Cloned).await
+}
+
 async fn tinkering_alongside(
     spill: tempfile::TempDir,
     stub: &str,
-    gh: &str,
+    gh: Github,
     companions: &[(&str, CompanionMode)],
+) -> Grilling {
+    tinkering_however(spill, stub, gh, companions, Origin::None).await
+}
+
+/// And the same with whatever remote `origin` says, which is what a session
+/// pushing its own branch needs: a push with nowhere to go is a branch the
+/// Forge is never asked about.
+async fn tinkering_however(
+    spill: tempfile::TempDir,
+    stub: &str,
+    gh: Github,
+    companions: &[(&str, CompanionMode)],
+    origin: Origin,
 ) -> Grilling {
     let bench = bench_at_pace(spill, stub, gh, *BRISKLY, None).await;
     let app = &bench.app;
+
+    // Before the Conversation is started, so that the worktree cut from this
+    // repository has the remote — see [`grilling_on`], which says why.
+    if origin == Origin::Cloned {
+        cloned(&bench);
+    }
 
     let started: Started = post(
         app,
@@ -2447,7 +2673,7 @@ async fn tinkering_alongside(
     let picked: ProcessPicked = post(
         app,
         &format!("/api/ui/conversations/{id}/process"),
-        &serde_json::json!({ "process": Process::Tinker }),
+        &serde_json::json!({ "process": processes::tinker() }),
     )
     .await;
     assert_eq!(picked, ProcessPicked::Picked);
@@ -2512,6 +2738,68 @@ fn a_tinker_round(prompts: &Path) -> String {
     )
 }
 
+/// A grilling whose interview offers `offers` alone — what a Process declares
+/// (Set 1765, Q27), said through the bench's hosting because one of the five
+/// Verkstead runs itself has no Process of its own to swap for a narrower one,
+/// see [`verkstead_server::activities::Hosting::offering`] — started as
+/// [`grilling`] starts one.
+async fn grilling_offering(
+    spill: tempfile::TempDir,
+    stub: &str,
+    offers: Vec<verkstead_schema::Direction>,
+) -> Grilling {
+    let bench = bench_at_pace(spill, stub, gh_pull_request(), *BRISKLY, None).await;
+    let app = &bench.app;
+
+    let started: Started = post(
+        app,
+        "/api/ui/conversations",
+        &serde_json::json!({ "repo_id": bench.repo_id }),
+    )
+    .await;
+    let Started::Started { id } = started else {
+        panic!("expected the Conversation to start, got {started:?}");
+    };
+
+    bench.under_every_pairing(id).await;
+
+    // Declared before the press, as a Process's declaration is frozen with it.
+    bench
+        .hosting
+        .as_ref()
+        .expect("this bench hosts Activities")
+        .offering(id, offers);
+
+    let saved: BriefSaved = post(
+        app,
+        &format!("/api/ui/conversations/{id}/brief"),
+        &serde_json::json!({ "markdown": BRIEF }),
+    )
+    .await;
+    assert_eq!(saved, BriefSaved::Saved);
+
+    let grilling: GrillingStarted = post(
+        app,
+        &format!("/api/ui/conversations/{id}/grill"),
+        &serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(grilling, GrillingStarted::Started);
+
+    bench.holding(id)
+}
+
+/// A grilling session that writes down the prompt it was started on, then
+/// waits on nothing.
+fn a_grilling_that_writes_its_prompt(prompts: &Path) -> String {
+    format!(
+        "printf 'model=%s\\n%s\\n=====\\n' \"$1\" \"$2\" >> {prompts}\n\
+         printf 'grilling\\n'\n\
+         sleep 300\n",
+        prompts = quoted(prompts),
+    )
+}
+
 /// The same workbench with the same press, on a draft whose Process is
 /// **Investigate**: it lands in Investigating rather than Grilling, and the one
 /// session it starts is the investigating one.
@@ -2521,7 +2809,7 @@ fn a_tinker_round(prompts: &Path) -> String {
 /// before the Brief is written, which is the order the composer sends its fields
 /// in.
 async fn investigating(spill: tempfile::TempDir, stub: &str) -> Grilling {
-    let bench = bench_at_pace(spill, stub, PULL_REQUEST, *BRISKLY, None).await;
+    let bench = bench_at_pace(spill, stub, gh_pull_request(), *BRISKLY, None).await;
     let app = &bench.app;
 
     let started: Started = post(
@@ -2539,7 +2827,7 @@ async fn investigating(spill: tempfile::TempDir, stub: &str) -> Grilling {
     let picked: ProcessPicked = post(
         app,
         &format!("/api/ui/conversations/{id}/process"),
-        &serde_json::json!({ "process": Process::Investigate }),
+        &serde_json::json!({ "process": processes::investigate() }),
     )
     .await;
     assert_eq!(picked, ProcessPicked::Picked);
@@ -2572,7 +2860,7 @@ async fn investigating(spill: tempfile::TempDir, stub: &str) -> Grilling {
 /// question is the steer's own and the Pairing is the only thing the target asks
 /// for. The branch and the Worktree are cut by the steer, there being none.
 async fn a_draft_steered_into_investigating(spill: tempfile::TempDir, stub: &str) -> Grilling {
-    let bench = bench_at_pace(spill, stub, PULL_REQUEST, *BRISKLY, None).await;
+    let bench = bench_at_pace(spill, stub, gh_pull_request(), *BRISKLY, None).await;
 
     let started: Started = post(
         &bench.app,
@@ -2714,7 +3002,7 @@ fn an_investigating_round_before_the_mark(prompts: &Path) -> String {
 async fn grilling_seeded(
     spill: tempfile::TempDir,
     stub: &str,
-    gh: &str,
+    gh: Github,
     seed: fn(&Path),
 ) -> Grilling {
     grilling_however_started(
@@ -2734,7 +3022,7 @@ async fn grilling_seeded(
 
 /// And the same with the Review picker moved off its Pairing and onto the row
 /// that runs nothing, which is the Conversation that wraps up without a review.
-async fn grilling_unreviewed(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn grilling_unreviewed(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     grilling_however_started(
         spill,
         stub,
@@ -2794,6 +3082,10 @@ enum Pickers {
     /// And on the fifth — see [`Bench::everything_on_agy`].
     EverythingOnAgy,
 
+    /// And on a harness a plugin declares, installed from a directory first —
+    /// see [`Bench::everything_on_a_plugin`].
+    EverythingOnAPlugin(StubHarness),
+
     /// Every role under a Pairing of its own, and the grilling Profile's memory
     /// switched off — see [`Bench::forgetting`].
     GrillingForgetting,
@@ -2819,7 +3111,7 @@ async fn grilling_spilling_alongside(
     spill: tempfile::TempDir,
     stub: &str,
     companion: &str,
-    gh: &str,
+    gh: Github,
 ) -> Grilling {
     grilling_at_pace(
         spill,
@@ -2836,7 +3128,7 @@ async fn grilling_spilling_alongside(
 async fn grilling_at_pace(
     spill: tempfile::TempDir,
     stub: &str,
-    gh: &str,
+    gh: Github,
     pace: Pace,
     companions: &[(&str, CompanionMode)],
 ) -> Grilling {
@@ -2861,7 +3153,7 @@ async fn grilling_at_pace(
 /// Every other fixture here is a checkout with no remote at all, which is one of
 /// the two ways [`checks`](verkstead_server) has of not being able to tell — so
 /// none of them asks the question these are about.
-async fn grilling_pushing(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn grilling_pushing(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     grilling_however_started(
         spill,
         stub,
@@ -2951,7 +3243,7 @@ fn cloned(bench: &Bench) {
 async fn grilling_however_started(
     spill: tempfile::TempDir,
     stub: &str,
-    gh: &str,
+    gh: Github,
     pace: Pace,
     companions: &[(&str, CompanionMode)],
     attaching: &[(&str, &str)],
@@ -2988,7 +3280,7 @@ async fn grilling_however_started(
 async fn grilling_however_started_serving(
     spill: tempfile::TempDir,
     stub: &str,
-    gh: &str,
+    gh: Github,
     pace: Pace,
     companions: &[(&str, CompanionMode)],
     attaching: &[(&str, &str)],
@@ -3013,7 +3305,7 @@ async fn grilling_as_a_desktop_install(stub: &str) -> Grilling {
     let bench = bench_serving(
         tempfile::tempdir().unwrap(),
         stub,
-        PULL_REQUEST,
+        gh_pull_request(),
         *BRISKLY,
         None,
         Serving::ADesktopInstall,
@@ -3083,6 +3375,7 @@ async fn grilling_on(
         Pickers::EverythingOnGrok => bench.everything_on_grok(id).await,
         Pickers::EverythingOnOpenCode => bench.everything_on_opencode(id).await,
         Pickers::EverythingOnAgy => bench.everything_on_agy(id).await,
+        Pickers::EverythingOnAPlugin(harness) => bench.everything_on_a_plugin(id, harness).await,
         Pickers::GrillingForgetting => bench.forgetting("grilling").await,
         Pickers::GrillingOnCodexForgetting => {
             bench.grilling_on_codex(id).await;
@@ -3209,6 +3502,10 @@ struct Bench {
     repo: PathBuf,
     repo_id: i64,
 
+    /// What starts an Activity on one of its Conversations: every bench's but
+    /// a desktop install's.
+    hosting: Option<Hosting>,
+
     /// Held from the moment this bench was built and handed on to the
     /// [`Grilling`] it becomes — see [`ROOM`].
     room: tokio::sync::OwnedSemaphorePermit,
@@ -3253,7 +3550,7 @@ impl Bench {
 
         let chosen: verkstead_render::ProfileChosen = post(
             &self.app,
-            &format!("/api/ui/conversations/{id}/review-pairing"),
+            &format!("/api/ui/conversations/{id}/pairings/review"),
             &serde_json::json!({
                 "pairing": {
                     "profile_id": implementation,
@@ -3279,22 +3576,17 @@ impl Bench {
         for role in roles {
             let role = *role;
             let profile = profile(&self.app, self.elsewhere.path(), role).await;
-            let pairing = serde_json::json!({
-                "profile_id": profile,
-                "model": format!("claude-{role}-5"),
-            });
 
-            // The review picker offers a row that is no account at all, so what
-            // it sends is which of its rows was picked — see
+            // Which of its rows was picked rather than a Pairing outright,
+            // because a picker may offer a row that is no account at all — see
             // [`Bench::unreviewed`].
-            let picked = match role {
-                "review" => serde_json::json!({ "pairing": pairing }),
-                _ => pairing,
-            };
+            let picked = serde_json::json!({
+                "pairing": { "profile_id": profile, "model": format!("claude-{role}-5") },
+            });
 
             let chosen: verkstead_render::ProfileChosen = post(
                 &self.app,
-                &format!("/api/ui/conversations/{id}/{role}-pairing"),
+                &format!("/api/ui/conversations/{id}/pairings/{role}"),
                 &picked,
             )
             .await;
@@ -3423,6 +3715,64 @@ impl Bench {
         .await;
     }
 
+    /// Install `harness` off the Plugins section, save a Profile of it on the
+    /// form — a field apiece for the two paths it declares — and press every
+    /// picker onto it.
+    ///
+    /// **On the models the Codex fixtures run**, which the stubs already tell a
+    /// grilling from a step by: a plugin's models are whatever it declares, and
+    /// these are the ones every backlog here is written against.
+    async fn everything_on_a_plugin(&self, id: i64, harness: StubHarness) {
+        harness
+            .installed(
+                &self.app,
+                self.elsewhere.path(),
+                [CODEX_MODEL, CODEX_GRILLING_MODEL],
+            )
+            .await;
+
+        let saved: ProfileSaved = post(
+            &self.app,
+            "/api/ui/profiles",
+            &serde_json::json!({
+                "name": "stubbed",
+                "account": {
+                    "agent_type": harness.uuid(),
+                    "paths": stub_harness::account(&self.elsewhere.path().join("stubbed")),
+                },
+                "models": [CODEX_MODEL, CODEX_GRILLING_MODEL],
+            }),
+        )
+        .await;
+        assert_eq!(saved, ProfileSaved::Saved);
+
+        let profiles: Vec<verkstead_render::ProfileEntry> =
+            get(&self.app, "/api/ui/profiles").await;
+        let profile_id = profiles
+            .into_iter()
+            .find(|profile| profile.name.as_deref() == Some("stubbed"))
+            .expect("the Profile just saved should be on the list")
+            .id;
+
+        for (role, model) in [
+            ("grilling", CODEX_GRILLING_MODEL),
+            ("implementation", CODEX_MODEL),
+            ("review", CODEX_MODEL),
+        ] {
+            let picked = serde_json::json!({
+                "pairing": { "profile_id": profile_id, "model": model },
+            });
+
+            let chosen: verkstead_render::ProfileChosen = post(
+                &self.app,
+                &format!("/api/ui/conversations/{id}/pairings/{role}"),
+                &picked,
+            )
+            .await;
+            assert_eq!(chosen, verkstead_render::ProfileChosen::Chosen);
+        }
+    }
+
     /// The Profile both of the Codex pickers pick, and the pressing of the
     /// pickers named, each on the model it is paired with.
     async fn on_codex(&self, id: i64, roles: &[(&str, &str)]) {
@@ -3470,7 +3820,7 @@ impl Bench {
             "/api/ui/profiles",
             &serde_json::json!({
                 "name": name,
-                "account": { "agent_type": agent_type, "home": home },
+                "account": { "agent_type": agent_type, "paths": { "home": home } },
                 "models": models,
             }),
         )
@@ -3486,19 +3836,13 @@ impl Bench {
             .id;
 
         for (role, model) in roles {
-            let pairing = serde_json::json!({ "profile_id": profile_id, "model": model });
-
-            // The one picker that offers a row which is no account at all sends
-            // which row was picked, exactly as [`Bench::under_every_pairing`]
-            // does.
-            let picked = match *role {
-                "review" => serde_json::json!({ "pairing": pairing }),
-                _ => pairing,
-            };
+            let picked = serde_json::json!({
+                "pairing": { "profile_id": profile_id, "model": model },
+            });
 
             let chosen: verkstead_render::ProfileChosen = post(
                 &self.app,
-                &format!("/api/ui/conversations/{id}/{role}-pairing"),
+                &format!("/api/ui/conversations/{id}/pairings/{role}"),
                 &picked,
             )
             .await;
@@ -3515,7 +3859,7 @@ impl Bench {
     async fn unreviewed(&self, id: i64) {
         let chosen: verkstead_render::ProfileChosen = post(
             &self.app,
-            &format!("/api/ui/conversations/{id}/review-pairing"),
+            &format!("/api/ui/conversations/{id}/pairings/review"),
             &serde_json::json!({ "pairing": null }),
         )
         .await;
@@ -3563,6 +3907,7 @@ impl Bench {
             id,
             repo_id: self.repo_id,
             _signalling: signalling,
+            hosting: self.hosting,
             database: self.database,
             _room: self.room,
         }
@@ -3599,7 +3944,7 @@ static ROOM: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| {
     Arc::new(tokio::sync::Semaphore::new((cores * 2).clamp(4, 16)))
 });
 
-async fn bench(spill: tempfile::TempDir, stub: &str, gh: &str) -> Bench {
+async fn bench(spill: tempfile::TempDir, stub: &str, gh: Github) -> Bench {
     bench_at_pace(spill, stub, gh, *BRISKLY, None).await
 }
 
@@ -3609,11 +3954,93 @@ async fn bench(spill: tempfile::TempDir, stub: &str, gh: &str) -> Bench {
 async fn bench_at_pace(
     spill: tempfile::TempDir,
     stub: &str,
-    gh: &str,
+    gh: Github,
     pace: Pace,
     signature: Option<&str>,
 ) -> Bench {
     bench_serving(spill, stub, gh, pace, signature, Serving::Sessions).await
+}
+
+thread_local! {
+    /// The Forge the next bench built on this thread registers ahead of
+    /// GitHub, taken as it is — see [`on_a_forge_declaring`].
+    static DECLARING: std::cell::RefCell<Option<verkstead_server::forge::Declared>> =
+        const { std::cell::RefCell::new(None) };
+
+    /// Whether the next bench built on this thread has `gh stack` installed
+    /// under the home its sessions get — see [`with_the_stack_extension`].
+    static THE_STACK_EXTENSION: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Say whether the next bench's sessions would find `gh stack`.
+///
+/// **A directory rather than a program** (Set 1878, Q4): an extension lives
+/// inside the home the tool is run under, Verkstead reads whether it is there
+/// rather than running the tool to ask, and a session's home is the bench's.
+/// So it is the bench that makes the directory, and a fixture says so here
+/// rather than in what GitHub answers.
+///
+/// Installed unless a fixture says otherwise, which is what every bench but
+/// the two about a missing extension wants: a stack's fix session is stopped
+/// before a go is spent where it is missing, and that is a thing to prove
+/// rather than a thing to meet by accident.
+///
+/// Read and put back by [`bench_serving`], the way [`DECLARING`] is.
+fn with_the_stack_extension(installed: bool) {
+    THE_STACK_EXTENSION.with(|extension| extension.set(installed));
+}
+
+/// Where `gh` keeps the `stack` extension under the home a session runs with,
+/// on the platforms this suite runs on.
+fn the_stack_extension(home: &Path) -> PathBuf {
+    home.join(".local")
+        .join("share")
+        .join("gh")
+        .join("extensions")
+        .join("gh-stack")
+}
+
+/// What the suite's Forge is called, which is what the Timeline says has no
+/// checks or no review.
+const WORKSHOP: &str = "Workshop";
+
+/// Build `fixture` with its bench's server holding a Forge that declares
+/// `capabilities` and nothing else, registered ahead of GitHub — so the bench's
+/// Repo, whose remote is a path, is on it. The operations are still answered
+/// by the bench's own `gh` stand-in: what changes is what the Forge says it
+/// can do.
+///
+/// Through a thread-local rather than one more argument to every fixture: the
+/// bench is built on the test's own thread, before anything it starts could
+/// ask about the Forge, and the take-up's walk at the press is one of those.
+async fn on_a_forge_declaring<T>(
+    capabilities: &[verkstead_server::forge::Capability],
+    fixture: impl std::future::Future<Output = T>,
+) -> T {
+    DECLARING.with(|declaring| {
+        *declaring.borrow_mut() = Some(verkstead_server::forge::Declared {
+            uuid: "5f0c1d8e-6a3b-4f7e-9c2d-1b8a7e6f5d4c".to_owned(),
+            name: WORKSHOP.to_owned(),
+            noun: "pull request".to_owned(),
+            hosts: Vec::new(),
+            capabilities: capabilities.to_vec(),
+        });
+    });
+
+    let built = fixture.await;
+
+    DECLARING.with(|declaring| declaring.borrow_mut().take());
+    built
+}
+
+/// Every capability but `lacking`.
+fn all_but(
+    lacking: verkstead_server::forge::Capability,
+) -> Vec<verkstead_server::forge::Capability> {
+    verkstead_server::forge::Capability::ALL
+        .into_iter()
+        .filter(|capability| *capability != lacking)
+        .collect()
 }
 
 /// What a bench's server is besides a workbench running sessions.
@@ -3624,13 +4051,19 @@ enum Serving {
     /// A desktop install's, answering for this device too — see
     /// [`grilling_as_a_desktop_install`].
     ADesktopInstall,
+
+    /// Sessions, with the `gh` asked as the Repo's Author the way the real
+    /// server asks it — through the Author's token in `secrets.yaml`, and not
+    /// at all where it holds none. Every other bench's `gh` is a stand-in
+    /// answering as whatever it is.
+    AsTheAuthor,
 }
 
 /// The same, serving what `serving` says.
 async fn bench_serving(
     spill: tempfile::TempDir,
     stub: &str,
-    gh: &str,
+    gh: Github,
     pace: Pace,
     signature: Option<&str>,
     serving: Serving,
@@ -3646,6 +4079,23 @@ async fn bench_serving(
     let elsewhere = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
+
+    // Whether a session of this bench would find `gh stack`, which is a
+    // directory under the home it runs with — see
+    // [`with_the_stack_extension`].
+    if THE_STACK_EXTENSION.replace(true) {
+        std::fs::create_dir_all(the_stack_extension(home.path())).unwrap();
+    }
+
+    // What GitHub answers this bench, and GitHub's own component pointed at
+    // it: the one seam where a shell script used to stand — see
+    // [`verkstead_server::stand_in`].
+    let github = GitHub::answering({
+        let gh = gh.clone();
+
+        move |asked| gh(asked)
+    })
+    .await;
 
     // Who a session commits as: a settings file in the Data Directory, which is
     // where every sandbox is configured out of.
@@ -3679,9 +4129,24 @@ async fn bench_serving(
         None => agents,
     };
 
-    let app = match serving {
+    let (app, hosting) = match serving {
         Serving::Sessions => {
-            router_running_sessions(pool, state.path().to_owned(), agents, gh_stub(gh))
+            let (app, hosting) = router_hosting_activities(
+                pool,
+                state.path().to_owned(),
+                agents,
+                Forge::standing_in(&github),
+            );
+            (app, Some(hosting))
+        }
+        Serving::AsTheAuthor => {
+            let (app, hosting) = router_hosting_activities(
+                pool,
+                state.path().to_owned(),
+                agents,
+                Forge::as_the_author(&github),
+            );
+            (app, Some(hosting))
         }
         Serving::ADesktopInstall => {
             let devices = Devices::of(
@@ -3702,15 +4167,25 @@ async fn bench_serving(
             )
             .installed_as(InstallKind::AppImage);
 
-            router_running_sessions_answering_devices(
+            let app = router_running_sessions_answering_devices(
                 pool,
                 state.path().to_owned(),
                 agents,
-                gh_stub(gh),
+                Forge::standing_in(&github),
                 devices,
-            )
+            );
+            (app, None)
         }
     };
+
+    // A Forge the test asked for, ahead of GitHub, before anything is
+    // registered or started — see [`on_a_forge_declaring`].
+    if let Some(declared) = DECLARING.with(|declaring| declaring.borrow_mut().take()) {
+        hosting
+            .as_ref()
+            .expect("a Forge is registered on a bench that hosts Activities")
+            .registering(declared);
+    }
 
     let repo = repository(elsewhere.path().join("verkstead"));
     let registered: Registered =
@@ -3729,6 +4204,7 @@ async fn bench_serving(
         database,
         repo,
         repo_id,
+        hosting,
         room,
     }
 }
@@ -3908,8 +4384,10 @@ async fn profile(app: &Router, root: &Path, name: &str) -> String {
             "name": name,
             "account": {
                 "agent_type": "Claude",
-                "claude_dir": claude_dir,
-                "config_file": config_file,
+                "paths": {
+                    "claude_dir": claude_dir,
+                    "config_file": config_file,
+                },
             },
             "models": [format!("claude-{name}-5"), format!("claude-{name}-4.8")],
         }),
@@ -4237,6 +4715,124 @@ async fn a_grilling_session_is_told_about_the_attached_mcp_servers_too() {
     );
 }
 
+/// Install a plugin written under `elsewhere` providing the Skill Pack
+/// `rust-review`, holding the one skill `reviewing`, through the presses the
+/// Plugins page makes.
+async fn installing_rust_review(app: &axum::Router, elsewhere: &std::path::Path) {
+    let plugin = elsewhere.join("rust-review");
+    std::fs::create_dir_all(plugin.join("skills/reviewing")).unwrap();
+    std::fs::write(
+        plugin.join("plugin.yaml"),
+        "uuid: 0b6f6b7e-5c3a-4d0e-9a51-2f7d8c1e4a90\n\
+         name: Rust review\n\
+         author:\n  name: Ada Lovelace\n  email: ada@example.com\n\
+         version: 1.0.0\n\
+         interface: 1\n\
+         provides:\n  - category: skills\n    name: rust-review\n    directory: skills\n\
+         capabilities: []\n",
+    )
+    .unwrap();
+    std::fs::write(
+        plugin.join("skills/reviewing/SKILL.md"),
+        "---\nname: reviewing\ndescription: Review Rust.\n---\n\nReview the Rust.\n",
+    )
+    .unwrap();
+    let consent: verkstead_render::PluginConsent = post(
+        app,
+        "/api/ui/plugins/read",
+        &serde_json::json!({ "source": plugin }),
+    )
+    .await;
+    let _: verkstead_render::PluginsView = post(
+        app,
+        "/api/ui/plugins",
+        &serde_json::json!({ "source": plugin, "granted": consent.capabilities }),
+    )
+    .await;
+}
+
+/// And what a Conversation with a Skill Pack attached gives its grilling
+/// session: the pack mounted at `/verkstead/skills/<pack>/`, and listed under
+/// `# Skill packs` with each skill's path — the grilling session for the
+/// servers' reason, its prompt being built nowhere near the rest.
+///
+/// The pack is an installed plugin's, put on through the routes the Plugins
+/// page and the Attach menu press, while the Conversation drafts.
+#[tokio::test]
+async fn a_grilling_session_reads_an_attached_skill_pack() {
+    let bench = bench_at_pace(
+        tempfile::tempdir().unwrap(),
+        r#"printf 'prompt=%s\n' "$2"; printf 'skill=%s\n' "$(cat /verkstead/skills/rust-review/reviewing/SKILL.md)""#,
+        gh_pull_request(),
+        *BRISKLY,
+        None,
+    )
+    .await;
+    let app = bench.app.clone();
+
+    installing_rust_review(&app, bench.elsewhere.path()).await;
+
+    let started: Started = post(
+        &app,
+        "/api/ui/conversations",
+        &serde_json::json!({ "repo_id": bench.repo_id }),
+    )
+    .await;
+    let Started::Started { id } = started else {
+        panic!("expected the Conversation to start, got {started:?}");
+    };
+    bench.under_every_pairing(id).await;
+    let saved: BriefSaved = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/brief"),
+        &serde_json::json!({ "markdown": BRIEF }),
+    )
+    .await;
+    assert_eq!(saved, BriefSaved::Saved);
+
+    let attached: verkstead_render::PackAttached = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/skill-packs/rust-review"),
+        &serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(attached, verkstead_render::PackAttached::Attached);
+
+    let grilling: GrillingStarted = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/grill"),
+        &serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(grilling, GrillingStarted::Started);
+    let fixture = bench.holding(id);
+
+    let event = fixture
+        .until(|view| output(view).filter(|output| !output.running).map(|o| o.id))
+        .await;
+    let said = fixture.capture(event).await.replace("\r\n", "\n");
+
+    assert!(
+        said.contains("# Skill packs"),
+        "the pack is listed under a heading of its own: {said:?}"
+    );
+    assert!(
+        said.contains(
+            "- `rust-review`\n  - `rust-review/reviewing`: \
+             `/verkstead/skills/rust-review/reviewing/SKILL.md`"
+        ),
+        "each skill by its name and the path of its SKILL.md: {said:?}"
+    );
+    assert!(
+        said.contains("skill=---"),
+        "and the session reads it at that path: {said:?}"
+    );
+    assert!(
+        said.contains("Review the Rust."),
+        "the pack's own text: {said:?}"
+    );
+}
+
 /// And the files outlive a Close: a Conversation steered back out of Closed
 /// runs a session told about the same files, at the same path.
 ///
@@ -4326,7 +4922,7 @@ async fn a_session_runs_the_grilling_profiles_agent_on_the_brief_in_the_worktree
         "the grilling Profile's model is what the session runs on, not the implementation one's: {said:?}"
     );
     assert!(
-        said.contains("/verkstead/skills/grilling/SKILL.md"),
+        said.contains("/verkstead/skills/verkstead/grilling/SKILL.md"),
         "the session is sent into the bundled grilling skill by the prompt, nothing inside \
          saying what the session is for — a global instructions file there holds the \
          human's own text and never Verkstead's: {said:?}"
@@ -4762,7 +5358,7 @@ async fn removing_the_profile_a_running_session_was_launched_under_leaves_it_run
             "#,
             carry_on = carry_on.display(),
         ),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -4791,7 +5387,7 @@ async fn removing_the_profile_a_running_session_was_launched_under_leaves_it_run
     }
 
     assert_eq!(
-        fixture.view().await.grilling_pairing,
+        fixture.view().await.under("grilling"),
         None,
         "the Conversation is nulled out of while its session runs",
     );
@@ -5100,6 +5696,577 @@ async fn an_agy_session_is_launched_with_the_line_agy_takes() {
     );
 }
 
+/// A session on a harness a plugin declares is launched with the line its
+/// manifest writes, each placeholder filled: the model under `--model`, the
+/// Brief as the positional, the session id Verkstead named under
+/// `--session-id`, and the tail with the Worktree and the file the session-only
+/// settings were written to.
+///
+/// **And its `~/.stub` is a root built out of the manifest's account** — the
+/// memory store joined, and the configuration the component's
+/// `write-configuration` answered: the account's own `settings.json` handed
+/// back with the account's own MCP server taken out before the export saw it,
+/// and the server the Conversation attached written into `servers.json`. What
+/// the manifest says in `environment` and `excluded` is said too. **And the
+/// account's second path**, a file, is joined at `~/.stub.json`.
+#[tokio::test]
+async fn a_plugin_harness_session_is_launched_with_its_declared_line_and_root() {
+    let fixture = grilling_however_started_serving(
+        tempfile::tempdir().unwrap(),
+        r#"
+        printf 'where=%s\n' "$(pwd)"
+        printf 'root=%s\n' "$(ls -A "$HOME/.stub" | tr '\n' ' ')"
+        printf 'servers=%s\n' "$(cat "$HOME/.stub/servers.json")"
+        printf 'settings=%s\n' "$(tr -d '\n ' < "$HOME/.stub/settings.json")"
+        printf 'beside=%s\n' "$(cat "$HOME/.stub.json")"
+        printf 'says=%s\n' "$STUB_HARNESS_SAYS"
+        printf 'excluded=%s\n' "$(cat "$(git rev-parse --path-format=absolute --git-path info/exclude)" | tr '\n' ' ')"
+        for arg in "$0" "$@"; do printf 'arg=%s\n' "$arg" | tr -d '\n'; printf '\n'; done
+        set -- "$0" "$@"
+        while [ $# -gt 1 ]; do
+            if [ "$1" = --settings ]; then printf 'session-settings=%s\n' "$(cat "$2")"; fi
+            shift
+        done
+        "#,
+        gh_pull_request(),
+        *BRISKLY,
+        &[],
+        NOTHING_ATTACHED,
+        Pickers::EverythingOnAPlugin(StubHarness::Silent),
+        Origin::None,
+        Seeded::Nothing,
+        None,
+        &[("tracker", "http://127.0.0.1:9/mcp")],
+    )
+    .await;
+
+    let event = fixture
+        .until(|view| output(view).filter(|output| !output.running).map(|o| o.id))
+        .await;
+
+    let said = fixture.capture(event).await.replace("\r\n", "\n");
+
+    assert!(
+        said.contains(&format!("arg=--model\narg={CODEX_GRILLING_MODEL}\n")),
+        "the model under the flag the manifest names: {said:?}"
+    );
+    assert!(
+        said.lines()
+            .skip_while(|line| *line != format!("arg={CODEX_GRILLING_MODEL}"))
+            .nth(1)
+            .is_some_and(|prompt| prompt.contains("The API has none.")),
+        "and the Brief, as the positional after it: {said:?}"
+    );
+    assert!(
+        said.lines()
+            .skip_while(|line| *line != "arg=--session-id")
+            .nth(1)
+            .is_some_and(|line| line.len() > "arg=".len()),
+        "and the session id it was named, under `--session-id`: {said:?}"
+    );
+
+    let where_it_ran = said
+        .lines()
+        .find_map(|line| line.strip_prefix("where="))
+        .expect("the session says where it ran");
+    assert!(
+        said.contains(&format!("arg=--yes\narg=--worktree\narg={where_it_ran}\n")),
+        "and the tail, with the Worktree it runs in filled in: {said:?}"
+    );
+    assert!(
+        said.contains("session-settings={\"quiet\":true}\n"),
+        "and the session-only settings, written to the file `{{settings}}` names: {said:?}"
+    );
+
+    let root = said
+        .lines()
+        .find_map(|line| line.strip_prefix("root="))
+        .expect("the session lists its root");
+    for held in [
+        "memory",
+        "settings.json",
+        "servers.json",
+        "verkstead-settings.json",
+    ] {
+        assert!(
+            root.split(' ').any(|entry| entry == held),
+            "its `~/.stub` holds {held}: {said:?}"
+        );
+    }
+
+    let servers = said
+        .lines()
+        .find_map(|line| line.strip_prefix("servers="))
+        .expect("the session reads its servers");
+    let servers: serde_json::Value = serde_json::from_str(servers).unwrap();
+    assert_eq!(
+        servers["tracker"]["url"], "http://127.0.0.1:9/mcp",
+        "the attached server is in what write-configuration wrote: {said:?}"
+    );
+
+    let settings = said
+        .lines()
+        .find_map(|line| line.strip_prefix("settings="))
+        .expect("the session reads its settings");
+    assert!(
+        settings.contains("\"theme\":\"dark\""),
+        "the account's own settings are handed to the export: {said:?}"
+    );
+    assert!(
+        !settings.contains("the-accounts-own") && !said.contains("the-accounts-own"),
+        "and the account's own server never reached it: {said:?}"
+    );
+    assert!(
+        said.contains("beside={\"beside\":true}\n"),
+        "the account's path after its directory is given too: {said:?}"
+    );
+
+    assert!(
+        said.contains(&format!("says={}\n", stub_harness::SAYS.1)),
+        "the environment the manifest declares: {said:?}"
+    );
+    assert!(
+        said.lines()
+            .find_map(|line| line.strip_prefix("excluded="))
+            .is_some_and(|excluded| excluded.split(' ').any(|line| line == ".stub-work/")),
+        "and what it writes in the Worktree kept out of git: {said:?}"
+    );
+}
+
+/// A backlog worked by sessions of a plugin harness that idles by its
+/// signature is worked to the end on that signature going — the manifest's own
+/// wording, which no built-in's is.
+///
+/// **And the silence each leaves mid-turn ends nothing**: it is longer than
+/// the rescue's grace, and the signature stands through it, so a harness judged
+/// by its silence instead would have been typed into.
+#[tokio::test]
+async fn plugin_harness_sessions_are_ended_on_the_signature_their_manifest_declares() {
+    let fixture = grilling_on_a_plugin(
+        StubHarness::Drawing,
+        &a_backlog_at_work(
+            CODEX_GRILLING_MODEL,
+            stub_harness::AT_WORK,
+            stub_harness::AT_ITS_PROMPT,
+            true,
+        ),
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    let view = fixture.view().await;
+
+    assert!(
+        notices(&view).is_empty(),
+        "nothing stopped: {:?}",
+        notices(&view),
+    );
+    assert!(
+        !handoff_directory(&fixture).join("rescues").exists(),
+        "and nothing was typed into any of them while their signature stood",
+    );
+}
+
+/// **A session already running on a plugin's harness finishes when the plugin
+/// is disabled** (Set 1764, Q20): unticking takes the harness off every picker,
+/// and the session it is running goes on to its own end with nothing cut
+/// short — the harness stays standing for whatever is still holding it.
+#[tokio::test]
+async fn a_session_on_a_plugin_harness_finishes_after_the_plugin_is_disabled() {
+    let spill = tempfile::tempdir().unwrap();
+    let go = spill.path().join("go");
+    let harness = StubHarness::Silent;
+
+    let fixture = grilling_spilling_on_a_plugin(
+        spill,
+        harness,
+        &format!(
+            "while [ ! -e '{go}' ]; do printf '.'; sleep 0.1; done\n\
+             printf '\\nfinished with its plugin disabled\\n'\n",
+            go = go.display(),
+        ),
+        gh_pull_request(),
+    )
+    .await;
+
+    fixture
+        .until(|view| output(view).filter(|output| output.running).map(|o| o.id))
+        .await;
+
+    let view: verkstead_render::PluginsView = post(
+        &fixture.app,
+        &format!("/api/ui/plugins/{}/enabled", harness.uuid()),
+        &serde_json::json!({ "enabled": false }),
+    )
+    .await;
+    assert!(
+        view.installed
+            .iter()
+            .any(|row| row.uuid == harness.uuid() && !row.enabled),
+        "the plugin is disabled under the running session",
+    );
+
+    std::fs::write(&go, "").unwrap();
+
+    let event = fixture
+        .until(|view| output(view).filter(|output| !output.running).map(|o| o.id))
+        .await;
+
+    let said = fixture.capture(event).await;
+    assert!(
+        said.contains("finished with its plugin disabled"),
+        "the session ran to its own end: {said:?}",
+    );
+}
+
+/// And one whose second manifest says it idles by silence is worked to the
+/// end on its silence, drawing nothing at all.
+#[tokio::test]
+async fn plugin_harness_sessions_declared_silent_are_ended_on_their_silence() {
+    let fixture = grilling_on_a_plugin(StubHarness::Silent, A_BACKLOG_OF_ONE).await;
+
+    worked_to_empty(&fixture).await;
+
+    let view = fixture.view().await;
+
+    assert!(
+        notices(&view).is_empty(),
+        "nothing stopped: {:?}",
+        notices(&view),
+    );
+}
+
+/// An ask on a plugin harness whose manifest says `store-and-nudge` comes back
+/// stored, the session that sent it is held open rather than prodded, and the
+/// Response is typed in for it to fetch — as on Codex.
+#[tokio::test]
+async fn an_ask_on_a_store_and_nudge_plugin_harness_is_stored_and_holds_its_session_open() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+
+    let fixture = grilling_spilling_on_a_plugin(
+        spill,
+        StubHarness::Drawing,
+        &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX_AND_IDLE),
+        gh_pull_request(),
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+    until_asking(&fixture, &reviews).await;
+
+    let set = fixture.ask_stored(REVIEW).await;
+
+    tokio::time::sleep(BRISKLY.proposing * 4).await;
+
+    let view = fixture.view().await;
+
+    assert!(
+        outputs(&view).last().is_some_and(|output| output.running),
+        "the session is still there to be nudged: {:?}",
+        outputs(&view).last(),
+    );
+    assert!(
+        notices(&view).is_empty(),
+        "nor was it prodded: {:?}",
+        notices(&view),
+    );
+
+    assert_eq!(
+        fixture
+            .respond(
+                set,
+                serde_json::json!([
+                    { "label": "Q1", "selected": 2 },
+                    { "label": "Q2", "selected": 2 },
+                ]),
+            )
+            .await,
+        Submitted::Accepted,
+    );
+
+    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
+
+    let deadline = Instant::now() + *PATIENCE;
+    while !review_settled(&fixture).await {
+        assert!(
+            Instant::now() < deadline,
+            "the answers were in and the session that read them was never ended",
+        );
+        pause(Duration::from_millis(25)).await;
+    }
+
+    let view = fixture.view().await;
+
+    assert!(
+        notices(&view).is_empty(),
+        "nothing stopped: {:?}",
+        notices(&view),
+    );
+}
+
+/// And one whose manifest says `blocking` holds its ask open: the session
+/// waiting on it is neither ended nor prodded, however long the human takes.
+#[tokio::test]
+async fn a_blocking_plugin_harness_session_holding_an_ask_is_neither_ended_nor_prodded() {
+    let fixture = grilling_on_a_plugin(
+        StubHarness::DrawingBlocking,
+        &a_step_that_holds_an_ask(
+            CODEX_GRILLING_MODEL,
+            stub_harness::AT_WORK,
+            stub_harness::AT_ITS_PROMPT,
+        ),
+    )
+    .await;
+
+    picked(&fixture, "task-list").await;
+
+    fixture
+        .until(|view| {
+            let outputs = outputs(view);
+            (outputs.len() >= 2 && outputs.last().is_some_and(|output| output.running))
+                .then_some(())
+        })
+        .await;
+
+    let set = fixture.ask(A_STEPS_QUESTION).await;
+    std::fs::write(handoff_directory(&fixture).join("hold"), "").unwrap();
+
+    until_written(&handoff_directory(&fixture).join("holding")).await;
+
+    tokio::time::sleep(BRISKLY.long_stop + BRISKLY.proposing * 2).await;
+
+    let view = fixture.view().await;
+
+    assert!(
+        outputs(&view).last().is_some_and(|output| output.running),
+        "the session is still there to read what they say: {:?}",
+        outputs(&view).last(),
+    );
+    assert!(
+        !handoff_directory(&fixture).join("rescues").exists(),
+        "and nothing was typed into it",
+    );
+    assert!(notices(&view).is_empty(), "{:?}", notices(&view));
+
+    assert_eq!(fixture.answer(set).await, Submitted::Accepted);
+
+    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
+
+    fixture
+        .until(|view| {
+            commits(view)
+                .iter()
+                .any(|commit| commit.subject.starts_with("chore: finish"))
+                .then_some(())
+        })
+        .await;
+}
+
+/// What a plugin harness's stub writes before a record's first line: the
+/// session id it was named, read off its line, and the record it keeps under
+/// it — in the account's `memory/`, where its `parse-transcript` looks.
+const A_STUB_RECORD: &str = r#"
+name=
+while [ $# -gt 0 ]; do
+    if [ "$1" = --session-id ]; then name=$2; fi
+    shift
+done
+log=$HOME/.stub/memory/$name.jsonl
+"#;
+
+/// A plugin harness's Transcript is what its component's `parse-transcript`
+/// answered: drawn while the session runs, and the rest of it once it ends.
+///
+/// **And what its component marks unknown folds away under its own name**, as
+/// a backend's line of an unknown kind always has (ADR-0006).
+#[tokio::test]
+async fn a_plugin_harness_s_transcript_is_drawn_out_of_what_its_component_read() {
+    let fixture = grilling_on_a_plugin(
+        StubHarness::Silent,
+        &format!(
+            r#"{A_STUB_RECORD}
+printf '%s\n' '{{"said":"put","markdown":"Rate limiting"}}' > "$log"
+printf '%s\n' '{{"said":"agent","markdown":"Reading the **brief**."}}' >> "$log"
+printf '%s\n' '{{"call":"shell","id":"c1","about":"List the tasks","input":"ls .tasks"}}' >> "$log"
+printf '%s\n' '{{"unknown":"rewind","line":"to 3"}}' >> "$log"
+while [ ! -f /tmp/verkstead/go ]; do sleep 0.1; done
+printf '%s\n' '{{"result":"c1","failed":false,"text":"01-count.md"}}' >> "$log"
+"#
+        ),
+    )
+    .await;
+
+    let event = fixture.until(|view| output(view).map(|o| o.id)).await;
+    let live = fixture.spoken(event, 3).await;
+
+    assert!(
+        output(&fixture.view().await).is_some_and(|output| output.running),
+        "drawn while the session was still running"
+    );
+    assert_eq!(
+        live.turns,
+        vec![
+            Turn::Put(verkstead_render::Put {
+                id: 1,
+                html: "<p>Rate limiting</p>\n".to_owned(),
+            }),
+            Turn::Prose(verkstead_render::Prose {
+                id: 2,
+                html: "<p>Reading the <strong>brief</strong>.</p>\n".to_owned(),
+            }),
+            Turn::ToolUse(verkstead_render::ToolUse {
+                id: 3,
+                name: "shell".to_owned(),
+                call: "c1".to_owned(),
+                about: "List the tasks".to_owned(),
+                input: "ls .tasks".to_owned(),
+            }),
+        ],
+    );
+    assert_eq!(
+        live.bookkeeping
+            .iter()
+            .map(|kept| (kept.kind.as_str(), kept.line.as_str()))
+            .collect::<Vec<_>>(),
+        [("rewind", "to 3")],
+        "the entry its component marked unknown folds away under the kind it gave",
+    );
+
+    std::fs::write(handoff_directory(&fixture).join("go"), "").unwrap();
+    fixture
+        .until(|view| output(view).filter(|output| !output.running).map(|_| ()))
+        .await;
+
+    let ended = fixture.spoken(event, 4).await;
+    assert_eq!(
+        ended.turns.last(),
+        Some(&Turn::ToolResult(verkstead_render::ToolResult {
+            id: 4,
+            call: "c1".to_owned(),
+            failed: false,
+            text: "01-count.md".to_owned(),
+        })),
+        "and what it wrote last is drawn once it ended: {:?}",
+        ended.turns,
+    );
+    assert_eq!(ended.unreadable, None);
+}
+
+/// A plugin harness whose component stops while it reads the record leaves
+/// the Transcript empty, saying why — and the session runs on.
+#[tokio::test]
+async fn a_plugin_harness_whose_component_stops_reading_leaves_its_transcript_empty() {
+    let fixture = grilling_on_a_plugin(
+        StubHarness::Silent,
+        &format!(
+            r#"{A_STUB_RECORD}
+printf '%s\n' '{{"said":"agent","markdown":"Reading the brief."}}' > "$log"
+printf '%s\n' '{{"trap":true}}' >> "$log"
+printf 'Reading the brief.\n'
+sleep 300
+"#
+        ),
+    )
+    .await;
+
+    let event = fixture.until(|view| output(view).map(|o| o.id)).await;
+
+    let deadline = Instant::now() + *PATIENCE;
+    let view = loop {
+        let view: TranscriptView = get(
+            &fixture.app,
+            &format!("/api/ui/conversations/{}/transcript/{event}", fixture.id),
+        )
+        .await;
+        if view.unreadable.is_some() {
+            break view;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the Transcript never said it couldn't be read: {view:?}"
+        );
+        pause(Duration::from_millis(25)).await;
+    };
+
+    assert!(
+        view.turns.is_empty() && view.bookkeeping.is_empty(),
+        "nothing of what it stopped reading is drawn: {view:?}"
+    );
+    assert!(
+        view.unreadable
+            .as_deref()
+            .is_some_and(|why| why.contains("couldn't read it")),
+        "and it says so: {view:?}"
+    );
+
+    tokio::time::sleep(BRISKLY.proposing * 2).await;
+    let view = fixture.view().await;
+    let printed = output(&view).expect("the session is on the Timeline");
+    assert!(printed.running, "the session itself runs on");
+    assert!(
+        fixture.capture(event).await.contains("Reading the brief."),
+        "and its Capture is written as ever"
+    );
+
+    assert_eq!(fixture.close().await, ConversationClosed::Closed);
+}
+
+/// A plugin harness told no session id on its line names itself, as Codex
+/// does: its record is the one naming this session's Worktree, written since
+/// it was launched — here beside another Worktree's written at the same
+/// moment, which would be followed instead were the finder wrong — and the id
+/// that record gives is what Verkstead writes down as the session's name.
+#[tokio::test]
+async fn a_plugin_harness_that_names_itself_is_found_by_its_worktree_and_named_by_its_record() {
+    let fixture = grilling_on_a_plugin(
+        StubHarness::Naming,
+        r#"
+memory=$HOME/.stub/memory
+mkdir -p "$memory"
+printf 'args=%s\n' "$*"
+
+printf '%s\n' '{"session":"7e57ab1e-theirs","cwd":"/srv/worktrees/tables"}' \
+    '{"said":"agent","markdown":"Not this one."}' > "$memory/7e57ab1e-theirs.jsonl"
+log=$memory/c0ffee00-chosen.jsonl
+printf '{"session":"c0ffee00-chosen","cwd":"%s"}\n' "$(pwd)" > "$log"
+printf '%s\n' '{"said":"agent","markdown":"Reading the brief."}' >> "$log"
+
+sleep 300
+"#,
+    )
+    .await;
+
+    let event = fixture.until(|view| output(view).map(|o| o.id)).await;
+    let spoken = fixture.spoken(event, 1).await;
+
+    assert_eq!(
+        spoken.turns,
+        vec![Turn::Prose(verkstead_render::Prose {
+            id: 1,
+            html: "<p>Reading the brief.</p>\n".to_owned(),
+        })],
+        "the record naming this session's own Worktree is the one followed"
+    );
+
+    let pool = open_database(&fixture.database).await.unwrap();
+    assert_eq!(
+        verkstead_store::session_id(&pool, event).await.unwrap(),
+        Some("c0ffee00-chosen".to_owned()),
+        "and the id it chose is the one written down beside the session's Event"
+    );
+
+    let said = fixture.capture(event).await;
+    assert!(
+        said.contains("args=") && !said.contains("--session-id"),
+        "it was told no id on its line: {said}"
+    );
+
+    assert_eq!(fixture.close().await, ConversationClosed::Closed);
+}
+
 /// A Codex session's log is found rather than named: codex takes no session id,
 /// so what says a rollout is this session's is the Worktree its own first line
 /// names and its having appeared after this session was launched.
@@ -5160,16 +6327,24 @@ async fn a_codex_session_follows_the_rollout_that_names_its_own_worktree() {
         .find_map(|line| line.strip_prefix("where="))
         .expect("the session says where it ran");
 
+    // Drawn, rather than kept as codex wrote them: since Codex became a
+    // plugin, what is stored is what its component read each line as (Set
+    // 1836, Q3b).
+    let drawn = verkstead_render::transcript_view(&transcript);
     assert_eq!(
-        transcript,
-        vec![
-            format!(r#"{{"type":"session_meta","payload":{{"cwd":"{worktree}"}}}}"#),
-            r#"{"type":"response_item","payload":{"type":"message","role":"assistant"}}"#
-                .to_owned(),
-        ],
-        "the rollout naming this session's own Worktree is the one followed, and its \
-         lines should be kept exactly as codex wrote them — a line caught half-written \
-         waiting for the rest of itself"
+        drawn
+            .bookkeeping
+            .iter()
+            .map(|kept| kept.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["session_meta", "response_item"],
+        "the rollout naming this session's own Worktree is the one followed, its \
+         lines drawn in order — a line caught half-written waiting for the rest of \
+         itself"
+    );
+    assert!(
+        drawn.bookkeeping[0].line.contains(worktree),
+        "and its opening line is this Worktree's: {drawn:?}"
     );
 
     assert_eq!(fixture.close().await, ConversationClosed::Closed);
@@ -5207,12 +6382,13 @@ async fn a_codex_sessions_rollout_is_followed_out_of_its_root_where_memory_is_of
         .find_map(|line| line.strip_prefix("where="))
         .expect("the session says where it ran");
 
-    assert_eq!(
-        transcript,
-        vec![format!(
-            r#"{{"type":"session_meta","payload":{{"cwd":"{worktree}"}}}}"#
-        )],
-        "the rollout in the root is followed onto the Transcript"
+    // Drawn, rather than kept as codex wrote it (Set 1836, Q3b).
+    let drawn = verkstead_render::transcript_view(&transcript);
+    assert!(
+        drawn.bookkeeping.len() == 1
+            && drawn.bookkeeping[0].kind == "session_meta"
+            && drawn.bookkeeping[0].line.contains(worktree),
+        "the rollout in the root is followed onto the Transcript: {drawn:?}"
     );
 
     let rollouts = |sessions: PathBuf| {
@@ -6745,7 +7921,7 @@ async fn a_session_that_exits_leaves_a_conversation_that_says_so() {
     assert_eq!(summary.latest, "done");
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Grilling,
+        "grilling",
         "where the work has got to is not what the session's ending decides"
     );
 }
@@ -6982,7 +8158,7 @@ async fn a_capture_survives_the_server_restarting() {
             Attachments::under(fixture.state.path()),
             Settings::in_data_dir(fixture.state.path()),
         ),
-        gh_stub(PULL_REQUEST),
+        Forge::standing_in(&*standing_in(gh_pull_request()).await),
     );
 
     let view: ConversationView =
@@ -7094,7 +8270,7 @@ async fn choosing_inline_runs_the_implementation_profile_on_the_handoff() {
         "the work runs under the implementation Profile, not the one that grilled: {said:?}"
     );
     assert!(
-        said.contains("/verkstead/skills/implementing/SKILL.md"),
+        said.contains("/verkstead/skills/verkstead/implementing/SKILL.md"),
         "and inside the bundled implementation skill: {said:?}"
     );
     assert!(
@@ -7111,7 +8287,7 @@ async fn choosing_inline_runs_the_implementation_profile_on_the_handoff() {
     // last step does, so the Conversation moves on to wrapping that up.
     let opened = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping)
+            (view.state == "wrapping")
                 .then(|| pull_request(view).cloned())
                 .flatten()
         })
@@ -7126,15 +8302,11 @@ async fn choosing_inline_runs_the_implementation_profile_on_the_handoff() {
             .timeline
             .iter()
             .filter_map(|event| match event {
-                TimelineEvent::Moved(moved) => Some(moved.state),
+                TimelineEvent::Moved(moved) => Some(moved.state.clone()),
                 _ => None,
             })
             .collect::<Vec<_>>(),
-        [
-            Lifecycle::Grilling,
-            Lifecycle::Implementing,
-            Lifecycle::Wrapping,
-        ],
+        ["grilling", "implementing", "wrapping",],
         "with Implementing on the way, unlike a roadmap: an inline Conversation's \
          own work is the building, and the whole of it was that one session's",
     );
@@ -7225,8 +8397,7 @@ async fn an_inline_grilling_that_writes_no_handoff_halts_the_run() {
         "and the badge points at the Notice that says so",
     );
     assert_eq!(
-        view.state,
-        Lifecycle::Grilling,
+        view.state, "grilling",
         "and nothing moved: the artifact is what moves a Conversation",
     );
     assert_eq!(
@@ -7331,8 +8502,7 @@ async fn a_later_pick_moves_the_watcher_onto_the_artifact_it_asked_for() {
         "nothing took it: the pick that asked for one has been superseded",
     );
     assert_eq!(
-        view.state,
-        Lifecycle::Grilling,
+        view.state, "grilling",
         "so nothing moved, and the grilling is still what is happening",
     );
     assert_eq!(
@@ -7348,7 +8518,7 @@ async fn a_later_pick_moves_the_watcher_onto_the_artifact_it_asked_for() {
     std::fs::write(handoff_directory(&fixture).join("backlog-now"), "").unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Implementing).then_some(()))
+        .until(|view| (view.state == "implementing").then_some(()))
         .await;
 
     let worked = fixture
@@ -7364,7 +8534,7 @@ async fn a_later_pick_moves_the_watcher_onto_the_artifact_it_asked_for() {
 
     assert!(
         said.contains("model=claude-implementation-5")
-            && said.contains("/verkstead/skills/next-task/SKILL.md"),
+            && said.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "the backlog is being worked, which is where a task-list pick leads: {said:?}"
     );
     assert_eq!(
@@ -7421,7 +8591,7 @@ async fn a_restarted_server_grills_the_work_again_rather_than_raising_anything()
     let before = outputs(&fixture.view().await).len();
 
     let _restarted = fixture
-        .restarted(r#"printf 'prompt was: %s\n' "$2""#, PULL_REQUEST)
+        .restarted(r#"printf 'prompt was: %s\n' "$2""#, gh_pull_request())
         .await;
 
     // The session the second server started, with nobody having pressed
@@ -7445,7 +8615,7 @@ async fn a_restarted_server_grills_the_work_again_rather_than_raising_anything()
     let printed = fixture.capture(said).await.replace("\r\n", "\n");
 
     assert!(
-        printed.contains("/verkstead/skills/grilling/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/grilling/SKILL.md"),
         "a grilling started again is a grilling: {printed:?}",
     );
     assert!(
@@ -7466,8 +8636,7 @@ async fn a_restarted_server_grills_the_work_again_rather_than_raising_anything()
         "nothing is waiting on the human, because nothing is waiting at all",
     );
     assert_eq!(
-        view.state,
-        Lifecycle::Grilling,
+        view.state, "grilling",
         "which is where a fresh grilling leaves it: an interview that has to be \
          had again is still the interview",
     );
@@ -7493,7 +8662,7 @@ async fn an_update_over_two_running_sessions_counts_both_and_both_are_resumed() 
     )
     .await;
 
-    let beside = composed_beside(&fixture, Process::Investigate).await;
+    let beside = composed_beside(&fixture, processes::investigate()).await;
     grilled(&fixture, beside).await;
 
     until_working(&fixture, fixture.id).await;
@@ -7533,7 +8702,10 @@ async fn an_update_over_two_running_sessions_counts_both_and_both_are_resumed() 
     };
 
     let _relaunched = fixture
-        .restarted(r#"printf 'prompt was: %s\n' "$2"; sleep 300"#, PULL_REQUEST)
+        .restarted(
+            r#"printf 'prompt was: %s\n' "$2"; sleep 300"#,
+            gh_pull_request(),
+        )
         .await;
 
     for (id, before) in [fixture.id, beside].into_iter().zip(before) {
@@ -7751,7 +8923,7 @@ async fn choosing_a_task_list_breaks_the_work_down_in_the_grilling_session() {
         case "$1" in
         claude-grilling-5)
             printf 'model=%s\n' "$1"
-            grep '^name:' "/verkstead/skills/breaking-down/SKILL.md"
+            grep '^name:' "/verkstead/skills/verkstead/breaking-down/SKILL.md"
             printf '# A document nobody asked for\n' > /tmp/verkstead/handoff.md
             : > /tmp/verkstead/done
             mkdir -p .tasks
@@ -7792,7 +8964,7 @@ async fn choosing_a_task_list_breaks_the_work_down_in_the_grilling_session() {
     // The signal over the plan commit is what ends the grilling, and the move that
     // follows it is what says the work is being built.
     fixture
-        .until(|view| (view.state == Lifecycle::Implementing).then_some(()))
+        .until(|view| (view.state == "implementing").then_some(()))
         .await;
 
     let said = fixture.capture(grilling_output).await.replace("\r\n", "\n");
@@ -7846,8 +9018,8 @@ async fn choosing_a_task_list_breaks_the_work_down_in_the_grilling_session() {
         "the task run is the implementation Profile's, as the work it does is: {next:?}"
     );
     assert!(
-        next.contains("/verkstead/skills/next-task/SKILL.md")
-            && !next.contains("/verkstead/skills/breaking-down/SKILL.md"),
+        next.contains("/verkstead/skills/verkstead/next-task/SKILL.md")
+            && !next.contains("/verkstead/skills/verkstead/breaking-down/SKILL.md"),
         "and it is the first task rather than a second breakdown: {next:?}"
     );
 
@@ -7891,7 +9063,7 @@ async fn choosing_a_roadmap_stages_the_work_in_the_grilling_session() {
         case "$1" in
         claude-grilling-5)
             printf 'model=%s\n' "$1"
-            grep '^name:' "/verkstead/skills/staging/SKILL.md"
+            grep '^name:' "/verkstead/skills/verkstead/staging/SKILL.md"
             printf '# What we settled\n\nA counter per key.\n' > /tmp/verkstead/handoff.md
             : > /tmp/verkstead/done
             mkdir -p docs/roadmaps/rate-limiting
@@ -7935,7 +9107,7 @@ async fn choosing_a_roadmap_stages_the_work_in_the_grilling_session() {
     // moves on to wrapping that up.
     let opened = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping)
+            (view.state == "wrapping")
                 .then(|| pull_request(view).cloned())
                 .flatten()
         })
@@ -7982,11 +9154,11 @@ async fn choosing_a_roadmap_stages_the_work_in_the_grilling_session() {
             .timeline
             .iter()
             .filter_map(|event| match event {
-                TimelineEvent::Moved(moved) => Some(moved.state),
+                TimelineEvent::Moved(moved) => Some(moved.state.clone()),
                 _ => None,
             })
             .collect::<Vec<_>>(),
-        [Lifecycle::Grilling, Lifecycle::Wrapping],
+        ["grilling", "wrapping"],
         "with no Implementing on the way: on a roadmap the building belongs to the \
          Stages, and this Conversation's own work is the planning",
     );
@@ -8116,7 +9288,7 @@ async fn a_committed_backlog_works_itself_one_fresh_session_per_task() {
             next=$(ls .tasks | grep -E "^$number-" | head -n 1)
             if [ -n "$next" ]; then
                 printf 'working %s\n' "$next"
-                printf 'skill=%s\n' "$(grep '^name:' "/verkstead/skills/next-task/SKILL.md")"
+                printf 'skill=%s\n' "$(grep '^name:' "/verkstead/skills/verkstead/next-task/SKILL.md")"
                 printf 'a limiter\n' >> limiter.md
                 sed -i "s/- \[ \] $number:/- [x] $number:/" .tasks/TODO.md
                 git add -A
@@ -8326,7 +9498,7 @@ async fn the_pinned_task_list_ticks_along_as_the_runner_works_it() {
         .iter()
         .position(|event| matches!(event, TimelineEvent::TaskList(_)));
     let moved = view.timeline.iter().position(
-        |event| matches!(event, TimelineEvent::Moved(moved) if moved.state == Lifecycle::Implementing),
+        |event| matches!(event, TimelineEvent::Moved(moved) if moved.state == "implementing"),
     );
 
     assert!(
@@ -8665,6 +9837,132 @@ async fn worked_to_empty(fixture: &Grilling) {
         .await;
 }
 
+/// Give the fixture's repository a remote on a host no Forge declares.
+/// `.invalid` so that a fetch of it fails at once rather than going anywhere.
+fn on_an_undeclared_host(repo: &Path) {
+    let status = std::process::Command::new("git")
+        .args([
+            "remote",
+            "add",
+            "origin",
+            "https://git.example.invalid/tobico/verkstead.git",
+        ])
+        .current_dir(repo)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+/// A backlog worked to empty on a Repo whose remote no enabled Forge answers
+/// for lands Done at the finish, with nothing watching and the Timeline saying
+/// why — and the card saying the Repo is on no forge. The `gh` here would
+/// answer a pull request if it were asked, which is what says it was not.
+#[tokio::test]
+async fn a_backlog_on_a_repo_no_forge_answers_for_lands_done_with_nothing_watching() {
+    let fixture = grilling_however_started(
+        tempfile::tempdir().unwrap(),
+        A_BACKLOG_OF_ONE,
+        gh_pull_request(),
+        *BRISKLY,
+        &[],
+        NOTHING_ATTACHED,
+        Pickers::UnderEveryPairing,
+        Origin::None,
+        Seeded::Nothing,
+        None,
+    )
+    .await;
+
+    // Once the branch is cut, which fetches its remote: there is nothing at
+    // this host to fetch.
+    on_an_undeclared_host(&fixture.repo());
+
+    worked_to_empty(&fixture).await;
+
+    let view = fixture
+        .until(|view| (view.state == "done").then(|| view.clone()))
+        .await;
+
+    assert!(
+        pull_request(&view).is_none(),
+        "nothing was asked for a pull request"
+    );
+    assert!(
+        !view
+            .timeline
+            .iter()
+            .any(|event| matches!(event, TimelineEvent::Moved(moved) if moved.state == "wrapping")),
+        "it never wrapped up"
+    );
+    assert!(
+        notices(&view)
+            .iter()
+            .any(|notice| notice.contains("No forge for git.example.invalid")),
+        "the Timeline says why: {:?}",
+        notices(&view),
+    );
+    assert_eq!(
+        view.repo.forge.map(|forge| forge.on),
+        Some(verkstead_render::ForgeMatch::Unmatched {
+            host: Some("git.example.invalid".to_owned())
+        }),
+    );
+}
+
+/// A backlog worked to empty on a Repo whose Author holds no GitHub token gets
+/// no wrap-up (Set 1878, Q3): GitHub is not asked — the `gh` here would answer
+/// a pull request — and nothing falls back to the host's own login, so the
+/// run stops saying the Author needs one, the way a Forge out of reach does.
+#[tokio::test]
+async fn a_backlog_whose_author_holds_no_token_is_not_wrapped_up() {
+    let bench = bench_serving(
+        tempfile::tempdir().unwrap(),
+        A_BACKLOG_OF_ONE,
+        gh_pull_request(),
+        *BRISKLY,
+        None,
+        Serving::AsTheAuthor,
+    )
+    .await;
+    let fixture = grilling_on(
+        bench,
+        &[],
+        NOTHING_ATTACHED,
+        Pickers::UnderEveryPairing,
+        Origin::None,
+        Seeded::Nothing,
+        &[],
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    let view = fixture
+        .until(|view| {
+            notices(view)
+                .iter()
+                .any(|notice| notice.contains("no GitHub token that works"))
+                .then(|| view.clone())
+        })
+        .await;
+
+    assert!(
+        pull_request(&view).is_none(),
+        "nothing was asked for a pull request"
+    );
+    assert!(
+        fixture.view().await.blocked_on.is_some(),
+        "the run stopped, on you"
+    );
+    assert!(
+        !view
+            .timeline
+            .iter()
+            .any(|event| matches!(event, TimelineEvent::Moved(moved) if moved.state == "wrapping")),
+        "it never wrapped up"
+    );
+}
+
 /// The whole of what a finished backlog leaves behind: a pull request open on
 /// the branch, the Conversation wrapping it up, and the move on the Timeline —
 /// with nothing having asked for approval at any point.
@@ -8681,8 +9979,7 @@ async fn a_backlog_worked_to_empty_leaves_a_pull_request_pinned_and_the_work_wra
     // finished.
     let view = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_request(view).is_some())
-                .then(|| view.clone())
+            (view.state == "wrapping" && pull_request(view).is_some()).then(|| view.clone())
         })
         .await;
 
@@ -8717,7 +10014,7 @@ async fn a_backlog_worked_to_empty_leaves_a_pull_request_pinned_and_the_work_wra
         .iter()
         .position(|event| matches!(event, TimelineEvent::PullRequest(_)));
     let moved = view.timeline.iter().rposition(
-        |event| matches!(event, TimelineEvent::Moved(moved) if moved.state == Lifecycle::Wrapping),
+        |event| matches!(event, TimelineEvent::Moved(moved) if moved.state == "wrapping"),
     );
 
     assert!(
@@ -8729,10 +10026,10 @@ async fn a_backlog_worked_to_empty_leaves_a_pull_request_pinned_and_the_work_wra
     // have happened.
     assert_eq!(
         view.timeline.iter().rev().find_map(|event| match event {
-            TimelineEvent::Moved(moved) => Some(moved.state),
+            TimelineEvent::Moved(moved) => Some(moved.state.clone()),
             _ => None,
         }),
-        Some(Lifecycle::Wrapping),
+        Some("wrapping".to_owned()),
     );
 
     // Nothing waited on anybody: the only Set on the Timeline is the proposal
@@ -8901,6 +10198,31 @@ async fn companion_merge_settled(fixture: &Grilling) -> bool {
 }
 
 /// Whether one of the things this wrap-up waits on is settled.
+/// Put everything this Conversation's wrap-up has settled back to waiting, which
+/// is what the end of a round does to it.
+///
+/// Read and then unsettled one by one rather than wiped, so that what a wrap-up
+/// had written is what is taken away: a row this suite had never thought of is
+/// forgotten along with the rest, and a Conversation that had settled nothing
+/// is left exactly as it was.
+///
+/// For the tests whose subject is a wrap-up that arrives with nothing written
+/// under it, on a Process that declares no state opening a round to get there.
+async fn forget_what_the_wrap_up_settled(fixture: &Grilling) {
+    let pool = open_database(&fixture.database).await.unwrap();
+
+    for waiting_on in verkstead_server::store::wrap_up_settled(&pool, fixture.id)
+        .await
+        .unwrap()
+    {
+        verkstead_server::store::unsettle_wrap_up(&pool, fixture.id, waiting_on)
+            .await
+            .unwrap();
+    }
+
+    pool.close().await;
+}
+
 async fn settled(fixture: &Grilling, waiting_on: verkstead_server::store::WaitingOn) -> bool {
     let pool = open_database(&fixture.database).await.unwrap();
     let settled = verkstead_server::store::wrap_up_settled(&pool, fixture.id)
@@ -9223,13 +10545,13 @@ async fn a_green_suite_settles_the_checks_and_dispatches_nothing() {
     let fixture = grilling_spilling(
         prompts,
         &a_backlog_then_fixes(&written),
-        &gh_checking("SUCCESS"),
+        gh_checking("SUCCESS"),
     )
     .await;
 
     worked_to_empty(&fixture).await;
     fixture
-        .until(|view| (view.state == Lifecycle::Wrapping).then_some(()))
+        .until(|view| (view.state == "wrapping").then_some(()))
         .await;
 
     let deadline = Instant::now() + *PATIENCE;
@@ -9272,7 +10594,7 @@ async fn a_check_two_fix_sessions_could_not_fix_halts_and_tells_the_human() {
     let fixture = grilling_spilling(
         prompts,
         &a_backlog_then_fixes(&written),
-        &gh_checking("FAILURE"),
+        gh_checking("FAILURE"),
     )
     .await;
 
@@ -9377,11 +10699,11 @@ async fn checks_gh_cannot_answer_about_leave_the_wrap_up_waiting() {
     let written = prompts.path().join("fix-prompts");
 
     let fixture =
-        grilling_spilling(prompts, &a_backlog_then_fixes(&written), CHECKS_UNASKABLE).await;
+        grilling_spilling(prompts, &a_backlog_then_fixes(&written), checks_unaskable()).await;
 
     worked_to_empty(&fixture).await;
     fixture
-        .until(|view| (view.state == Lifecycle::Wrapping).then_some(()))
+        .until(|view| (view.state == "wrapping").then_some(()))
         .await;
 
     // Long enough for many polls, every one of them unable to ask.
@@ -9401,8 +10723,7 @@ async fn checks_gh_cannot_answer_about_leave_the_wrap_up_waiting() {
         notices(&view),
     );
     assert_eq!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "the Conversation goes on wrapping up, which is what waiting looks like",
     );
 }
@@ -9410,7 +10731,7 @@ async fn checks_gh_cannot_answer_about_leave_the_wrap_up_waiting() {
 /// A wrap-up with everything but its checks settled and nothing running in its
 /// Worktree reads as **Waiting on checks**, and says so once.
 ///
-/// A condition of Wrapping rather than a state: the Lifecycle is untouched and
+/// A condition of Wrapping rather than a state: the state word is untouched and
 /// nothing new is stored on the Conversation, so what the card and the sidebar
 /// draw it from is the wrap-up's own settle facts read alongside the register of
 /// what is running. The review read the branch and found nothing to raise,
@@ -9430,7 +10751,7 @@ async fn a_wrap_up_down_to_its_checks_reads_as_waiting_on_them_and_says_so_once(
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(STILL_RUNNING, "", ""),
+        gh_about(STILL_RUNNING, "", ""),
     )
     .await;
 
@@ -9441,8 +10762,7 @@ async fn a_wrap_up_down_to_its_checks_reads_as_waiting_on_them_and_says_so_once(
         .await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "which is a condition of Wrapping rather than a state of its own",
     );
     assert!(
@@ -9499,19 +10819,25 @@ async fn the_checks_stop_being_asked_about_once_the_conversation_leaves_wrapping
     let asked = spill.path().join("asked");
     let written = spill.path().join("fix-prompts");
 
-    // A `gh` that keeps a mark per question about the checks, so a test can see
-    // whether anything is still asking.
-    let counting = format!(
-        "case \"$5\" in *statusCheckRollup*) printf 'x' >> {asked} ;; esac\n{}",
-        gh_checking("SUCCESS"),
-        asked = quoted(&asked),
-    );
+    // A GitHub that keeps a mark per question about the checks, so a test can
+    // see whether anything is still asking.
+    let counting = {
+        let (asked_in, green) = (asked.clone(), gh_checking("SUCCESS"));
 
-    let fixture = grilling_spilling(spill, &a_backlog_then_fixes(&written), &counting).await;
+        answering(move |asked| {
+            if asked.asking == Asking::Checks {
+                noted(&asked_in, "x");
+            }
+
+            green(asked)
+        })
+    };
+
+    let fixture = grilling_spilling(spill, &a_backlog_then_fixes(&written), counting).await;
 
     worked_to_empty(&fixture).await;
     fixture
-        .until(|view| (view.state == Lifecycle::Wrapping).then_some(()))
+        .until(|view| (view.state == "wrapping").then_some(()))
         .await;
 
     let deadline = Instant::now() + *PATIENCE;
@@ -9564,11 +10890,11 @@ async fn a_restarted_server_watches_the_checks_it_was_left_wrapping_up() {
     let written = prompts.path().join("fix-prompts");
 
     let fixture =
-        grilling_spilling(prompts, &a_backlog_then_fixes(&written), CHECKS_UNASKABLE).await;
+        grilling_spilling(prompts, &a_backlog_then_fixes(&written), checks_unaskable()).await;
 
     worked_to_empty(&fixture).await;
     fixture
-        .until(|view| (view.state == Lifecycle::Wrapping).then_some(()))
+        .until(|view| (view.state == "wrapping").then_some(()))
         .await;
 
     assert!(
@@ -9597,7 +10923,7 @@ async fn a_restarted_server_watches_the_checks_it_was_left_wrapping_up() {
             Settings::in_data_dir(fixture.state.path()),
         )
         .at_pace(*BRISKLY),
-        gh_stub(&gh_checking("SUCCESS")),
+        Forge::standing_in(&*standing_in(gh_checking("SUCCESS")).await),
     );
 
     let deadline = Instant::now() + *PATIENCE;
@@ -9616,6 +10942,526 @@ async fn a_restarted_server_watches_the_checks_it_was_left_wrapping_up() {
     assert!(
         notices(&fixture.view().await).is_empty(),
         "a wrap-up a restarting server took up again is not one standing still",
+    );
+}
+
+/// A `gh` whose check is red until the first fix session has written its
+/// prompt to `written`, and which cannot be asked about the checks from then
+/// on — a server that dispatched one fix and then lost GitHub.
+fn red_until_a_fix_then_unaskable(written: &Path) -> Github {
+    let unaskable = {
+        let written = written.to_owned();
+
+        Rollup::of(move || match written.exists() {
+            true => Said::not_logged_in(),
+            false => rolled(RED),
+        })
+    };
+
+    answering(move |asked| match asked.asking {
+        Asking::Checks => unaskable.said(),
+        _ => usually(asked),
+    })
+}
+
+/// The goes a check has had are the host's record, not the Wrap-up
+/// component's memory: a server that comes back up mid-wrap-up over a check
+/// that has had one fix session gives it one more, and then asks the human.
+///
+/// The first server dispatches one fix and can't ask about the checks after
+/// it, so it spends nothing more; the second finds the check still red. Had
+/// the count started again there, it would have had two more goes.
+#[tokio::test]
+async fn fix_attempts_survive_a_server_restarted_mid_wrap_up() {
+    let prompts = tempfile::tempdir().unwrap();
+    let written = prompts.path().join("fix-prompts");
+
+    let fixture = grilling_spilling(
+        prompts,
+        &a_backlog_then_fixes(&written),
+        red_until_a_fix_then_unaskable(&written),
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    let deadline = Instant::now() + *PATIENCE;
+    while attempts_spent(&fixture, "Rust").await < 1 || !written.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the first fix was never dispatched"
+        );
+        pause(Duration::from_millis(50)).await;
+    }
+
+    // Long enough for many more polls, had the first server anything left to
+    // spend.
+    pause(Duration::from_millis(500)).await;
+    assert_eq!(
+        attempts_spent(&fixture, "Rust").await,
+        1,
+        "the first server spent one go and lost GitHub",
+    );
+
+    let _restarted = router_running_sessions(
+        open_database(&fixture.database).await.unwrap(),
+        fixture.state.path().to_owned(),
+        Agents::running(
+            vec!["/bin/sh".to_owned(), "-c".to_owned(), "true".to_owned()],
+            Homes::on(
+                Platform::HERE,
+                PathBuf::from("/nonexistent"),
+                fixture.state.path(),
+            ),
+            Reachable::at(LISTENING),
+            SandboxConfig::default(),
+            BuildCache::none(),
+            Skills::installed(Platform::HERE, fixture.state.path())
+                .expect("this binary carries skills"),
+            equipped(fixture.state.path()),
+            Handoffs::under(fixture.state.path()),
+            Attachments::under(fixture.state.path()),
+            Settings::in_data_dir(fixture.state.path()),
+        )
+        .at_pace(*BRISKLY),
+        Forge::standing_in(&*standing_in(gh_checking("FAILURE")).await),
+    );
+
+    let stopped = fixture.stopped().await;
+
+    assert!(
+        stopped.html.contains("after 2 fix sessions"),
+        "the restarted server asked the human once the check had had its two: {:?}",
+        stopped.html,
+    );
+    assert_eq!(
+        attempts_spent(&fixture, "Rust").await,
+        2,
+        "one go spent before the restart and one after it, and no more",
+    );
+}
+
+/// A GitHub that answers everything about the pull request — merging cleanly —
+/// and writes `asked` the moment anything asks about its checks.
+fn gh_telling_of_checks(asked_in: &Path) -> Github {
+    let asked_in = asked_in.to_owned();
+
+    answering(move |asked| match asked.asking {
+        Asking::Checks => {
+            std::fs::write(&asked_in, "").expect("a file to say the checks were asked about in");
+
+            Said::About(merging())
+        }
+        Asking::Open | Asking::OnTheDiff => Said::Nothing,
+        _ => Said::About(merging()),
+    })
+}
+
+/// A Forge with no checks has nothing for the wrap-up to wait on: the checks
+/// watcher is settled at once and the Forge is never asked about them, and
+/// whether the pull request merges is read off its standing instead.
+#[tokio::test]
+async fn a_wrap_up_over_a_forge_lacking_checks_settles_them_and_never_asks() {
+    let spill = tempfile::tempdir().unwrap();
+    let asked = spill.path().join("checks-asked");
+    let written = spill.path().join("fix-prompts");
+
+    let fixture = on_a_forge_declaring(
+        &all_but(verkstead_server::forge::Capability::Checks),
+        grilling_spilling(
+            spill,
+            &a_backlog_then_fixes(&written),
+            gh_telling_of_checks(&asked),
+        ),
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    let deadline = Instant::now() + *PATIENCE;
+    while !(checks_settled(&fixture).await && merge_settled(&fixture).await) {
+        assert!(
+            Instant::now() < deadline,
+            "the checks the Forge lacks were never settled, nor the merge read off the \
+             standing",
+        );
+        pause(Duration::from_millis(50)).await;
+    }
+
+    // Long enough for many more polls.
+    pause(Duration::from_millis(500)).await;
+
+    assert!(
+        !asked.exists(),
+        "and nothing ever asked about the checks a Forge without them can't answer",
+    );
+    assert!(!written.exists(), "nor was a fix session dispatched");
+}
+
+/// And a Forge with no review has nothing said on its pull requests for the
+/// wrap-up to answer, nor a review to wait on: the comments are settled at once,
+/// the review with them, and the wrap-up goes Done on the checks and the merge
+/// with no session sent to read the branch or to answer anything — the three
+/// comments standing on it included.
+#[tokio::test]
+async fn a_wrap_up_over_a_forge_lacking_review_settles_it_and_sends_nobody() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+    let batches = spill.path().join("batch-prompts");
+
+    let fixture = on_a_forge_declaring(
+        &all_but(verkstead_server::forge::Capability::Review),
+        grilling_spilling(
+            spill,
+            &a_backlog_then_answers_comments(
+                &reviews,
+                &dispatched,
+                &batches,
+                RESPOND_AND_FIND_NOTHING,
+            ),
+            gh_about(GREEN, THREE_COMMENTS, ""),
+        ),
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    let view = fixture
+        .until(|view| (view.state == "done").then(|| view.clone()))
+        .await;
+
+    assert!(
+        !reviews.exists(),
+        "nothing read the branch: {:?}",
+        std::fs::read_to_string(&reviews).ok(),
+    );
+    assert!(
+        !batches.exists(),
+        "nor was anything sent to answer the comments standing on it: {:?}",
+        std::fs::read_to_string(&batches).ok(),
+    );
+    assert!(
+        notices(&view).is_empty(),
+        "and nothing stopped: {:?}",
+        notices(&view),
+    );
+}
+
+/// Every line the Timeline carries saying the wrap-up doesn't wait on
+/// something its Forge has not got — see [`unwatched`].
+fn unwatched_lines(view: &ConversationView) -> Vec<String> {
+    view.timeline
+        .iter()
+        .filter_map(|event| match event {
+            TimelineEvent::Notice(notice) if unwatched(notice) => Some(notice.html.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A Forge declaring none of the five capabilities has no checks and no
+/// review, so a wrap-up on it waits on whether the pull request merges and on
+/// nothing else: no check is asked about, nobody is sent to read the branch or
+/// answer what is said on it, and the Timeline says so for each of the two.
+#[tokio::test]
+async fn a_wrap_up_on_a_forge_declaring_nothing_waits_on_the_merge_alone_and_says_so() {
+    let spill = tempfile::tempdir().unwrap();
+    let asked = spill.path().join("checks-asked");
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+    let batches = spill.path().join("batch-prompts");
+
+    let fixture = on_a_forge_declaring(
+        &[],
+        grilling_spilling(
+            spill,
+            &a_backlog_then_answers_comments(
+                &reviews,
+                &dispatched,
+                &batches,
+                RESPOND_AND_FIND_NOTHING,
+            ),
+            gh_telling_of_checks(&asked),
+        ),
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    let view = fixture
+        .until(|view| (view.state == "done").then(|| view.clone()))
+        .await;
+
+    assert!(
+        merge_settled(&fixture).await,
+        "whether it merges is the one thing the wrap-up waited on",
+    );
+    assert!(
+        !asked.exists(),
+        "nothing asked about checks a Forge without them can't answer",
+    );
+    assert!(
+        !reviews.exists() && !batches.exists() && !dispatched.exists(),
+        "and nobody was sent to read the branch, answer it or fix it: {:?} {:?} {:?}",
+        std::fs::read_to_string(&reviews).ok(),
+        std::fs::read_to_string(&batches).ok(),
+        std::fs::read_to_string(&dispatched).ok(),
+    );
+
+    let lines = unwatched_lines(&view);
+
+    assert!(
+        lines.iter().any(|line| line.contains(&format!("{WORKSHOP} has no checks"))
+            && line.contains("#41")),
+        "the Timeline says there were no checks to wait on: {lines:?}",
+    );
+    assert!(
+        lines.iter().any(
+            |line| line.contains(&format!("{WORKSHOP} has no reviews")) && line.contains("#41")
+        ),
+        "and no review: {lines:?}",
+    );
+    assert_eq!(lines.len(), 2, "each said once: {lines:?}");
+    assert!(
+        notices(&view).is_empty(),
+        "and nothing stopped: {:?}",
+        notices(&view),
+    );
+}
+
+/// A GitHub with a three-deep stack open — #41 in the middle of it, and #41
+/// the one that conflicts until `resolved` is written — on a bench whose
+/// sessions have **no** `gh stack`.
+///
+/// Which is how *nothing asked after `gh stack`* is read now that the asking
+/// is a directory rather than a program: an extension that is not there stops
+/// a stack's fix session before a go is spent, so a run that goes on regardless
+/// is one that never looked. See [`with_the_stack_extension`].
+fn gh_a_stack_conflicting_in_the_middle(resolved: &Path) -> Github {
+    with_the_stack_extension(false);
+
+    gh_a_stack_conflicting_at(resolved, 41)
+}
+
+/// A Fix Merge Issues taken up inside a stack on a Forge without `stacks` is a
+/// lone pull request: the chain is not walked, nothing beside #41 is recorded,
+/// its conflict is sent the configured strategy rather than a sync, and
+/// nothing ever asks after `gh stack`.
+#[tokio::test]
+async fn a_conflict_on_a_forge_without_stacks_is_resolved_alone_and_never_synced() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let batches = spill.path().join("batch-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+    let resolved = spill.path().join("conflict-resolved");
+
+    let fixture = on_a_forge_declaring(
+        &all_but(verkstead_server::forge::Capability::Stacks),
+        taking_up_to_fix(
+            spill,
+            &a_conflict_and_nothing_beside_it(&reviews, &batches, &dispatched, None, &resolved),
+            gh_a_stack_conflicting_in_the_middle(&resolved),
+        ),
+    )
+    .await;
+
+    let told = until_written_by(&dispatched, 1).await;
+    let prompt = prompts(&told)[0];
+
+    assert!(
+        prompt.contains("Merge the pull request's base branch"),
+        "the conflict is sent the configured strategy: {prompt}",
+    );
+    assert!(
+        !prompt.contains("gh stack") && !prompt.contains("stack of"),
+        "and nothing of a stack: {prompt}",
+    );
+
+    let view = fixture
+        .until(|view| (view.state == "done").then(|| view.clone()))
+        .await;
+
+    let pool = open_database(&fixture.database).await.unwrap();
+    let recorded: Vec<i64> = verkstead_server::store::pull_requests(&pool, fixture.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, opened)| opened.number)
+        .collect();
+    pool.close().await;
+
+    assert_eq!(
+        recorded,
+        [41],
+        "the chain was never walked, so #41 is the whole of it"
+    );
+    // The bench has no `gh stack` under the home its sessions get, so a run
+    // that reached the end is one that never looked for it — see
+    // [`with_the_stack_extension`].
+
+    assert!(
+        notices_since_the_take_up(&view).is_empty(),
+        "nothing stopped on the way: {:?}",
+        notices_since_the_take_up(&view),
+    );
+}
+
+/// A roadmap on a Forge without `stacks` is left to the rebases the join
+/// already does: the second stage's finish is told to rebase onto the stage
+/// below and open its pull request against it, and nothing asks after
+/// `gh stack` on the way.
+#[tokio::test]
+async fn a_roadmap_on_a_forge_without_stacks_opens_each_stage_against_the_one_below() {
+    let spill = tempfile::tempdir().unwrap();
+    let planning = spill.path().join("stage-prompts");
+    let finishing = spill.path().join("finish-prompts");
+    // Whether it merges is said on the pull request itself, which is where a
+    // wrap-up with no checks to ask reads it. And the bench has no `gh stack`
+    // under the home its sessions get, so a run that reaches the end is one
+    // that never looked for it — see [`with_the_stack_extension`].
+    with_the_stack_extension(false);
+
+    let gh = answering(|asked| match asked.asking {
+        Asking::Checks => rolled(GREEN),
+        Asking::Open | Asking::OnTheDiff => Said::Nothing,
+        _ => Said::About(merging()),
+    });
+
+    let fixture = on_a_forge_declaring(
+        &[],
+        adopting_asking(
+            spill,
+            &a_stage_finished_saying_what_it_was_told(&planning, &finishing, ANNOTATES_THE_STAGE),
+            gh,
+        ),
+    )
+    .await;
+
+    fixture
+        .until(|view| (view.state == "done").then_some(()))
+        .await;
+
+    let below = fixture.view().await.branch;
+    let next = stage_of(&fixture).await;
+    let deadline = Instant::now() + *PATIENCE;
+
+    let settled = loop {
+        let view: ConversationView =
+            get(&fixture.app, &format!("/api/ui/conversations/{}", next.id)).await;
+
+        if view.state == "done" {
+            break view;
+        }
+
+        assert!(
+            Instant::now() < deadline,
+            "the stage after it never settled. It says: {:?}",
+            notices(&view),
+        );
+
+        pause(Duration::from_millis(25)).await;
+    };
+
+    let second = told_at_the_finish(&finishing, &settled.branch);
+    let chain = second
+        .split_once("# The chain this stage joins")
+        .unwrap_or_else(|| panic!("the second stage was told no chain at all: {second}"))
+        .1;
+
+    assert!(
+        chain.contains(&format!(
+            "**rebase this branch onto `{below}` before anything is pushed**"
+        )) && chain.contains(&format!("open the pull request against `{below}`")),
+        "the stage's pull request goes against the branch below it: {chain}",
+    );
+}
+
+/// On a Forge declaring no `publish` a Share has nowhere to go: the publish is
+/// refused naming the Forge, and nothing is asked of it. And on one declaring
+/// no `create`, **Create repo** makes the repository here, registers it, and
+/// says no remote was made.
+#[tokio::test]
+async fn a_forge_without_publish_or_create_publishes_nothing_and_makes_no_remote() {
+    let spill = tempfile::tempdir().unwrap();
+    let asked = spill.path().join("gh-asked");
+    let parent = tempfile::tempdir().unwrap();
+
+    let gh = {
+        let (asked_in, usual) = (asked.clone(), gh_pull_request());
+
+        answering(move |asked| {
+            if matches!(
+                asked.asking,
+                Asking::Publishing | Asking::Unpublishing | Asking::Making
+            ) {
+                std::fs::write(&asked_in, "").expect("a file to say the Forge was asked in");
+            }
+
+            usual(asked)
+        })
+    };
+
+    let fixture = on_a_forge_declaring(
+        &[],
+        grilling_spilling(spill, "printf 'grilling\\n'\nsleep 300\n", gh),
+    )
+    .await;
+
+    let view = fixture.view().await;
+    assert_eq!(
+        view.repo.forge.map(|forge| forge.on),
+        Some(verkstead_render::ForgeMatch::On {
+            uuid: "5f0c1d8e-6a3b-4f7e-9c2d-1b8a7e6f5d4c".to_owned(),
+            name: WORKSHOP.to_owned(),
+            noun: "pull request".to_owned(),
+            capabilities: Vec::new(),
+        }),
+        "the viewer is told the Forge declares nothing, which is what draws no \
+         Publish",
+    );
+
+    let published: verkstead_render::SharePublished = post(
+        &fixture.app,
+        &format!("/api/ui/conversations/{}/share/publish", fixture.id),
+        &serde_json::json!({}),
+    )
+    .await;
+
+    assert_eq!(
+        published,
+        verkstead_render::SharePublished::NoPublish {
+            forge: WORKSHOP.to_owned()
+        },
+    );
+
+    let created: verkstead_render::Created = post(
+        &fixture.app,
+        "/api/ui/repos/new",
+        &serde_json::json!({
+            "parent": parent.path(),
+            "name": "widgets",
+            "github": true,
+        }),
+    )
+    .await;
+
+    let verkstead_render::Created::MadeWithoutRemote { repo, why } = created else {
+        panic!("the create did not make the local repository alone: {created:?}");
+    };
+
+    assert_eq!(
+        why,
+        format!("{WORKSHOP} can't create repositories, so no remote was made.")
+    );
+    assert!(
+        parent.path().join("widgets").join(".git").exists(),
+        "the repository is made here",
+    );
+    assert_eq!(repo.name, "widgets", "and registered");
+    assert!(
+        !asked.exists(),
+        "and the Forge was asked for neither a gist nor a repository",
     );
 }
 
@@ -9641,7 +11487,7 @@ async fn a_finish_that_opened_no_pull_request_is_sent_back_for_one() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_whose_pull_request_is_opened_when_asked(&opened),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -9652,8 +11498,7 @@ async fn a_finish_that_opened_no_pull_request_is_sent_back_for_one() {
     // Conversation that has already finished.
     let view = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_request(view).is_some())
-                .then(|| view.clone())
+            (view.state == "wrapping" && pull_request(view).is_some()).then(|| view.clone())
         })
         .await;
 
@@ -9685,7 +11530,7 @@ async fn a_quiet_session_sent_for_the_pull_request_is_ended_only_once_it_signals
     let fixture = grilling_spilling(
         spill,
         &a_backlog_whose_pull_request_is_opened_and_then_signalled(&opened),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -9695,8 +11540,7 @@ async fn a_quiet_session_sent_for_the_pull_request_is_ended_only_once_it_signals
     let view = fixture.view().await;
 
     assert_ne!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "a pull request open and a quiet session is not the session over",
     );
     assert!(
@@ -9713,8 +11557,7 @@ async fn a_quiet_session_sent_for_the_pull_request_is_ended_only_once_it_signals
 
     let view = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_request(view).is_some())
-                .then(|| view.clone())
+            (view.state == "wrapping" && pull_request(view).is_some()).then(|| view.clone())
         })
         .await;
 
@@ -9767,7 +11610,7 @@ async fn refused_for_a_pull_request(fixture: &Grilling) -> String {
 async fn wrapped_up_unsent(fixture: &Grilling) {
     let found = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping)
+            (view.state == "wrapping")
                 .then(|| pull_request(view).cloned())
                 .flatten()
         })
@@ -9808,7 +11651,7 @@ async fn a_finish_signal_is_refused_until_its_pull_request_is_open() {
         A_BACKLOG_OF_ONE.replace(finish, &opens_its_pull_request_once_refused(&opened)),
     );
 
-    let fixture = grilling_spilling(spill, &stub, &gh_opened_by_hand(&opened)).await;
+    let fixture = grilling_spilling(spill, &stub, gh_opened_by_hand(&opened)).await;
 
     worked_to_empty(&fixture).await;
 
@@ -9856,7 +11699,7 @@ esac
         opens = opens_its_pull_request_once_refused(&opened),
     );
 
-    let fixture = grilling_spilling(spill, &stub, &gh_opened_by_hand(&opened)).await;
+    let fixture = grilling_spilling(spill, &stub, gh_opened_by_hand(&opened)).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -9904,7 +11747,7 @@ esac
         opens = opens_its_pull_request_once_refused(&opened),
     );
 
-    let fixture = grilling_spilling(spill, &stub, &gh_opened_by_hand(&opened)).await;
+    let fixture = grilling_spilling(spill, &stub, gh_opened_by_hand(&opened)).await;
 
     staged(&fixture).await;
 
@@ -9937,14 +11780,13 @@ esac
         opens = opens_its_pull_request_once_refused(&opened),
     );
 
-    let fixture = grilling_spilling(spill, &stub, &gh_opened_by_hand(&opened)).await;
+    let fixture = grilling_spilling(spill, &stub, gh_opened_by_hand(&opened)).await;
 
     worked_to_empty(&fixture).await;
 
     let view = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_request(view).is_some())
-                .then(|| view.clone())
+            (view.state == "wrapping" && pull_request(view).is_some()).then(|| view.clone())
         })
         .await;
 
@@ -9987,7 +11829,7 @@ case "$2" in
     ;;
 esac
 "#,
-        NOTHING_ASKABLE,
+        nothing_askable(),
     )
     .await;
 
@@ -10008,7 +11850,7 @@ esac
         "the signal was taken: {answered:?}",
     );
     assert!(
-        stopped.html.contains("isn't logged in"),
+        stopped.html.contains("no GitHub token that works"),
         "and the stop after it is the one GitHub's silence has always given: {:?}",
         stopped.html,
     );
@@ -10031,7 +11873,7 @@ esac
 async fn a_finish_whose_pull_request_never_arrives_leaves_the_conversation_where_it_is() {
     let fixture = grilling_asking(
         &a_backlog_that_cannot_open_a_pull_request(),
-        NO_PULL_REQUEST,
+        no_pull_request(),
     )
     .await;
 
@@ -10064,8 +11906,7 @@ async fn a_finish_whose_pull_request_never_arrives_leaves_the_conversation_where
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Implementing,
+        view.state, "implementing",
         "the work is where it was, because nothing about it got any further",
     );
     assert!(pull_request(&view).is_none(), "and nothing is pinned");
@@ -10089,7 +11930,7 @@ async fn a_companion_the_work_committed_in_is_pinned_beside_the_conversations_ow
     let fixture = grilling_building_in_asking(
         A_BACKLOG_ALONGSIDE,
         "askance",
-        &gh_alongside(COMPANION_PULL_REQUEST),
+        gh_alongside(the_companion_has_one()),
     )
     .await;
 
@@ -10124,7 +11965,7 @@ async fn a_companion_the_work_committed_in_is_pinned_beside_the_conversations_ow
          built onto this one's",
     );
 
-    assert_eq!(view.state, Lifecycle::Wrapping);
+    assert_eq!(view.state, "wrapping");
     assert_eq!(
         view.blocked_on, None,
         "and nothing is waiting on the human: every repository the work committed \
@@ -10144,7 +11985,7 @@ async fn a_companion_nothing_was_committed_in_is_never_asked_about() {
     let fixture = grilling_building_in_asking(
         A_BACKLOG_OF_ONE,
         "askance",
-        &gh_alongside(COMPANION_NO_PULL_REQUEST),
+        gh_alongside(companion_no_pull_request()),
     )
     .await;
 
@@ -10190,7 +12031,7 @@ async fn a_read_only_companion_is_not_asked_about_a_pull_request() {
     let fixture = grilling_alongside_asking(
         A_BACKLOG_OF_ONE,
         "askance",
-        &gh_alongside(COMPANION_NO_PULL_REQUEST),
+        gh_alongside(companion_no_pull_request()),
     )
     .await;
 
@@ -10254,7 +12095,7 @@ async fn a_committed_in_companion_without_a_pull_request_refuses_the_signal_nami
         spill,
         &a_backlog_alongside_opened_once_refused(&opened),
         "askance",
-        &gh_alongside(&companion_opened_once_refused(&opened)),
+        gh_alongside(companion_opened_once_refused(&opened)),
     )
     .await;
 
@@ -10288,7 +12129,7 @@ async fn a_committed_in_companion_without_a_pull_request_refuses_the_signal_nami
     );
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "and nothing stopped over it",
     );
 }
@@ -10308,7 +12149,7 @@ async fn a_finish_that_exits_leaving_a_companion_without_a_pull_request_stops_th
     let fixture = grilling_building_in_asking(
         A_BACKLOG_ALONGSIDE_UNSIGNALLED,
         "askance",
-        &gh_alongside(COMPANION_NO_PULL_REQUEST),
+        gh_alongside(companion_no_pull_request()),
     )
     .await;
 
@@ -10335,8 +12176,7 @@ async fn a_finish_that_exits_leaving_a_companion_without_a_pull_request_stops_th
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "the work is on a pull request of its own, which is what wrapping up is",
     );
     assert_eq!(
@@ -10363,7 +12203,7 @@ async fn a_finish_that_exits_leaving_a_companion_without_a_pull_request_stops_th
 
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "a stopped wrap-up is not finished, however little is left outstanding",
     );
 }
@@ -11179,10 +13019,10 @@ async fn until_written(path: &Path) -> String {
     let deadline = Instant::now() + *PATIENCE;
 
     loop {
-        if let Ok(written) = std::fs::read_to_string(path) {
-            if !written.trim().is_empty() {
-                return written;
-            }
+        if let Ok(written) = std::fs::read_to_string(path)
+            && !written.trim().is_empty()
+        {
+            return written;
         }
 
         assert!(
@@ -11235,10 +13075,10 @@ async fn until_written_saying(path: &Path, said: &str) -> String {
     let deadline = Instant::now() + *PATIENCE;
 
     loop {
-        if let Ok(written) = std::fs::read_to_string(path) {
-            if written.contains(said) {
-                return written;
-            }
+        if let Ok(written) = std::fs::read_to_string(path)
+            && written.contains(said)
+        {
+            return written;
         }
 
         assert!(
@@ -11308,7 +13148,7 @@ async fn the_review_proposes_its_findings_and_then_fixes_what_was_accepted() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -11431,7 +13271,7 @@ async fn a_review_that_finds_nothing_raises_no_question_set_and_says_so() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -11487,14 +13327,14 @@ async fn a_review_that_finishes_without_exiting_is_ended_and_the_wrap_up_carries
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING_THEN_IDLE),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -11537,7 +13377,7 @@ async fn a_review_waiting_on_its_ask_is_left_alone_until_the_answers_are_in() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX_AND_IDLE),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -11623,7 +13463,7 @@ async fn a_deferred_ask_of_a_reviews_own_does_not_hold_its_session_open() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_DEFER_AND_FINISH),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -11701,7 +13541,7 @@ async fn an_ask_on_a_store_and_nudge_backend_is_stored_and_holds_its_session_ope
     let fixture = grilling_spilling_on_codex(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX_AND_IDLE),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -11799,7 +13639,7 @@ async fn a_deferred_ask_on_a_store_and_nudge_backend_still_holds_nothing_open() 
     let fixture = grilling_spilling_on_codex(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_DEFER_AND_FINISH),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -11871,7 +13711,7 @@ async fn a_response_to_a_store_and_nudge_ask_is_typed_into_the_session_that_stor
     let fixture = grilling_spilling_on_codex(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_READ_THE_NUDGE),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -12036,7 +13876,7 @@ async fn a_store_and_nudge_ask_whose_session_died_is_folded_in_and_nothing_is_ty
     let fixture = grilling_spilling_on_codex(
         spill,
         &a_backlog_of_one_dying_on_its_ask(&written),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -12167,9 +14007,12 @@ async fn a_task_wanting_a_platform_with_no_cluster_runs_here_saying_so_at_every_
     let spill = tempfile::tempdir().unwrap();
     let launches = spill.path().join("launches");
 
-    let fixture =
-        grilling_spilling_on_codex(spill, &a_windows_task_dying_once(&launches), PULL_REQUEST)
-            .await;
+    let fixture = grilling_spilling_on_codex(
+        spill,
+        &a_windows_task_dying_once(&launches),
+        gh_pull_request(),
+    )
+    .await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -12247,7 +14090,7 @@ async fn a_response_to_a_deferred_ask_types_nothing_into_the_session_that_stored
     let fixture = grilling_spilling_on_codex(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THAT_KEEPS_TALKING),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -12302,7 +14145,7 @@ async fn a_response_to_a_blocking_ask_types_nothing_into_the_session_waiting_on_
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX_AND_IDLE),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -12412,7 +14255,7 @@ async fn a_review_that_keeps_talking_is_never_ended_under_it() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THAT_KEEPS_TALKING),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -12456,7 +14299,7 @@ async fn a_quiet_review_is_spoken_to_rather_than_ended_and_is_ended_once_it_sign
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THAT_SAYS_NOTHING),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -12490,7 +14333,7 @@ async fn a_quiet_review_is_spoken_to_rather_than_ended_and_is_ended_once_it_sign
     std::fs::write(handoff_directory(&fixture).join("go"), "").unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -12530,7 +14373,7 @@ async fn a_review_session_that_dies_halts_the_run_rather_than_passing_the_branch
             &dispatched,
             "    printf 'gh: could not read the diff\n'\n    exit 1",
         ),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -12611,7 +14454,7 @@ async fn a_review_that_could_not_be_started_halts_the_run_rather_than_holding_th
     let fixture = grilling_at_pace(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(RED, "", ""),
+        gh_about(RED, "", ""),
         dawdling,
         &[],
     )
@@ -12622,9 +14465,7 @@ async fn a_review_that_could_not_be_started_halts_the_run_rather_than_holding_th
     // The pull request is open and the wrap-up has started, which is the moment
     // the review's own window opens.
     fixture
-        .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_request(view).is_some()).then_some(())
-        })
+        .until(|view| (view.state == "wrapping" && pull_request(view).is_some()).then_some(()))
         .await;
 
     let review = fixture.profile("review").await;
@@ -12730,7 +14571,7 @@ async fn a_review_that_dies_on_its_own_ask_with_no_log_is_read_afresh_and_its_qu
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, &review),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -12866,7 +14707,7 @@ async fn a_review_cut_off_on_its_ask_is_carried_on_with_its_questions_open() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -12992,139 +14833,6 @@ async fn a_review_cut_off_on_its_ask_is_carried_on_with_its_questions_open() {
     );
 }
 
-/// **And a comment said while that review was stopped is still there to be
-/// answered once it has been carried on.**
-///
-/// What the human does with a stopped review is go and look at the pull request,
-/// and what they write there has to reach somebody. A session being carried on is
-/// primed with the note and nothing else, so the prompt a fresh review session
-/// would have been handed is one nothing reads — and the comments folded into it
-/// are written down as *addressed* as they are read, which is exactly what the
-/// comments watcher filters a poll by. Read for a carry-on, they would be
-/// answered by nobody at all.
-///
-/// So the carry-on reads none, and what it leaves standing is the batch
-/// session's once the review settles — which is where everything said after a
-/// review starts goes anyway.
-#[tokio::test]
-async fn a_comment_said_while_a_review_was_stopped_survives_its_carry_on() {
-    let spill = tempfile::tempdir().unwrap();
-    let reviews = spill.path().join("review-prompts");
-    let dispatched = spill.path().join("fix-prompts");
-    let dropped = spill.path().join("dropped");
-
-    // Nothing has been said until the review session has written its prompt down,
-    // so what is on the pull request from then on is what landed while that
-    // session was running and while the stop after it stood.
-    let gh = gh_about_once(GREEN, &reviews, THREE_COMMENTS, "");
-
-    // Reads the branch, holds while the test puts its findings up, and falls over
-    // where it stood — with the conversation it was having in claude's log.
-    let review = format!(
-        "        {READING_THE_BRANCH}\n        \
-         printf 'reading the branch\\n'\n        \
-         while [ ! -e {dropped} ]; do sleep 0.1; done\n        \
-         printf 'gh: the connection dropped\\n'\n        \
-         exit 1",
-        dropped = quoted(&dropped),
-    );
-
-    let fixture = grilling_spilling(
-        spill,
-        &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
-        &gh,
-    )
-    .await;
-
-    worked_to_empty(&fixture).await;
-
-    let told = until_asking(&fixture, &reviews).await;
-
-    assert!(
-        !told.contains("Rename the window field."),
-        "a comment said after the review started is not one it was given: {told}",
-    );
-
-    let reading = outputs(&fixture.view().await)
-        .last()
-        .expect("the review session is on the Timeline")
-        .id;
-
-    let set = fixture.ask(REVIEW).await;
-
-    std::fs::write(&dropped, "").unwrap();
-
-    let _stopped = fixture.stopped().await;
-
-    assert_eq!(fixture.resume().await, Resumed::Resumed);
-
-    let resumed = fixture
-        .until(|view| {
-            outputs(view)
-                .into_iter()
-                .find(|output| output.id > reading && output.lines > 0)
-                .map(|output| output.id)
-        })
-        .await;
-
-    fixture.printed(resumed, "carried on").await;
-
-    // Long enough for many polls of a pull request that has had a comment on it
-    // since before the carry-on started.
-    pause(Duration::from_millis(500)).await;
-
-    assert!(
-        !comments_settled(&fixture).await,
-        "the carried-on session read none of what was said, so none of it was \
-         written down as addressed on the way past",
-    );
-    assert!(
-        !dispatched.exists(),
-        "and nothing is dispatched about it while the review still holds the \
-         Worktree: {:?}",
-        std::fs::read_to_string(&dispatched).ok(),
-    );
-
-    // Answered now, which is what the carried-on session was waiting for.
-    assert_eq!(
-        fixture
-            .respond(
-                set,
-                serde_json::json!([
-                    { "label": "Q1", "selected": 1 },
-                    { "label": "Q2", "selected": 2 },
-                ]),
-            )
-            .await,
-        Submitted::Accepted,
-    );
-
-    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
-
-    let deadline = Instant::now() + *PATIENCE;
-    while !review_settled(&fixture).await {
-        assert!(
-            Instant::now() < deadline,
-            "the carried-on review never settled. It printed: {:?}",
-            fixture.capture(resumed).await,
-        );
-        pause(Duration::from_millis(50)).await;
-    }
-
-    // And with the review over, the batch half takes up what the carry-on left
-    // standing.
-    let told = until_written(&dispatched).await;
-
-    assert!(
-        told.contains("responding/SKILL.md"),
-        "a batch session was dispatched about what was said: {told}",
-    );
-    assert!(
-        told.contains("Rename the window field."),
-        "and it carries the comment the carried-on review did not swallow: {told}",
-    );
-}
-
 /// **And a review is never carried on from a session that was not the review**,
 /// however recently that session ran.
 ///
@@ -13196,7 +14904,7 @@ async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued(
     let fixture = grilling_however_started(
         spill,
         &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
-        &gh_about(&red_between(&red, &dispatched), "", ""),
+        gh_about(red_between(&red, &dispatched), "", ""),
         dawdling,
         &[],
         NOTHING_ATTACHED,
@@ -13299,6 +15007,105 @@ async fn a_review_is_not_carried_on_from_a_fix_session_that_ran_while_it_queued(
     );
 }
 
+/// A pull request merged while the review waits on its ask ends the wrap-up in
+/// Done — and takes the review with it, rather than leaving it running.
+///
+/// The human merges from GitHub whenever they like, which is often before they
+/// have got round to the review's questions. Once the work has landed nothing
+/// is waiting on that session: left running it would hold the Worktree for
+/// nobody, and its Set would carry answers to a session that pushes to a branch
+/// already merged.
+#[tokio::test]
+async fn a_merge_while_the_review_waits_on_its_ask_ends_it_and_lands_in_done() {
+    let (fixture, set, landing) = a_review_waiting_on_its_ask().await;
+
+    std::fs::write(&landing, r#"{"mergeable":"MERGEABLE","state":"MERGED"}"#).unwrap();
+
+    fixture
+        .until(|view| (view.state == "done").then_some(()))
+        .await;
+
+    seen_out_by_the_landing(&fixture, set).await;
+}
+
+/// And one closed unmerged stops the run, saying so, with the review seen out
+/// the same way.
+#[tokio::test]
+async fn a_close_while_the_review_waits_on_its_ask_ends_it_and_stops_the_run() {
+    let (fixture, set, landing) = a_review_waiting_on_its_ask().await;
+
+    std::fs::write(&landing, r#"{"mergeable":"MERGEABLE","state":"CLOSED"}"#).unwrap();
+
+    let stopped = fixture.stopped().await;
+
+    assert!(
+        stopped.html.contains("closed without being merged"),
+        "the stop says what happened to the pull request: {:?}",
+        stopped.html,
+    );
+    assert_eq!(
+        fixture.view().await.state,
+        "wrapping",
+        "and the Conversation stays where it was, for a Resume once it is reopened",
+    );
+
+    seen_out_by_the_landing(&fixture, set).await;
+}
+
+/// A wrap-up whose review session is waiting on the Set it put, everything
+/// else green — and the file its pull request's state is read from.
+async fn a_review_waiting_on_its_ask() -> (Grilling, i64, PathBuf) {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let dispatched = spill.path().join("fix-prompts");
+    let asked = spill.path().join("gh-asked");
+    let landing = spill.path().join("landing");
+
+    let fixture = grilling_landing(
+        spill,
+        &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_WAIT),
+        gh_landing(&asked, &landing),
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+    until_asking(&fixture, &reviews).await;
+
+    let set = fixture.ask(REVIEW).await;
+
+    (fixture, set, landing)
+}
+
+/// The review session ended, and the Set it left open closed unanswered.
+async fn seen_out_by_the_landing(fixture: &Grilling, set: i64) {
+    fixture
+        .until(|view| {
+            outputs(view)
+                .last()
+                .filter(|output| !output.running)
+                .map(|_| ())
+        })
+        .await;
+
+    let view = fixture.view().await;
+
+    let standing = sets(&view)
+        .into_iter()
+        .find(|asked| asked.set_id == set)
+        .expect("the review's Set is on the Timeline")
+        .standing
+        .clone();
+
+    assert!(
+        matches!(standing, verkstead_render::Standing::LockedUnanswered(_)),
+        "with nothing left for the human to answer into: {standing:?}",
+    );
+    assert!(
+        !review_settled(fixture).await,
+        "and nothing settled the review it never finished",
+    );
+}
+
 /// **And one cut off after the answers came back is carried on too**, its
 /// clean end settling the review as any review's does.
 ///
@@ -13329,7 +15136,7 @@ async fn a_review_cut_off_after_its_answers_is_carried_on_and_settles_on_its_end
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -13458,7 +15265,7 @@ async fn a_restart_over_a_review_mid_flight_carries_its_session_on() {
     let stub =
         a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON);
 
-    let fixture = grilling_spilling(spill, &stub, PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &stub, gh_pull_request()).await;
 
     worked_to_empty(&fixture).await;
     until_asking(&fixture, &reviews).await;
@@ -13473,7 +15280,7 @@ async fn a_restart_over_a_review_mid_flight_carries_its_session_on() {
     // A second server over the same database, which is what a restart is: the
     // session idling on that ask does not exist as far as it is concerned.
     // Nothing is pressed from here on.
-    let _restarted = fixture.restarted(&stub, PULL_REQUEST).await;
+    let _restarted = fixture.restarted(&stub, gh_pull_request()).await;
 
     let resumed = fixture
         .until(|view| {
@@ -13584,7 +15391,7 @@ async fn a_restart_over_an_answered_review_with_no_log_reads_the_branch_afresh()
 
     let stub = a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_WORK_ON);
 
-    let fixture = grilling_spilling(spill, &stub, PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &stub, gh_pull_request()).await;
 
     worked_to_empty(&fixture).await;
     until_asking(&fixture, &reviews).await;
@@ -13605,7 +15412,7 @@ async fn a_restart_over_an_answered_review_with_no_log_reads_the_branch_afresh()
     );
 
     // And the process that was going to read those answers goes away.
-    let _restarted = fixture.restarted(&stub, PULL_REQUEST).await;
+    let _restarted = fixture.restarted(&stub, gh_pull_request()).await;
 
     let deadline = Instant::now() + *PATIENCE;
     while prompts(&std::fs::read_to_string(&reviews).unwrap()).len() < 2 {
@@ -13665,7 +15472,7 @@ async fn a_review_that_landed_nothing_still_settles_on_its_session_ending() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_VANISH),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -13754,7 +15561,7 @@ async fn a_review_that_dies_after_the_answers_stops_the_run_and_dispatches_nothi
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, &review),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -13866,9 +15673,9 @@ async fn a_conversation_sent_back_to_be_built_wraps_up_and_reviews_again() {
     let dispatched = spill.path().join("fix-prompts");
 
     let stub = a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX);
-    let gh = gh_about(CHECKS_UNANSWERABLE, "", "");
+    let gh = gh_about(checks_unanswerable(), "", "");
 
-    let fixture = grilling_spilling(spill, &stub, &gh).await;
+    let fixture = grilling_spilling(spill, &stub, gh.clone()).await;
 
     worked_to_empty(&fixture).await;
     until_asking(&fixture, &reviews).await;
@@ -13911,9 +15718,14 @@ async fn a_conversation_sent_back_to_be_built_wraps_up_and_reviews_again() {
     let pool = open_database(&fixture.database).await.unwrap();
 
     assert_eq!(
-        verkstead_server::store::implement_again(&pool, fixture.id)
-            .await
-            .unwrap(),
+        verkstead_server::store::implement_again(
+            &pool,
+            fixture.id,
+            &verkstead_server::store::State::named("wrapping"),
+            &verkstead_server::store::State::named("implementing"),
+        )
+        .await
+        .unwrap(),
         verkstead_server::store::Rebuilding::Started,
     );
     let repo = verkstead_server::store::load_conversation(&pool, fixture.id)
@@ -13936,6 +15748,7 @@ async fn a_conversation_sent_back_to_be_built_wraps_up_and_reviews_again() {
                 base: None,
                 repo: None,
             },
+            &verkstead_server::store::State::named("wrapping"),
         )
         .await
         .unwrap(),
@@ -13956,7 +15769,7 @@ async fn a_conversation_sent_back_to_be_built_wraps_up_and_reviews_again() {
 
     // A second server over the same database, which takes up every Conversation
     // it finds wrapping up — the whole of a wrap-up, its review included.
-    let _restarted = fixture.restarted(&stub, &gh).await;
+    let _restarted = fixture.restarted(&stub, gh.clone()).await;
 
     let deadline = Instant::now() + *PATIENCE;
     let read_again = loop {
@@ -14003,7 +15816,7 @@ async fn a_conversation_sent_back_to_be_built_wraps_up_and_reviews_again() {
     );
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "and the second wrap is where the Conversation is, its checks still unanswerable",
     );
 }
@@ -14088,7 +15901,7 @@ const AND_A_FIX: &str = "printf 'a fix\n' >> fixes.md\n    \
 
 /// How many times this Conversation has been moved into `state`, which is what
 /// tells a second wrap from a first.
-fn moves_into(view: &ConversationView, state: Lifecycle) -> usize {
+fn moves_into(view: &ConversationView, state: &str) -> usize {
     view.timeline
         .iter()
         .filter(|event| matches!(event, TimelineEvent::Moved(moved) if moved.state == state))
@@ -14117,9 +15930,9 @@ async fn a_review_that_split_a_finding_out_sends_the_work_back_to_be_built() {
     let once = spill.path().join("split-written");
 
     let stub = a_backlog_then_wraps_up(&reviews, &dispatched, &review_then_split(&once, AND_A_FIX));
-    let gh = gh_about(CHECKS_UNANSWERABLE, "", "");
+    let gh = gh_about(checks_unanswerable(), "", "");
 
-    let fixture = grilling_spilling(spill, &stub, &gh).await;
+    let fixture = grilling_spilling(spill, &stub, gh.clone()).await;
 
     worked_to_empty(&fixture).await;
     until_asking(&fixture, &reviews).await;
@@ -14144,13 +15957,13 @@ async fn a_review_that_split_a_finding_out_sends_the_work_back_to_be_built() {
     // The one move down the ladder: a wrap-up that ended holding a backlog is a
     // Conversation with work to build.
     fixture
-        .until(|view| (moves_into(view, Lifecycle::Implementing) == 2).then_some(()))
+        .until(|view| (moves_into(view, "implementing") == 2).then_some(()))
         .await;
 
     // Which is then worked and finished, and the finish wraps it up a second
     // time on the pull request it already had.
     fixture
-        .until(|view| (moves_into(view, Lifecycle::Wrapping) == 2).then_some(()))
+        .until(|view| (moves_into(view, "wrapping") == 2).then_some(()))
         .await;
 
     let deadline = Instant::now() + *PATIENCE;
@@ -14238,9 +16051,9 @@ async fn a_split_with_nothing_else_accepted_still_sends_the_work_back() {
     let once = spill.path().join("split-written");
 
     let stub = a_backlog_then_wraps_up(&reviews, &dispatched, &review_then_split(&once, ""));
-    let gh = gh_about(CHECKS_UNANSWERABLE, "", "");
+    let gh = gh_about(checks_unanswerable(), "", "");
 
-    let fixture = grilling_spilling(spill, &stub, &gh).await;
+    let fixture = grilling_spilling(spill, &stub, gh.clone()).await;
 
     worked_to_empty(&fixture).await;
     until_asking(&fixture, &reviews).await;
@@ -14263,7 +16076,7 @@ async fn a_split_with_nothing_else_accepted_still_sends_the_work_back() {
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     fixture
-        .until(|view| (moves_into(view, Lifecycle::Implementing) == 2).then_some(()))
+        .until(|view| (moves_into(view, "implementing") == 2).then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -14353,9 +16166,9 @@ async fn a_split_out_backlog_lands_on_the_record_of_a_run_that_never_had_one() {
     let once = spill.path().join("split-written");
 
     let stub = an_inline_run_then_splits(&reviews, &review_then_split(&once, ""));
-    let gh = gh_about(CHECKS_UNANSWERABLE, "", "");
+    let gh = gh_about(checks_unanswerable(), "", "");
 
-    let fixture = grilling_spilling(spill, &stub, &gh).await;
+    let fixture = grilling_spilling(spill, &stub, gh.clone()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -14401,7 +16214,7 @@ async fn a_split_out_backlog_lands_on_the_record_of_a_run_that_never_had_one() {
     // The one move down the ladder, which is the review's backlog being picked
     // up — and the landing that goes on the record with it.
     fixture
-        .until(|view| (moves_into(view, Lifecycle::Implementing) == 2).then_some(()))
+        .until(|view| (moves_into(view, "implementing") == 2).then_some(()))
         .await;
 
     let reached = fixture.until(|view| backlog_row(view).cloned()).await;
@@ -14442,7 +16255,7 @@ async fn a_split_no_backlog_was_written_for_settles_like_any_other_review() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -14486,7 +16299,7 @@ async fn a_split_no_backlog_was_written_for_settles_like_any_other_review() {
     // reaching it says more than catching it on the way: a run that had gone
     // back down the ladder would never arrive.
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -14497,7 +16310,7 @@ async fn a_split_no_backlog_was_written_for_settles_like_any_other_review() {
         notices(&view),
     );
     assert_eq!(
-        moves_into(&view, Lifecycle::Implementing),
+        moves_into(&view, "implementing"),
         1,
         "and nothing went back down the ladder: there is no backlog to build",
     );
@@ -14534,7 +16347,7 @@ async fn a_red_check_waits_for_the_worktree_rather_than_ending_the_review() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX),
-        &gh_checking_after(&reviews),
+        gh_checking_after(&reviews),
     )
     .await;
 
@@ -14641,7 +16454,7 @@ async fn a_red_check_waits_for_the_branch_to_be_read_before_it_spends_a_go() {
     let fixture = grilling_at_pace(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX),
-        &gh_about(RED, "", ""),
+        gh_about(RED, "", ""),
         dawdling,
         &[],
     )
@@ -14727,7 +16540,7 @@ async fn a_conflict_waits_for_the_branch_to_be_read_before_it_spends_a_go() {
     let fixture = grilling_at_pace(
         spill,
         &a_backlog_then_a_review_that_holds(&reviews, &dispatched, &released),
-        &gh_about(GREEN_BUT_CONFLICTING, "", ""),
+        gh_about(GREEN_BUT_CONFLICTING, "", ""),
         dawdling,
         &[],
     )
@@ -14818,7 +16631,7 @@ async fn what_was_already_said_reaches_the_review_rather_than_a_session_of_its_o
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(CHECKS_UNANSWERABLE, THREE_COMMENTS, TWO_ON_THE_DIFF),
+        gh_about(checks_unanswerable(), THREE_COMMENTS, TWO_ON_THE_DIFF),
     )
     .await;
 
@@ -14889,7 +16702,7 @@ async fn the_comment_a_share_left_is_never_addressed_and_a_reply_to_it_is() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(CHECKS_UNANSWERABLE, A_SHARE_AND_A_REPLY, ""),
+        gh_about(checks_unanswerable(), A_SHARE_AND_A_REPLY, ""),
     )
     .await;
 
@@ -14958,7 +16771,11 @@ async fn the_comments_the_ignore_rules_match_reach_nobody_and_are_written_down()
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about_with_a_pane(CHECKS_UNANSWERABLE, TWO_BOTS_AND_A_HUMAN, A_BOT_ON_THE_DIFF),
+        gh_about_with_a_pane(
+            checks_unanswerable(),
+            TWO_BOTS_AND_A_HUMAN,
+            A_BOT_ON_THE_DIFF,
+        ),
     )
     .await;
 
@@ -15070,7 +16887,7 @@ async fn a_rule_written_while_the_wrap_up_watches_takes_effect_and_deleting_it_b
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about_once(CHECKS_UNANSWERABLE, &landed, A_BOTS_BILLING_NOTE, ""),
+        gh_about_once(checks_unanswerable(), &landed, A_BOTS_BILLING_NOTE, ""),
     )
     .await;
 
@@ -15157,7 +16974,7 @@ async fn comments_said_while_the_review_runs_reach_one_batch_session_afterwards(
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_FIX),
-        &gh,
+        gh,
     )
     .await;
 
@@ -15262,7 +17079,7 @@ async fn a_batch_of_comments_is_proposed_about_and_then_fixed_in_the_same_sessio
     // everything standing on the pull request when it starts is the review's own
     // to propose about.
     let gh = gh_about_once(
-        CHECKS_UNANSWERABLE,
+        checks_unanswerable(),
         &reviews,
         THREE_COMMENTS,
         TWO_ON_THE_DIFF,
@@ -15271,7 +17088,7 @@ async fn a_batch_of_comments_is_proposed_about_and_then_fixed_in_the_same_sessio
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_THEN_FIX),
-        &gh,
+        gh,
     )
     .await;
 
@@ -15369,12 +17186,12 @@ async fn a_batch_with_nothing_to_do_asks_nothing_and_settles_as_addressed() {
     let dispatched = spill.path().join("fix-prompts");
     let batches = spill.path().join("batch-prompts");
 
-    let gh = gh_about_once(CHECKS_UNANSWERABLE, &reviews, THREE_COMMENTS, "");
+    let gh = gh_about_once(checks_unanswerable(), &reviews, THREE_COMMENTS, "");
 
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_AND_FIND_NOTHING),
-        &gh,
+        gh,
     )
     .await;
 
@@ -15426,7 +17243,7 @@ async fn a_quiet_batch_session_is_spoken_to_rather_than_ended_and_settles_once_i
     let dispatched = spill.path().join("fix-prompts");
     let batches = spill.path().join("batch-prompts");
 
-    let gh = gh_about_once(CHECKS_UNANSWERABLE, &reviews, THREE_COMMENTS, "");
+    let gh = gh_about_once(checks_unanswerable(), &reviews, THREE_COMMENTS, "");
 
     let fixture = grilling_spilling(
         spill,
@@ -15436,7 +17253,7 @@ async fn a_quiet_batch_session_is_spoken_to_rather_than_ended_and_settles_once_i
             &batches,
             RESPOND_QUIETLY_THEN_SIGNAL,
         ),
-        &gh,
+        gh,
     )
     .await;
 
@@ -15520,7 +17337,7 @@ async fn a_comment_left_while_the_review_runs_is_answered_rather_than_settled_ov
     let fixture = grilling_at_pace(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_AND_FIND_NOTHING),
-        &gh,
+        gh,
         dawdling,
         &[],
     )
@@ -15536,7 +17353,7 @@ async fn a_comment_left_while_the_review_runs_is_answered_rather_than_settled_ov
     );
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let told = std::fs::read_to_string(&batches)
@@ -15572,7 +17389,7 @@ async fn a_wrap_up_waits_for_the_run_the_review_pushed() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, &review),
-        &gh_about(&green_until(&landed), "", ""),
+        gh_about(green_until(&landed), "", ""),
     )
     .await;
 
@@ -15607,7 +17424,7 @@ async fn a_wrap_up_waits_for_the_run_the_review_pushed() {
 
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "the wrap-up waits for the run the fix started",
     );
     assert!(
@@ -15644,7 +17461,7 @@ async fn a_wrap_up_waits_for_the_run_a_batch_session_pushed() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, &responding),
-        &gh_about_once(&green_until(&landed), &reviews, THREE_COMMENTS, ""),
+        gh_about_once(green_until(&landed), &reviews, THREE_COMMENTS, ""),
     )
     .await;
 
@@ -15662,7 +17479,7 @@ async fn a_wrap_up_waits_for_the_run_a_batch_session_pushed() {
 
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "the wrap-up waits for the run the batch's fix started",
     );
     assert!(
@@ -15691,7 +17508,7 @@ async fn a_rollup_about_a_commit_that_is_not_what_was_pushed_settles_nothing() {
     let fixture = grilling_pushing(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(&green_for(&head), "", ""),
+        gh_about(green_for(&head), "", ""),
     )
     .await;
 
@@ -15736,7 +17553,7 @@ async fn a_rollup_about_a_commit_that_is_not_what_was_pushed_settles_nothing() {
     );
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "so the wrap-up waits for the run for what was pushed",
     );
 
@@ -15744,7 +17561,7 @@ async fn a_rollup_about_a_commit_that_is_not_what_was_pushed_settles_nothing() {
     std::fs::write(&head, git(&worktree, &["rev-parse", "HEAD"])).unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 }
 
@@ -15772,7 +17589,7 @@ async fn checks_that_have_gone_from_a_pull_request_that_had_them_settle_nothing(
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, &review),
-        &gh_about(&green_until_nothing_is_reported(&landed), "", ""),
+        gh_about(green_until_nothing_is_reported(&landed), "", ""),
     )
     .await;
 
@@ -15813,7 +17630,7 @@ async fn checks_that_have_gone_from_a_pull_request_that_had_them_settle_nothing(
     );
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "so the wrap-up waits for it rather than finishing over the fix",
     );
 }
@@ -15844,7 +17661,7 @@ async fn a_pull_request_that_conflicts_keeps_the_wrap_up_out_of_done() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_resolves(&dispatched, &released, &resolved),
-        &gh_about(&green_but_conflicting_until(&resolved), "", ""),
+        gh_about(green_but_conflicting_until(&resolved), "", ""),
     )
     .await;
 
@@ -15857,8 +17674,7 @@ async fn a_pull_request_that_conflicts_keeps_the_wrap_up_out_of_done() {
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "nothing can land a conflicted pull request, so the work is not finished with",
     );
     assert!(
@@ -15928,7 +17744,7 @@ async fn a_pull_request_that_conflicts_keeps_the_wrap_up_out_of_done() {
     std::fs::write(&released, "x").unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert!(
@@ -15965,7 +17781,7 @@ async fn a_conflict_two_sessions_could_not_resolve_halts_and_tells_the_human() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(GREEN_BUT_CONFLICTING, "", ""),
+        gh_about(GREEN_BUT_CONFLICTING, "", ""),
     )
     .await;
 
@@ -16054,7 +17870,7 @@ async fn a_merge_github_has_not_worked_out_dispatches_nothing() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(GREEN_BUT_UNKNOWN, "", ""),
+        gh_about(GREEN_BUT_UNKNOWN, "", ""),
     )
     .await;
 
@@ -16072,7 +17888,7 @@ async fn a_merge_github_has_not_worked_out_dispatches_nothing() {
     // run which wrongly hurried past the state fails on the assertion below
     // saying where it got to instead of on a poll that missed the moment.
     fixture
-        .until(|view| (view.state != Lifecycle::Implementing).then_some(()))
+        .until(|view| (view.state != "implementing").then_some(()))
         .await;
 
     // Long enough for many polls of a pull request GitHub will not commit itself
@@ -16082,8 +17898,7 @@ async fn a_merge_github_has_not_worked_out_dispatches_nothing() {
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "not knowing is not knowing: it settles nothing, so the wrap-up waits",
     );
     assert!(
@@ -16130,14 +17945,14 @@ async fn a_conflict_that_arrives_after_done_is_written_down_and_nothing_else() {
     let fixture = grilling_landing(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_landing(&asked, &landing),
+        gh_landing(&asked, &landing),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     // The sweep has it in hand: the pull request is open, which is the reading
@@ -16160,8 +17975,7 @@ async fn a_conflict_that_arrives_after_done_is_written_down_and_nothing_else() {
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Done,
+        view.state, "done",
         "the work is still finished with: a conflict after Done moves nothing",
     );
     assert!(
@@ -16216,14 +18030,14 @@ async fn pressing_resolve_on_a_conflicted_done_pull_request_gets_it_resolved() {
     let fixture = grilling_landing(
         spill,
         &a_backlog_then_resolves_at_once(&reviews, &dispatched, &resolved),
-        &gh_conflicting_between(&conflicting, &resolved),
+        gh_conflicting_between(&conflicting, &resolved),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let read_once = prompts(&std::fs::read_to_string(&reviews).unwrap()).len();
@@ -16268,7 +18082,7 @@ async fn pressing_resolve_on_a_conflicted_done_pull_request_gets_it_resolved() {
 
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "the press moves it back into the wrap-up itself, rather than leaving \
          something to notice that it should",
     );
@@ -16291,7 +18105,7 @@ async fn pressing_resolve_on_a_conflicted_done_pull_request_gets_it_resolved() {
     // And then the merge lands, GitHub says the branch merges again, and the
     // ordinary settling rule carries the work back to Done.
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -16321,20 +18135,22 @@ async fn pressing_resolve_on_a_conflicted_done_pull_request_gets_it_resolved() {
             .iter()
             .filter_map(|event| match event {
                 verkstead_render::TimelineEvent::Moved(moved) =>
-                    Some(format!("moved to {:?}", moved.state)),
+                // The word the record holds, which is what a move carries
+                // now that a state is one — `done` rather than `Done`.
+                    Some(format!("moved to {}", moved.state)),
                 verkstead_render::TimelineEvent::Steer(steer) =>
                     Some(format!("steered into {:?}", steer.target)),
                 verkstead_render::TimelineEvent::ResolveConflicts(_) =>
                     Some("asked for the conflict to be resolved".to_owned()),
                 _ => None,
             })
-            .skip_while(|event| event.as_str() != "moved to Done")
+            .skip_while(|event| event.as_str() != "moved to done")
             .collect::<Vec<_>>(),
         [
-            "moved to Done",
+            "moved to done",
             "asked for the conflict to be resolved",
-            "moved to Wrapping",
-            "moved to Done",
+            "moved to wrapping",
+            "moved to done",
         ]
         .map(str::to_owned),
         "somebody decided this, the machine's move says what came of it, and no \
@@ -16364,14 +18180,14 @@ async fn a_pull_request_that_has_been_merged_is_never_asked_about_again() {
     let fixture = grilling_landing(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_landing(&asked, &landing),
+        gh_landing(&asked, &landing),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     until_swept(&asked).await;
@@ -16422,14 +18238,14 @@ async fn a_closed_conversation_is_never_asked_about() {
     let fixture = grilling_landing(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_landing(&asked, &landing),
+        gh_landing(&asked, &landing),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     until_swept(&asked).await;
@@ -16475,7 +18291,7 @@ async fn the_cleanup_trims_what_was_archived_long_enough_ago() {
     let bench = bench_at_pace(
         tempfile::tempdir().unwrap(),
         PRINTS_AND_STOPS,
-        PULL_REQUEST,
+        gh_pull_request(),
         *CLEANING,
         None,
     )
@@ -16596,7 +18412,7 @@ async fn the_cleanup_goes_by_what_the_settings_say_at_the_time() {
     let bench = bench_at_pace(
         tempfile::tempdir().unwrap(),
         PRINTS_AND_STOPS,
-        PULL_REQUEST,
+        gh_pull_request(),
         *CLEANING,
         None,
     )
@@ -16662,7 +18478,7 @@ async fn the_cleanup_deletes_what_was_archived_long_enough_ago() {
     let bench = bench_at_pace(
         tempfile::tempdir().unwrap(),
         PRINTS_AND_STOPS,
-        PULL_REQUEST,
+        gh_pull_request(),
         *CLEANING,
         None,
     )
@@ -16980,9 +18796,9 @@ async fn a_restart_over_a_batch_waiting_on_its_ask_stops_the_run_and_reads_what_
     // Done is what was said — which is what makes an unattended batch a
     // Conversation that finishes with the questions still open.
     let stub = a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_THEN_WAIT);
-    let gh = gh_about_once(&green_after(&batches), &reviews, THREE_COMMENTS, "");
+    let gh = gh_about_once(green_after(&batches), &reviews, THREE_COMMENTS, "");
 
-    let fixture = grilling_spilling(spill, &stub, &gh).await;
+    let fixture = grilling_spilling(spill, &stub, gh.clone()).await;
 
     worked_to_empty(&fixture).await;
     until_asking(&fixture, &batches).await;
@@ -16991,7 +18807,7 @@ async fn a_restart_over_a_batch_waiting_on_its_ask_stops_the_run_and_reads_what_
 
     // A second server over the same database, which is what a restart is: the
     // session idling on that ask does not exist as far as it is concerned.
-    let _restarted = fixture.restarted(&stub, &gh).await;
+    let _restarted = fixture.restarted(&stub, gh.clone()).await;
 
     let stopped = fixture.stopped().await;
 
@@ -17009,8 +18825,7 @@ async fn a_restart_over_a_batch_waiting_on_its_ask_stops_the_run_and_reads_what_
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "the Conversation did not reach Done over a Set nobody answered",
     );
     assert!(
@@ -17072,12 +18887,12 @@ async fn a_batch_that_landed_nothing_still_leaves_what_was_said_addressed() {
     let dispatched = spill.path().join("fix-prompts");
     let batches = spill.path().join("batch-prompts");
 
-    let gh = gh_about_once(CHECKS_UNANSWERABLE, &reviews, THREE_COMMENTS, "");
+    let gh = gh_about_once(checks_unanswerable(), &reviews, THREE_COMMENTS, "");
 
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_THEN_VANISH),
-        &gh,
+        gh,
     )
     .await;
 
@@ -17160,12 +18975,12 @@ async fn a_batch_that_dies_after_the_answers_stops_the_run_and_dispatches_nothin
         die = RESPOND_THEN_DIE_ON_THE_ANSWERS,
     );
 
-    let gh = gh_about_once(CHECKS_UNANSWERABLE, &reviews, THREE_COMMENTS, "");
+    let gh = gh_about_once(checks_unanswerable(), &reviews, THREE_COMMENTS, "");
 
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, &responding),
-        &gh,
+        gh,
     )
     .await;
 
@@ -17273,9 +19088,9 @@ async fn comments_already_dispatched_for_are_not_dispatched_for_again_after_a_re
     // Said after the review started, so a batch session is what they reach:
     // everything already there when it starts is the review's own to propose
     // about, and there would be nothing dispatched for to write down.
-    let gh = gh_about_once(CHECKS_UNANSWERABLE, &reviews, THREE_COMMENTS, "");
+    let gh = gh_about_once(checks_unanswerable(), &reviews, THREE_COMMENTS, "");
 
-    let fixture = grilling_spilling(spill, &stub, &gh).await;
+    let fixture = grilling_spilling(spill, &stub, gh.clone()).await;
 
     worked_to_empty(&fixture).await;
     until_written(&dispatched).await;
@@ -17289,7 +19104,7 @@ async fn comments_already_dispatched_for_are_not_dispatched_for_again_after_a_re
 
     // A second server over the same database, sandboxes and agent — which knows
     // nothing about the comments except what was written down.
-    let _restarted = fixture.restarted(&stub, &gh).await;
+    let _restarted = fixture.restarted(&stub, gh.clone()).await;
 
     // Long enough for many polls of both of them.
     pause(Duration::from_millis(800)).await;
@@ -17303,7 +19118,7 @@ async fn comments_already_dispatched_for_are_not_dispatched_for_again_after_a_re
     );
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "and the wrap-up is still going, because its checks were never green",
     );
 }
@@ -17328,27 +19143,33 @@ async fn a_wrap_up_with_nothing_left_outstanding_finishes_without_waiting_for_a_
     let spill = tempfile::tempdir().unwrap();
     let reviews = spill.path().join("review-prompts");
     let dispatched = spill.path().join("fix-prompts");
-    let questions = spill.path().join("gh-questions");
+    // A GitHub that writes down every question it is asked, so that what was
+    // never asked can be read back.
+    let questions: Arc<Mutex<Vec<Asking>>> = Arc::new(Mutex::new(Vec::new()));
+    let recording = {
+        let (asked_for, green) = (questions.clone(), gh_about(GREEN, "", ""));
 
-    // A `gh` that writes down every question it is asked, so that what was never
-    // asked can be read back.
-    let recording = format!(
-        "printf '%s\\n' \"$5\" >> {questions}\n{}",
-        gh_about(GREEN, "", ""),
-        questions = quoted(&questions),
-    );
+        answering(move |asked| {
+            asked_for
+                .lock()
+                .expect("nothing panics holding it")
+                .push(asked.asking);
+
+            green(asked)
+        })
+    };
 
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &recording,
+        recording,
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -17357,10 +19178,10 @@ async fn a_wrap_up_with_nothing_left_outstanding_finishes_without_waiting_for_a_
     // have happened.
     assert_eq!(
         view.timeline.iter().rev().find_map(|event| match event {
-            TimelineEvent::Moved(moved) => Some(moved.state),
+            TimelineEvent::Moved(moved) => Some(moved.state.clone()),
             _ => None,
         }),
-        Some(Lifecycle::Done),
+        Some("done".to_owned()),
     );
     assert!(
         notices(&view).is_empty(),
@@ -17373,17 +19194,17 @@ async fn a_wrap_up_with_nothing_left_outstanding_finishes_without_waiting_for_a_
         "and nothing was dispatched, because nothing was wrong",
     );
 
-    let asked = std::fs::read_to_string(&questions).unwrap();
-
-    let fields = || asked.lines().flat_map(|asked| asked.split(','));
+    let asked = questions.lock().expect("nothing panics holding it").clone();
 
     assert!(
-        fields().any(|field| field == "mergeable"),
-        "whether it can be merged is asked on every poll: {asked}",
+        asked.contains(&Asking::Checks),
+        "whether it can be merged is asked on every poll, that question carrying \
+         it: {asked:?}",
     );
     assert!(
-        !fields().any(|field| field == "merged" || field == "mergedAt"),
-        "and whether it has been merged is never asked at all: {asked}",
+        !asked.contains(&Asking::Landing),
+        "and where it has got to — whether it has been merged — is never asked \
+         while it is being wrapped up: {asked:?}",
     );
 }
 
@@ -17412,7 +19233,7 @@ async fn a_pull_request_opening_and_a_conversation_finishing_reach_the_devices()
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -17430,7 +19251,7 @@ async fn a_pull_request_opening_and_a_conversation_finishing_reach_the_devices()
     let before = fixture.view().await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     // In the order they happened: the pull request opens the wrap-up, and Done
@@ -17523,7 +19344,7 @@ async fn a_push_service_that_cannot_be_reached_costs_a_notification_and_nothing_
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -17540,7 +19361,7 @@ async fn a_push_service_that_cannot_be_reached_costs_a_notification_and_nothing_
     // Which arrives on its own, at the pace it would have without any of this:
     // a run that waited on the push services would never get here at all.
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -17602,7 +19423,7 @@ async fn a_commit_landing_on_the_pull_request_puts_the_checks_back_to_waiting() 
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_THEN_WAIT),
-        &gh_about(&green_until(&landed), "", ""),
+        gh_about(green_until(&landed), "", ""),
     )
     .await;
 
@@ -17634,7 +19455,7 @@ async fn a_commit_landing_on_the_pull_request_puts_the_checks_back_to_waiting() 
     );
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "so the wrap-up is not over",
     );
 }
@@ -17685,7 +19506,7 @@ async fn a_breakdown_question_reaches_the_human_as_an_ordinary_set() {
 
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Grilling,
+        "grilling",
         "answering a breakdown question moves nothing: the direction is settled, and \
          nothing has been committed yet",
     );
@@ -18381,7 +20202,8 @@ esac
 async fn a_task_cut_off_part_way_through_is_carried_on_when_the_run_starts_again() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("never");
-    let fixture = grilling_spilling(spill, &two_tasks_carrying_on_at(&gate), PULL_REQUEST).await;
+    let fixture =
+        grilling_spilling(spill, &two_tasks_carrying_on_at(&gate), gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -18558,7 +20380,8 @@ esac
 async fn a_session_killed_for_its_memory_is_carried_on_rather_than_stopping_the_run() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("gone");
-    let fixture = grilling_spilling(spill, &a_task_that_runs_out_at(&gate), PULL_REQUEST).await;
+    let fixture =
+        grilling_spilling(spill, &a_task_that_runs_out_at(&gate), gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -18717,7 +20540,7 @@ async fn a_session_killed_for_its_memory_a_third_time_in_a_row_stops_the_run() {
     let fixture = grilling_spilling(
         spill,
         &a_task_that_keeps_running_out_at(&counter, &gate),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -18839,7 +20662,8 @@ async fn a_session_killed_for_its_memory_a_third_time_in_a_row_stops_the_run() {
 async fn a_run_stopped_between_two_tasks_is_re_primed_for_the_next_one() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("go");
-    let fixture = grilling_spilling(spill, &two_tasks_carrying_on_at(&gate), PULL_REQUEST).await;
+    let fixture =
+        grilling_spilling(spill, &two_tasks_carrying_on_at(&gate), gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -18981,7 +20805,7 @@ async fn an_inline_run_cut_off_part_way_through_is_carried_on_when_the_run_start
     let fixture = grilling_spilling(
         tempfile::tempdir().unwrap(),
         &an_inline_run_that_holds(),
-        NO_PULL_REQUEST,
+        no_pull_request(),
     )
     .await;
 
@@ -19074,7 +20898,7 @@ async fn an_inline_run_cut_off_part_way_through_is_carried_on_when_the_run_start
 #[tokio::test]
 async fn a_restart_over_an_inline_run_part_way_through_carries_it_on() {
     let stub = an_inline_run_that_holds();
-    let fixture = grilling_spilling(tempfile::tempdir().unwrap(), &stub, NO_PULL_REQUEST).await;
+    let fixture = grilling_spilling(tempfile::tempdir().unwrap(), &stub, no_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -19094,7 +20918,7 @@ async fn a_restart_over_an_inline_run_part_way_through_carries_it_on() {
 
     let before = outputs(&fixture.view().await).len();
 
-    let _restarted = fixture.restarted(&stub, NO_PULL_REQUEST).await;
+    let _restarted = fixture.restarted(&stub, no_pull_request()).await;
 
     let said = fixture.printed_after(before).await;
 
@@ -19144,7 +20968,7 @@ async fn an_inline_run_found_on_a_pull_request_leaves_nothing_standing_to_be_car
     let spill = tempfile::tempdir().unwrap();
     let opened = spill.path().join("opened-by-hand");
     let gh = gh_opened_by_hand(&opened);
-    let fixture = grilling_spilling(spill, &an_inline_run_that_holds(), &gh).await;
+    let fixture = grilling_spilling(spill, &an_inline_run_that_holds(), gh).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -19167,7 +20991,7 @@ async fn an_inline_run_found_on_a_pull_request_leaves_nothing_standing_to_be_car
 
     let found = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping)
+            (view.state == "wrapping")
                 .then(|| pull_request(view).cloned())
                 .flatten()
         })
@@ -19306,7 +21130,7 @@ esac
 async fn a_roadmap_cut_off_before_it_was_written_is_carried_on_when_the_run_starts_again() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("never");
-    let fixture = grilling_spilling(spill, &a_roadmap_held_at(&gate), NO_PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &a_roadmap_held_at(&gate), no_pull_request()).await;
 
     let grilled = fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -19429,7 +21253,7 @@ async fn a_roadmap_already_written_is_sent_for_its_pull_request_rather_than_carr
     let gate = spill.path().join("go");
     std::fs::write(&gate, "").unwrap();
 
-    let fixture = grilling_spilling(spill, &a_roadmap_held_at(&gate), NO_PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &a_roadmap_held_at(&gate), no_pull_request()).await;
 
     let writing = fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -19556,7 +21380,7 @@ async fn a_restart_over_a_task_session_part_way_through_carries_it_on() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("never");
     let stub = two_tasks_carrying_on_at(&gate);
-    let fixture = grilling_spilling(spill, &stub, PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &stub, gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -19593,7 +21417,7 @@ async fn a_restart_over_a_task_session_part_way_through_carries_it_on() {
 
     let before = outputs(&fixture.view().await).len();
 
-    let _restarted = fixture.restarted(&stub, PULL_REQUEST).await;
+    let _restarted = fixture.restarted(&stub, gh_pull_request()).await;
 
     // The session the second server started, with nobody having pressed
     // anything: a restart takes up everything the last one was driving.
@@ -19639,7 +21463,7 @@ async fn a_restart_over_a_run_left_between_two_tasks_is_re_primed_for_the_next_o
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("go");
     let stub = two_tasks_carrying_on_at(&gate);
-    let fixture = grilling_spilling(spill, &stub, PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &stub, gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -19675,7 +21499,7 @@ async fn a_restart_over_a_run_left_between_two_tasks_is_re_primed_for_the_next_o
 
     let before = outputs(&fixture.view().await).len();
 
-    let _restarted = fixture.restarted(&stub, PULL_REQUEST).await;
+    let _restarted = fixture.restarted(&stub, gh_pull_request()).await;
 
     let said = fixture.printed_after(before).await;
 
@@ -19721,7 +21545,7 @@ async fn a_stop_the_human_decided_on_is_left_for_a_press_across_a_restart() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("never");
     let stub = two_tasks_carrying_on_at(&gate);
-    let fixture = grilling_spilling(spill, &stub, PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &stub, gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -19745,7 +21569,7 @@ async fn a_stop_the_human_decided_on_is_left_for_a_press_across_a_restart() {
 
     let before = outputs(&fixture.view().await).len();
 
-    let _restarted = fixture.restarted(&stub, PULL_REQUEST).await;
+    let _restarted = fixture.restarted(&stub, gh_pull_request()).await;
 
     // Long enough for the second server to have taken up everything it was ever
     // going to take up.
@@ -19864,7 +21688,7 @@ async fn a_follow_up_cut_off_mid_answer_is_carried_on_rather_than_sent_for_a_pul
     let fixture = tinkering_asking(
         spill,
         &a_follow_up_round_that_works_on_the_answers(),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -19901,8 +21725,7 @@ async fn a_follow_up_cut_off_mid_answer_is_carried_on_rather_than_sent_for_a_pul
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "a stop leaves the Conversation where it is",
     );
     assert_eq!(
@@ -19914,7 +21737,7 @@ async fn a_follow_up_cut_off_mid_answer_is_carried_on_rather_than_sent_for_a_pul
     let pool = open_database(&fixture.database).await.unwrap();
 
     assert!(
-        nothing_else(&pool, fixture.id, State::FollowUp)
+        nothing_else(&pool, fixture.id, &State::named("follow-up"))
             .await
             .unwrap(),
         "and the round the human answered carries the Nothing-else mark, which is \
@@ -19965,8 +21788,7 @@ async fn a_follow_up_cut_off_mid_answer_is_carried_on_rather_than_sent_for_a_pul
         "the Timeline says which of the two resumes it was: {notices:?}",
     );
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "and the follow-up is still the follow-up: the job did not change under \
          the resume",
     );
@@ -20093,7 +21915,7 @@ async fn a_carried_on_run_with_an_emptied_backlog_finishes_rather_than_sending_f
     let fixture = grilling_spilling(
         spill,
         A_BACKLOG_WORKED_TO_ITS_FINISH,
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -20859,7 +22681,7 @@ esac
 #[tokio::test]
 async fn a_late_sign_out_carries_the_grilling_it_cut_off_on_by_itself() {
     let spill = tempfile::tempdir().unwrap();
-    let fixture = grilling_spilling(spill, &signs_out_on_the_word(), PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &signs_out_on_the_word(), gh_pull_request()).await;
 
     let first = fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -20969,7 +22791,7 @@ async fn a_login_carrying_a_cut_off_review_on_brings_it_back_to_its_open_ask() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_review_carried_on(&reviews, &dispatched, &review, CARRIES_THE_REVIEW_ON),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -21339,8 +23161,7 @@ async fn a_follow_up_whose_harness_fell_over_mid_round_is_carried_on() {
         "and the Timeline says which of the two resumes it was: {notices:?}",
     );
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "and the follow-up is still the follow-up",
     );
 }
@@ -21432,7 +23253,7 @@ async fn the_sign_out_incident_carries_the_follow_up_on_rather_than_sending_for_
     let fixture = tinkering_asking(
         spill,
         &a_follow_up_round_that_signs_out(),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -21477,8 +23298,7 @@ async fn the_sign_out_incident_carries_the_follow_up_on_rather_than_sending_for_
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "a stop leaves the Conversation where it is",
     );
     assert_eq!(
@@ -21490,7 +23310,7 @@ async fn the_sign_out_incident_carries_the_follow_up_on_rather_than_sending_for_
     let pool = open_database(&fixture.database).await.unwrap();
 
     assert!(
-        nothing_else(&pool, fixture.id, State::FollowUp)
+        nothing_else(&pool, fixture.id, &State::named("follow-up"))
             .await
             .unwrap(),
         "and the round the human answered carries the Nothing-else mark: all \
@@ -21631,7 +23451,7 @@ async fn a_set_held_for_a_carry_on_that_cannot_be_made_is_locked_by_the_launch()
     let fixture = tinkering_asking(
         spill,
         &a_follow_up_round_that_keeps_no_log(),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -21776,6 +23596,160 @@ async fn a_deferred_ask_answered_with_a_companion_restarts_nothing() {
         view.companions[0].mode,
         CompanionMode::ReadWrite,
         "the Answer opened it up all the same",
+    );
+}
+
+/// A grilling that waits, as [`WAITS_AND_CARRIES_ON`] does, and that says when
+/// it is resumed what it was primed with and what it reads at the Skill Pack
+/// `rust-review`'s path.
+const WAITS_AND_READS_A_PACK: &str = r#"
+entry=$(printf '%s' "$PWD" | tr -c 'a-zA-Z0-9' '-')
+mkdir -p "$HOME/.claude/projects/$entry"
+case "$3" in
+--resume)
+    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the answers."}]}}' >> "$HOME/.claude/projects/$entry/$4.jsonl"
+    printf 'carried on\r\n'
+    printf 'prompt=%s\r\n' "$2"
+    printf 'skill=%s\r\n' "$(cat /verkstead/skills/rust-review/reviewing/SKILL.md 2>&1)"
+    sleep 300
+    ;;
+*)
+    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"Per key or per address?"}]}}' > "$HOME/.claude/projects/$entry/$4.jsonl"
+    printf 'the grilling is running\r\n'
+    printf 'before=%s\r\n' "$(cat /verkstead/skills/rust-review/reviewing/SKILL.md 2>&1)"
+    sleep 300
+    ;;
+esac
+"#;
+
+/// **A Skill Pack added on an Answer carries the waiting session on** in a
+/// sandbox that has it mounted and a prompt that lists it (ADR-0028, ADR-0030
+/// *Skill packs*): the grilling that could not read the pack's path when it
+/// asked is ended, resumed with the note, and reads the pack's own text.
+#[tokio::test]
+async fn a_pack_added_on_an_answer_carries_the_waiting_session_on_with_it_mounted() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let fixture = grilling_alongside(WAITS_AND_READS_A_PACK, "askance").await;
+    installing_rust_review(&fixture.app, elsewhere.path()).await;
+
+    let first = fixture
+        .until(|view| output(view).filter(|output| output.lines > 1).map(|o| o.id))
+        .await;
+    let before = fixture.capture(first).await;
+    assert!(
+        !before.contains("Review the Rust."),
+        "the pack is not mounted before it is attached: {before:?}"
+    );
+
+    let set = fixture.ask(ASKED_ALREADY).await;
+
+    let made: verkstead_render::AdditionMade = post(
+        &fixture.app,
+        &format!("/api/ui/sets/{set}/additions"),
+        &serde_json::json!({ "label": "Q1", "pick": { "Pack": { "name": "rust-review" } } }),
+    )
+    .await;
+    assert!(
+        matches!(made, verkstead_render::AdditionMade::Added { .. }),
+        "{made:?}"
+    );
+
+    let answered: Submitted = post(
+        &fixture.app,
+        &format!("/api/ui/sets/{set}/response"),
+        &serde_json::json!({ "answers": [{ "label": "Q1", "selected": 1 }] }),
+    )
+    .await;
+    assert_eq!(answered, Submitted::Accepted);
+
+    let resumed = fixture
+        .until(|view| {
+            outputs(view)
+                .get(1)
+                .filter(|output| output.lines > 2)
+                .map(|output| output.id)
+        })
+        .await;
+
+    let view = fixture.view().await;
+    let waiting = outputs(&view)
+        .into_iter()
+        .find(|output| output.id == first)
+        .unwrap();
+    assert!(!waiting.running, "the session that was waiting was ended");
+
+    let said = fixture.capture(resumed).await.replace("\r\n", "\n");
+    assert!(
+        said.contains("carried on") && said.contains(&format!("verkstead answers {set}")),
+        "the harness was told to resume it, primed with the Set: {said:?}"
+    );
+    assert!(
+        said.contains("the skill pack `rust-review`"),
+        "naming what was added: {said:?}"
+    );
+    assert!(
+        said.contains("# Skill packs")
+            && said.contains(
+                "`rust-review/reviewing`: `/verkstead/skills/rust-review/reviewing/SKILL.md`"
+            ),
+        "the prompt lists it: {said:?}"
+    );
+    assert!(
+        said.contains("Review the Rust."),
+        "and the session reads it at that path: {said:?}"
+    );
+    assert!(
+        sets(&view)
+            .iter()
+            .any(|asked| asked.set_id == set && asked.carried_on),
+        "the line under the Set says it was carried on",
+    );
+}
+
+/// **A Deferred Ask answered with a Skill Pack restarts nothing**: nobody is
+/// idling on it, so the pack lands on the Conversation and reaches its next
+/// session (ADR-0028).
+#[tokio::test]
+async fn a_deferred_ask_answered_with_a_pack_restarts_nothing() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let fixture = grilling_alongside(WAITS_AND_CARRIES_ON, "askance").await;
+    installing_rust_review(&fixture.app, elsewhere.path()).await;
+
+    fixture
+        .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
+        .await;
+
+    let set = fixture.ask_deferred(ASKED_ALREADY).await;
+
+    let made: verkstead_render::AdditionMade = post(
+        &fixture.app,
+        &format!("/api/ui/sets/{set}/additions"),
+        &serde_json::json!({ "label": "Q1", "pick": { "Pack": { "name": "rust-review" } } }),
+    )
+    .await;
+    assert!(
+        matches!(made, verkstead_render::AdditionMade::Added { .. }),
+        "{made:?}"
+    );
+
+    let answered: Submitted = post(
+        &fixture.app,
+        &format!("/api/ui/sets/{set}/response"),
+        &serde_json::json!({ "answers": [{ "label": "Q1", "selected": 1 }] }),
+    )
+    .await;
+    assert_eq!(answered, Submitted::Accepted);
+
+    let view = fixture.view().await;
+    assert_eq!(outputs(&view).len(), 1, "nothing was launched");
+    assert!(outputs(&view)[0].running, "and nothing was ended");
+    assert_eq!(
+        view.skill_packs
+            .iter()
+            .map(|pack| pack.name.as_str())
+            .collect::<Vec<_>>(),
+        ["rust-review"],
+        "the pack is on the Conversation for its next session",
     );
 }
 
@@ -22080,7 +24054,7 @@ async fn closing_ends_the_session_before_the_worktree_goes() {
             "#,
             ticks = quoted(&ticks),
         ),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -22222,8 +24196,7 @@ async fn a_session_that_exits_badly_halts_the_run_with_a_notice() {
          whole of what is waiting",
     );
     assert_eq!(
-        view.state,
-        Lifecycle::Implementing,
+        view.state, "implementing",
         "blocked on you is a badge on an active state, never a state of its own",
     );
     assert!(
@@ -22876,7 +24849,7 @@ mkdir -p "$(dirname "$log")"
 /// Shell that writes `line` into `$log` the way claude 2.1.329 writes a turn
 /// that failed on its login: the turn's answer, an assistant message marked as
 /// an API error. Which is the record a sign-out is read in — see
-/// `crate::signouts::ReadIn` — the terminal drawing the same line again with
+/// `crate::harness::ReadIn` — the terminal drawing the same line again with
 /// every conversation it resumes.
 fn said_in_the_log(line: &str) -> String {
     let record = serde_json::json!({
@@ -22997,7 +24970,7 @@ async fn an_account_that_signs_out_stops_the_run_with_a_log_in_press() {
     assert_eq!(
         notice.log_in,
         Some(verkstead_render::NoticeLogIn {
-            agent_type: verkstead_render::AgentType::Claude,
+            agent_type: verkstead_render::AgentType::CLAUDE,
             profile: implementation.id,
             name: Some("implementation".to_owned()),
         }),
@@ -23158,9 +25131,9 @@ async fn a_login_resumes_every_run_it_unblocks() {
     let stub = signed_out_until_logged_in(spill.path());
     let spilled = spill.path().to_owned();
 
-    let fixture = grilling_spilling(spill, &stub, PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &stub, gh_pull_request()).await;
 
-    let investigating = composed_beside(&fixture, Process::Investigate).await;
+    let investigating = composed_beside(&fixture, processes::investigate()).await;
     grilled(&fixture, investigating).await;
 
     running_out(&fixture).await;
@@ -23285,7 +25258,7 @@ async fn a_sign_out_after_a_fresh_login_resumes_by_itself() {
     let stub = signed_out_after_starting(spill.path());
     let spilled = spill.path().to_owned();
 
-    let fixture = grilling_spilling(spill, &stub, PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &stub, gh_pull_request()).await;
 
     running_out(&fixture).await;
 
@@ -23369,7 +25342,7 @@ async fn a_codex_account_out_of_window_stops_the_run_on_codexs_own_sentence() {
             "You've hit your usage limit. Upgrade to Plus to continue using Codex \
              (https://chatgpt.com/explore/plus)",
         ),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -23818,21 +25791,19 @@ async fn nothing_moves_a_stopped_conversation_onto_another_profile() {
 
     assert_eq!(
         after
-            .grilling_pairing
-            .as_ref()
+            .under("grilling")
             .map(|pairing| pairing.profile.id.clone()),
         before
-            .grilling_pairing
-            .as_ref()
+            .under("grilling")
             .map(|pairing| pairing.profile.id.clone()),
     );
     assert_eq!(
         after
-            .implementation_pairing
-            .map(|pairing| pairing.profile.id),
+            .under("implementation")
+            .map(|pairing| pairing.profile.id.clone()),
         before
-            .implementation_pairing
-            .map(|pairing| pairing.profile.id),
+            .under("implementation")
+            .map(|pairing| pairing.profile.id.clone()),
         "the account that ran out is the account the rest of the run is spent on",
     );
 }
@@ -23895,7 +25866,7 @@ async fn closing_a_run_is_not_something_to_ask_the_human_about() {
         view.blocked_on, None,
         "and a closed Conversation is not blocked on anybody",
     );
-    assert_eq!(view.state, Lifecycle::Closed);
+    assert_eq!(view.state, "closed");
 }
 
 /// A backlog whose task sessions wait at a gate the test opens, so that a press
@@ -23957,7 +25928,7 @@ esac
 async fn stop_lets_the_task_finish_and_halts_before_the_next_one() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("go");
-    let fixture = grilling_spilling(spill, &two_tasks_waiting_at(&gate), PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &two_tasks_waiting_at(&gate), gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -24087,7 +26058,7 @@ async fn stop_lets_the_task_finish_and_halts_before_the_next_one() {
 async fn force_stop_ends_the_session_where_it_stands_and_halts_at_once() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("never");
-    let fixture = grilling_spilling(spill, &two_tasks_waiting_at(&gate), PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &two_tasks_waiting_at(&gate), gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -24298,7 +26269,7 @@ async fn force_stop_as_the_handoff_lands_starts_nothing_behind_the_halt() {
 async fn steering_into_done_with_interrupt_ends_the_session_where_it_stands() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("never");
-    let fixture = grilling_spilling(spill, &two_tasks_waiting_at(&gate), PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &two_tasks_waiting_at(&gate), gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -24338,14 +26309,14 @@ async fn steering_into_done_with_interrupt_ends_the_session_where_it_stands() {
     let view = fixture.view().await;
     let worktree = PathBuf::from(view.worktree.clone().unwrap().path);
 
-    assert_eq!(view.state, Lifecycle::Done);
+    assert_eq!(view.state, "done");
     assert_eq!(
         steered(&view),
         [
-            ("moved", Lifecycle::Grilling),
-            ("moved", Lifecycle::Implementing),
-            ("steer", Lifecycle::Done),
-            ("moved", Lifecycle::Done),
+            ("moved", "grilling"),
+            ("moved", "implementing"),
+            ("steer", "done"),
+            ("moved", "done"),
         ],
         "the human's own Event carrying the target, and the plain move under it",
     );
@@ -24391,7 +26362,7 @@ async fn steering_into_done_with_interrupt_ends_the_session_where_it_stands() {
 async fn steering_into_done_without_interrupt_sees_the_session_out() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("go");
-    let fixture = grilling_spilling(spill, &two_tasks_waiting_at(&gate), PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &two_tasks_waiting_at(&gate), gh_pull_request()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -24450,7 +26421,7 @@ async fn steering_into_done_without_interrupt_sees_the_session_out() {
         worktree.join(".tasks/02-refuse.md").exists(),
         "so the task nothing was launched for is still there",
     );
-    assert_eq!(view.state, Lifecycle::Done);
+    assert_eq!(view.state, "done");
     assert_eq!(
         view.blocked_on, None,
         "and no badge came back on the far side of the session that was seen out",
@@ -24463,12 +26434,12 @@ async fn steering_into_done_without_interrupt_sees_the_session_out() {
 /// Both kinds together, because what a steer leaves is the pair — the human's
 /// own line and the machine's move under it — and a reading that kept only one
 /// of them could not say they stand beside each other.
-fn steered(view: &ConversationView) -> Vec<(&'static str, Lifecycle)> {
+fn steered(view: &ConversationView) -> Vec<(&'static str, &str)> {
     view.timeline
         .iter()
         .filter_map(|event| match event {
-            TimelineEvent::Steer(steer) => Some(("steer", steer.target)),
-            TimelineEvent::Moved(moved) => Some(("moved", moved.state)),
+            TimelineEvent::Steer(steer) => Some(("steer", steer.target.as_str())),
+            TimelineEvent::Moved(moved) => Some(("moved", moved.state.as_str())),
             _ => None,
         })
         .collect()
@@ -24498,7 +26469,7 @@ async fn stop_pressed_with_nothing_running_halts_where_it_stands() {
         stopped.html,
     );
     assert!(
-        stopped.html.contains("Grilling the work"),
+        stopped.html.contains("Grilling"),
         "and what it was that stopped: {:?}",
         stopped.html,
     );
@@ -24732,7 +26703,7 @@ async fn staged_and_settled(fixture: &Grilling) {
     staged(fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 }
 
@@ -24762,7 +26733,7 @@ async fn stage_of(fixture: &Grilling) -> ConversationView {
             let view: ConversationView =
                 get(&fixture.app, &format!("/api/ui/conversations/{}", entry.id)).await;
 
-            if view.state == Lifecycle::Implementing && !notices(&view).is_empty() {
+            if view.state == "implementing" && !notices(&view).is_empty() {
                 return view;
             }
         }
@@ -24800,7 +26771,7 @@ async fn stages_of(fixture: &Grilling, many: usize) -> Vec<ConversationView> {
             let view: ConversationView =
                 get(&fixture.app, &format!("/api/ui/conversations/{}", entry.id)).await;
 
-            if view.state == Lifecycle::Implementing && !notices(&view).is_empty() {
+            if view.state == "implementing" && !notices(&view).is_empty() {
                 working.push(view);
             }
         }
@@ -24936,7 +26907,14 @@ fn waiting_on_checks(view: &ConversationView) -> Vec<&NoticeEvent> {
 /// Which of the two a Notice is, by what it opens with — the rendered markdown
 /// the settling loop writes.
 fn narrowing(notice: &NoticeEvent) -> bool {
-    notice.html.contains("Waiting on checks")
+    notice.html.contains("Waiting on checks") || unwatched(notice)
+}
+
+/// And whether a Notice is the line a wrap-up on a Forge without checks or
+/// review writes saying it doesn't wait on them — a label on a condition, the
+/// way [`narrowing`]'s own is, and read past with it.
+fn unwatched(notice: &NoticeEvent) -> bool {
+    notice.html.contains("so the wrap-up doesn")
 }
 
 /// And whether a Notice is the Rescue's escalation rather than a stop — the one
@@ -24964,7 +26942,7 @@ async fn a_settled_wrap_up_starts_the_next_stage_on_a_conversation_of_its_own() 
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -24979,8 +26957,7 @@ async fn a_settled_wrap_up_starts_the_next_stage_on_a_conversation_of_its_own() 
         "the branch is the stage brief's own name, under the roadmap it belongs to",
     );
     assert_eq!(
-        stage.state,
-        Lifecycle::Implementing,
+        stage.state, "implementing",
         "straight to Implementing: the grilling that would have settled this wrote the brief",
     );
     assert_eq!(
@@ -24990,16 +26967,14 @@ async fn a_settled_wrap_up_starts_the_next_stage_on_a_conversation_of_its_own() 
     );
     assert_eq!(
         stage
-            .implementation_pairing
-            .as_ref()
+            .under("implementation")
             .and_then(|pairing| pairing.profile.name.clone()),
         Some("implementation".to_owned()),
         "under the same Profiles, there being nobody to choose them again",
     );
     assert_eq!(
         stage
-            .grilling_pairing
-            .as_ref()
+            .under("grilling")
             .and_then(|pairing| pairing.profile.name.clone()),
         Some("grilling".to_owned()),
         "the grilling one among them — a stage steered into a second round is \
@@ -25027,11 +27002,11 @@ async fn a_settled_wrap_up_starts_the_next_stage_on_a_conversation_of_its_own() 
             .timeline
             .iter()
             .filter_map(|event| match event {
-                TimelineEvent::Moved(moved) => Some(moved.state),
+                TimelineEvent::Moved(moved) => Some(moved.state.clone()),
                 _ => None,
             })
             .collect::<Vec<_>>(),
-        [Lifecycle::Implementing],
+        ["implementing"],
     );
 
     let said = notices(&stage).join("\n");
@@ -25089,7 +27064,7 @@ async fn a_settled_wrap_up_starts_the_next_stage_on_a_conversation_of_its_own() 
         "the stage plans under the implementation Profile: {prompt:?}",
     );
     assert!(
-        prompt.contains("/verkstead/skills/next-stage/SKILL.md"),
+        prompt.contains("/verkstead/skills/verkstead/next-stage/SKILL.md"),
         "inside the bundled fork of next-stage: {prompt:?}",
     );
     assert!(
@@ -25106,7 +27081,7 @@ async fn a_settled_wrap_up_starts_the_next_stage_on_a_conversation_of_its_own() 
     let working = until_written(&worked).await;
 
     assert!(
-        working.contains("/verkstead/skills/next-task/SKILL.md"),
+        working.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "the stage's backlog is worked by the same runner a feature's is: {working:?}",
     );
 
@@ -25188,7 +27163,7 @@ async fn a_settle_starts_every_ready_stage_of_a_declaring_roadmap() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_ROOTS, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -25212,8 +27187,7 @@ async fn a_settle_starts_every_ready_stage_of_a_declaring_roadmap() {
 
     for stage in &stages {
         assert_eq!(
-            stage.state,
-            Lifecycle::Implementing,
+            stage.state, "implementing",
             "each goes straight to work, the brief being what a grilling would have settled",
         );
         assert!(
@@ -25281,7 +27255,7 @@ async fn a_settle_on_a_roadmap_in_sequence_starts_one_stage() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_ROOTS, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -25339,7 +27313,7 @@ async fn the_settings_say_how_many_stages_of_one_roadmap_start_at_once() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_ROOTS, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -25405,7 +27379,7 @@ async fn a_fourth_ready_stage_waits_for_a_place_and_is_told_so() {
             "",
             TWO_MORE_BRIEFS,
         ),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -25481,7 +27455,7 @@ async fn the_servers_places_hold_a_settle_back_and_never_a_press() {
             "",
             THREE_MORE_BRIEFS,
         ),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -25626,18 +27600,13 @@ async fn the_servers_places_hold_a_settle_back_and_never_a_press() {
             .id
             .clone();
 
-        let pairing = serde_json::json!({
-            "profile_id": profile,
-            "model": format!("claude-{role}-5"),
+        let picked = serde_json::json!({
+            "pairing": { "profile_id": profile, "model": format!("claude-{role}-5") },
         });
-        let picked = match role {
-            "review" => serde_json::json!({ "pairing": pairing }),
-            _ => pairing,
-        };
 
         let chosen: verkstead_render::ProfileChosen = post(
             &fixture.app,
-            &format!("/api/ui/conversations/{adopting}/{role}-pairing"),
+            &format!("/api/ui/conversations/{adopting}/pairings/{role}"),
             &picked,
         )
         .await;
@@ -25660,7 +27629,7 @@ async fn the_servers_places_hold_a_settle_back_and_never_a_press() {
         get(&fixture.app, &format!("/api/ui/conversations/{adopting}")).await;
 
     assert_eq!(fifth.branch, "roadmaps/rate-limiting/05-letting-through");
-    assert_eq!(fifth.state, Lifecycle::Implementing);
+    assert_eq!(fifth.state, "implementing");
     assert!(
         git(
             &fixture.repo(),
@@ -25745,7 +27714,7 @@ esac
         ),
     );
 
-    let fixture = grilling_at_pace(spill, &stub, &gh_about(GREEN, "", ""), pace, &[]).await;
+    let fixture = grilling_at_pace(spill, &stub, gh_about(GREEN, "", ""), pace, &[]).await;
 
     // Five places of its own against four roots, so nothing here is ever waiting
     // on its own roadmap: what holds the fourth back is the server's four.
@@ -25756,7 +27725,7 @@ esac
 
     // And the investigation, started before the roadmap settles so that it is
     // already holding a place when the carry-on counts them.
-    let investigating = composed_beside(&fixture, Process::Investigate).await;
+    let investigating = composed_beside(&fixture, processes::investigate()).await;
 
     grilled(&fixture, investigating).await;
 
@@ -25802,7 +27771,7 @@ esac
 /// Its own function because the tests about the server's places all want the
 /// same thing — a Conversation of another kind beside the fixture's own, holding
 /// one of the four.
-async fn composed_beside(fixture: &Grilling, process: Process) -> i64 {
+async fn composed_beside(fixture: &Grilling, process: ProvidedProcess) -> i64 {
     let started: Started = post(
         &fixture.app,
         "/api/ui/conversations",
@@ -25823,10 +27792,12 @@ async fn composed_beside(fixture: &Grilling, process: Process) -> i64 {
 
     let chosen: verkstead_render::ProfileChosen = post(
         &fixture.app,
-        &format!("/api/ui/conversations/{id}/implementation-pairing"),
+        &format!("/api/ui/conversations/{id}/pairings/implementation"),
         &serde_json::json!({
-            "profile_id": implementation,
-            "model": "claude-implementation-5",
+            "pairing": {
+                "profile_id": implementation,
+                "model": "claude-implementation-5",
+            },
         }),
     )
     .await;
@@ -25959,7 +27930,7 @@ async fn until_let_go(fixture: &Grilling, id: i64) {
         let view: ConversationView =
             get(&fixture.app, &format!("/api/ui/conversations/{id}")).await;
 
-        if view.state == Lifecycle::Done && !view.working && !view.driven {
+        if view.state == "done" && !view.working && !view.driven {
             return;
         }
 
@@ -26049,7 +28020,7 @@ async fn until_settled(fixture: &Grilling, id: i64) {
         let view: ConversationView =
             get(&fixture.app, &format!("/api/ui/conversations/{id}")).await;
 
-        if view.state == Lifecycle::Done {
+        if view.state == "done" {
             return;
         }
 
@@ -26211,7 +28182,7 @@ async fn no_stage_of_a_roadmap_starts_while_the_roadmap_is_being_reviewed() {
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let stages = stages_of(&fixture, 1).await;
@@ -26266,7 +28237,7 @@ async fn a_roadmap_under_review() -> (Grilling, i64) {
         REVIEW_THEN_FIX_AND_IDLE,
     );
 
-    let fixture = grilling_at_pace(spill, &stub, &gh_about(GREEN, "", ""), *LOOKING, &[]).await;
+    let fixture = grilling_at_pace(spill, &stub, gh_about(GREEN, "", ""), *LOOKING, &[]).await;
 
     staged(&fixture).await;
     until_asking(&fixture, &reviews).await;
@@ -26354,7 +28325,7 @@ async fn the_settings_say_how_many_conversations_the_server_runs_at_once() {
     )
     .await;
 
-    assert_eq!(still.state, Lifecycle::Investigating);
+    assert_eq!(still.state, "investigating");
 }
 
 /// A bench whose roadmap's first root is **waiting for the server's one place**,
@@ -26391,7 +28362,7 @@ esac
         roadmap = a_roadmap_then_wraps_up(&planning, &worked, TWO_ROOTS, RECORDS_STACKING, ""),
     );
 
-    let fixture = grilling_at_pace(spill, &stub, &gh_about(GREEN, "", ""), *LOOKING, &[]).await;
+    let fixture = grilling_at_pace(spill, &stub, gh_about(GREEN, "", ""), *LOOKING, &[]).await;
 
     // One place across the whole server, said while the roadmap was being planned
     // — nothing was restarted for it, and nothing had to be.
@@ -26403,7 +28374,7 @@ esac
     // And the investigation, started before the roadmap settles so that it is
     // already holding that one place when the carry-on counts them. A press, so
     // the limit never stood in front of it.
-    let investigating = composed_beside(&fixture, Process::Investigate).await;
+    let investigating = composed_beside(&fixture, processes::investigate()).await;
 
     grilled(&fixture, investigating).await;
 
@@ -26527,7 +28498,7 @@ async fn closing_the_foot_while_a_stage_is_in_flight_says_nothing() {
 /// says is not coming.
 #[tokio::test]
 async fn closing_the_last_stage_in_flight_under_a_closed_foot_says_what_wont_start() {
-    let (fixture, _investigating, _stub) = a_stage_waiting_behind_an_investigation(*BRISKLY).await;
+    let (fixture, investigating, _stub) = a_stage_waiting_behind_an_investigation(*BRISKLY).await;
 
     let stages = stages_of(&fixture, 3).await;
 
@@ -26582,6 +28553,16 @@ async fn closing_the_last_stage_in_flight_under_a_closed_foot_says_what_wont_sta
         5,
         "the roadmap, the investigation and the three stages, and no stage 04",
     );
+
+    // And the investigation is still going, which is what says the place was made
+    // rather than freed: nothing on this server has finished at all.
+    let still: ConversationView = get(
+        &fixture.app,
+        &format!("/api/ui/conversations/{investigating}"),
+    )
+    .await;
+
+    assert_eq!(still.state, "investigating");
 }
 
 /// And a server restarted while a stage was waiting starts it when a place comes
@@ -26628,7 +28609,7 @@ async fn a_restart_starts_the_stage_that_was_waiting_when_a_place_comes_free() {
     // counts a single place, which is what keeps it from starting over the top of
     // three stages it cannot see yet.
     let _restarted = fixture
-        .restarted_at_pace(&stub, &gh_about(GREEN, "", ""), *LOOKING)
+        .restarted_at_pace(&stub, gh_about(GREEN, "", ""), *LOOKING)
         .await;
 
     let stages = stages_of(&fixture, 4).await;
@@ -26743,7 +28724,7 @@ async fn two_roadmaps_waiting_for_a_place(at_once: usize, pace: Pace) -> (Grilli
     let worked = spill.path().join("task-prompts");
 
     let stub = two_roadmaps_an_investigation_and_their_stages(&planning, &worked);
-    let fixture = grilling_at_pace(spill, &stub, &gh_about(GREEN, "", ""), pace, &[]).await;
+    let fixture = grilling_at_pace(spill, &stub, gh_about(GREEN, "", ""), pace, &[]).await;
 
     configure(
         &fixture,
@@ -26752,7 +28733,7 @@ async fn two_roadmaps_waiting_for_a_place(at_once: usize, pace: Pace) -> (Grilli
 
     // The investigation first, so that it is already holding one of the four
     // when the older roadmap settles and the carry-on counts them.
-    let investigating = composed_beside(&fixture, Process::Investigate).await;
+    let investigating = composed_beside(&fixture, processes::investigate()).await;
 
     grilled(&fixture, investigating).await;
     until_working(&fixture, investigating).await;
@@ -26787,7 +28768,7 @@ async fn two_roadmaps_waiting_for_a_place(at_once: usize, pace: Pace) -> (Grilli
     // And the younger roadmap, planned and settled with every place taken. A
     // press starts its grilling over the limit — presses are never held back —
     // and its settle finds nothing free, so both its roots wait.
-    let parity = composed_beside(&fixture, Process::Develop).await;
+    let parity = composed_beside(&fixture, processes::develop()).await;
 
     staged_and_settled_beside(&fixture, parity, "parity").await;
 
@@ -26982,7 +28963,7 @@ async fn a_look_that_started_nothing_does_not_say_a_stage_is_waiting_again() {
     let fixture = grilling_at_pace(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_ROOTS, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
         *LOOKING,
         &[],
     )
@@ -27062,7 +29043,7 @@ async fn every_half_made(fixture: &Grilling) -> Vec<i64> {
             .filter(|entry| entry.id != fixture.id)
             .collect();
 
-        if !rows.is_empty() && rows.iter().all(|entry| entry.state == Lifecycle::Closed) {
+        if !rows.is_empty() && rows.iter().all(|entry| entry.state == "closed") {
             return rows.into_iter().map(|entry| entry.id).collect();
         }
 
@@ -27070,7 +29051,7 @@ async fn every_half_made(fixture: &Grilling) -> Vec<i64> {
             Instant::now() < deadline,
             "a half-made stage Conversation was left running: {:?}",
             rows.iter()
-                .map(|entry| (entry.id, entry.state))
+                .map(|entry| (entry.id, entry.state.clone()))
                 .collect::<Vec<_>>(),
         );
 
@@ -27144,7 +29125,7 @@ async fn a_stage_whose_branch_is_taken_leaves_its_siblings_started() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_ROOTS, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -27210,7 +29191,7 @@ async fn a_roadmap_moving_on_tells_the_devices_which_stage_started() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -27286,7 +29267,7 @@ async fn a_repository_with_no_stacking_recorded_still_stands_its_stage_on_the_pr
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, "", ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -27342,7 +29323,7 @@ async fn a_stage_whose_predecessor_has_landed_comes_off_the_default_branch() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, "", MERGES_THE_PREDECESSOR),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -27406,7 +29387,7 @@ async fn a_stage_is_cut_from_the_highest_settled_stage_of_the_chain() {
             RECORDS_STACKING,
             BRANCHES_A_SIBLING,
         ),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -27550,7 +29531,7 @@ async fn a_stage_start_fetches_origin_before_it_reads_the_default_branch() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, "", ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -27609,7 +29590,7 @@ async fn a_stage_whose_fetch_fails_halts_with_a_notice_and_starts_nothing() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, "", ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -27682,7 +29663,7 @@ async fn a_stage_clears_the_task_list_the_branch_it_stands_on_carried() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, "", LANDS_AND_LEAVES_A_LIST),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -27760,7 +29741,7 @@ async fn a_stage_clears_the_task_list_the_branch_it_stands_on_carried() {
     let prompt = until_written(&planning).await;
 
     assert!(
-        prompt.contains("/verkstead/skills/next-stage/SKILL.md"),
+        prompt.contains("/verkstead/skills/verkstead/next-stage/SKILL.md"),
         "the stage still plans: {prompt:?}",
     );
 }
@@ -27783,7 +29764,7 @@ async fn a_settle_with_no_git_author_starts_no_stage_and_says_so() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -27866,7 +29847,7 @@ async fn a_settle_on_a_repo_whose_author_is_gone_starts_no_stage_and_says_so() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -27920,7 +29901,7 @@ async fn a_stage_inheriting_a_companion_of_another_author_starts_nothing_and_say
     let fixture = grilling_at_pace(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
         *BRISKLY,
         &[("askance", CompanionMode::ReadOnly)],
     )
@@ -27994,7 +29975,7 @@ async fn a_stage_taken_under_its_former_name_starts_nothing_and_says_so() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -28060,7 +30041,7 @@ async fn a_branch_in_a_stages_way_starts_nothing_and_says_which_one() {
     let fixture = grilling_spilling(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -28173,7 +30154,7 @@ async fn a_stage_inherits_the_companion_set_its_roadmap_was_grilled_with() {
     let fixture = grilling_at_pace(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, "", MERGES_THE_PREDECESSOR),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
         *BRISKLY,
         &[
             ("askance", CompanionMode::ReadWrite),
@@ -28289,7 +30270,7 @@ async fn a_stacked_stage_cuts_its_companion_branch_from_the_predecessors() {
     let fixture = grilling_at_pace(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, RECORDS_STACKING, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
         *BRISKLY,
         &[
             ("askance", CompanionMode::ReadWrite),
@@ -28357,7 +30338,7 @@ async fn a_stage_whose_companion_cannot_be_delivered_starts_nothing() {
     let fixture = grilling_at_pace(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, "", ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
         *BRISKLY,
         &[("askance", CompanionMode::ReadWrite)],
     )
@@ -28456,7 +30437,7 @@ async fn a_companion_with_a_branch_in_a_stages_way_halts_it_by_name() {
     let fixture = grilling_at_pace(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, "", ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
         *BRISKLY,
         &[("askance", CompanionMode::ReadWrite)],
     )
@@ -28528,7 +30509,7 @@ async fn a_roadmap_with_every_stage_checked_starts_nothing_and_says_it_is_comple
             RECORDS_STACKING,
             "",
         ),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -28541,7 +30522,7 @@ async fn a_roadmap_with_every_stage_checked_starts_nothing_and_says_it_is_comple
     let before = fixture.view().await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let said = said_by(&fixture).await;
@@ -28611,7 +30592,7 @@ async fn a_finished_roadmap_starts_no_stage_of_another_roadmap_on_the_branch() {
     let fixture = grilling_seeded(
         spill,
         &a_roadmap_beside_another(&planning, &worked),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
         another_effort_already_committed,
     )
     .await;
@@ -28619,7 +30600,7 @@ async fn a_finished_roadmap_starts_no_stage_of_another_roadmap_on_the_branch() {
     staged(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     // The premise, held to rather than assumed: the branch really did touch both
@@ -28754,14 +30735,14 @@ async fn a_branch_that_wrote_two_roadmaps_starts_nothing_and_says_why() {
     let fixture = grilling_spilling(
         spill,
         &two_roadmaps_then_wraps_up(&planning, &worked),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     staged(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let said = said_by(&fixture).await;
@@ -28849,7 +30830,7 @@ async fn a_stage_from_before_the_record_starts_nothing_and_says_so() {
     let fixture = adopting_asking(
         spill,
         &a_stage_planned_and_worked_to_a_finish(&planning, ANNOTATES_THE_STAGE),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -28864,7 +30845,7 @@ async fn a_stage_from_before_the_record_starts_nothing_and_says_so() {
         .unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let said = fixture
@@ -28904,7 +30885,7 @@ async fn an_ordinary_conversation_that_touched_a_roadmap_carries_nothing_on() {
     let fixture = grilling_seeded(
         spill,
         &a_backlog_that_amends_a_roadmap(),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
         another_effort_already_committed,
     )
     .await;
@@ -28912,7 +30893,7 @@ async fn an_ordinary_conversation_that_touched_a_roadmap_carries_nothing_on() {
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -29023,19 +31004,24 @@ sleep 300
 /// write and no grilling to run, so what the human settles is the two Profiles
 /// and then presses once.
 async fn adopting(spill: tempfile::TempDir, stub: &str) -> Grilling {
-    adopting_asking(spill, stub, PULL_REQUEST).await
+    adopting_asking(spill, stub, gh_pull_request()).await
 }
 
 /// The same, with something else where `gh` goes — for the test that carries an
 /// adopted stage the whole way to a settled wrap-up.
-async fn adopting_asking(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn adopting_asking(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     adopting_at_pace(spill, stub, gh, *BRISKLY).await
 }
 
 /// And the same at a pace of the caller's choosing — for the tests about what
 /// the stall sweep makes of a stage that is waiting rather than working, that
 /// being the one thing [`BRISKLY`] deliberately keeps slow.
-async fn adopting_at_pace(spill: tempfile::TempDir, stub: &str, gh: &str, pace: Pace) -> Grilling {
+async fn adopting_at_pace(
+    spill: tempfile::TempDir,
+    stub: &str,
+    gh: Github,
+    pace: Pace,
+) -> Grilling {
     let bench = bench_at_pace(spill, stub, gh, pace, None).await;
 
     a_roadmap_already_committed(&bench.repo);
@@ -29085,14 +31071,14 @@ const A_TAKEN_UP_BRIEF: &str = "# Rate limiting for the public API\n\nA token bu
 /// branch lives on origin, and a checkout that never fetched knows nothing about
 /// it. So the branch is made, pushed and then dropped locally: what the press
 /// finds is exactly what a fresh clone would, which is the ordinary case.
-async fn taking_up(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn taking_up(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     taking_up_however_reviewed(
         spill,
         stub,
         gh,
         *BRISKLY,
         Pickers::UnderEveryPairing,
-        Process::Review,
+        processes::review(),
         "",
     )
     .await
@@ -29100,14 +31086,14 @@ async fn taking_up(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
 
 /// The same with the Review picker moved onto the row that runs nothing, which
 /// is the take-up that wraps up without a review.
-async fn taking_up_unreviewed(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn taking_up_unreviewed(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     taking_up_however_reviewed(
         spill,
         stub,
         gh,
         *BRISKLY,
         Pickers::Unreviewed,
-        Process::Review,
+        processes::review(),
         "",
     )
     .await
@@ -29121,7 +31107,7 @@ async fn taking_up_unreviewed(spill: tempfile::TempDir, stub: &str, gh: &str) ->
 /// One role rather than two, an Agent control of its own and no Review picker at
 /// all — see [`Bench::the_one_an_investigation_runs_under`]. Everything else about
 /// the press is the Review's own, this being one take-up.
-async fn taking_up_to_fix(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn taking_up_to_fix(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     taking_up_to_fix_at_pace(spill, stub, gh, *BRISKLY).await
 }
 
@@ -29131,7 +31117,7 @@ async fn taking_up_to_fix(spill: tempfile::TempDir, stub: &str, gh: &str) -> Gri
 /// Which is what the Resolve-conflicts press needs standing behind it: the press
 /// is offered on what the record says about the merge, and nothing but that
 /// sweep writes it down once the work is finished with.
-async fn taking_up_to_fix_landing(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn taking_up_to_fix_landing(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     taking_up_to_fix_at_pace(spill, stub, gh, *LANDING).await
 }
 
@@ -29139,7 +31125,7 @@ async fn taking_up_to_fix_landing(spill: tempfile::TempDir, stub: &str, gh: &str
 async fn taking_up_to_fix_at_pace(
     spill: tempfile::TempDir,
     stub: &str,
-    gh: &str,
+    gh: Github,
     pace: Pace,
 ) -> Grilling {
     taking_up_however_reviewed(
@@ -29148,7 +31134,7 @@ async fn taking_up_to_fix_at_pace(
         gh,
         pace,
         Pickers::UnderEveryPairing,
-        Process::FixMergeIssues,
+        processes::fix_merge_issues(),
         "",
     )
     .await
@@ -29160,14 +31146,14 @@ async fn taking_up_to_fix_at_pace(
 /// Written before the press rather than after it, which is what makes it a fact
 /// about the whole wrap-up: the switch is read at the moment the work settles,
 /// and a test that wrote it afterwards would be racing its own fixture.
-async fn taking_up_sharing(spill: tempfile::TempDir, stub: &str, gh: &str) -> Grilling {
+async fn taking_up_sharing(spill: tempfile::TempDir, stub: &str, gh: Github) -> Grilling {
     taking_up_however_reviewed(
         spill,
         stub,
         gh,
         *BRISKLY,
         Pickers::UnderEveryPairing,
-        Process::Review,
+        processes::review(),
         "share_on_done: true\n",
     )
     .await
@@ -29182,10 +31168,10 @@ async fn taking_up_sharing(spill: tempfile::TempDir, stub: &str, gh: &str) -> Gr
 async fn taking_up_however_reviewed(
     spill: tempfile::TempDir,
     stub: &str,
-    gh: &str,
+    gh: Github,
     pace: Pace,
     pickers: Pickers,
-    process: Process,
+    process: ProvidedProcess,
     config: &str,
 ) -> Grilling {
     let bench = bench_at_pace(spill, stub, gh, pace, None).await;
@@ -29209,7 +31195,7 @@ async fn taking_up_however_reviewed(
         panic!("expected the Conversation to start, got {started:?}");
     };
 
-    if process == Process::FixMergeIssues {
+    if process == processes::fix_merge_issues() {
         bench.the_one_an_investigation_runs_under(id).await;
     } else {
         bench.the_two_a_wrap_up_runs_under(id).await;
@@ -29276,11 +31262,11 @@ async fn taking_up_however_reviewed(
 async fn reviewing_a_branch(
     spill: tempfile::TempDir,
     stub: &str,
-    gh: &str,
+    gh: Github,
     base: Option<&str>,
     standing: Option<&str>,
     holder: Option<Holder<'_>>,
-    process: Process,
+    process: ProvidedProcess,
 ) -> Grilling {
     let bench = bench(spill, stub, gh).await;
 
@@ -29324,7 +31310,7 @@ async fn reviewing_a_branch(
         panic!("expected the Conversation to start, got {started:?}");
     };
 
-    if process == Process::FixMergeIssues {
+    if process == processes::fix_merge_issues() {
         bench.the_one_an_investigation_runs_under(id).await;
     } else {
         bench.the_two_a_wrap_up_runs_under(id).await;
@@ -29430,18 +31416,18 @@ async fn a_review_of_a_branch_sends_one_session_for_the_pull_request_it_is_owed(
     let fixture = reviewing_a_branch(
         spill,
         &a_submit_that_opens_against_what_it_was_told(&opened, &told_to),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
         Some("release/2.1"),
         None,
         None,
-        Process::Review,
+        processes::review(),
     )
     .await;
 
     // Wrapping at the press, before anything has opened anything: the move is the
     // take-up's own.
     let view = fixture.view().await;
-    assert_eq!(view.state, Lifecycle::Wrapping);
+    assert_eq!(view.state, "wrapping");
     assert_eq!(
         pull_request(&view),
         None,
@@ -29461,19 +31447,18 @@ async fn a_review_of_a_branch_sends_one_session_for_the_pull_request_it_is_owed(
         "the pull request the session opened is the one it wraps up",
     );
     assert_eq!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "which it was already: the record arrived beside the wrap-up rather than starting one",
     );
     assert_eq!(
         view.timeline
             .iter()
             .filter_map(|event| match event {
-                TimelineEvent::Moved(moved) => Some(moved.state),
+                TimelineEvent::Moved(moved) => Some(moved.state.clone()),
                 _ => None,
             })
             .collect::<Vec<_>>(),
-        [Lifecycle::Wrapping],
+        ["wrapping"],
         "so there is one move on the Timeline and not two",
     );
     assert_eq!(
@@ -29527,18 +31512,18 @@ async fn a_fix_merge_issues_over_a_branch_sends_the_one_session_it_is_owed() {
     let fixture = reviewing_a_branch(
         spill,
         &a_submit_that_opens_against_what_it_was_told(&opened, &told_to),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
         Some("release/2.1"),
         None,
         None,
-        Process::FixMergeIssues,
+        processes::fix_merge_issues(),
     )
     .await;
 
     // Wrapping at the press and on no pull request: the move is the take-up's
     // own, there being no record of one arriving to make it.
     let view = fixture.view().await;
-    assert_eq!(view.state, Lifecycle::Wrapping);
+    assert_eq!(view.state, "wrapping");
     assert_eq!(
         pull_request(&view),
         None,
@@ -29580,37 +31565,24 @@ async fn a_fix_merge_issues_over_a_branch_sends_the_one_session_it_is_owed() {
 /// the work sits on, `#41` the branch itself, and `#42` above it. Which is what
 /// a bare branch inside a stack looks like — the work is a link of a chain and
 /// nobody had opened its own pull request yet.
-fn gh_listing_a_stack(opened: &Path) -> String {
-    format!(
-        r#"
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then
-    printf '[{{"number":40,"title":"Stage 01","url":"https://github.com/tobico/verkstead/pull/40","headRefName":"stage-01","baseRefName":"main","isCrossRepository":false}},'
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"stage-01","isCrossRepository":false}},'
-    printf '{{"number":42,"title":"Stage 03","url":"https://github.com/tobico/verkstead/pull/42","headRefName":"stage-03","baseRefName":"rate-limiting","isCrossRepository":false}}]'
-    exit 0
-fi
-if [ ! -f {opened} ]; then
-    printf 'no pull requests found for branch "%s"\n' "$3" >&2
-    exit 1
-fi
-case "$5" in
-*statusCheckRollup*)
-    printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[]}}'
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[]}}'
-    ;;
-*comments*)
-    printf '{{"comments":[],"reviews":[]}}'
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"stage-01","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#,
-        opened = quoted(opened),
-    )
+fn gh_listing_a_stack(opened: &Path) -> Github {
+    let opened = opened.to_owned();
+
+    answering(move |asked| match asked.asking {
+        Asking::Open => Said::Open(
+            THE_STACK
+                .iter()
+                .map(|&(number, ..)| of_the_stack(number))
+                .collect(),
+        ),
+        _ if !opened.is_file() => Said::Nothing,
+        Asking::Checks => Said::About(PullRequest {
+            mergeable: "MERGEABLE".to_owned(),
+            ..of_the_stack(41)
+        }),
+        Asking::OnTheDiff => Said::Nothing,
+        _ => Said::About(of_the_stack(asked.number.unwrap_or(41))),
+    })
 }
 
 /// A Conversation to stand on a link of the chain, which is what a stack
@@ -29687,9 +31659,16 @@ async fn stood_on_by_a_finished_conversation(bench: &Bench, holder: Holder<'_>) 
         .await
         .unwrap();
 
-    verkstead_server::store::start_grilling(&pool, id, "c0ffee", &at, &[])
-        .await
-        .unwrap();
+    verkstead_server::store::start_in(
+        &pool,
+        id,
+        &verkstead_server::store::State::named("grilling"),
+        "c0ffee",
+        &at,
+        &[],
+    )
+    .await
+    .unwrap();
 
     // And the pull request its work went onto, which is what makes it the
     // Conversation that link *belongs to* rather than merely one standing in the
@@ -29707,6 +31686,7 @@ async fn stood_on_by_a_finished_conversation(bench: &Bench, holder: Holder<'_>) 
             base: Some("main".to_owned()),
             repo: None,
         },
+        &verkstead_server::store::State::named("wrapping"),
     )
     .await
     .unwrap();
@@ -29764,11 +31744,11 @@ async fn a_bare_branch_inside_a_stack_is_walked_when_its_pull_request_arrives() 
     let fixture = reviewing_a_branch(
         spill,
         &a_submit_that_opens_against_what_it_was_told(&opened, &told_to),
-        &gh_listing_a_stack(&opened),
+        gh_listing_a_stack(&opened),
         None,
         None,
         None,
-        Process::FixMergeIssues,
+        processes::fix_merge_issues(),
     )
     .await;
 
@@ -29881,13 +31861,13 @@ async fn a_bare_branch_whose_stack_somebody_is_standing_on_stops_the_run() {
     let fixture = reviewing_a_branch(
         spill,
         &a_submit_that_opens_against_what_it_was_told(&opened, &told_to),
-        &gh_listing_a_stack(&opened),
+        gh_listing_a_stack(&opened),
         None,
         // The link under this branch, checked out in a worktree that is nobody's
         // here — which is what a human's own clone of the stage below looks like.
         Some("stage-01"),
         None,
-        Process::FixMergeIssues,
+        processes::fix_merge_issues(),
     )
     .await;
 
@@ -29942,7 +31922,7 @@ async fn a_bare_branch_whose_stack_a_finished_conversation_stands_on_carries_on(
     let fixture = reviewing_a_branch(
         spill,
         &a_submit_that_opens_against_what_it_was_told(&opened, &told_to),
-        &gh_listing_a_stack(&opened),
+        gh_listing_a_stack(&opened),
         None,
         None,
         // The stage below, which is a Conversation of its own that has finished
@@ -29953,7 +31933,7 @@ async fn a_bare_branch_whose_stack_a_finished_conversation_stands_on_carries_on(
             number: 40,
             holding: false,
         }),
-        Process::FixMergeIssues,
+        processes::fix_merge_issues(),
     )
     .await;
 
@@ -30043,7 +32023,7 @@ async fn a_bare_branch_whose_stack_holds_uncommitted_changes_stops_the_run() {
     let fixture = reviewing_a_branch(
         spill,
         &a_submit_that_opens_against_what_it_was_told(&opened, &told_to),
-        &gh_listing_a_stack(&opened),
+        gh_listing_a_stack(&opened),
         None,
         None,
         Some(Holder {
@@ -30051,7 +32031,7 @@ async fn a_bare_branch_whose_stack_holds_uncommitted_changes_stops_the_run() {
             number: 40,
             holding: true,
         }),
-        Process::FixMergeIssues,
+        processes::fix_merge_issues(),
     )
     .await;
 
@@ -30108,11 +32088,11 @@ async fn a_review_of_a_branch_whose_session_opens_none_stops_and_resume_is_anoth
     let fixture = reviewing_a_branch(
         spill,
         &a_tinker_whose_submit_stops_short_once(&opened, &asked_twice),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
         None,
         None,
         None,
-        Process::Review,
+        processes::review(),
     )
     .await;
 
@@ -30124,7 +32104,7 @@ async fn a_review_of_a_branch_whose_session_opens_none_stops_and_resume_is_anoth
         .until(|view| (!notices_since_the_take_up(view).is_empty()).then(|| view.clone()))
         .await;
 
-    assert_eq!(view.state, Lifecycle::Wrapping);
+    assert_eq!(view.state, "wrapping");
     assert_eq!(pull_request(&view), None);
     assert_eq!(
         sessions_on(&fixture, "submitting/SKILL.md").await,
@@ -30187,7 +32167,7 @@ esac
 
     let view = fixture.view().await;
 
-    assert_eq!(view.state, Lifecycle::Wrapping);
+    assert_eq!(view.state, "wrapping");
     assert_eq!(
         pull_request(&view)
             .expect("a Review of a pull request pins it at the press")
@@ -30216,7 +32196,7 @@ esac
 /// The same workbench with the Target naming the open pull request rather than the
 /// branch, for the one test that is about the other half of the press.
 async fn reviewing_a_pull_request(spill: tempfile::TempDir, stub: &str) -> Grilling {
-    let bench = bench(spill, stub, THE_PULL_REQUEST_NUMBERED).await;
+    let bench = bench(spill, stub, the_pull_request_numbered()).await;
 
     cloned(&bench);
     somebody_elses_branch(&bench.repo, "rate-limiting");
@@ -30236,7 +32216,7 @@ async fn reviewing_a_pull_request(spill: tempfile::TempDir, stub: &str) -> Grill
     let picked: ProcessPicked = post(
         &bench.app,
         &format!("/api/ui/conversations/{id}/process"),
-        &serde_json::json!({ "process": Process::Review }),
+        &serde_json::json!({ "process": processes::review() }),
     )
     .await;
     assert_eq!(picked, ProcessPicked::Picked);
@@ -30262,30 +32242,16 @@ async fn reviewing_a_pull_request(spill: tempfile::TempDir, stub: &str) -> Grill
     bench.holding(id)
 }
 
-/// A `gh` that answers about a pull request by *number*, which is what a Review's
-/// press asks — and about the branch afterwards, which is what the wrap-up's
-/// watchers ask.
-const THE_PULL_REQUEST_NUMBERED: &str = r#"
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then printf '[]'; exit 0; fi
-case "$5" in
-*headRefName*)
-    printf '{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}'
-    ;;
-*statusCheckRollup*)
-    printf '{"mergeable":"MERGEABLE","statusCheckRollup":[]}'
-    ;;
-*commits*)
-    printf '{"commits":[],"comments":[]}'
-    ;;
-*comments*)
-    printf '{"comments":[],"reviews":[]}'
-    ;;
-*)
-    printf '{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"%s"}' "$3"
-    ;;
-esac
-"#;
+/// A GitHub that answers about a pull request by *number*, which is what a
+/// Review's press asks — and about the branch afterwards, which is what the
+/// wrap-up's watchers ask.
+fn the_pull_request_numbered() -> Github {
+    answering(|asked| match asked.asking {
+        Asking::Checks => Said::About(merging()),
+        Asking::Open | Asking::OnTheDiff => Said::Nothing,
+        _ => Said::About(merging()),
+    })
+}
 
 /// Put a pull request's head branch on the upstream and take it off here, which
 /// is what a branch somebody else opened a pull request from looks like from
@@ -30331,8 +32297,7 @@ async fn adopting_a_roadmap_starts_its_next_stage_with_a_planning_session() {
         "the branch is the stage brief's own name, under the roadmap it belongs to",
     );
     assert_eq!(
-        view.state,
-        Lifecycle::Implementing,
+        view.state, "implementing",
         "straight to Implementing: the human's press stands in for the stage before it",
     );
 
@@ -30380,7 +32345,7 @@ async fn adopting_a_roadmap_starts_its_next_stage_with_a_planning_session() {
         "an adopted stage plans under the implementation Profile: {prompt:?}",
     );
     assert!(
-        prompt.contains("/verkstead/skills/next-stage/SKILL.md"),
+        prompt.contains("/verkstead/skills/verkstead/next-stage/SKILL.md"),
         "inside the bundled fork of next-stage: {prompt:?}",
     );
     assert!(
@@ -30463,7 +32428,7 @@ async fn resuming_a_stage_that_never_planned_runs_the_planning_again() {
     let fixture = adopting_asking(
         spill,
         &plans_nothing_then_plans(&planning, &worked, &remembered),
-        NO_PULL_REQUEST,
+        no_pull_request(),
     )
     .await;
 
@@ -30518,7 +32483,7 @@ async fn resuming_a_stage_that_never_planned_runs_the_planning_again() {
         "the planning ran twice and no more: {planned:?}",
     );
     assert!(
-        prompts(&planned)[1].contains("/verkstead/skills/next-stage/SKILL.md"),
+        prompts(&planned)[1].contains("/verkstead/skills/verkstead/next-stage/SKILL.md"),
         "the second one is the fork of next-stage as well: {planned:?}",
     );
     assert!(
@@ -30529,13 +32494,13 @@ async fn resuming_a_stage_that_never_planned_runs_the_planning_again() {
     // And the run carried on from what the planning committed, which is what a
     // stage's first step landing means: the backlog is worked from here.
     assert!(
-        started.contains("/verkstead/skills/next-task/SKILL.md"),
+        started.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "the backlog it wrote is being worked: {started:?}",
     );
 
     let view = fixture.view().await;
 
-    assert_eq!(view.state, Lifecycle::Implementing);
+    assert_eq!(view.state, "implementing");
     assert!(
         view.blocked_on.is_none(),
         "and nothing is waiting on the human any more: the press took the stop away",
@@ -30574,7 +32539,7 @@ async fn a_stage_that_never_planned_is_carried_on_as_its_planning_and_not_as_a_f
     let fixture = adopting_asking(
         spill,
         &plans_nothing_then_plans(&planning, &worked, &remembered),
-        NO_PULL_REQUEST,
+        no_pull_request(),
     )
     .await;
 
@@ -30628,17 +32593,17 @@ async fn a_stage_that_never_planned_is_carried_on_as_its_planning_and_not_as_a_f
          of: {planned:?}",
     );
     assert!(
-        prompts(&planned)[1].contains("/verkstead/skills/next-stage/SKILL.md"),
+        prompts(&planned)[1].contains("/verkstead/skills/verkstead/next-stage/SKILL.md"),
         "in the fork of next-stage as the first was: {planned:?}",
     );
 
     assert!(
-        started.contains("/verkstead/skills/next-task/SKILL.md"),
+        started.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "and the backlog it wrote is worked from there, the planning's own \
          landing having been seen out: {started:?}",
     );
 
-    assert_eq!(fixture.view().await.state, Lifecycle::Implementing);
+    assert_eq!(fixture.view().await.state, "implementing");
 }
 
 /// A stage whose planning session writes claude's log, puts its breakdown to the
@@ -30710,7 +32675,8 @@ async fn a_stage_planning_cut_off_by_a_sign_out_is_carried_on_to_read_its_answer
     let spill = tempfile::tempdir().unwrap();
     let worked = spill.path().join("task-prompts");
 
-    let fixture = adopting_asking(spill, &plans_until_it_signs_out(&worked), NO_PULL_REQUEST).await;
+    let fixture =
+        adopting_asking(spill, &plans_until_it_signs_out(&worked), no_pull_request()).await;
 
     // Waited for as the Notice the Conversation is blocked on rather than as the
     // last one written: an adopted stage says what it was adopted from before
@@ -30778,7 +32744,7 @@ async fn a_stage_planning_cut_off_by_a_sign_out_is_carried_on_to_read_its_answer
     let started = until_written_saying(&worked, "next-task").await;
 
     assert!(
-        started.contains("/verkstead/skills/next-task/SKILL.md"),
+        started.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "the backlog the carried planning wrote is worked from there: {started:?}",
     );
 }
@@ -30879,14 +32845,14 @@ async fn an_adopted_stage_that_settles_starts_the_stage_after_it() {
     let fixture = adopting_asking(
         spill,
         &a_stage_planned_and_worked_to_a_finish(&planning, ANNOTATES_THE_STAGE),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     // The adopted stage runs itself the rest of the way with nothing pressed:
     // planned, worked, finished, reviewed, green.
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert!(
@@ -30903,8 +32869,7 @@ async fn an_adopted_stage_that_settles_starts_the_stage_after_it() {
         "the stage after the adopted one, on a branch of its own",
     );
     assert_eq!(
-        next.state,
-        Lifecycle::Implementing,
+        next.state, "implementing",
         "started the ordinary way, by the stage before it settling",
     );
     assert_eq!(
@@ -30987,12 +32952,12 @@ async fn a_settled_stage_the_roadmap_says_nothing_about_is_still_done() {
     let fixture = adopting_asking(
         spill,
         &a_stage_planned_and_worked_to_a_finish(&planning, ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let next = stage_of(&fixture).await;
@@ -31030,7 +32995,7 @@ async fn a_stage_away_from_home_settles_and_starts_nothing_here() {
     let fixture = adopting_at_pace(
         spill,
         &a_stage_planned_and_worked_to_a_finish(&planning, ANNOTATES_THE_STAGE),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
         *LOOKING,
     )
     .await;
@@ -31038,7 +33003,7 @@ async fn a_stage_away_from_home_settles_and_starts_nothing_here() {
     // Past its join first: a stage away from home asks home whether it may join,
     // and the home named below is nowhere, so it would wait on it for ever.
     fixture
-        .until(|view| (view.state == Lifecycle::Wrapping).then_some(()))
+        .until(|view| (view.state == "wrapping").then_some(()))
         .await;
 
     // Born on another device, and moved here: a copy away from its home.
@@ -31055,7 +33020,7 @@ async fn a_stage_away_from_home_settles_and_starts_nothing_here() {
     .unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     // The settle that follows Done, and a good many looks after it.
@@ -31089,7 +33054,7 @@ async fn a_stage_that_came_home_settles_and_starts_the_next_here() {
     let fixture = adopting_asking(
         spill,
         &a_stage_planned_and_worked_to_a_finish(&planning, ANNOTATES_THE_STAGE),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -31110,7 +33075,7 @@ async fn a_stage_that_came_home_settles_and_starts_the_next_here() {
     verkstead_store::live_here(&pool, fixture.id).await.unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let next = stage_of(&fixture).await;
@@ -31159,12 +33124,12 @@ async fn a_settle_on_a_badly_declaring_roadmap_starts_nothing_and_says_why() {
     let fixture = adopting_asking(
         spill,
         &a_stage_planned_and_worked_to_a_finish(&planning, DECLARES_BADLY),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let said = fixture
@@ -31299,6 +33264,7 @@ async fn a_stage_of_the_roadmap(fixture: &Grilling, repo_id: i64, label: &str) -
     verkstead_store::start_stage(
         &pool,
         id,
+        &verkstead_store::State::named("implementing"),
         "c0ffee",
         Path::new("/data/worktrees/by-hand"),
         None,
@@ -31336,6 +33302,7 @@ async fn joins_the_chain(fixture: &Grilling, repo_id: i64, id: i64, label: &str,
             base: None,
             repo: None,
         },
+        &verkstead_store::State::named("wrapping"),
     )
     .await
     .unwrap();
@@ -31372,7 +33339,7 @@ async fn a_stage_queued_to_join(fixture: &Grilling, repo_id: i64, label: &str) -
 async fn settles(fixture: &Grilling, id: i64) {
     let pool = open_database(&fixture.database).await.unwrap();
 
-    verkstead_store::set_state(&pool, id, verkstead_store::Lifecycle::Done)
+    verkstead_store::set_state(&pool, id, verkstead_store::State::done())
         .await
         .unwrap();
 }
@@ -31403,7 +33370,7 @@ async fn a_stage_waits_to_join_while_a_stage_in_its_chain_has_not_settled() {
     let fixture = adopting_at_pace(
         spill,
         &a_stage_worked_to_its_finish(&worked, &gate),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
         *SWEEPING,
     )
     .await;
@@ -31446,9 +33413,8 @@ async fn a_stage_waits_to_join_while_a_stage_in_its_chain_has_not_settled() {
         "which the card says as a label beside the state",
     );
     assert_eq!(
-        view.state,
-        Lifecycle::Implementing,
-        "a condition of Implementing rather than a state: the Lifecycle is untouched",
+        view.state, "implementing",
+        "a condition of Implementing rather than a state: the state word is untouched",
     );
     assert!(
         fixture.row().await.waiting_to_join,
@@ -31497,7 +33463,7 @@ async fn a_stage_waits_to_join_while_a_stage_in_its_chain_has_not_settled() {
     until_written_saying(&worked, "finished=yes").await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert!(
@@ -31525,7 +33491,7 @@ async fn a_restarted_server_takes_a_held_stage_up_and_holds_it_again() {
     let gate = spill.path().join("go");
     let stub = a_stage_worked_to_its_finish(&worked, &gate);
 
-    let fixture = adopting_asking(spill, &stub, &gh_about(GREEN, "", "")).await;
+    let fixture = adopting_asking(spill, &stub, gh_about(GREEN, "", "")).await;
 
     let repo_id = fixture.view().await.repo.id;
 
@@ -31541,7 +33507,7 @@ async fn a_restarted_server_takes_a_held_stage_up_and_holds_it_again() {
     // takes up everything it was left driving, and this stage is one of them:
     // its boxes are all ticked, so what it is taken up to is the finish — and
     // the chain below it is where it was.
-    let restarted = fixture.restarted(&stub, &gh_about(GREEN, "", "")).await;
+    let restarted = fixture.restarted(&stub, gh_about(GREEN, "", "")).await;
 
     let deadline = Instant::now() + *PATIENCE;
 
@@ -31563,9 +33529,8 @@ async fn a_restarted_server_takes_a_held_stage_up_and_holds_it_again() {
     };
 
     assert_eq!(
-        held.state,
-        Lifecycle::Implementing,
-        "held where it stood, with the Lifecycle untouched",
+        held.state, "implementing",
+        "held where it stood, with the state word untouched",
     );
     assert!(
         !std::fs::read_to_string(&worked)
@@ -31595,14 +33560,14 @@ async fn a_roadmap_run_in_order_holds_no_stage_at_its_finish() {
     let fixture = adopting_asking(
         spill,
         &a_stage_planned_and_worked_to_a_finish(&planning, ANNOTATES_THE_STAGE),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     // Stage 01, planned, worked, finished and settled — which is what puts it
     // in the chain, and what starts the stage after it.
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let next = stage_of(&fixture).await;
@@ -31612,7 +33577,7 @@ async fn a_roadmap_run_in_order_holds_no_stage_at_its_finish() {
         let view: ConversationView =
             get(&fixture.app, &format!("/api/ui/conversations/{}", next.id)).await;
 
-        if view.state == Lifecycle::Done {
+        if view.state == "done" {
             break view;
         }
 
@@ -31736,14 +33701,14 @@ async fn the_finish_of_a_stage_is_told_the_chain_it_joins_before_it_pushes() {
     let fixture = adopting_asking(
         spill,
         &a_stage_finished_saying_what_it_was_told(&planning, &finishing, ANNOTATES_THE_STAGE),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     // Stage 01, planned, worked, finished and settled — which is what puts it in
     // the chain, and what starts the stage after it.
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let below = fixture.view().await.branch;
@@ -31754,7 +33719,7 @@ async fn the_finish_of_a_stage_is_told_the_chain_it_joins_before_it_pushes() {
         let view: ConversationView =
             get(&fixture.app, &format!("/api/ui/conversations/{}", next.id)).await;
 
-        if view.state == Lifecycle::Done {
+        if view.state == "done" {
             break view;
         }
 
@@ -31834,7 +33799,7 @@ async fn a_stage_waits_its_turn_behind_the_stage_whose_tasks_finished_first() {
     let gate = spill.path().join("go");
     let stub = a_stage_worked_to_its_finish(&worked, &gate);
 
-    let fixture = adopting_asking(spill, &stub, &gh_about(GREEN, "", "")).await;
+    let fixture = adopting_asking(spill, &stub, gh_about(GREEN, "", "")).await;
 
     let repo_id = fixture.view().await.repo.id;
 
@@ -31871,7 +33836,7 @@ async fn a_stage_waits_its_turn_behind_the_stage_whose_tasks_finished_first() {
     // A second server over the same database, which is what a restart is. The
     // queue is where it was, so the stage is taken up and held again rather than
     // let in ahead of the one whose tasks finished first.
-    let restarted = fixture.restarted(&stub, &gh_about(GREEN, "", "")).await;
+    let restarted = fixture.restarted(&stub, gh_about(GREEN, "", "")).await;
 
     let deadline = Instant::now() + *PATIENCE;
 
@@ -31947,7 +33912,7 @@ async fn a_taken_up_pull_request_is_reviewed_on_the_edited_brief_and_what_was_sa
     let fixture = taking_up(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(STILL_RUNNING, THREE_COMMENTS, ""),
+        gh_about(STILL_RUNNING, THREE_COMMENTS, ""),
     )
     .await;
 
@@ -31977,8 +33942,7 @@ async fn a_taken_up_pull_request_is_reviewed_on_the_edited_brief_and_what_was_sa
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "which is the state the press landed it in",
     );
 
@@ -32012,7 +33976,7 @@ async fn a_taken_up_pull_request_with_no_review_answers_what_was_said_on_it() {
     let fixture = taking_up_unreviewed(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_AND_FIND_NOTHING),
-        &gh_about(STILL_RUNNING, THREE_COMMENTS, ""),
+        gh_about(STILL_RUNNING, THREE_COMMENTS, ""),
     )
     .await;
 
@@ -32056,7 +34020,7 @@ async fn a_restarted_server_watches_a_taken_up_pull_request_again() {
     let fixture = taking_up(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        CHECKS_UNASKABLE,
+        checks_unaskable(),
     )
     .await;
 
@@ -32068,7 +34032,7 @@ async fn a_restarted_server_watches_a_taken_up_pull_request_again() {
     let _restarted = fixture
         .restarted(
             &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-            &gh_checking("SUCCESS"),
+            gh_checking("SUCCESS"),
         )
         .await;
 
@@ -32111,12 +34075,12 @@ async fn a_taken_up_pull_request_settles_to_done_and_reaches_for_the_share() {
     let fixture = taking_up_sharing(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert_eq!(
@@ -32166,9 +34130,9 @@ async fn a_review_that_split_work_out_of_a_take_up_builds_it_and_wraps_up_again(
     let once = spill.path().join("split-written");
 
     let stub = a_backlog_then_wraps_up(&reviews, &dispatched, &review_then_split(&once, ""));
-    let gh = gh_about(CHECKS_UNANSWERABLE, "", "");
+    let gh = gh_about(checks_unanswerable(), "", "");
 
-    let fixture = taking_up(spill, &stub, &gh).await;
+    let fixture = taking_up(spill, &stub, gh).await;
 
     until_asking(&fixture, &reviews).await;
 
@@ -32190,7 +34154,7 @@ async fn a_review_that_split_work_out_of_a_take_up_builds_it_and_wraps_up_again(
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Implementing).then(|| view.clone()))
+        .until(|view| (view.state == "implementing").then(|| view.clone()))
         .await;
 
     assert_eq!(
@@ -32203,7 +34167,7 @@ async fn a_review_that_split_work_out_of_a_take_up_builds_it_and_wraps_up_again(
     // Which is then worked and finished, and the finish wraps it up a second
     // time on the pull request the take-up put it on.
     fixture
-        .until(|view| (moves_into(view, Lifecycle::Wrapping) == 2).then_some(()))
+        .until(|view| (moves_into(view, "wrapping") == 2).then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -32251,12 +34215,12 @@ async fn a_taken_up_conversation_is_steered_into_a_follow_up_and_back() {
     let fixture = taking_up(
         spill,
         &a_backlog_then_a_follow_up(&reviews, A_QUESTION_THEN_IDLE),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(
@@ -32277,7 +34241,7 @@ async fn a_taken_up_conversation_is_steered_into_a_follow_up_and_back() {
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert!(
@@ -32313,7 +34277,7 @@ async fn a_fix_merge_issues_wrap_up_reads_no_branch_and_answers_nothing_said_on_
     let fixture = taking_up_to_fix(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_AND_FIND_NOTHING),
-        &gh_about(GREEN, THREE_COMMENTS, ""),
+        gh_about(GREEN, THREE_COMMENTS, ""),
     )
     .await;
 
@@ -32344,7 +34308,7 @@ async fn a_fix_merge_issues_wrap_up_reads_no_branch_and_answers_nothing_said_on_
 
     // Then Done, on the two things it waits on and nothing else.
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert!(
@@ -32396,11 +34360,11 @@ async fn a_fix_merge_issues_over_a_branch_enters_the_same_narrowed_wrap_up() {
     let fixture = reviewing_a_branch(
         spill,
         &a_submit_that_opens_against_what_it_was_told(&opened, &told_to),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
         None,
         None,
         None,
-        Process::FixMergeIssues,
+        processes::fix_merge_issues(),
     )
     .await;
 
@@ -32464,7 +34428,7 @@ async fn a_fix_merge_issues_still_fixes_a_red_check_and_settles_to_done() {
     let fixture = taking_up_to_fix(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_AND_FIND_NOTHING),
-        &gh_about(&red_until(&dispatched), "", ""),
+        gh_about(red_until(&dispatched), "", ""),
     )
     .await;
 
@@ -32480,7 +34444,7 @@ async fn a_fix_merge_issues_still_fixes_a_red_check_and_settles_to_done() {
     );
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert_eq!(fixes(&view), 1, "one go was all it took");
@@ -32515,12 +34479,12 @@ async fn a_steer_into_wrapping_a_narrowed_wrap_up_reads_no_branch_either() {
     let fixture = taking_up_to_fix(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_AND_FIND_NOTHING),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(
@@ -32536,7 +34500,7 @@ async fn a_steer_into_wrapping_a_narrowed_wrap_up_reads_no_branch_either() {
     // Which is the wrap-up finishing a second time, on a review that settled
     // without a session all over again.
     fixture
-        .until(|view| (moves_into(view, Lifecycle::Done) > 1).then_some(()))
+        .until(|view| (moves_into(view, "done") > 1).then_some(()))
         .await;
 
     assert!(
@@ -32554,13 +34518,12 @@ async fn a_steer_into_wrapping_a_narrowed_wrap_up_reads_no_branch_either() {
 /// them again and finishes, which is the door the take-up's own writing does not
 /// cover.
 ///
-/// A steer into Grilling opens a round, so the round before it is over and its
-/// wrap-up bookkeeping goes with it — every settle, not only the review's. So the
-/// wrap-up after it arrives with nothing written at all, and the take-up that
-/// wrote the narrowing is two rounds behind: what has to hold it up is the two
-/// watchers reading the Process for themselves and settling what they will never
-/// act on. The review watcher always did; the comments watcher settling before it
-/// stops is what makes the pair of them enough.
+/// The end of a round takes its wrap-up bookkeeping with it — every settle, not
+/// only the review's. So a wrap-up entered after one arrives with nothing written
+/// at all, and the take-up that wrote the narrowing is a round behind: what has to
+/// hold it up is the two watchers reading the Process for themselves and settling
+/// what they will never act on. The review watcher always did; the comments
+/// watcher settling before it stops is what makes the pair of them enough.
 ///
 /// Which is worth its own test because the failure is a silence. Nothing stops and
 /// no Notice is written — the narrowing Notice reads the comments' settle too — so
@@ -32578,12 +34541,12 @@ async fn a_narrowed_wrap_up_whose_round_was_forgotten_settles_it_all_again() {
     let fixture = taking_up_to_fix(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_AND_FIND_NOTHING),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert!(
@@ -32591,32 +34554,24 @@ async fn a_narrowed_wrap_up_whose_round_was_forgotten_settles_it_all_again() {
         "the take-up wrote both, and that is what carried this one to Done",
     );
 
-    // A round of its own, under the one Profile this Process has: the pick goes on
-    // the grilling role the form asks for, a Fix having none of its own.
-    assert_eq!(
-        fixture.steer().await,
-        SteerOpened::Opened,
-        "everything had finished, so the click found nothing to interrupt",
-    );
+    // And then every settle under it is forgotten, which is what the end of a
+    // round takes with it — see `store::wrap_up::forget_the_round`.
+    //
+    // Forgotten here rather than by steering into a round, because a **Fix merge
+    // issues** declares no state that opens one: it is a wrap-up with the rounds
+    // beside it, and the states its manifest marks as taking a steer are the
+    // wrap-up, a follow-up of the pull request and the detour (ADR-0030,
+    // *Process*). What this test is about is the door the take-up's own writing
+    // does not cover, and arriving at a wrap-up with nothing written under it is
+    // the whole of what puts a Conversation in front of it.
+    forget_what_the_wrap_up_settled(&fixture).await;
 
-    let profile = fixture.profile("implementation").await;
-
-    assert_eq!(
-        fixture
-            .steer_under("Grilling", &profile, "claude-implementation-5")
-            .await,
-        ConversationSteered::Steered,
-    );
-
-    // Read before the round it opened could have reached a wrap-up of its own,
-    // which is several sessions away and this is one read of a table.
     assert!(
         !review_settled(&fixture).await && !comments_settled(&fixture).await,
-        "the round that ended took every settle with it",
+        "so there is nothing settled under the wrap-up that is about to run",
     );
 
-    // Then straight back into a wrap-up, which is the shortest road to the door
-    // that writes nothing: the interview is interrupted where it stands, and what
+    // Then back into the wrap-up, which is the shortest road to that door: what
     // arrives in Wrapping is a narrowed wrap-up with nothing settled under it.
     assert_eq!(fixture.steer().await, SteerOpened::Opened);
     assert_eq!(
@@ -32627,7 +34582,7 @@ async fn a_narrowed_wrap_up_whose_round_was_forgotten_settles_it_all_again() {
     // Which finishes all the same — the two watchers having settled for
     // themselves, and neither of them having read a line or dispatched a thing.
     fixture
-        .until(|view| (moves_into(view, Lifecycle::Done) > 1).then_some(()))
+        .until(|view| (moves_into(view, "done") > 1).then_some(()))
         .await;
 
     assert!(
@@ -32664,7 +34619,7 @@ async fn a_resume_of_a_narrowed_wrap_up_reads_no_branch_either() {
     let fixture = taking_up_to_fix(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_AND_FIND_NOTHING),
-        &gh_checking("FAILURE"),
+        gh_checking("FAILURE"),
     )
     .await;
 
@@ -32734,7 +34689,7 @@ async fn a_fix_merge_issues_conflict_gets_one_resolution_and_nothing_beside_it()
             Some(&released),
             &resolved,
         ),
-        &gh_about(&green_but_conflicting_until(&resolved), THREE_COMMENTS, ""),
+        gh_about(green_but_conflicting_until(&resolved), THREE_COMMENTS, ""),
     )
     .await;
 
@@ -32745,8 +34700,7 @@ async fn a_fix_merge_issues_conflict_gets_one_resolution_and_nothing_beside_it()
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "nothing can land a conflicted pull request, so the work is not finished with",
     );
     assert!(
@@ -32822,7 +34776,7 @@ async fn a_fix_merge_issues_conflict_gets_one_resolution_and_nothing_beside_it()
     std::fs::write(&released, "x").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert!(
@@ -32865,7 +34819,7 @@ async fn two_goes_at_a_narrowed_conflict_and_then_the_human() {
     let fixture = taking_up_to_fix(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_AND_FIND_NOTHING),
-        &gh_about(GREEN_BUT_CONFLICTING, "", ""),
+        gh_about(GREEN_BUT_CONFLICTING, "", ""),
     )
     .await;
 
@@ -32945,12 +34899,12 @@ async fn pressing_resolve_on_a_narrowed_wrap_up_comes_back_through_the_same_one(
     let fixture = taking_up_to_fix_landing(
         spill,
         &a_conflict_and_nothing_beside_it(&reviews, &batches, &dispatched, None, &resolved),
-        &gh_conflicting_between(&conflicting, &resolved),
+        gh_conflicting_between(&conflicting, &resolved),
     )
     .await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(
@@ -32978,7 +34932,7 @@ async fn pressing_resolve_on_a_narrowed_wrap_up_comes_back_through_the_same_one(
 
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "the press moves it back into the wrap-up itself",
     );
 
@@ -33006,7 +34960,7 @@ async fn pressing_resolve_on_a_narrowed_wrap_up_comes_back_through_the_same_one(
     );
 
     fixture
-        .until(|view| (moves_into(view, Lifecycle::Done) > 1).then_some(()))
+        .until(|view| (moves_into(view, "done") > 1).then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -33046,96 +35000,73 @@ async fn pressing_resolve_on_a_narrowed_wrap_up_comes_back_through_the_same_one(
 ///
 /// `resolved` is the file a resolution session writes, which is where the
 /// bottom stops conflicting — a path nothing writes is a conflict nothing
-/// resolves.
-///
-/// `installed` is whether `gh stack --help` answers, which is what Verkstead
-/// asks before it sends anything at a stack at all — under the environment a
-/// session gets, with whatever extension a session would be given laid out for
-/// that one call. The real `gh stack --help` either way: a `gh-stack` resolved
-/// off a `PATH` and then unable to start is a session that cannot sync a
-/// stack, however honestly it was found.
-///
-/// `asked` is where this `gh` records what `XDG_DATA_HOME` it was asked under,
-/// one line per ask: that it was asked at all is what says the check ran the
-/// extension rather than answering off the resolution alone, and what the line
-/// holds is what says it was asked about a session rather than about a home —
-/// see [`laid_out_for_every_ask`].
-fn gh_stacked_and_conflicting(resolved: &Path, asked: &Path, installed: bool) -> String {
-    let answer = match installed {
-        true => "exit 0",
-        false => "printf 'unknown command \"stack\" for \"gh\"\\n' >&2; exit 1",
-    };
-    let extension = format!(
-        "if [ \"$1\" = stack ]; then \
-         printf '%s\\n' \"${{XDG_DATA_HOME-unset}}\" >> {asked}; {answer}; fi",
-        asked = quoted(asked),
-    );
+/// resolves. `installed` is whether `gh stack --help` answers, which is what
+/// Verkstead asks in the environment a session gets before it sends anything at
+/// a stack at all.
+fn gh_stacked_and_conflicting(resolved: &Path, installed: bool) -> Github {
+    with_the_stack_extension(installed);
 
-    format!(
-        r#"
-{extension}
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then
-    printf '[{{"number":40,"title":"Stage 01","url":"https://github.com/tobico/verkstead/pull/40","headRefName":"stage-01","baseRefName":"main","isCrossRepository":false}},'
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"stage-01","isCrossRepository":false}},'
-    printf '{{"number":42,"title":"Stage 03","url":"https://github.com/tobico/verkstead/pull/42","headRefName":"stage-03","baseRefName":"rate-limiting","isCrossRepository":false}}]'
-    exit 0
-fi
-if [ -e {resolved} ]; then bottom=MERGEABLE; else bottom=CONFLICTING; fi
-case "$5" in
-*statusCheckRollup*)
-    if [ "$3" = 40 ]; then merges="$bottom"; else merges=MERGEABLE; fi
-    printf '{{"mergeable":"%s","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$merges"
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[]}}'
-    ;;
-*comments*)
-    printf '{{"comments":[],"reviews":[]}}'
-    ;;
-*)
-    case "$3" in
-    40)
-        printf '{{"number":40,"title":"Stage 01","url":"https://github.com/tobico/verkstead/pull/40","headRefName":"stage-01","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-        ;;
-    42)
-        printf '{{"number":42,"title":"Stage 03","url":"https://github.com/tobico/verkstead/pull/42","headRefName":"stage-03","baseRefName":"rate-limiting","isCrossRepository":false,"state":"OPEN"}}'
-        ;;
-    *)
-        printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"stage-01","isCrossRepository":false,"state":"OPEN"}}'
-        ;;
-    esac
-    ;;
-esac
-"#,
-        resolved = quoted(resolved),
-    )
+    gh_a_stack_conflicting_at(resolved, 40)
 }
 
-/// What that `gh` recorded of `XDG_DATA_HOME` on each ask, checked: the check
-/// asked at all, and every ask named a data directory of its own.
-///
-/// **Never `unset`, whether or not this machine has an extension to lay out.**
-/// `gh` reads an extension out of that directory *instead of* the home it is
-/// run under, so the name is the whole of what keeps the answer about a
-/// session: left off, the `gh` here reads `~/.local/share/gh/extensions` under
-/// the home the session environment composes — the server's own, on Linux — and
-/// answers *installed* off an install no session would ever be given. See
-/// `stacks::missing`, where the measurement is.
-///
-/// The directory itself has gone by now, laid out for that one call and dropped
-/// with it, so what is read back is the name and not what was in it.
-fn laid_out_for_every_ask(asked: &Path) {
-    let recorded = std::fs::read_to_string(asked)
-        .unwrap_or_else(|error| panic!("the check ran `gh stack --help` at all: {error}"));
-    let named: Vec<&str> = recorded.lines().collect();
+/// The same, with `conflicting` the pull request of the three whose merge is
+/// the one that will not go.
+fn gh_a_stack_conflicting_at(resolved: &Path, conflicting: i64) -> Github {
+    let resolved = resolved.to_owned();
 
-    assert!(!named.is_empty(), "the check asked `gh` once at least");
-    assert!(
-        named.iter().all(|said| said.starts_with('/')),
-        "every ask named a data directory of the check's own rather than \
-         leaving `gh` to read a home: {named:?}",
-    );
+    answering(move |asked| {
+        let bottom = match resolved.exists() {
+            true => "MERGEABLE",
+            false => "CONFLICTING",
+        };
+        let numbered = of_the_stack(asked.number.unwrap_or(41));
+
+        match asked.asking {
+            Asking::Open => Said::Open(
+                THE_STACK
+                    .iter()
+                    .map(|&(number, ..)| of_the_stack(number))
+                    .collect(),
+            ),
+            Asking::Checks => Said::About(PullRequest {
+                mergeable: match asked.number == Some(conflicting) {
+                    true => bottom.to_owned(),
+                    false => "MERGEABLE".to_owned(),
+                },
+                checks: entries_of(GREEN_CHECK),
+                ..numbered
+            }),
+            Asking::OnTheDiff => Said::Nothing,
+            _ => Said::About(numbered),
+        }
+    })
+}
+
+/// The three pull requests of that stack, from the bottom: the number, the
+/// title, the branch and the branch it is against.
+const THE_STACK: [(i64, &str, &str, &str); 3] = [
+    (40, "Stage 01", "stage-01", "main"),
+    (41, "Rate limiting", HEAD_BRANCH, "stage-01"),
+    (42, "Stage 03", "stage-03", HEAD_BRANCH),
+];
+
+/// One of the three, or the middle one for anything that is not one of them —
+/// which is the Conversation's own, and what a question asked by branch is
+/// about.
+fn of_the_stack(number: i64) -> PullRequest {
+    let &(number, title, head, base) = THE_STACK
+        .iter()
+        .find(|&&(one, ..)| one == number)
+        .unwrap_or(&THE_STACK[1]);
+
+    PullRequest {
+        number,
+        title: title.to_owned(),
+        url: format!("https://github.com/tobico/verkstead/pull/{number}"),
+        head: head.to_owned(),
+        base: base.to_owned(),
+        ..the_pull_request()
+    }
 }
 
 /// A conflict low in a three-deep stack sends **one** `addressing` session,
@@ -33161,7 +35092,6 @@ async fn a_conflict_low_in_a_stack_sends_one_session_told_the_whole_chain() {
     let dispatched = spill.path().join("fix-prompts");
     let released = spill.path().join("released");
     let resolved = spill.path().join("conflict-resolved");
-    let asked = spill.path().join("extension-asked");
 
     let fixture = taking_up_to_fix(
         spill,
@@ -33172,7 +35102,7 @@ async fn a_conflict_low_in_a_stack_sends_one_session_told_the_whole_chain() {
             Some(&released),
             &resolved,
         ),
-        &gh_stacked_and_conflicting(&resolved, &asked, true),
+        gh_stacked_and_conflicting(&resolved, true),
     )
     .await;
 
@@ -33189,8 +35119,7 @@ async fn a_conflict_low_in_a_stack_sends_one_session_told_the_whole_chain() {
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "nothing lands over a conflict at the bottom of a stack",
     );
     assert!(
@@ -33214,12 +35143,10 @@ async fn a_conflict_low_in_a_stack_sends_one_session_told_the_whole_chain() {
         "one go, counted against the stack as the session was dispatched",
     );
 
-    // And the extension was really asked rather than answered off the
-    // resolution: what says a session can sync a stack is `gh stack --help`
-    // starting, and a `gh-stack` that resolves and will not run is a session
-    // that cannot sync anything. Asked under a data directory of the check's
-    // own, which is what keeps the answer about a session.
-    laid_out_for_every_ask(&asked);
+    // And a session went out at all, which is the extension check answering
+    // *there* off the home this bench's sessions run with: see
+    // `with_the_stack_extension`, and `stacks::laid_out`, where the two
+    // readings that answer is one of are measured.
 
     let worktree = view.worktree.clone().expect("the work is checked out").path;
     let prompt = prompts(&told)[0];
@@ -33321,7 +35248,7 @@ async fn a_conflict_low_in_a_stack_sends_one_session_told_the_whole_chain() {
     std::fs::write(&released, "x").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert!(
@@ -33365,12 +35292,11 @@ async fn two_goes_at_a_stack_and_then_the_human() {
     // as it was — which is a stack the machine cannot fix.
     let claimed = spill.path().join("claimed-resolved");
     let resolved = spill.path().join("conflict-resolved");
-    let asked = spill.path().join("extension-asked");
 
     let fixture = taking_up_to_fix(
         spill,
         &a_conflict_and_nothing_beside_it(&reviews, &batches, &dispatched, None, &claimed),
-        &gh_stacked_and_conflicting(&resolved, &asked, true),
+        gh_stacked_and_conflicting(&resolved, true),
     )
     .await;
 
@@ -33438,12 +35364,11 @@ async fn a_sandbox_without_the_stack_extension_stops_before_it_spends_a_go() {
     let batches = spill.path().join("batch-prompts");
     let dispatched = spill.path().join("fix-prompts");
     let resolved = spill.path().join("conflict-resolved");
-    let asked = spill.path().join("extension-asked");
 
     let fixture = taking_up_to_fix(
         spill,
         &a_conflict_and_nothing_beside_it(&reviews, &batches, &dispatched, None, &resolved),
-        &gh_stacked_and_conflicting(&resolved, &asked, false),
+        gh_stacked_and_conflicting(&resolved, false),
     )
     .await;
 
@@ -33502,10 +35427,10 @@ async fn a_sandbox_without_the_stack_extension_stops_before_it_spends_a_go() {
         "and no go was spent on a session that could not have done what it was \
          told",
     );
-    // And the answer came from running the extension rather than from a
-    // resolution alone — under a data directory of the check's own, which on a
-    // machine with nothing to lay out is the empty one a session there gets.
-    laid_out_for_every_ask(&asked);
+    // And the extension check answered *absent* off a home with no extension in
+    // it, which is what nothing being dispatched below says: see
+    // `with_the_stack_extension`, and `stacks::laid_out`, where the two
+    // readings that answer is one of are measured.
 
     assert!(
         !dispatched.exists(),
@@ -34056,8 +35981,12 @@ async fn typing_into_a_driven_session_changes_nothing_about_when_it_ends() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("go");
 
-    let fixture =
-        grilling_spilling(spill, &a_backlog_held_at(&gate, "sleep 300"), PULL_REQUEST).await;
+    let fixture = grilling_spilling(
+        spill,
+        &a_backlog_held_at(&gate, "sleep 300"),
+        gh_pull_request(),
+    )
+    .await;
 
     let at = fixture.listening().await;
     let (_watcher, event) = typed_into_at_the_breakdown(&fixture, at).await;
@@ -34127,7 +36056,7 @@ esac
 "#,
             gate = quoted(&gate),
         ),
-        NO_PULL_REQUEST,
+        no_pull_request(),
     )
     .await;
 
@@ -34288,7 +36217,7 @@ async fn a_halt_verkstead_decided_on_tells_the_devices_once() {
 
     // A server coming back sweeps every Conversation before it does anything
     // else, and this one has already stopped.
-    let _restarted = fixture.restarted("true", PULL_REQUEST).await;
+    let _restarted = fixture.restarted("true", gh_pull_request()).await;
 
     // Long enough for that sweep to have looked, and to have said something if
     // it were going to.
@@ -34517,8 +36446,7 @@ async fn a_conversation_nothing_is_driving_is_halted_while_the_server_runs() {
          stall is precisely the condition that had no badge on it",
     );
     assert_eq!(
-        view.state,
-        Lifecycle::Grilling,
+        view.state, "grilling",
         "and it is still where it was — a stall is a condition an active state is \
          in rather than a state of its own",
     );
@@ -34571,7 +36499,7 @@ async fn a_conversation_a_stopped_server_left_mid_run_is_driven_again_before_the
             printf 'the grilling is running again\n'
             sleep 300
             "#,
-            PULL_REQUEST,
+            gh_pull_request(),
         )
         .await;
 
@@ -34617,8 +36545,7 @@ async fn a_conversation_nothing_is_supposed_to_be_driving_is_never_halted() {
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Closed,
+        view.state, "closed",
         "the work stopped where it was, which is not the same as standing still in it",
     );
     assert_eq!(
@@ -34677,7 +36604,7 @@ async fn an_inline_run_that_opened_no_pull_request_leaves_the_conversation_where
             ;;
         esac
         "#,
-        NO_PULL_REQUEST,
+        no_pull_request(),
     )
     .await;
 
@@ -34728,8 +36655,7 @@ async fn an_inline_run_that_opened_no_pull_request_leaves_the_conversation_where
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Implementing,
+        view.state, "implementing",
         "the work is where it was, because nothing about it got any further",
     );
     assert!(pull_request(&view).is_none(), "and nothing is pinned");
@@ -34779,7 +36705,7 @@ async fn a_wrap_up_nothing_is_watching_halts_as_one() {
     let stalled = fixture.stopped().await;
 
     assert!(
-        stalled.html.contains("Wrapping the work up"),
+        stalled.html.contains("Wrapping"),
         "the Conversation says it is wrapping up and nothing is watching it: {:?}",
         stalled.html,
     );
@@ -34807,7 +36733,7 @@ async fn halted_by(fixture: &Grilling, decision: Decision) {
         &pool,
         fixture.id,
         decision,
-        "**Grilling the work** stopped.\n\nNothing is driving it. No session is \
+        "**Grilling** stopped.\n\nNothing is driving it. No session is \
          running, and nothing is left to start one.\n\n### The worktree\n\nGit had \
          nothing pending, or the repository would not answer.\n\n### What the last \
          session said\n\n    the grilling has nothing to say\n",
@@ -34854,6 +36780,7 @@ async fn wrapping_unwatched(fixture: &Grilling) {
             base: None,
             repo: None,
         },
+        &verkstead_server::store::State::named("wrapping"),
     )
     .await
     .unwrap();
@@ -34947,7 +36874,7 @@ async fn resuming_a_stalled_backlog_run_takes_the_next_task_off_the_repository()
     let printed = fixture.capture(said).await.replace("\r\n", "\n");
 
     assert!(
-        printed.contains("/verkstead/skills/next-task/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "the run picks the backlog up again, which is the fork that reads it: {printed:?}",
     );
     assert!(
@@ -35078,7 +37005,7 @@ async fn resuming_an_inline_run_whose_branch_has_a_pull_request_wraps_it_up_unsp
     let spill = tempfile::tempdir().unwrap();
     let opened = spill.path().join("opened-by-hand");
 
-    let fixture = grilling_spilling(spill, AN_INLINE_RUN, &gh_opened_by_hand(&opened)).await;
+    let fixture = grilling_spilling(spill, AN_INLINE_RUN, gh_opened_by_hand(&opened)).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -35110,7 +37037,7 @@ async fn resuming_an_inline_run_whose_branch_has_a_pull_request_wraps_it_up_unsp
 
     let found = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping)
+            (view.state == "wrapping")
                 .then(|| pull_request(view).cloned())
                 .flatten()
         })
@@ -35173,7 +37100,7 @@ async fn resuming_an_inline_run_with_no_pull_request_builds_the_work_again() {
             ;;
         esac
         "#,
-        NO_PULL_REQUEST,
+        no_pull_request(),
     )
     .await;
 
@@ -35209,7 +37136,7 @@ async fn resuming_an_inline_run_with_no_pull_request_builds_the_work_again() {
     let printed = fixture.capture(said).await.replace("\r\n", "\n");
 
     assert!(
-        printed.contains("/verkstead/skills/implementing/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/implementing/SKILL.md"),
         "an inline run picked up again is an inline run: {printed:?}",
     );
     assert!(
@@ -35220,8 +37147,7 @@ async fn resuming_an_inline_run_with_no_pull_request_builds_the_work_again() {
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Implementing,
+        view.state, "implementing",
         "and the work is being built, which is where it stopped",
     );
     assert_eq!(
@@ -35282,7 +37208,7 @@ esac
         opened = quoted(&opened),
     );
 
-    let fixture = grilling_spilling(spill, &stub, &gh_opened_by_hand(&opened)).await;
+    let fixture = grilling_spilling(spill, &stub, gh_opened_by_hand(&opened)).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -35305,7 +37231,7 @@ esac
 
     let found = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping)
+            (view.state == "wrapping")
                 .then(|| pull_request(view).cloned())
                 .flatten()
         })
@@ -35389,7 +37315,7 @@ esac
         opened = quoted(&opened),
     );
 
-    let fixture = grilling_spilling(spill, &stub, &gh_opened_by_hand(&opened)).await;
+    let fixture = grilling_spilling(spill, &stub, gh_opened_by_hand(&opened)).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -35406,7 +37332,7 @@ esac
 
     let found = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping)
+            (view.state == "wrapping")
                 .then(|| pull_request(view).cloned())
                 .flatten()
         })
@@ -35433,7 +37359,7 @@ esac
 /// the one thing that reaches the human on their phone.
 #[tokio::test]
 async fn resuming_an_inline_run_github_cannot_be_asked_about_halts_unspent() {
-    let fixture = grilling_asking(AN_INLINE_RUN, NOTHING_ASKABLE).await;
+    let fixture = grilling_asking(AN_INLINE_RUN, nothing_askable()).await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -35445,7 +37371,7 @@ async fn resuming_an_inline_run_github_cannot_be_asked_about_halts_unspent() {
     let first = fixture.stopped().await;
 
     assert!(
-        first.html.contains("isn't logged in"),
+        first.html.contains("no GitHub token that works"),
         "the run stopped because nothing could be asked: {:?}",
         first.html,
     );
@@ -35464,7 +37390,7 @@ async fn resuming_an_inline_run_github_cannot_be_asked_about_halts_unspent() {
         .await;
 
     assert!(
-        again.html.contains("isn't logged in"),
+        again.html.contains("no GitHub token that works"),
         "and it stops on the same thing, named again: {:?}",
         again.html,
     );
@@ -35487,8 +37413,7 @@ async fn resuming_an_inline_run_github_cannot_be_asked_about_halts_unspent() {
         "and nothing was launched into it: a session could only reach the same `gh`",
     );
     assert_eq!(
-        view.state,
-        Lifecycle::Implementing,
+        view.state, "implementing",
         "the work is where it was, because nothing about it got any further",
     );
     assert_eq!(
@@ -35553,7 +37478,7 @@ async fn resuming_a_stalled_grilling_starts_a_fresh_one_told_what_was_already_se
     let stopped = fixture.stopped().await;
 
     assert!(
-        stopped.html.contains("Grilling the work"),
+        stopped.html.contains("Grilling"),
         "the Conversation says it is being grilled and nothing is: {:?}",
         stopped.html,
     );
@@ -35581,7 +37506,7 @@ async fn resuming_a_stalled_grilling_starts_a_fresh_one_told_what_was_already_se
     let printed = fixture.capture(said).await.replace("\r\n", "\n");
 
     assert!(
-        printed.contains("/verkstead/skills/grilling/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/grilling/SKILL.md"),
         "a grilling started again is a grilling: {printed:?}",
     );
     assert!(
@@ -35705,7 +37630,7 @@ async fn resuming_a_halted_wrap_up_watches_the_checks_again_from_no_attempts_spe
     let fixture = grilling_spilling(
         prompts,
         &a_backlog_then_fixes(&written),
-        &gh_checking("FAILURE"),
+        gh_checking("FAILURE"),
     )
     .await;
 
@@ -35810,21 +37735,21 @@ async fn steering_a_stalled_backlog_run_into_implementing_works_the_next_task() 
     let printed = fixture.printed_after(before).await;
 
     assert!(
-        printed.contains("/verkstead/skills/next-task/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "the run picks the backlog up again, which is the fork that reads it: \
          {printed:?}",
     );
 
     let view = fixture.view().await;
 
-    assert_eq!(view.state, Lifecycle::Implementing);
+    assert_eq!(view.state, "implementing");
     assert_eq!(
         steered(&view),
         [
-            ("moved", Lifecycle::Grilling),
-            ("moved", Lifecycle::Implementing),
-            ("steer", Lifecycle::Implementing),
-            ("moved", Lifecycle::Implementing),
+            ("moved", "grilling"),
+            ("moved", "implementing"),
+            ("steer", "implementing"),
+            ("moved", "implementing"),
         ],
         "the human's own line, and the plain move under it — into the state it \
          was already in, because that is what they said",
@@ -35904,7 +37829,7 @@ async fn steering_into_implementing_carries_on_a_backlog_whose_worktree_has_gone
     let fixture = grilling_at_pace(
         spill,
         &a_backlog_then_once_then_staying(&remembered),
-        PULL_REQUEST,
+        gh_pull_request(),
         *SWEEPING,
         &[],
     )
@@ -35953,7 +37878,7 @@ async fn steering_into_implementing_carries_on_a_backlog_whose_worktree_has_gone
     let printed = fixture.printed_after(before).await;
 
     assert!(
-        printed.contains("/verkstead/skills/next-task/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "the run picks the backlog up again, which is the fork that reads it: \
          {printed:?}",
     );
@@ -35965,7 +37890,7 @@ async fn steering_into_implementing_carries_on_a_backlog_whose_worktree_has_gone
 
     let view = fixture.view().await;
 
-    assert_eq!(view.state, Lifecycle::Implementing);
+    assert_eq!(view.state, "implementing");
     assert_eq!(
         view.blocked_on, None,
         "and the stop the click wrote is gone"
@@ -36000,7 +37925,7 @@ async fn steering_a_halted_wrap_up_into_wrapping_watches_the_checks_afresh() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &written, REVIEW_AND_FIND_NOTHING),
-        &gh_checking("FAILURE"),
+        gh_checking("FAILURE"),
     )
     .await;
 
@@ -36035,15 +37960,15 @@ async fn steering_a_halted_wrap_up_into_wrapping_watches_the_checks_afresh() {
 
     let view = fixture.view().await;
 
-    assert_eq!(view.state, Lifecycle::Wrapping);
+    assert_eq!(view.state, "wrapping");
     assert_eq!(
         steered(&view),
         [
-            ("moved", Lifecycle::Grilling),
-            ("moved", Lifecycle::Implementing),
-            ("moved", Lifecycle::Wrapping),
-            ("steer", Lifecycle::Wrapping),
-            ("moved", Lifecycle::Wrapping),
+            ("moved", "grilling"),
+            ("moved", "implementing"),
+            ("moved", "wrapping"),
+            ("steer", "wrapping"),
+            ("moved", "wrapping"),
         ],
         "the human's own line, and the plain move under it — into the state it \
          was already in, because that is what they said",
@@ -36093,14 +38018,14 @@ async fn steering_a_done_conversation_into_wrapping_reads_the_branch_afresh() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let told = until_written_by(&reviews, 1).await;
@@ -36133,7 +38058,7 @@ async fn steering_a_done_conversation_into_wrapping_reads_the_branch_afresh() {
     // checks are green and nothing has been said, so it finishes the way every
     // other one does.
     fixture
-        .until(|view| (moves_into(view, Lifecycle::Done) > 1).then_some(()))
+        .until(|view| (moves_into(view, "done") > 1).then_some(()))
         .await;
 }
 
@@ -36196,14 +38121,14 @@ async fn an_instruction_session_that_commits_wraps_the_pull_request_up_again() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_an_instruction(&reviews),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -36232,7 +38157,7 @@ async fn an_instruction_session_that_commits_wraps_the_pull_request_up_again() {
     let printed = fixture.printed_after(before).await;
 
     assert!(
-        printed.contains("/verkstead/skills/instruction/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/instruction/SKILL.md"),
         "the session is put inside the instruction skill, which is the one that \
          says the pipeline carries on after it: {printed:?}",
     );
@@ -36247,7 +38172,7 @@ async fn an_instruction_session_that_commits_wraps_the_pull_request_up_again() {
     // read once — a wrap-up with nothing outstanding settles itself and goes
     // straight on to Done, so the state a moment later is as likely to be that.
     let view = fixture
-        .until(|view| (moves_into(view, Lifecycle::Wrapping) > 1).then(|| view.clone()))
+        .until(|view| (moves_into(view, "wrapping") > 1).then(|| view.clone()))
         .await;
 
     assert!(
@@ -36306,7 +38231,7 @@ async fn an_instruction_session_wraps_up_a_pull_request_the_record_never_got() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_an_instruction(&reviews),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -36325,8 +38250,7 @@ async fn an_instruction_session_wraps_up_a_pull_request_the_record_never_got() {
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Implementing,
+        view.state, "implementing",
         "and the Conversation is left implementing a backlog with nothing in it",
     );
     assert!(
@@ -36361,7 +38285,7 @@ async fn an_instruction_session_wraps_up_a_pull_request_the_record_never_got() {
 
     let found = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping)
+            (view.state == "wrapping")
                 .then(|| pull_request(view).cloned())
                 .flatten()
         })
@@ -36607,6 +38531,16 @@ const A_MARKED_ROUND_THEN_GONE: &str = "    SAYING='following it up'\n    \
      printf 'still tidying up\\n'; sleep 0.1; LEFT=$((LEFT - 1)); done\n    \
      printf 'that is that, then\\n'";
 
+/// A follow-up whose round is answered with the mark, and which goes on doing
+/// what the answer asked for without signalling: a session stopped in that
+/// window leaves a marked round whose work is undone.
+const A_MARKED_ROUND_STILL_WORKING: &str = "    SAYING='following it up'\n    \
+     printf '%s\\n' \"$SAYING\"\n    \
+     WHILE_NOBODY_HAS_ASKED\n    \
+     while [ ! -f /tmp/verkstead/answered ]; do sleep 0.1; done\n    \
+     printf 'doing what you asked\\n'\n    \
+     sleep 300";
+
 /// A follow-up that does its round, is answered, and then finishes: a session
 /// that is gone with the human never having said there was nothing else, which
 /// is the stop a follow-up is picked up again from.
@@ -36659,8 +38593,7 @@ async fn a_tinker_starts_the_follow_ups_own_session_on_the_brief() {
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "the press landed it there rather than in a grilling",
     );
     assert!(
@@ -36685,7 +38618,7 @@ async fn a_tinker_starts_the_follow_ups_own_session_on_the_brief() {
          {prompt:?}",
     );
     assert!(
-        prompt.contains("/verkstead/skills/following-up/SKILL.md"),
+        prompt.contains("/verkstead/skills/verkstead/following-up/SKILL.md"),
         "inside the follow-up skill, which is the one that keeps asking until \
          the human is finished: {prompt:?}",
     );
@@ -36711,10 +38644,14 @@ async fn a_tinker_starts_the_follow_ups_own_session_on_the_brief() {
          being on the name Verkstead invented: {prompt:?}",
     );
     assert!(
-        !prompt.contains("pull request"),
+        prompt.contains("on **no pull request yet**"),
         "and with nothing promising one: the branch was cut a moment ago and is \
-         on none, so the opening sends it to the branch it is standing on: \
-         {prompt:?}",
+         on none, which is what the forge section says of it: {prompt:?}",
+    );
+    assert!(
+        !prompt.contains("follow up on this branch's pull request"),
+        "so the opening sends it to the branch it is standing on rather than to \
+         a pull request: {prompt:?}",
     );
 }
 
@@ -36778,8 +38715,7 @@ async fn a_tinkers_round_commits_and_asks_on_a_branch_with_no_pull_request() {
         .await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "the round is being worked where the start left it",
     );
     assert_eq!(
@@ -36839,7 +38775,7 @@ async fn resume_tinkers_again_on_the_brief_and_the_rounds_answered() {
         .await;
 
     assert!(
-        relaunched.contains("/verkstead/skills/following-up/SKILL.md"),
+        relaunched.contains("/verkstead/skills/verkstead/following-up/SKILL.md"),
         "the press starts the follow-up again rather than anything else: \
          {relaunched:?}",
     );
@@ -36888,8 +38824,7 @@ async fn an_investigate_starts_the_investigating_session_on_the_brief() {
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Investigating,
+        view.state, "investigating",
         "the press landed it there rather than in a grilling or a follow-up",
     );
     assert!(
@@ -36922,12 +38857,12 @@ async fn an_investigate_starts_the_investigating_session_on_the_brief() {
          {prompt:?}",
     );
     assert!(
-        prompt.contains("/verkstead/skills/investigating/SKILL.md"),
+        prompt.contains("/verkstead/skills/verkstead/investigating/SKILL.md"),
         "inside the investigating skill, which is the one that keeps asking and \
          commits nothing: {prompt:?}",
     );
     assert!(
-        !prompt.contains("/verkstead/skills/following-up/SKILL.md"),
+        !prompt.contains("/verkstead/skills/verkstead/following-up/SKILL.md"),
         "and in no other: an investigation is not a follow-up: {prompt:?}",
     );
     assert!(
@@ -36997,7 +38932,7 @@ async fn resume_investigates_again_on_the_brief_and_the_rounds_answered() {
         .await;
 
     assert!(
-        relaunched.contains("/verkstead/skills/investigating/SKILL.md"),
+        relaunched.contains("/verkstead/skills/verkstead/investigating/SKILL.md"),
         "the press starts the investigation again rather than anything else: \
          {relaunched:?}",
     );
@@ -37108,8 +39043,7 @@ async fn an_investigation_cut_off_mid_round_is_carried_on() {
         "and the Timeline says which of the two resumes it was: {notices:?}",
     );
     assert_eq!(
-        view.state,
-        Lifecycle::Investigating,
+        view.state, "investigating",
         "and the investigation is still the investigation",
     );
 
@@ -37172,7 +39106,7 @@ async fn an_investigation_ends_over_its_scratch_and_lands_done() {
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert!(
@@ -37274,7 +39208,7 @@ async fn an_investigations_signal_without_the_mark_is_refused_in_its_own_words()
 
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Investigating,
+        "investigating",
         "the refused signal ended nothing",
     );
 
@@ -37282,7 +39216,7 @@ async fn an_investigations_signal_without_the_mark_is_refused_in_its_own_words()
     std::fs::write(handoff_directory(&fixture).join("again"), "").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert!(
@@ -37323,7 +39257,7 @@ async fn an_investigating_session_that_finishes_on_the_mark_lands_done() {
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert!(
@@ -37464,7 +39398,7 @@ async fn a_tinker_that_committed_lands_in_wrapping_on_a_pull_request_it_sent_for
     let fixture = tinkering_asking(
         spill,
         &a_tinker_that_commits_and_then_submits(&opened),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -37496,8 +39430,7 @@ async fn a_tinker_that_committed_lands_in_wrapping_on_a_pull_request_it_sent_for
 
     let view = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_request(view).is_some())
-                .then(|| view.clone())
+            (view.state == "wrapping" && pull_request(view).is_some()).then(|| view.clone())
         })
         .await;
 
@@ -37531,6 +39464,200 @@ async fn a_tinker_that_committed_lands_in_wrapping_on_a_pull_request_it_sent_for
         "and nothing stopped anywhere along it: a Tinker that ends is not a run \
          that stopped: {:?}",
         notices(&view),
+    );
+}
+
+/// A `gh` that opens a pull request when it is asked to and answers about it
+/// from then on, writing every `pr create` it was given into `asked`.
+///
+/// Which is the whole of what `verkstead pull-request open` reaches: the verb
+/// is the server asking the Repo's Forge, so what a test about it reads is
+/// what the Forge was asked for — the draft flag, the head, the base and the
+/// title — and what the branch answers to afterwards.
+fn gh_opening_a_pull_request(asked_in: &Path, opened: &Path) -> Github {
+    let (asked_in, opened) = (asked_in.to_owned(), opened.to_owned());
+
+    answering(move |asked| match asked.asking {
+        Asking::Opening => {
+            noted(&asked_in, &asked.body);
+            std::fs::write(&opened, "").expect("a file to say the pull request was opened in");
+
+            Said::About(merging())
+        }
+        _ if !opened.is_file() => Said::Nothing,
+        Asking::Checks => Said::About(merging()),
+        Asking::Open | Asking::OnTheDiff => Said::Nothing,
+        _ => Said::About(PullRequest {
+            head: asked
+                .branch
+                .clone()
+                .unwrap_or_else(|| HEAD_BRANCH.to_owned()),
+            ..merging()
+        }),
+    })
+}
+
+/// A Tinker's round that commits, pushes, says so, and then waits on the human
+/// — the push being what `verkstead pull-request open` is refused without.
+fn a_tinker_that_commits_and_pushes() -> String {
+    format!(
+        "case \"$2\" in\n\
+         *reviewing/SKILL.md*)\n    \
+             printf 'prompt was: %s\\n' \"$2\"\n    \
+             while :; do printf 'reading the branch\\n'; sleep 0.1; done\n    \
+             ;;\n\
+         *)\n    \
+             printf 'a limiter\\n' >> limiter.md\n    \
+             git add -A\n    \
+             git commit --quiet -m 'feat: count what the limiter rejects'\n    \
+             git push --quiet -u origin HEAD\n    \
+             : > {pushed}\n    \
+             SAYING='following it up'\n    \
+             printf '%s\\n' \"$SAYING\"\n    \
+             {WHILE_NOBODY_HAS_ASKED}\n    \
+             while [ ! -f /tmp/verkstead/answered ]; do sleep 0.1; done\n    \
+             printf 'nothing else then\\n'\n    \
+             : > /tmp/verkstead/done\n    \
+             sleep 300\n    \
+             ;;\n\
+         esac\n",
+        pushed = "/tmp/verkstead/pushed",
+    )
+}
+
+/// What `POST …/api/v1/pull-requests` answered, as the status and the body.
+async fn opening(fixture: &Grilling, body: &str) -> (StatusCode, String) {
+    fetch(
+        &fixture.app,
+        Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/conversations/{}/api/v1/pull-requests",
+                fixture.id
+            ))
+            .body(Body::from(body.to_owned()))
+            .unwrap(),
+    )
+    .await
+}
+
+/// A session that runs `verkstead pull-request open` has the Repo's Forge open
+/// one as a draft, has it recorded on the Conversation there and then, and the
+/// Tinker it was running in lands in Wrapping over that pull request.
+///
+/// The whole of the subcommand. The session says what the pull request should
+/// hold and nothing about where the Repo's pull requests live: the server reads
+/// the Forge off the remote, asks it as the Repo's Author, writes the row and
+/// the Timeline Event the wrap-up would have written on finding one, and prints
+/// where it is. Which is what makes the skills forge-neutral — the lines that
+/// said `gh pr create --draft` are this one verb now (ADR-0030, *Forge*).
+#[tokio::test]
+async fn a_session_that_opens_its_own_pull_request_lands_the_tinker_in_wrapping_on_it() {
+    let spill = tempfile::tempdir().unwrap();
+    let asked = spill.path().join("asked-to-open");
+    let opened = spill.path().join("opened-by-the-verb");
+
+    let fixture = tinkering_pushing(
+        spill,
+        &a_tinker_that_commits_and_pushes(),
+        gh_opening_a_pull_request(&asked, &opened),
+    )
+    .await;
+
+    // Once the branch is pushed, which is what the verb is refused without.
+    let pushed = handoff_directory(&fixture).join("pushed");
+    fixture.until(|_| pushed.exists().then_some(())).await;
+
+    let (status, body) = opening(
+        &fixture,
+        "title: Rate limiting\nbody: A counter per key.\nbase: main\n",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "the verb was refused: {body}");
+    assert_eq!(
+        body.trim(),
+        "url: https://github.com/tobico/verkstead/pull/41",
+        "where it is, as YAML and nothing else",
+    );
+
+    // Asked of the Forge as a draft, against the base the verb was given, from
+    // the branch as origin is carrying it.
+    let asked_for = std::fs::read_to_string(&asked).unwrap();
+    for said in [
+        r#""draft":true"#,
+        r#""base":"main""#,
+        r#""title":"Rate limiting""#,
+    ] {
+        assert!(
+            asked_for.contains(said),
+            "the Forge should have been asked for {said:?}, got:\n{asked_for}"
+        );
+    }
+    assert!(
+        asked_for.contains("A counter per key."),
+        "with the body on its stdin: {asked_for}"
+    );
+
+    // Recorded there and then, without the move: the Conversation is still
+    // following up, and what it does about being on a pull request is its
+    // ending's.
+    let view = fixture
+        .until(|view| pull_request(view).map(|_| view.clone()))
+        .await;
+
+    assert_eq!(
+        pull_request(&view).map(|opened| opened.number),
+        Some(41),
+        "the pull request the verb opened is the one on the record",
+    );
+
+    let set = fixture.ask(A_FOLLOW_UP_ROUND).await;
+    assert_eq!(fixture.answer_ending(set).await, Submitted::Accepted);
+    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
+
+    let view = fixture
+        .until(|view| (view.state == "wrapping").then(|| view.clone()))
+        .await;
+
+    assert_eq!(
+        pull_requests(&view).len(),
+        1,
+        "one pull request, recorded once however many times it was found: {:?}",
+        view.pinned,
+    );
+    assert!(
+        notices(&view).is_empty(),
+        "and nothing stopped anywhere along it: {:?}",
+        notices(&view),
+    );
+}
+
+/// A branch origin has never heard of is refused, naming the push: a pull
+/// request's head is a branch on the Forge, so there is nothing to open one
+/// from until the branch is there.
+#[tokio::test]
+async fn opening_a_pull_request_on_an_unpushed_branch_is_refused() {
+    let spill = tempfile::tempdir().unwrap();
+    let prompts = spill.path().join("round-prompts");
+
+    let fixture = tinkering(spill, &a_tinker_round(&prompts)).await;
+
+    fixture
+        .until(|view| output(view).filter(|output| output.lines > 0).map(|_| ()))
+        .await;
+
+    let (status, body) = opening(&fixture, "title: Rate limiting\n").await;
+
+    assert_eq!(status, StatusCode::CONFLICT, "it opened one: {body}");
+    assert!(
+        body.contains("isn't on origin") && body.contains("git push -u origin HEAD"),
+        "and says what is missing and what puts it right: {body}"
+    );
+    assert_eq!(
+        pull_request(&fixture.view().await),
+        None,
+        "and nothing was recorded",
     );
 }
 
@@ -37601,7 +39728,7 @@ async fn resume_on_a_tinker_that_owes_a_pull_request_sends_for_it_rather_than_an
     let fixture = tinkering_asking(
         spill,
         &a_tinker_whose_submit_stops_short_once(&opened, &asked_twice),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -37627,8 +39754,7 @@ async fn resume_on_a_tinker_that_owes_a_pull_request_sends_for_it_rather_than_an
         .await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "a stop leaves the Conversation where it is, and the ending had not moved it yet",
     );
     assert_eq!(
@@ -37646,8 +39772,7 @@ async fn resume_on_a_tinker_that_owes_a_pull_request_sends_for_it_rather_than_an
 
     let view = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_request(view).is_some())
-                .then(|| view.clone())
+            (view.state == "wrapping" && pull_request(view).is_some()).then(|| view.clone())
         })
         .await;
 
@@ -37690,7 +39815,7 @@ async fn a_tinker_that_committed_before_it_lost_its_session_lands_in_wrapping_to
     let fixture = tinkering_asking(
         spill,
         &a_tinker_that_commits_then_loses_its_session(&opened),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -37727,8 +39852,7 @@ async fn a_tinker_that_committed_before_it_lost_its_session_lands_in_wrapping_to
 
     let view = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_request(view).is_some())
-                .then(|| view.clone())
+            (view.state == "wrapping" && pull_request(view).is_some()).then(|| view.clone())
         })
         .await;
 
@@ -37761,7 +39885,7 @@ async fn a_tinker_that_built_nothing_lands_done_with_nothing_dispatched() {
     // A `gh` that says there is no pull request, whatever it is asked: nothing
     // here should ask it anything, and a stub that answered would hide one that
     // did.
-    let fixture = tinkering_asking(spill, &a_tinker_that_builds_nothing(), NO_PULL_REQUEST).await;
+    let fixture = tinkering_asking(spill, &a_tinker_that_builds_nothing(), no_pull_request()).await;
 
     fixture.running().await;
 
@@ -37771,7 +39895,7 @@ async fn a_tinker_that_built_nothing_lands_done_with_nothing_dispatched() {
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert!(
@@ -37815,43 +39939,20 @@ async fn a_tinker_that_built_nothing_lands_done_with_nothing_dispatched() {
 /// them once the `submitting` session has pushed — the Conversation's own to make
 /// a wrap-up, and the companion's because the Done signal is refused while one
 /// the work committed in is uncovered.
-fn gh_alongside_opened_when_asked(opened: &Path, companion: &Path) -> String {
-    format!(
-        r#"
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then printf '[]'; exit 0; fi
-case "$(pwd -P)" in
-*/askance)
-    if [ ! -f {companion} ]; then
-        printf 'no pull requests found for branch "%s"\n' "$3" >&2
-        exit 1
-    fi
-    printf '{{"mergeable":"MERGEABLE","number":7,"title":"The other half","url":"https://github.com/tobico/askance/pull/7","headRefName":"%s"}}' "$3"
-    exit 0
-    ;;
-esac
-if [ ! -f {opened} ]; then
-    printf 'no pull requests found for branch "%s"\n' "$3" >&2
-    exit 1
-fi
-case "$5" in
-*statusCheckRollup*)
-    printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[]}}'
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[]}}'
-    ;;
-*comments*)
-    printf '{{"comments":[],"reviews":[]}}'
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#,
-        opened = quoted(opened),
-        companion = quoted(companion),
-    )
+fn gh_alongside_opened_when_asked(opened: &Path, companion: &Path) -> Github {
+    let (opened, its_own) = (opened.to_owned(), companion.to_owned());
+
+    answering(move |asked| match asked.repository.as_str() {
+        COMPANION => match its_own.is_file() {
+            true => Said::About(the_companions_pull_request(asked)),
+            false => Said::Nothing,
+        },
+        _ if !opened.is_file() => Said::Nothing,
+        _ => match asked.asking {
+            Asking::Checks => Said::About(merging()),
+            _ => usually(asked),
+        },
+    })
 }
 
 /// A Tinker whose round commits in the companion and nowhere else, and then a
@@ -37913,7 +40014,7 @@ async fn a_tinker_that_committed_only_in_a_companion_lands_in_wrapping_too() {
     let fixture = tinkering_alongside(
         spill,
         &a_tinker_that_commits_in_the_companion_alone(&opened, &alongside),
-        &gh_alongside_opened_when_asked(&opened, &alongside),
+        gh_alongside_opened_when_asked(&opened, &alongside),
         &[("askance", CompanionMode::ReadWrite)],
     )
     .await;
@@ -37941,8 +40042,7 @@ async fn a_tinker_that_committed_only_in_a_companion_lands_in_wrapping_too() {
 
     let view = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_requests(view).len() == 2)
-                .then(|| view.clone())
+            (view.state == "wrapping" && pull_requests(view).len() == 2).then(|| view.clone())
         })
         .await;
 
@@ -37986,7 +40086,7 @@ async fn steering_into_follow_up_runs_the_skill_on_the_brief_and_is_never_swept(
     let fixture = grilling_at_pace(
         spill,
         &a_backlog_then_a_follow_up(&reviews, A_ROUND_THEN_WAITING),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
         *SWEEPING,
         &[],
     )
@@ -37995,7 +40095,7 @@ async fn steering_into_follow_up_runs_the_skill_on_the_brief_and_is_never_swept(
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -38023,7 +40123,7 @@ async fn steering_into_follow_up_runs_the_skill_on_the_brief_and_is_never_swept(
     let printed = fixture.printed_after(before).await;
 
     assert!(
-        printed.contains("/verkstead/skills/following-up/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/following-up/SKILL.md"),
         "the session is put inside the follow-up skill, which is the one that \
          says to keep asking until the human is finished: {printed:?}",
     );
@@ -38042,8 +40142,7 @@ async fn steering_into_follow_up_runs_the_skill_on_the_brief_and_is_never_swept(
         .await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "the Conversation is where the steer put it, with what the follow-up \
          committed on its Timeline",
     );
@@ -38054,7 +40153,7 @@ async fn steering_into_follow_up_runs_the_skill_on_the_brief_and_is_never_swept(
 
     let view = fixture.view().await;
 
-    assert_eq!(view.state, Lifecycle::FollowUp);
+    assert_eq!(view.state, "follow-up");
     assert_eq!(
         notices(&view).len(),
         said,
@@ -38086,7 +40185,7 @@ async fn steering_into_investigating_runs_the_skill_on_the_question_it_was_given
     let fixture = grilling_at_pace(
         spill,
         &a_backlog_then_an_investigation(&reviews, &written_to, A_ROUND_THEN_WAITING_TO_BE_TOLD),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
         *SWEEPING,
         &[],
     )
@@ -38096,7 +40195,7 @@ async fn steering_into_investigating_runs_the_skill_on_the_question_it_was_given
 
     let before = outputs(
         &fixture
-            .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+            .until(|view| (view.state == "done").then(|| view.clone()))
             .await,
     )
     .len();
@@ -38126,8 +40225,7 @@ async fn steering_into_investigating_runs_the_skill_on_the_question_it_was_given
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Investigating,
+        view.state, "investigating",
         "the steer put it there rather than into a follow-up",
     );
     assert!(
@@ -38153,12 +40251,12 @@ async fn steering_into_investigating_runs_the_skill_on_the_question_it_was_given
     let prompt = started[0];
 
     assert!(
-        prompt.contains("/verkstead/skills/investigating/SKILL.md"),
+        prompt.contains("/verkstead/skills/verkstead/investigating/SKILL.md"),
         "inside the investigating skill, which is the one that keeps asking and \
          commits nothing: {prompt:?}",
     );
     assert!(
-        !prompt.contains("/verkstead/skills/following-up/SKILL.md"),
+        !prompt.contains("/verkstead/skills/verkstead/following-up/SKILL.md"),
         "and in no other: an investigation is not a follow-up: {prompt:?}",
     );
     assert!(
@@ -38203,7 +40301,7 @@ async fn an_investigation_steered_out_of_a_wrap_up_lands_back_in_it() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_an_investigation(&reviews, &written_to, A_ROUND_OVER_SCRATCH_THEN_IDLE),
-        &gh_about(&unknown_until(&merges), "", ""),
+        gh_about(unknown_until(&merges), "", ""),
     )
     .await;
 
@@ -38212,7 +40310,7 @@ async fn an_investigation_steered_out_of_a_wrap_up_lands_back_in_it() {
     // The wrap-up down to the merge GitHub has not worked out, which is a wrap-up
     // with everything it can settle settled and nothing running in it.
     fixture
-        .until(|view| (view.state == Lifecycle::Wrapping).then_some(()))
+        .until(|view| (view.state == "wrapping").then_some(()))
         .await;
 
     all_but_the_merge_settled(&fixture).await;
@@ -38253,8 +40351,7 @@ async fn an_investigation_steered_out_of_a_wrap_up_lands_back_in_it() {
     let asking = fixture.view().await;
 
     assert_eq!(
-        asking.state,
-        Lifecycle::Investigating,
+        asking.state, "investigating",
         "the steer took the wrap-up out of its state to ask the question",
     );
 
@@ -38267,7 +40364,7 @@ async fn an_investigation_steered_out_of_a_wrap_up_lands_back_in_it() {
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Wrapping).then(|| view.clone()))
+        .until(|view| (view.state == "wrapping").then(|| view.clone()))
         .await;
 
     assert!(
@@ -38362,7 +40459,7 @@ async fn an_investigation_steered_out_of_a_wrap_up_lands_back_in_it() {
     std::fs::write(&merges, "").unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(
@@ -38420,7 +40517,7 @@ async fn an_investigation_steered_out_of_a_draft_lands_done() {
 
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Investigating,
+        "investigating",
         "the steer took the draft straight into the state, cutting it a branch on \
          the way",
     );
@@ -38429,7 +40526,7 @@ async fn an_investigation_steered_out_of_a_draft_lands_done() {
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert!(
@@ -38470,7 +40567,7 @@ async fn an_investigation_steered_out_of_a_closed_conversation_lands_done() {
     assert_eq!(fixture.close().await, ConversationClosed::Closed);
 
     let closed = fixture
-        .until(|view| (view.state == Lifecycle::Closed).then(|| view.clone()))
+        .until(|view| (view.state == "closed").then(|| view.clone()))
         .await;
 
     assert!(
@@ -38491,13 +40588,13 @@ async fn an_investigation_steered_out_of_a_closed_conversation_lands_done() {
 
     let set = fixture.ask(A_FOLLOW_UP_ROUND).await;
 
-    assert_eq!(fixture.view().await.state, Lifecycle::Investigating);
+    assert_eq!(fixture.view().await.state, "investigating");
 
     assert_eq!(fixture.answer_ending(set).await, Submitted::Accepted);
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Done).then(|| view.clone()))
+        .until(|view| (view.state == "done").then(|| view.clone()))
         .await;
 
     assert!(
@@ -38509,6 +40606,54 @@ async fn an_investigation_steered_out_of_a_closed_conversation_lands_done() {
         said,
         "and nothing stopped on the way out and back: {:?}",
         notices(&view),
+    );
+}
+
+/// And one that fell over says how, where it went badly, rather than that it
+/// finished: the component is told how the session ended as well as that it is
+/// gone.
+#[tokio::test]
+async fn a_follow_up_session_that_exits_badly_says_how_it_ended() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+
+    let fixture = grilling_spilling(
+        spill,
+        &a_backlog_then_a_follow_up(&reviews, "    printf 'falling over\\n'\n    exit 1"),
+        gh_about(GREEN, "", ""),
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    fixture
+        .until(|view| (view.state == "done").then_some(()))
+        .await;
+
+    assert_eq!(fixture.steer().await, SteerOpened::Opened);
+    assert_eq!(
+        fixture
+            .steer_following_up("Does it count the 429s it sends?\n")
+            .await,
+        ConversationSteered::Steered,
+    );
+
+    let stopped = fixture.stopped().await;
+
+    assert!(
+        stopped.html.contains("The session exited with status 1."),
+        "how it ended, which was the trouble: {:?}",
+        stopped.html,
+    );
+    assert!(
+        !stopped.html.contains("The follow-up session finished"),
+        "rather than that it finished: {:?}",
+        stopped.html,
+    );
+    assert!(
+        stopped.html.contains("Nobody is left to ask you anything"),
+        "and why that is a stop: {:?}",
+        stopped.html,
     );
 }
 
@@ -38528,14 +40673,14 @@ async fn a_follow_up_session_that_is_gone_stops_the_conversation() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_follow_up(&reviews, "    printf 'nothing more to say\\n'"),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(fixture.steer().await, SteerOpened::Opened);
@@ -38568,8 +40713,7 @@ async fn a_follow_up_session_that_is_gone_stops_the_conversation() {
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "stopped where it stood: a stop is a condition an active state is in \
          rather than a state of its own",
     );
@@ -38603,14 +40747,14 @@ async fn a_follow_up_session_that_finishes_on_the_mark_lands_in_the_wrap_up() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_follow_up(&reviews, A_MARKED_ROUND_THEN_GONE),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(fixture.steer().await, SteerOpened::Opened);
@@ -38627,7 +40771,7 @@ async fn a_follow_up_session_that_finishes_on_the_mark_lands_in_the_wrap_up() {
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -38665,14 +40809,14 @@ async fn a_follow_up_ends_on_the_mark_and_lands_back_in_the_wrap_up() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_follow_up(&reviews, A_ROUND_THEN_IDLE),
-        &gh_about(&green_until(&running), "", ""),
+        gh_about(green_until(&running), "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let said = waiting_on_checks(&fixture.view().await).len();
@@ -38706,7 +40850,7 @@ async fn a_follow_up_ends_on_the_mark_and_lands_back_in_the_wrap_up() {
 
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::FollowUp,
+        "follow-up",
         "a session idling on a Blocking Ask is one working rather than one over",
     );
 
@@ -38714,7 +40858,7 @@ async fn a_follow_up_ends_on_the_mark_and_lands_back_in_the_wrap_up() {
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     let view = fixture
-        .until(|view| (view.state == Lifecycle::Wrapping).then(|| view.clone()))
+        .until(|view| (view.state == "wrapping").then(|| view.clone()))
         .await;
 
     assert!(
@@ -38733,8 +40877,7 @@ async fn a_follow_up_ends_on_the_mark_and_lands_back_in_the_wrap_up() {
         .await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "which is the wrap-up down to the one thing nothing here can hurry",
     );
     assert!(
@@ -38747,7 +40890,7 @@ async fn a_follow_up_ends_on_the_mark_and_lands_back_in_the_wrap_up() {
     std::fs::remove_file(&running).unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert!(
@@ -38773,14 +40916,14 @@ async fn a_follow_up_that_pushed_nothing_goes_straight_back_to_done() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_follow_up(&reviews, A_QUESTION_THEN_IDLE),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let landed = commits(&fixture.view().await).len();
@@ -38799,7 +40942,7 @@ async fn a_follow_up_that_pushed_nothing_goes_straight_back_to_done() {
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -38838,14 +40981,14 @@ async fn a_set_asked_after_the_mark_keeps_the_follow_up_open() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_follow_up(&reviews, TWO_ROUNDS_THEN_IDLE),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(fixture.steer().await, SteerOpened::Opened);
@@ -38873,8 +41016,7 @@ async fn a_set_asked_after_the_mark_keeps_the_follow_up_open() {
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "the follow-up is open again, and what it is waiting on is the answer to \
          the round it has just asked",
     );
@@ -38893,7 +41035,7 @@ async fn a_set_asked_after_the_mark_keeps_the_follow_up_open() {
 
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::FollowUp,
+        "follow-up",
         "the newest Response decides, and it carried no mark",
     );
 }
@@ -38918,14 +41060,14 @@ async fn a_follow_up_signal_without_the_mark_is_refused_and_one_with_it_ends_the
     let fixture = grilling_unrescued(
         spill,
         &a_backlog_then_a_follow_up(&reviews, SIGNALS_BEFORE_THE_MARK),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(fixture.steer().await, SteerOpened::Opened);
@@ -38956,7 +41098,7 @@ async fn a_follow_up_signal_without_the_mark_is_refused_and_one_with_it_ends_the
 
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::FollowUp,
+        "follow-up",
         "the refused signal ended nothing",
     );
 
@@ -38964,7 +41106,7 @@ async fn a_follow_up_signal_without_the_mark_is_refused_and_one_with_it_ends_the
     std::fs::write(handoff_directory(&fixture).join("again"), "").unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -38988,14 +41130,14 @@ async fn a_marked_follow_up_that_never_signals_is_not_ended_but_told_it_may_be_d
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_follow_up(&reviews, MARKED_THEN_IDLE_UNTIL_TOLD),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(fixture.steer().await, SteerOpened::Opened);
@@ -39018,8 +41160,7 @@ async fn a_marked_follow_up_that_never_signals_is_not_ended_but_told_it_may_be_d
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "the mark and the silence together ended nothing",
     );
     assert!(view.working, "and the session is still there");
@@ -39029,7 +41170,7 @@ async fn a_marked_follow_up_that_never_signals_is_not_ended_but_told_it_may_be_d
     );
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert!(
@@ -39061,14 +41202,14 @@ async fn a_gone_follow_up_session_takes_the_question_it_left_with_it() {
              printf 'gh: the connection dropped\\n'\n    \
              exit 1",
         ),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(fixture.steer().await, SteerOpened::Opened);
@@ -39102,8 +41243,7 @@ async fn a_gone_follow_up_session_takes_the_question_it_left_with_it() {
         .await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "stopped where it stood, as every stop is",
     );
     assert_eq!(
@@ -39655,10 +41795,162 @@ async fn a_grilling_signal_is_refused_before_a_pick_and_over_another_directions_
 
     let view = fixture.view().await;
 
-    assert_eq!(view.state, Lifecycle::Grilling, "and nothing moved");
+    assert_eq!(view.state, "grilling", "and nothing moved");
     assert!(
         running(&fixture, grilled).await,
         "with the grilling session still running",
+    );
+}
+
+/// An interview offering two Directions puts a proposal whose chooser draws
+/// those two alone: the session is told so under its prompt, its proposal is
+/// stored offering them, a recommendation of the third is refused naming what
+/// is offered, and so is a pick of it.
+#[tokio::test]
+async fn an_interview_offering_two_directions_draws_only_those() {
+    use verkstead_schema::Direction;
+
+    let spill = tempfile::tempdir().unwrap();
+    let written_to = spill.path().join("grilling-prompts");
+    let fixture = grilling_offering(
+        spill,
+        &a_grilling_that_writes_its_prompt(&written_to),
+        vec![Direction::Inline, Direction::TaskList],
+    )
+    .await;
+
+    let written = until_written_by(&written_to, 1).await;
+    let prompt = prompts(&written)[0];
+
+    assert!(
+        prompt.contains("# How the work may be built")
+            && prompt.contains("only be built as `inline` and `task-list`"),
+        "the session is told which Directions it may recommend: {prompt:?}",
+    );
+
+    // A recommendation of the one not offered is refused as the Set arrives.
+    let (status, body) = fetch(
+        &fixture.app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/conversations/{}/api/v1/sets", fixture.id))
+            .header(header::CONTENT_TYPE, "application/yaml")
+            .body(Body::from(
+                PROPOSING.replace("direction: inline", "direction: roadmap"),
+            ))
+            .unwrap(),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "refused: {body}");
+    assert!(
+        body.contains("recommends `roadmap`") && body.contains("`inline`\n    and `task-list`"),
+        "saying what may be recommended: {body}",
+    );
+
+    // One among them is put, whatever the agent said it offers.
+    let set = fixture
+        .ask(&format!(
+            "{PROPOSING}  offers: [inline, task-list, roadmap]\n"
+        ))
+        .await;
+    let view = fixture.set(set).await;
+
+    assert_eq!(
+        view.proposal.expect("the Set carries the proposal").offers,
+        vec![Direction::Inline, Direction::TaskList],
+        "the chooser draws what the interview offers, stamped by the server",
+    );
+
+    let refused = fixture.pick(set, "roadmap").await;
+    let Submitted::Rejected(violations) = refused else {
+        panic!("a pick of a Direction not offered is refused, got {refused:?}");
+    };
+    assert!(
+        violations.iter().any(
+            |violation| violation.contains("the proposal offers only `inline` and `task-list`")
+        ),
+        "saying which were offered: {violations:?}",
+    );
+
+    assert_eq!(fixture.pick(set, "task-list").await, Submitted::Accepted);
+}
+
+/// An interview offering one Direction is no chooser: the proposal carries
+/// that one alone, and accepting it picks it — the session's Done signal is
+/// then held to that Direction's artifact.
+#[tokio::test]
+async fn an_interview_offering_one_direction_is_accepted_with_it() {
+    use verkstead_schema::Direction;
+
+    let spill = tempfile::tempdir().unwrap();
+    let written_to = spill.path().join("grilling-prompts");
+    let fixture = grilling_offering(
+        spill,
+        &a_grilling_that_writes_its_prompt(&written_to),
+        vec![Direction::Inline],
+    )
+    .await;
+
+    let written = until_written_by(&written_to, 1).await;
+    assert!(
+        prompts(&written)[0].contains("built one way only, `inline`"),
+        "the session is told it is built one way: {written:?}",
+    );
+
+    let set = fixture.ask(PROPOSING).await;
+
+    assert_eq!(
+        fixture.set(set).await.proposal.expect("a proposal").offers,
+        vec![Direction::Inline],
+    );
+    assert_eq!(fixture.pick(set, "inline").await, Submitted::Accepted);
+
+    let deadline = Instant::now() + *PATIENCE;
+    let (status, body) = loop {
+        let (status, body) = signal_done(&fixture).await;
+
+        if !body.contains("still being taken up") {
+            break (status, body);
+        }
+
+        assert!(Instant::now() < deadline, "the pick was never taken up");
+        pause(Duration::from_millis(25)).await;
+    };
+
+    assert_eq!(status, StatusCode::CONFLICT, "refused: {body}");
+    assert!(
+        body.contains("handoff document has not been written"),
+        "accepting picked inline, so its handoff is what is waited for: {body}",
+    );
+}
+
+/// With nothing declared, a proposal offers all three as it always did, and
+/// the session is told nothing about it.
+#[tokio::test]
+async fn an_interview_nothing_narrows_offers_all_three_and_says_nothing() {
+    use verkstead_schema::Direction;
+
+    let spill = tempfile::tempdir().unwrap();
+    let written_to = spill.path().join("grilling-prompts");
+    let fixture = grilling_offering(
+        spill,
+        &a_grilling_that_writes_its_prompt(&written_to),
+        Direction::ALL.to_vec(),
+    )
+    .await;
+
+    let written = until_written_by(&written_to, 1).await;
+    assert!(
+        !written.contains("# How the work may be built"),
+        "nothing is said where nothing is narrowed: {written:?}",
+    );
+
+    let set = fixture.ask(PROPOSING).await;
+
+    assert_eq!(
+        fixture.set(set).await.proposal.expect("a proposal").offers,
+        Direction::ALL.to_vec(),
     );
 }
 
@@ -39988,14 +42280,14 @@ async fn a_follow_up_that_goes_idle_without_asking_is_told_to_put_it_to_the_huma
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_follow_up(&reviews, IDLE_UNTIL_TOLD),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(fixture.steer().await, SteerOpened::Opened);
@@ -40039,7 +42331,7 @@ async fn a_follow_up_that_goes_idle_without_asking_is_told_to_put_it_to_the_huma
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -40078,14 +42370,14 @@ async fn a_follow_up_session_that_will_not_answer_is_put_to_the_human_and_left_r
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_follow_up(&reviews, IDLE_UNTIL_PUT_BACK_TO_WORK),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     // Subscribed after the run's own news, so the only push these devices are
@@ -40147,7 +42439,7 @@ async fn a_follow_up_session_that_will_not_answer_is_put_to_the_human_and_left_r
 
     let view = fixture.view().await;
 
-    assert_eq!(view.state, Lifecycle::FollowUp, "still following up");
+    assert_eq!(view.state, "follow-up", "still following up");
     assert!(
         view.working,
         "with the session still running in its Worktree"
@@ -40213,14 +42505,14 @@ async fn a_rescue_answered_puts_the_count_back_to_nothing() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_follow_up(&reviews, ANSWERS_EVERY_RESCUE),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let before = notices(&fixture.view().await).len();
@@ -42095,8 +44387,7 @@ async fn an_inline_session_that_commits_and_says_it_is_done_is_ended_and_wraps_u
     // asking about a Worktree the review had by then.
     let view = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_request(view).is_some())
-                .then(|| view.clone())
+            (view.state == "wrapping" && pull_request(view).is_some()).then(|| view.clone())
         })
         .await;
 
@@ -42175,8 +44466,7 @@ esac
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Implementing,
+        view.state, "implementing",
         "a commit and quiet is not an inline run done",
     );
     assert!(
@@ -42192,8 +44482,7 @@ esac
 
     let view = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_request(view).is_some())
-                .then(|| view.clone())
+            (view.state == "wrapping" && pull_request(view).is_some()).then(|| view.clone())
         })
         .await;
 
@@ -42274,9 +44563,7 @@ esac
     );
 
     fixture
-        .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_request(view).is_some()).then_some(())
-        })
+        .until(|view| (view.state == "wrapping" && pull_request(view).is_some()).then_some(()))
         .await;
 }
 
@@ -42343,7 +44630,7 @@ esac
     let printed = fixture.printed_after(before + 1).await;
 
     assert!(
-        printed.contains("/verkstead/skills/next-task/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "and once it committed and signalled again the pipeline carried on: \
          {printed:?}",
     );
@@ -42380,7 +44667,7 @@ esac
 "#,
             prompts = quoted(&written),
         ),
-        &gh_checking("FAILURE"),
+        gh_checking("FAILURE"),
     )
     .await;
 
@@ -42680,12 +44967,12 @@ async fn resume_follows_the_work_up_again_on_the_brief_and_the_rounds_answered()
     let reviews = spill.path().join("review-prompts");
     let stub = a_backlog_then_a_follow_up(&reviews, A_ROUND_THEN_GONE);
 
-    let fixture = grilling_spilling(spill, &stub, &gh_about(GREEN, "", "")).await;
+    let fixture = grilling_spilling(spill, &stub, gh_about(GREEN, "", "")).await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(fixture.steer().await, SteerOpened::Opened);
@@ -42710,7 +44997,7 @@ async fn resume_follows_the_work_up_again_on_the_brief_and_the_rounds_answered()
     // A second server over the same database, which is what a restart is. This
     // stop is one Verkstead decided, so it waits for the press rather than being
     // taken up unasked.
-    let restarted = fixture.restarted(&stub, &gh_about(GREEN, "", "")).await;
+    let restarted = fixture.restarted(&stub, gh_about(GREEN, "", "")).await;
 
     tokio::time::sleep(BRISKLY.proposing * 2).await;
 
@@ -42727,7 +45014,7 @@ async fn resume_follows_the_work_up_again_on_the_brief_and_the_rounds_answered()
     let printed = fixture.printed_after(before).await;
 
     assert!(
-        printed.contains("/verkstead/skills/following-up/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/following-up/SKILL.md"),
         "the press starts a follow-up rather than anything else: {printed:?}",
     );
     assert!(
@@ -42742,6 +45029,76 @@ async fn resume_follows_the_work_up_again_on_the_brief_and_the_rounds_answered()
     assert!(
         printed.contains("About the 429s") && printed.contains("It counts them against"),
         "which is the round it asked: {printed:?}",
+    );
+}
+
+/// A marked round on a pull request is a round still being worked, picked up
+/// again: Resume starts another follow-up session rather than carrying the
+/// Conversation back to its wrap-up.
+///
+/// The mark says there is nothing *else*, and the work the last answer asked
+/// for comes after it. A branch on a pull request always holds commits past its
+/// base, so reading *marked, work standing* as an ending owed would carry that
+/// work back to the wrap-up undone. That reading is a Tinker's on no pull
+/// request alone — see `resume_on_a_tinker_that_owes_a_pull_request_sends_for_it_rather_than_another_round`.
+#[tokio::test]
+async fn resume_on_a_marked_follow_up_on_a_pull_request_follows_it_up_again() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let stub = a_backlog_then_a_follow_up(&reviews, A_MARKED_ROUND_STILL_WORKING);
+
+    let fixture = grilling_spilling(spill, &stub, gh_about(GREEN, "", "")).await;
+
+    worked_to_empty(&fixture).await;
+
+    fixture
+        .until(|view| (view.state == "done").then_some(()))
+        .await;
+
+    assert_eq!(fixture.steer().await, SteerOpened::Opened);
+    assert_eq!(
+        fixture
+            .steer_following_up("Does it count the 429s it sends?\n")
+            .await,
+        ConversationSteered::Steered,
+    );
+
+    // The round marked, and the session stopped while it is still doing what
+    // the answer asked for.
+    let set = fixture.ask(A_FOLLOW_UP_ROUND).await;
+
+    assert_eq!(fixture.answer_ending(set).await, Submitted::Accepted);
+    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
+
+    let working = fixture
+        .until(|view| {
+            outputs(view)
+                .into_iter()
+                .rfind(|output| output.running)
+                .map(|output| output.id)
+        })
+        .await;
+    fixture.printed(working, "doing what you asked").await;
+
+    assert_eq!(fixture.force_stop().await, ConversationStopped::Stopped);
+    fixture.stopped().await;
+
+    let before = outputs(&fixture.view().await).len();
+
+    assert_eq!(fixture.resume().await, Resumed::Resumed);
+
+    let printed = fixture.printed_after(before).await;
+
+    assert!(
+        printed.contains("/verkstead/skills/verkstead/following-up/SKILL.md"),
+        "the press follows the work up again, the last round's work being \
+         undone: {printed:?}",
+    );
+    assert_eq!(
+        fixture.view().await.state,
+        "follow-up",
+        "and the Conversation stays in Follow-up rather than going back to its \
+         wrap-up",
     );
 }
 
@@ -42763,12 +45120,12 @@ async fn a_restart_follows_the_work_up_again_rather_than_raising_anything() {
     let reviews = spill.path().join("review-prompts");
     let stub = a_backlog_then_a_follow_up(&reviews, A_ROUND_THEN_GONE);
 
-    let fixture = grilling_spilling(spill, &stub, &gh_about(GREEN, "", "")).await;
+    let fixture = grilling_spilling(spill, &stub, gh_about(GREEN, "", "")).await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert_eq!(fixture.steer().await, SteerOpened::Opened);
@@ -42791,12 +45148,12 @@ async fn a_restart_follows_the_work_up_again_rather_than_raising_anything() {
 
     let before = outputs(&fixture.view().await).len();
 
-    let _restarted = fixture.restarted(&stub, &gh_about(GREEN, "", "")).await;
+    let _restarted = fixture.restarted(&stub, gh_about(GREEN, "", "")).await;
 
     let printed = fixture.printed_after(before).await;
 
     assert!(
-        printed.contains("/verkstead/skills/following-up/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/following-up/SKILL.md"),
         "the restart follows the work up again, with nobody having pressed \
          anything: {printed:?}",
     );
@@ -42812,8 +45169,7 @@ async fn a_restart_follows_the_work_up_again_rather_than_raising_anything() {
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::FollowUp,
+        view.state, "follow-up",
         "the Conversation is where it was, and being followed up again",
     );
     assert!(
@@ -42913,21 +45269,21 @@ async fn an_instruction_session_over_a_backlog_hands_on_to_the_next_task() {
     let printed = fixture.printed_after(before).await;
 
     assert!(
-        printed.contains("/verkstead/skills/instruction/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/instruction/SKILL.md"),
         "what the human wrote goes first, whatever the branch holds: {printed:?}",
     );
 
     let printed = fixture.printed_after(before + 1).await;
 
     assert!(
-        printed.contains("/verkstead/skills/next-task/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "and then the run carries on where it stood, which is the fork that \
          reads the backlog: {printed:?}",
     );
 
     let view = fixture.view().await;
 
-    assert_eq!(view.state, Lifecycle::Implementing);
+    assert_eq!(view.state, "implementing");
     assert_eq!(
         view.direction,
         Some(Direction::TaskList),
@@ -43050,7 +45406,7 @@ async fn steering_into_grilling_primes_the_digest_only_where_it_was_asked_for() 
     let printed = fixture.printed_after(before).await;
 
     assert!(
-        printed.contains("/verkstead/skills/grilling/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/grilling/SKILL.md"),
         "a grilling steered into is a grilling: {printed:?}",
     );
     assert!(
@@ -43068,13 +45424,13 @@ async fn steering_into_grilling_primes_the_digest_only_where_it_was_asked_for() 
 
     let view = fixture.view().await;
 
-    assert_eq!(view.state, Lifecycle::Grilling);
+    assert_eq!(view.state, "grilling");
     assert_eq!(
         steered(&view),
         [
-            ("moved", Lifecycle::Grilling),
-            ("steer", Lifecycle::Grilling),
-            ("moved", Lifecycle::Grilling),
+            ("moved", "grilling"),
+            ("steer", "grilling"),
+            ("moved", "grilling"),
         ],
     );
 
@@ -43121,7 +45477,7 @@ async fn steering_a_closed_conversation_checks_its_branch_out_again() {
     let fixture = grilling_spilling(
         prompts,
         &a_backlog_then_fixes(&written),
-        &gh_checking("FAILURE"),
+        gh_checking("FAILURE"),
     )
     .await;
 
@@ -43144,7 +45500,7 @@ async fn steering_a_closed_conversation_checks_its_branch_out_again() {
 
     let view = fixture.view().await;
 
-    assert_eq!(view.state, Lifecycle::Wrapping);
+    assert_eq!(view.state, "wrapping");
 
     let worktree = PathBuf::from(
         view.worktree
@@ -43187,7 +45543,7 @@ async fn steering_records_the_pairing_it_was_submitted_with() {
     let fixture = grilling_spilling(
         prompts,
         &a_backlog_then_fixes(&written),
-        &gh_checking("FAILURE"),
+        gh_checking("FAILURE"),
     )
     .await;
 
@@ -43201,8 +45557,8 @@ async fn steering_records_the_pairing_it_was_submitted_with() {
         fixture
             .view()
             .await
-            .implementation_pairing
-            .map(|pairing| pairing.profile.id),
+            .under("implementation")
+            .map(|pairing| pairing.profile.id.clone()),
         "the work is running under the other one, so this is a change to make",
     );
 
@@ -43235,11 +45591,8 @@ async fn steering_records_the_pairing_it_was_submitted_with() {
         ConversationSteered::Steered,
     );
 
-    let paired = fixture
-        .view()
-        .await
-        .implementation_pairing
-        .expect("the steer settled one");
+    let view = fixture.view().await;
+    let paired = view.under("implementation").expect("the steer settled one");
 
     assert_eq!(paired.profile.id, picked);
     assert_eq!(
@@ -43275,15 +45628,29 @@ async fn steering_records_the_pairing_it_was_submitted_with() {
         fixture
             .view()
             .await
-            .implementation_pairing
-            .and_then(|pairing| pairing.model),
+            .under("implementation")
+            .and_then(|pairing| pairing.model.clone()),
         Some("claude-grilling-4.8".to_owned()),
         "the model moved under a Profile that did not",
     );
 
-    // The same evidence again: a session ran on the model this steer settled,
-    // which no session before it could have written.
-    until_written_saying(&written, "model=claude-grilling-4.8").await;
+    // Waited for by its model rather than by the next fix to land: the wrap-up
+    // is still working when this steer is pressed, so the fix its last Done
+    // set going can launch under the old Pairing before the stop reaches it,
+    // and that one is not the session the steer set going. Launched under the
+    // Profile's old model, every fix after the steer would read the same, and
+    // this would wait out its patience.
+    let launched_on = |model: &str| {
+        let dispatched = std::fs::read_to_string(&written).unwrap();
+        dispatched
+            .lines()
+            .rfind(|line| line.starts_with("model="))
+            .is_some_and(|line| line == format!("model={model}"))
+    };
+
+    fixture
+        .until(|_| launched_on("claude-grilling-4.8").then_some(()))
+        .await;
 }
 
 /// And a steer whose Worktree has gone makes it again from the branch before any
@@ -43302,7 +45669,7 @@ async fn steering_a_conversation_whose_worktree_has_gone_makes_it_again() {
     let fixture = grilling_spilling(
         prompts,
         &a_backlog_then_fixes(&written),
-        &gh_checking("FAILURE"),
+        gh_checking("FAILURE"),
     )
     .await;
 
@@ -43379,7 +45746,7 @@ async fn resuming_a_conversation_whose_worktree_has_gone_makes_it_again() {
     let fixture = grilling_at_pace(
         spill,
         &once_then_staying(&remembered),
-        PULL_REQUEST,
+        gh_pull_request(),
         *SWEEPING,
         &[],
     )
@@ -43433,7 +45800,7 @@ async fn resuming_leaves_a_worktree_that_is_still_one_alone() {
     let fixture = grilling_at_pace(
         spill,
         &once_then_staying(&remembered),
-        PULL_REQUEST,
+        gh_pull_request(),
         *SWEEPING,
         &[],
     )
@@ -43475,7 +45842,7 @@ async fn a_worktree_that_cannot_be_made_again_refuses_by_name() {
     let fixture = grilling_at_pace(
         spill,
         &once_then_staying(&remembered),
-        PULL_REQUEST,
+        gh_pull_request(),
         *SWEEPING,
         &[],
     )
@@ -43539,7 +45906,7 @@ async fn resuming_an_emptied_backlog_with_no_pull_request_sends_for_one_again() 
     let fixture = grilling_spilling(
         spill,
         &a_backlog_whose_pull_request_takes_two_asks(&tried, &opened),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
     )
     .await;
 
@@ -43564,8 +45931,7 @@ async fn resuming_an_emptied_backlog_with_no_pull_request_sends_for_one_again() 
 
     let view = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping && pull_request(view).is_some())
-                .then(|| view.clone())
+            (view.state == "wrapping" && pull_request(view).is_some()).then(|| view.clone())
         })
         .await;
 
@@ -43614,7 +45980,7 @@ async fn resuming_an_emptied_backlog_whose_branch_has_a_pull_request_wraps_it_up
     let spill = tempfile::tempdir().unwrap();
     let opened = spill.path().join("opened-by-hand");
 
-    let fixture = grilling_spilling(spill, A_BACKLOG_OF_ONE, &gh_opened_by_hand(&opened)).await;
+    let fixture = grilling_spilling(spill, A_BACKLOG_OF_ONE, gh_opened_by_hand(&opened)).await;
 
     worked_to_empty(&fixture).await;
 
@@ -43644,7 +46010,7 @@ async fn resuming_an_emptied_backlog_whose_branch_has_a_pull_request_wraps_it_up
 
     let found = fixture
         .until(|view| {
-            (view.state == Lifecycle::Wrapping)
+            (view.state == "wrapping")
                 .then(|| pull_request(view).cloned())
                 .flatten()
         })
@@ -43737,7 +46103,7 @@ async fn a_resume_refused_over_a_working_session_leaves_the_stop_standing() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_then_a_fix_that_stays(&reviews, &dispatched, &released),
-        &gh_about(RED, "", ""),
+        gh_about(RED, "", ""),
     )
     .await;
 
@@ -43818,7 +46184,7 @@ while [ ! -f {gate} ]; do sleep 0.05; done
 "#,
             gate = quoted(&gate),
         ),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -43840,7 +46206,7 @@ while [ ! -f {gate} ]; do sleep 0.05; done
 
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Grilling,
+        "grilling",
         "which is a state something ought to be driving, and is what makes a \
          Conversation with nothing driving it worth offering the press on",
     );
@@ -43893,7 +46259,7 @@ async fn a_restarted_server_works_the_backlog_it_was_left_implementing() {
 
     // The task's own session, which is the run this restart interrupts.
     fixture
-        .until(|view| (view.state == Lifecycle::Implementing).then_some(()))
+        .until(|view| (view.state == "implementing").then_some(()))
         .await;
 
     let before = fixture
@@ -43915,7 +46281,7 @@ async fn a_restarted_server_works_the_backlog_it_was_left_implementing() {
             printf 'prompt was: %s\n' "$2"
             sleep 300
             "#,
-            PULL_REQUEST,
+            gh_pull_request(),
         )
         .await;
 
@@ -43938,15 +46304,14 @@ async fn a_restarted_server_works_the_backlog_it_was_left_implementing() {
     let printed = fixture.capture(said).await.replace("\r\n", "\n");
 
     assert!(
-        printed.contains("/verkstead/skills/next-task/SKILL.md"),
+        printed.contains("/verkstead/skills/verkstead/next-task/SKILL.md"),
         "the backlog is picked up again, which is the fork that reads it: {printed:?}",
     );
 
     let view = fixture.view().await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Implementing,
+        view.state, "implementing",
         "and the run is where it was: a restart puts things back rather than \
          moving anything on",
     );
@@ -44008,7 +46373,7 @@ async fn a_deliberate_halt_survives_a_restart_with_its_badge_intact() {
 
     let before = outputs(&fixture.view().await).len();
 
-    let _restarted = fixture.restarted("true", PULL_REQUEST).await;
+    let _restarted = fixture.restarted("true", gh_pull_request()).await;
 
     // Long enough for the second server to have taken up everything it was going
     // to, and for the sweep that follows it to have looked as well.
@@ -44076,7 +46441,7 @@ async fn a_halt_nobody_chose_is_driven_again_by_the_next_server() {
             printf 'prompt was: %s\n' "$2"
             sleep 300
             "#,
-            PULL_REQUEST,
+            gh_pull_request(),
         )
         .await;
 
@@ -44099,7 +46464,7 @@ async fn a_halt_nobody_chose_is_driven_again_by_the_next_server() {
     let printed = fixture.capture(said).await.replace("\r\n", "\n");
 
     assert!(
-        printed.contains("/verkstead/skills/grilling/SKILL.md")
+        printed.contains("/verkstead/skills/verkstead/grilling/SKILL.md")
             && printed.contains("The API has none."),
         "a fresh grilling on the Brief, which is what the button would have \
          started: {printed:?}",
@@ -44152,7 +46517,7 @@ async fn a_stop_the_human_pressed_survives_a_restart_quietly() {
                 printf 'prompt was: %s\n' "$2"
                 sleep 300
                 "#,
-                PULL_REQUEST,
+                gh_pull_request(),
             )
             .await;
 
@@ -44215,7 +46580,7 @@ async fn a_stop_the_human_pressed_survives_a_restart_quietly() {
 async fn a_restart_that_can_start_nothing_halts_with_the_refusal_on_the_timeline() {
     let fixture = grilling_asking(
         &a_backlog_that_cannot_open_a_pull_request(),
-        NO_PULL_REQUEST,
+        no_pull_request(),
     )
     .await;
 
@@ -44235,7 +46600,7 @@ async fn a_restart_that_can_start_nothing_halts_with_the_refusal_on_the_timeline
     std::fs::remove_dir_all(&worktree).unwrap();
     std::fs::write(&worktree, "not a worktree\n").unwrap();
 
-    let _restarted = fixture.restarted("true", NO_PULL_REQUEST).await;
+    let _restarted = fixture.restarted("true", no_pull_request()).await;
 
     let refused = fixture
         .until(|view| {
@@ -44245,7 +46610,7 @@ async fn a_restart_that_can_start_nothing_halts_with_the_refusal_on_the_timeline
         .await;
 
     assert!(
-        refused.contains("Implementing the work"),
+        refused.contains("Implementing"),
         "what nobody could be started for is named as the run it was: {refused:?}",
     );
     assert!(
@@ -44384,7 +46749,7 @@ async fn an_answered_deferred_set_is_folded_into_the_next_session_and_no_later_o
     let fixture = grilling_spilling(
         spill,
         &a_backlog_of_two_writing_prompts(&written),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -44498,46 +46863,46 @@ async fn an_answered_deferred_set_is_folded_into_the_next_session_and_no_later_o
 /// requests; this is about what is happening to them afterwards, which is a
 /// different answer per repository — a suite runs against a branch in a
 /// repository, and the two have nothing to do with each other.
-fn gh_alongside_checking(own: &str, companion: &str) -> String {
-    format!(
-        r#"
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then printf '[]'; exit 0; fi
-case "$(pwd -P)" in
-*/askance*)
-    case "$5" in
-    *statusCheckRollup*)
-{companion}
-        ;;
-    *commits*)
-        printf '{{"commits":[],"comments":[]}}'
-        ;;
-    *comments*)
-        printf '{{"comments":[],"reviews":[]}}'
-        ;;
-    *)
-        printf '{{"number":7,"title":"The other half","url":"https://github.com/tobico/askance/pull/7","headRefName":"%s"}}' "$3"
-        ;;
-    esac
-    exit 0
-    ;;
-esac
-case "$5" in
-*statusCheckRollup*)
-{own}
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[]}}'
-    ;;
-*comments*)
-    printf '{{"comments":[],"reviews":[]}}'
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#
-    )
+fn gh_alongside_checking(own: impl Into<Rollup>, companion: impl Into<Rollup>) -> Github {
+    let (own, companion) = (own.into(), companion.into());
+
+    answering(move |asked| match asked.repository.as_str() {
+        COMPANION => match asked.asking {
+            Asking::Checks => on_the_companion(companion.said(), asked),
+            Asking::Open | Asking::OnTheDiff => Said::Nothing,
+            _ => Said::About(the_companions_pull_request(asked)),
+        },
+        _ => match asked.asking {
+            Asking::Checks => own.said(),
+            _ => usually(asked),
+        },
+    })
+}
+
+/// An answer, as the companion's pull request answers it: everything the
+/// question was *about* — the checks and whether it merges, what was said in
+/// the conversation, in the reviews and on the diff — on the companion's own
+/// pull request rather than on the work's.
+///
+/// The identity fields are the companion's and the answer's are the caller's,
+/// which is the whole of what this does. Every field the stand-in answers a
+/// question out of has to be carried: one left behind is a question answered
+/// about the companion with the work's own emptiness in it, and nothing says so
+/// — a rule that never reached the companion's comments reads exactly like a
+/// companion nobody said anything on.
+fn on_the_companion(said: Said, asked: &Asked) -> Said {
+    match said {
+        Said::About(about) => Said::About(PullRequest {
+            checks: about.checks,
+            mergeable: about.mergeable,
+            head_oid: about.head_oid,
+            comments: about.comments,
+            reviews: about.reviews,
+            on_the_diff: about.on_the_diff,
+            ..the_companions_pull_request(asked)
+        }),
+        said => said,
+    }
 }
 
 /// A red suite, as an answer about the checks — whichever repository it is asked
@@ -44546,7 +46911,7 @@ esac
 /// The same check name in both, which is the whole point of asking twice: `Rust`
 /// red on two pull requests is two different failures, and neither of them
 /// spends the other's attempts.
-const RED: &str = r#"    printf '{"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}]}'"#;
+const RED: &str = r#"{"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}]}"#;
 
 /// And one whose suite has not finished until `red` is there, is red from then
 /// until something has been written to `fixed`, and is green afterwards.
@@ -44570,26 +46935,32 @@ const RED: &str = r#"    printf '{"mergeable":"MERGEABLE","statusCheckRollup":[{
 /// between the two markers is exactly one fix session however long the window
 /// turns out to hold open. Which is also what a fix session that worked looks
 /// like from outside, as [`red_until`] says.
-fn red_between(red: &Path, fixed: &Path) -> String {
-    format!(
-        r#"    if [ ! -e {red} ]; then how=IN_PROGRESS; was=
-    elif [ -s {fixed} ]; then how=COMPLETED; was=SUCCESS
-    else how=COMPLETED; was=FAILURE
-    fi
-    printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"%s","conclusion":"%s","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$how" "$was""#,
-        red = quoted(red),
-        fixed = quoted(fixed),
+fn red_between(red: &Path, fixed: &Path) -> Rollup {
+    let red = red.to_owned();
+    let fixed = fixed.to_owned();
+
+    Rollup::reading(
+        move || match (red.exists(), read_if_there(&fixed).is_some()) {
+            // Before the first marker: a suite still running, which nothing is
+            // dispatched about.
+            (false, _) => STILL_RUNNING.to_owned(),
+            // Past the second: the fix session reached this pull request.
+            (true, true) => GREEN.to_owned(),
+            // Between them: the one red window this fixture exists to hold open.
+            (true, false) => RED.to_owned(),
+        },
     )
 }
 
 /// One that is red until `fixed` is there and green once it is, which is what a
 /// fix session that reached the right pull request does to it.
-fn red_until(fixed: &Path) -> String {
-    format!(
-        r#"    if [ -s {fixed} ]; then how=SUCCESS; else how=FAILURE; fi
-    printf '{{"mergeable":"MERGEABLE","statusCheckRollup":[{{"__typename":"CheckRun","name":"Rust","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/tobico/verkstead/actions/runs/1/job/2"}}]}}' "$how""#,
-        fixed = quoted(fixed),
-    )
+fn red_until(fixed: &Path) -> Rollup {
+    let fixed = fixed.to_owned();
+
+    Rollup::reading(move || match read_if_there(&fixed).is_some() {
+        true => GREEN.to_owned(),
+        false => RED.to_owned(),
+    })
 }
 
 /// The backlog worked alongside a companion and carried to two pull requests,
@@ -44701,7 +47072,7 @@ async fn a_red_check_on_a_companions_pull_request_is_fixed_in_that_companions_wo
         spill,
         &a_backlog_alongside_then_fixes(&dispatched, &busy, &own, &companion),
         "askance",
-        &gh_alongside_checking(GREEN, RED),
+        gh_alongside_checking(GREEN, RED),
     )
     .await;
 
@@ -44779,14 +47150,14 @@ async fn two_red_pull_requests_are_fixed_one_session_at_a_time() {
         spill,
         &a_backlog_alongside_then_fixes(&dispatched, &busy, &own, &companion),
         "askance",
-        &gh_alongside_checking(&red_until(&own), &red_until(&companion)),
+        gh_alongside_checking(red_until(&own), red_until(&companion)),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let told = std::fs::read_to_string(&dispatched).expect("both pull requests were fixed");
@@ -44842,7 +47213,7 @@ async fn a_wrap_up_waits_for_every_pull_requests_checks() {
         spill,
         &a_backlog_alongside_then_fixes(&dispatched, &busy, &own, &running),
         "askance",
-        &gh_alongside_checking(GREEN, &green_after(&running)),
+        gh_alongside_checking(GREEN, green_after(&running)),
     )
     .await;
 
@@ -44868,7 +47239,7 @@ async fn a_wrap_up_waits_for_every_pull_requests_checks() {
     );
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "so the Conversation waits, whatever its own pull request is doing",
     );
     assert!(
@@ -44881,7 +47252,7 @@ async fn a_wrap_up_waits_for_every_pull_requests_checks() {
     std::fs::write(&running, "x").unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 }
 
@@ -44906,7 +47277,7 @@ async fn a_wrap_up_waits_for_every_pull_request_to_merge() {
         spill,
         &a_backlog_alongside_then_fixes(&dispatched, &busy, &own, &companion),
         "askance",
-        &gh_alongside_checking(GREEN, &green_but_conflicting_until(&resolved)),
+        gh_alongside_checking(GREEN, green_but_conflicting_until(&resolved)),
     )
     .await;
 
@@ -44936,7 +47307,7 @@ async fn a_wrap_up_waits_for_every_pull_request_to_merge() {
     );
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "so the Conversation waits, green as its own pull request is",
     );
     assert!(
@@ -44948,7 +47319,7 @@ async fn a_wrap_up_waits_for_every_pull_request_to_merge() {
     std::fs::write(&resolved, "x").unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 }
 
@@ -44973,7 +47344,7 @@ async fn a_conflicted_companion_pull_request_is_merged_in_that_companions_worktr
         spill,
         &a_backlog_alongside_then_fixes(&dispatched, &busy, &own, &companion),
         "askance",
-        &gh_alongside_checking(GREEN, &green_but_conflicting_until(&companion)),
+        gh_alongside_checking(GREEN, green_but_conflicting_until(&companion)),
     )
     .await;
 
@@ -44982,7 +47353,7 @@ async fn a_conflicted_companion_pull_request_is_merged_in_that_companions_worktr
     // The session went to the companion, so `gh` there now says the pull
     // request merges — and that is the last thing the wrap-up was waiting on.
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let worktree = fixture.view().await.companions[0]
@@ -45042,9 +47413,9 @@ async fn two_conflicted_pull_requests_are_merged_one_session_at_a_time() {
         spill,
         &a_backlog_alongside_then_fixes(&dispatched, &busy, &own, &companion),
         "askance",
-        &gh_alongside_checking(
-            &green_but_conflicting_until(&own),
-            &green_but_conflicting_until(&companion),
+        gh_alongside_checking(
+            green_but_conflicting_until(&own),
+            green_but_conflicting_until(&companion),
         ),
     )
     .await;
@@ -45052,7 +47423,7 @@ async fn two_conflicted_pull_requests_are_merged_one_session_at_a_time() {
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let told = std::fs::read_to_string(&dispatched).expect("both conflicts were merged away");
@@ -45110,9 +47481,9 @@ async fn each_resolution_session_is_told_the_strategy_the_settings_file_names() 
         spill,
         &a_backlog_alongside_then_fixes(&dispatched, &busy, &own, &companion),
         "askance",
-        &gh_alongside_checking(
-            &green_but_conflicting_until(&own),
-            &green_but_conflicting_until(&companion),
+        gh_alongside_checking(
+            green_but_conflicting_until(&own),
+            green_but_conflicting_until(&companion),
         ),
     )
     .await;
@@ -45124,7 +47495,7 @@ async fn each_resolution_session_is_told_the_strategy_the_settings_file_names() 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let told = std::fs::read_to_string(&dispatched).expect("both conflicts were resolved");
@@ -45179,7 +47550,7 @@ async fn the_same_check_red_on_two_pull_requests_gets_two_goes_each() {
         spill,
         &a_backlog_alongside_then_fixes(&dispatched, &busy, &own, &companion),
         "askance",
-        &gh_alongside_checking(RED, RED),
+        gh_alongside_checking(RED, RED),
     )
     .await;
 
@@ -45230,73 +47601,69 @@ async fn the_same_check_red_on_two_pull_requests_gets_two_goes_each() {
 ///
 /// The checks are green in both, so that what holds a wrap-up up in these tests
 /// is what was said and nothing else.
-fn gh_alongside_saying(own: &str, companion: &str) -> String {
-    format!(
-        r#"
-if [ "$1" = api ]; then printf '[]'; exit 0; fi
-if [ "$2" = list ]; then printf '[]'; exit 0; fi
-case "$(pwd -P)" in
-*/askance*)
-    case "$5" in
-    *statusCheckRollup*)
-{GREEN}
-        ;;
-    *commits*)
-        printf '{{"commits":[],"comments":[]}}'
-        ;;
-    *comments*)
-{companion}
-        ;;
-    *)
-        printf '{{"number":7,"title":"The other half","url":"https://github.com/tobico/askance/pull/7","headRefName":"%s"}}' "$3"
-        ;;
-    esac
-    exit 0
-    ;;
-esac
-case "$5" in
-*statusCheckRollup*)
-{GREEN}
-    ;;
-*commits*)
-    printf '{{"commits":[],"comments":[]}}'
-    ;;
-*comments*)
-{own}
-    ;;
-*)
-    printf '{{"number":41,"title":"Rate limiting","url":"https://github.com/tobico/verkstead/pull/41","headRefName":"rate-limiting","baseRefName":"main","isCrossRepository":false,"state":"OPEN"}}'
-    ;;
-esac
-"#
-    )
+fn gh_alongside_saying(own: Conversation, companion: Conversation) -> Github {
+    let green = Rollup::from(GREEN);
+
+    answering(move |asked| match asked.repository.as_str() {
+        COMPANION => match asked.asking {
+            Asking::Checks => on_the_companion(green.said(), asked),
+            Asking::Comments => on_the_companion(companion.said(), asked),
+            Asking::Open | Asking::OnTheDiff => Said::Nothing,
+            _ => Said::About(the_companions_pull_request(asked)),
+        },
+        _ => match asked.asking {
+            Asking::Checks => green.said(),
+            Asking::Comments => own.said(),
+            _ => usually(asked),
+        },
+    })
+}
+
+/// What a bench's GitHub answers about one pull request's conversation: the
+/// comments and the reviews on it, read afresh at every question.
+#[derive(Clone)]
+struct Conversation(Arc<dyn Fn() -> Said + Send + Sync>);
+
+impl Conversation {
+    fn of(said: impl Fn() -> Said + Send + Sync + 'static) -> Conversation {
+        Conversation(Arc::new(said))
+    }
+
+    fn said(&self) -> Said {
+        (self.0)()
+    }
 }
 
 /// Nothing said, as an answer about one pull request's conversation.
-const NOTHING_SAID: &str = r#"    printf '{"comments":[],"reviews":[]}'"#;
+fn nothing_said() -> Conversation {
+    Conversation::of(|| Said::About(the_pull_request()))
+}
 
 /// One comment said in it, `id` being what GitHub calls the comment — which is
 /// what tells one pull request's from another's in the record.
-fn saying(id: &str, body: &str) -> String {
-    format!(
-        r#"    printf '{{"comments":[{{"id":"{id}","author":{{"login":"tobico"}},"body":"{body}","createdAt":"2026-08-21T09:00:00Z"}}],"reviews":[]}}'"#
-    )
+fn saying(id: &str, body: &str) -> Conversation {
+    let one = one_said(&format!(
+        r#"{{"id":"{id}","author":{{"login":"tobico"}},"body":"{body}","createdAt":"2026-08-21T09:00:00Z"}}"#
+    ));
+
+    Conversation::of(move || {
+        Said::About(PullRequest {
+            comments: vec![one.clone()],
+            ..the_pull_request()
+        })
+    })
 }
 
 /// The same, said only once `after` is there with something in it — which is how
 /// a test says a comment landed after the review had started, and so is a batch
 /// session's rather than the review's.
-fn saying_once(after: &Path, id: &str, body: &str) -> String {
-    format!(
-        r#"    if [ -s {after} ]; then
-{said}
-    else
-{nothing}
-    fi"#,
-        after = quoted(after),
-        said = saying(id, body),
-        nothing = NOTHING_SAID,
-    )
+fn saying_once(after: &Path, id: &str, body: &str) -> Conversation {
+    let (after, said) = (after.to_owned(), saying(id, body));
+
+    Conversation::of(move || match read_if_there(&after).is_some() {
+        true => said.said(),
+        false => Said::About(the_pull_request()),
+    })
 }
 
 /// And one that cannot be asked what was said at all until `logged_in` is there,
@@ -45305,17 +47672,13 @@ fn saying_once(after: &Path, id: &str, body: &str) -> String {
 /// An account whose login has expired, which is the ordinary way this goes wrong
 /// on a machine nobody is sitting at — and the one answer that is neither
 /// *something was said* nor *nothing was*.
-fn nothing_said_once_asked(logged_in: &Path) -> String {
-    format!(
-        r#"    if [ -s {logged_in} ]; then
-{nothing}
-    else
-        printf 'gh: To use GitHub CLI, run: gh auth login\n' >&2
-        exit 1
-    fi"#,
-        logged_in = quoted(logged_in),
-        nothing = NOTHING_SAID,
-    )
+fn nothing_said_once_asked(logged_in: &Path) -> Conversation {
+    let logged_in = logged_in.to_owned();
+
+    Conversation::of(move || match read_if_there(&logged_in).is_some() {
+        true => Said::About(the_pull_request()),
+        false => Said::not_logged_in(),
+    })
 }
 
 /// The backlog worked alongside a companion and carried to two pull requests,
@@ -45424,14 +47787,14 @@ async fn a_comment_on_a_companions_pull_request_is_answered_in_that_companions_w
         spill,
         &a_backlog_alongside_then_answers(&reviews, &batches, RESPOND_AND_FIND_NOTHING),
         "askance",
-        &gh_alongside_saying(NOTHING_SAID, &said),
+        gh_alongside_saying(nothing_said(), said),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let told = std::fs::read_to_string(&batches).expect("the batch session wrote its prompt");
@@ -45493,7 +47856,7 @@ async fn a_rule_covers_a_companions_pull_request_as_much_as_the_works_own() {
         spill,
         &a_backlog_alongside_then_answers(&reviews, &batches, RESPOND_AND_FIND_NOTHING),
         "askance",
-        &gh_alongside_saying(NOTHING_SAID, &said),
+        gh_alongside_saying(nothing_said(), said),
     )
     .await;
 
@@ -45526,7 +47889,7 @@ async fn a_rule_covers_a_companions_pull_request_as_much_as_the_works_own() {
     // Which is a wrap-up with nothing left outstanding on either pull request,
     // so it finishes on its own.
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 }
 
@@ -45549,14 +47912,14 @@ async fn the_review_is_told_every_pull_request_and_where_to_read_it() {
         spill,
         &a_backlog_alongside_then_answers(&reviews, &batches, RESPOND_AND_FIND_NOTHING),
         "askance",
-        &gh_alongside_saying(NOTHING_SAID, NOTHING_SAID),
+        gh_alongside_saying(nothing_said(), nothing_said()),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let told = std::fs::read_to_string(&reviews).expect("the review session wrote its prompt");
@@ -45615,7 +47978,7 @@ async fn the_second_wrap_of_a_split_out_backlog_reviews_every_pull_request_again
             RESPOND_AND_FIND_NOTHING,
         ),
         "askance",
-        &gh_alongside_saying(NOTHING_SAID, NOTHING_SAID),
+        gh_alongside_saying(nothing_said(), nothing_said()),
     )
     .await;
 
@@ -45640,10 +48003,10 @@ async fn the_second_wrap_of_a_split_out_backlog_reviews_every_pull_request_again
     std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
 
     fixture
-        .until(|view| (moves_into(view, Lifecycle::Implementing) == 2).then_some(()))
+        .until(|view| (moves_into(view, "implementing") == 2).then_some(()))
         .await;
     fixture
-        .until(|view| (moves_into(view, Lifecycle::Wrapping) == 2).then_some(()))
+        .until(|view| (moves_into(view, "wrapping") == 2).then_some(()))
         .await;
 
     let deadline = Instant::now() + *PATIENCE;
@@ -45703,7 +48066,7 @@ async fn a_review_that_accepts_findings_in_two_repositories_lands_them_in_both()
             RESPOND_AND_FIND_NOTHING,
         ),
         "askance",
-        &gh_alongside_saying(NOTHING_SAID, NOTHING_SAID),
+        gh_alongside_saying(nothing_said(), nothing_said()),
     )
     .await;
 
@@ -45764,7 +48127,7 @@ async fn a_review_that_accepts_findings_in_two_repositories_lands_them_in_both()
     }
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -45802,9 +48165,9 @@ async fn the_review_is_given_what_was_said_on_every_pull_request() {
         spill,
         &a_backlog_alongside_then_answers(&reviews, &batches, RESPOND_AND_FIND_NOTHING),
         "askance",
-        &gh_alongside_saying(
-            &saying("IC_41", "Rename the window field."),
-            &saying("IC_7", "This is the wrong way round."),
+        gh_alongside_saying(
+            saying("IC_41", "Rename the window field."),
+            saying("IC_7", "This is the wrong way round."),
         ),
     )
     .await;
@@ -45812,7 +48175,7 @@ async fn the_review_is_given_what_was_said_on_every_pull_request() {
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let told = std::fs::read_to_string(&reviews).expect("the review session wrote its prompt");
@@ -45863,7 +48226,7 @@ async fn a_wrap_up_waits_for_every_pull_requests_comments() {
         spill,
         &a_backlog_alongside_then_answers(&reviews, &batches, RESPOND_AND_FIND_NOTHING),
         "askance",
-        &gh_alongside_saying(NOTHING_SAID, &nothing_said_once_asked(&logged_in)),
+        gh_alongside_saying(nothing_said(), nothing_said_once_asked(&logged_in)),
     )
     .await;
 
@@ -45889,7 +48252,7 @@ async fn a_wrap_up_waits_for_every_pull_requests_comments() {
     );
     assert_eq!(
         fixture.view().await.state,
-        Lifecycle::Wrapping,
+        "wrapping",
         "so the Conversation waits, whatever its own pull request is doing",
     );
 
@@ -45897,7 +48260,7 @@ async fn a_wrap_up_waits_for_every_pull_requests_comments() {
     std::fs::write(&logged_in, "x").unwrap();
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     assert!(
@@ -45927,14 +48290,14 @@ async fn a_conversation_with_no_review_wraps_up_without_one_and_reaches_done() {
     let fixture = grilling_unreviewed(
         spill,
         &a_backlog_then_wraps_up(&reviews, &dispatched, REVIEW_AND_FIND_NOTHING),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
     worked_to_empty(&fixture).await;
 
     fixture
-        .until(|view| (view.state == Lifecycle::Done).then_some(()))
+        .until(|view| (view.state == "done").then_some(()))
         .await;
 
     let view = fixture.view().await;
@@ -45978,7 +48341,7 @@ async fn a_wrap_up_with_no_review_answers_what_was_said_and_narrows_to_its_check
     let fixture = grilling_unreviewed(
         spill,
         &a_backlog_then_answers_comments(&reviews, &dispatched, &batches, RESPOND_AND_FIND_NOTHING),
-        &gh_about(STILL_RUNNING, THREE_COMMENTS, ""),
+        gh_about(STILL_RUNNING, THREE_COMMENTS, ""),
     )
     .await;
 
@@ -46001,8 +48364,7 @@ async fn a_wrap_up_with_no_review_answers_what_was_said_and_narrows_to_its_check
         .await;
 
     assert_eq!(
-        view.state,
-        Lifecycle::Wrapping,
+        view.state, "wrapping",
         "which is a condition of Wrapping rather than a state of its own",
     );
     assert!(
@@ -46028,7 +48390,7 @@ async fn a_wrap_up_with_no_review_still_dispatches_a_fix_session_at_a_red_check(
     let fixture = grilling_unreviewed(
         spill,
         &a_backlog_then_fixes(&written),
-        &gh_checking("FAILURE"),
+        gh_checking("FAILURE"),
     )
     .await;
 
@@ -46061,7 +48423,7 @@ async fn a_stage_inherits_the_no_review_its_roadmap_was_grilled_with() {
     let fixture = grilling_unreviewed(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, "", ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -46070,14 +48432,13 @@ async fn a_stage_inherits_the_no_review_its_roadmap_was_grilled_with() {
     let stage = stage_of(&fixture).await;
 
     assert_eq!(
-        stage.review_pairing,
+        stage.paired("review"),
         PickedView::Skipped,
         "the row its roadmap was grilled on, and so the row its stages run on",
     );
     assert_eq!(
         stage
-            .implementation_pairing
-            .as_ref()
+            .under("implementation")
             .and_then(|pairing| pairing.profile.name.clone()),
         Some("implementation".to_owned()),
         "with the roles beside it inherited as they always were",
@@ -46100,7 +48461,7 @@ async fn a_stage_inherits_where_its_roadmap_may_be_transferred_to() {
     let fixture = grilling_unreviewed(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, TWO_STAGES, "", ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -46155,7 +48516,7 @@ async fn a_stage_wanting_this_devices_platform_is_planned_here_unmoved() {
     let fixture = grilling_unreviewed(
         spill,
         &a_roadmap_then_wraps_up(&planning, &worked, &stages, "", ""),
-        &gh_about(GREEN, "", ""),
+        gh_about(GREEN, "", ""),
     )
     .await;
 
@@ -46165,7 +48526,7 @@ async fn a_stage_wanting_this_devices_platform_is_planned_here_unmoved() {
 
     let prompt = until_written(&planning).await;
     assert!(
-        prompt.contains("/verkstead/skills/next-stage/SKILL.md"),
+        prompt.contains("/verkstead/skills/verkstead/next-stage/SKILL.md"),
         "the stage is planned here: {prompt:?}",
     );
     assert!(
@@ -46747,7 +49108,7 @@ async fn closing_a_terminal_ends_its_shell_and_takes_it_off_the_register() {
         printf 'reading the brief\r\n'
         while :; do sleep 0.05; done
         "#,
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -46887,7 +49248,7 @@ async fn a_terminal_says_whether_somebody_is_working_in_it() {
         printf 'reading the brief\r\n'
         while :; do sleep 0.05; done
         "#,
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -47008,7 +49369,7 @@ async fn the_sidebar_row_says_whether_a_terminal_is_running_something() {
         printf 'reading the brief\r\n'
         while :; do sleep 0.05; done
         "#,
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -47561,7 +49922,7 @@ async fn closing_a_conversation_ends_its_terminals_before_the_worktree_goes() {
         printf 'reading the brief\r\n'
         while :; do sleep 0.05; done
         "#,
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -47748,11 +50109,11 @@ async fn a_wrap_up_session_is_refused_a_memo_naming_the_kinds_that_may() {
     let fixture = reviewing_a_branch(
         spill,
         &a_submit_that_opens_against_what_it_was_told(&opened, &told_to),
-        &gh_opened_by_hand(&opened),
+        gh_opened_by_hand(&opened),
         None,
         None,
         None,
-        Process::Review,
+        processes::review(),
     )
     .await;
 
@@ -47813,7 +50174,7 @@ async fn the_memos_left_are_in_the_prompt_of_every_later_session() {
     let fixture = grilling_spilling(
         spill,
         &a_backlog_of_two_writing_prompts(&written),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -47917,7 +50278,7 @@ async fn a_steered_session_is_told_the_memos_and_a_session_with_none_is_not() {
     let relaunched = fixture.printed_after(before).await;
 
     assert!(
-        relaunched.contains("/verkstead/skills/grilling/SKILL.md")
+        relaunched.contains("/verkstead/skills/verkstead/grilling/SKILL.md")
             && relaunched.contains("**The limiter's test**")
             && relaunched.contains("The limiter's test flakes."),
         "a relaunched grilling is told the memo standing: {relaunched:?}",
@@ -47944,7 +50305,7 @@ async fn a_steered_session_is_told_the_memos_and_a_session_with_none_is_not() {
     let instructed = fixture.printed_after(before).await;
 
     assert!(
-        instructed.contains("/verkstead/skills/instruction/SKILL.md")
+        instructed.contains("/verkstead/skills/verkstead/instruction/SKILL.md")
             && instructed.contains("**The limiter's test**"),
         "and so is a steered instruction: {instructed:?}",
     );
@@ -47979,7 +50340,7 @@ async fn every_building_session_is_told_to_suggest_a_preview_when_none_stands() 
     let fixture = grilling_spilling(
         spill,
         &a_backlog_of_two_writing_prompts(&written),
-        PULL_REQUEST,
+        gh_pull_request(),
     )
     .await;
 
@@ -48075,7 +50436,7 @@ async fn a_steered_instruction_is_told_the_previews_and_a_grilling_is_not() {
     let relaunched = fixture.printed_after(before).await;
 
     assert!(
-        relaunched.contains("/verkstead/skills/grilling/SKILL.md")
+        relaunched.contains("/verkstead/skills/verkstead/grilling/SKILL.md")
             && !relaunched.contains("previews standing"),
         "nor does a relaunched one, with a Preview standing: {relaunched:?}",
     );
@@ -48093,7 +50454,7 @@ async fn a_steered_instruction_is_told_the_previews_and_a_grilling_is_not() {
     let instructed = fixture.printed_after(before).await;
 
     assert!(
-        instructed.contains("/verkstead/skills/instruction/SKILL.md")
+        instructed.contains("/verkstead/skills/verkstead/instruction/SKILL.md")
             && instructed.contains(&format!(
                 "# The previews standing\n\n\
                  **Build and test**\n\n    cargo run -- serve\n\n\
@@ -48145,7 +50506,7 @@ async fn a_memo_a_task_session_retires_leaves_every_later_prompt() {
         1,
     );
 
-    let fixture = grilling_spilling(spill, &stub, PULL_REQUEST).await;
+    let fixture = grilling_spilling(spill, &stub, gh_pull_request()).await;
 
     let grilling = fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -48434,4 +50795,2006 @@ async fn a_grilling_session_is_refused_a_preview_naming_the_kinds_that_may() {
         "naming the kinds that may: {body}",
     );
     assert!(previews(&fixture).await.is_empty(), "and nothing lands");
+}
+
+/// An Activity's core module, made into a component against `wit/plugin.wit`'s
+/// `activity` world, as the plugins suite makes one — so the suite needs no
+/// wasm toolchain.
+fn activity_component(wat: &str) -> Vec<u8> {
+    let mut resolve = wit_parser::Resolve::default();
+    let (package, _) = resolve
+        .push_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("wit"))
+        .expect("the plugin WIT should parse");
+    let world = resolve
+        .select_world(&[package], Some("activity"))
+        .expect("the activity world should be there");
+
+    let mut module = wat::parse_str(wat).expect("the activity should assemble");
+    wit_component::embed_component_metadata(
+        &mut module,
+        &resolve,
+        world,
+        wit_component::StringEncoding::UTF8,
+        false,
+    )
+    .expect("the activity world should embed");
+
+    wit_component::ComponentEncoder::default()
+        .module(&module)
+        .expect("the activity should be a module wit-component reads")
+        .validate(true)
+        .encode()
+        .expect("the activity should encode as a component")
+}
+
+/// The Activity that launches one session, waits on it and reads the branch
+/// — see the WAT.
+const LAUNCHING: &str = include_str!("../fixtures/activity-launching.wat");
+
+/// The Activity that reads the Repo and puts each answer on the Timeline — see
+/// the WAT.
+const READING: &str = include_str!("../fixtures/activity-reading.wat");
+
+/// The Activity that starts two roadmap stages and reads the first back until
+/// it settles — see the WAT.
+const STARTING: &str = include_str!("../fixtures/activity-starting.wat");
+
+/// That Activity, its second stage wanting a platform this device is not, so
+/// that where it starts is a placement.
+fn starting() -> String {
+    let elsewhere = if cfg!(windows) { "linux" } else { "windows" };
+
+    STARTING
+        .replace("\"windows\"", &format!("\"{elsewhere}\""))
+        .replace(
+            "(i32.const 7) ;; the platform's length",
+            &format!("(i32.const {}) ;; the platform's length", elsewhere.len()),
+        )
+}
+
+/// One whose `run` traps the moment it is called.
+const TRAPPING: &str = r#"
+(module
+  (memory (export "memory") 1)
+  (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+    (i32.const 1024))
+  (func (export "run") (param i32) (result i32)
+    unreachable))
+"#;
+
+impl Grilling {
+    /// Start an Activity called *Rounds*, whose component is `wat`'s and
+    /// which declares `outcomes`, on this Conversation — answering, once it
+    /// is over, its Outcome, or `None` where it stopped instead.
+    fn activity(&self, wat: &str, outcomes: &[&str]) -> tokio::task::JoinHandle<Option<String>> {
+        self.activity_declaring(wat, outcomes, &["verkstead/implementing"])
+    }
+
+    /// The same, its block declaring `skills` rather than the one the
+    /// launching fixture launches under.
+    fn activity_declaring(
+        &self,
+        wat: &str,
+        outcomes: &[&str],
+        skills: &[&str],
+    ) -> tokio::task::JoinHandle<Option<String>> {
+        self.activity_of(activity_component(wat), outcomes, skills)
+    }
+
+    /// The same, its component `component`'s bytes, built already.
+    fn activity_of(
+        &self,
+        component: Vec<u8>,
+        outcomes: &[&str],
+        skills: &[&str],
+    ) -> tokio::task::JoinHandle<Option<String>> {
+        self.hosting
+            .as_ref()
+            .expect("this bench hosts Activities")
+            .start(
+                self.id,
+                component,
+                verkstead_server::plugins::manifest::Activity {
+                    id: "rounds".to_owned(),
+                    name: "Rounds".to_owned(),
+                    component: PathBuf::from("rounds.wasm"),
+                    outcomes: outcomes
+                        .iter()
+                        .map(|outcome| (*outcome).to_owned())
+                        .collect(),
+                    skills: skills.iter().map(|skill| (*skill).to_owned()).collect(),
+                },
+            )
+    }
+
+    /// Start the stage-starting Activity, its plugin granted `capabilities`.
+    fn starting_stages(
+        &self,
+        capabilities: Vec<verkstead_server::plugins::manifest::Capability>,
+    ) -> tokio::task::JoinHandle<Option<String>> {
+        self.hosting
+            .as_ref()
+            .expect("this bench hosts Activities")
+            .start_granted(
+                self.id,
+                activity_component(&starting()),
+                verkstead_server::plugins::manifest::Activity {
+                    id: "rounds".to_owned(),
+                    name: "Rounds".to_owned(),
+                    component: PathBuf::from("rounds.wasm"),
+                    outcomes: vec!["started".to_owned(), "unstarted".to_owned()],
+                    skills: Vec::new(),
+                },
+                capabilities,
+            )
+    }
+
+    /// Wait until the grilling has a session printing, so that what starts
+    /// next is not raced by its launch.
+    async fn grilling_printed(&self) {
+        self.until(|view| output(view).filter(|output| output.lines > 0).map(|_| ()))
+            .await;
+    }
+}
+
+/// A grilling that prints and waits, and an Activity's session that commits
+/// only once its first signal is refused.
+fn under_an_activity(activity: &str) -> String {
+    format!(
+        r#"
+case "$2" in
+*"fixture Activity"*)
+{activity}
+    ;;
+*)
+    printf 'grilling\n'
+    sleep 300
+    ;;
+esac
+"#
+    )
+}
+
+/// A component reaches the server through nothing but the host functions: it
+/// launches a session on a skill, the session's Done signal is held to the
+/// evidence the component registered — refused until a commit lands, taken
+/// after — and the component's Outcome, read off the branch, comes back.
+#[tokio::test]
+async fn a_component_launches_a_session_and_its_outcome_comes_back() {
+    let fixture = grilling(&under_an_activity(SIGNALS_BEFORE_COMMITTING)).await;
+    fixture.grilling_printed().await;
+
+    let running = fixture.activity(LAUNCHING, &["committed", "nothing"]);
+
+    assert!(
+        fixture.view().await.driven,
+        "the Conversation counts as driven while the component runs",
+    );
+
+    let said = refused(&fixture).await;
+    assert!(
+        said.contains("nothing has been committed since this session began"),
+        "the signal is held to the evidence the component registered: {said:?}",
+    );
+
+    let outcome = tokio::time::timeout(*PATIENCE, running)
+        .await
+        .expect("the component should end")
+        .expect("the component's task should not panic");
+
+    assert_eq!(outcome.as_deref(), Some("committed"));
+
+    // The session committed at all only because it was launched on the
+    // component's own prompt: the stub's grilling branch never does.
+    let view = fixture.view().await;
+    assert!(
+        notices(&view).is_empty(),
+        "and nothing stopped: {:?}",
+        notices(&view)
+    );
+}
+
+/// A component launching under a skill its block does not declare is refused,
+/// and no session is started: **what an Activity names, it declares**. The
+/// fixture answers `refused` to a refused launch, which is no Outcome it
+/// declares, so the Conversation stops naming that word.
+#[tokio::test]
+async fn a_component_launching_under_an_undeclared_skill_is_refused() {
+    let fixture = grilling(&under_an_activity(
+        "    printf 'the fixture is working\\n'\n    sleep 300",
+    ))
+    .await;
+    fixture.grilling_printed().await;
+
+    let before = outputs(&fixture.view().await).len();
+
+    let outcome = fixture
+        .activity_declaring(LAUNCHING, &["committed", "nothing"], &[])
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, None);
+
+    let notice = fixture.stopped().await;
+    assert!(
+        notice.html.contains("<code>refused</code>"),
+        "the launch was refused, which the fixture answers as `refused`: {}",
+        notice.html,
+    );
+    assert_eq!(
+        outputs(&fixture.view().await).len(),
+        before,
+        "and no session was started under the skill",
+    );
+}
+
+/// A component reads the Repo's committed files through the host, and nothing
+/// else: the list at HEAD shows a box ticked only once the tick is committed,
+/// a directory lists by name, a branch the Worktree does not hold reads from
+/// the Repo, and a Repo, a path or a revision that is not the Conversation's
+/// to read is refused in a sentence, while a path that is not there is none.
+#[tokio::test]
+async fn a_component_reads_what_the_repo_has_committed() {
+    let fixture = grilling(&under_an_activity("    sleep 300")).await;
+    fixture.grilling_printed().await;
+
+    let view = fixture.view().await;
+    let worktree = PathBuf::from(view.worktree.clone().expect("the work has a Worktree").path);
+    let repo = view.repo.name.clone();
+
+    std::fs::create_dir(worktree.join(".tasks")).unwrap();
+    std::fs::write(worktree.join(".tasks/TODO.md"), "- [ ] 01: One\n").unwrap();
+    std::fs::write(worktree.join(".tasks/01-one.md"), "# One\n").unwrap();
+    git(&worktree, &["add", "-A"]);
+    git(&worktree, &["commit", "-m", "plan"]);
+    std::fs::write(worktree.join(".tasks/TODO.md"), "- [x] 01: One\n").unwrap();
+
+    // A branch of the Repo's that no Worktree holds.
+    let checkout = fixture.repo();
+    git(&checkout, &["switch", "-c", "elsewhere"]);
+    std::fs::write(checkout.join("note.md"), "From elsewhere.\n").unwrap();
+    git(&checkout, &["add", "note.md"]);
+    git(&checkout, &["commit", "-m", "note"]);
+    git(&checkout, &["switch", "-"]);
+
+    let read = async || {
+        let before = notices(&fixture.view().await).len();
+        let outcome = tokio::time::timeout(*PATIENCE, fixture.activity(READING, &["read"]))
+            .await
+            .expect("the component should end")
+            .expect("the component's task should not panic");
+        assert_eq!(outcome.as_deref(), Some("read"));
+
+        notices(&fixture.view().await).split_off(before)
+    };
+
+    // Unfolded, as a Notice's HTML wraps wherever it likes.
+    let said = |notices: Vec<String>| -> Vec<String> {
+        notices
+            .iter()
+            .map(|notice| notice.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect()
+    };
+
+    let mut answers = vec![
+        "<ul> <li>[ ] 01: One</li> </ul>".to_owned(),
+        "<p>01-one.md</p>".to_owned(),
+        "<p>TODO.md</p>".to_owned(),
+        "<p>From elsewhere.</p>".to_owned(),
+        "<p><code>nowhere</code> is neither this Conversation's repo nor one of its companions.</p>"
+            .to_owned(),
+        format!("<p><code>../outside</code> leads out of <code>{repo}</code>.</p>"),
+        format!(
+            "<p><code>no-such-branch</code> isn't a branch or a commit of <code>{repo}</code>.</p>"
+        ),
+        "<p>none</p>".to_owned(),
+    ];
+
+    assert_eq!(
+        said(read().await),
+        answers,
+        "the tick merely written is not read, and every other answer is as committed",
+    );
+
+    git(&worktree, &["commit", "-am", "tick"]);
+
+    answers[0] = "<ul> <li>[x] 01: One</li> </ul>".to_owned();
+    assert_eq!(
+        said(read().await),
+        answers,
+        "the tick is read once it is committed"
+    );
+}
+
+/// Steer Conversation `id` into Done, ending what it is running.
+async fn steered_done(fixture: &Grilling, id: i64) {
+    let _: SteerOpened = post(
+        &fixture.app,
+        &format!("/api/ui/conversations/{id}/steer"),
+        &serde_json::json!({}),
+    )
+    .await;
+
+    let steered: ConversationSteered = post(
+        &fixture.app,
+        &format!("/api/ui/conversations/{id}/steer/submit"),
+        &serde_json::json!({ "target": "Done", "interrupt": true }),
+    )
+    .await;
+
+    assert_eq!(steered, ConversationSteered::Steered);
+}
+
+/// A component granted `conversations: start` starts roadmap stages as
+/// Conversations of their own and reads one back to Done: each start is the
+/// host's whole start — its branch, its record, its sentence on the Timeline —
+/// a stage whose line wants another platform is placed as ADR-0029 says, and a
+/// start the host refuses is told why.
+#[tokio::test]
+async fn a_component_starts_a_conversation_and_reads_it_to_done() {
+    let fixture = grilling(&under_an_activity("    sleep 300")).await;
+    fixture.grilling_printed().await;
+
+    // Side by side, which is what two stages of one roadmap under way at once
+    // needs: a roadmap runs its stages in sequence where nobody has said
+    // otherwise (ADR-0031), and in sequence the second of these waits for the
+    // first however many places the number allows.
+    configure(&fixture, STAGES_SIDE_BY_SIDE);
+
+    let running = fixture.starting_stages(vec![
+        verkstead_server::plugins::manifest::Capability::Conversations,
+    ]);
+
+    let stages = stages_of(&fixture, 2).await;
+    assert_eq!(
+        stages
+            .iter()
+            .map(|stage| stage.branch.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "roadmaps/rate-limiting/01-counter",
+            "roadmaps/rate-limiting/02-refusing"
+        ],
+    );
+
+    let said = said_on(&fixture, fixture.id, "<em>Refuse the rest</em>").await;
+    assert!(
+        said.contains("Stage 01 of the <code>rate-limiting</code> roadmap"),
+        "the host said each stage started, where it says so: {said:?}",
+    );
+    assert!(
+        said.contains("It wants Windows, but no Windows device is linked, so it's running here.")
+            || said
+                .contains("It wants Linux, but no Linux device is linked, so it's running here."),
+        "and the stage wanting another platform was placed: {said:?}",
+    );
+
+    steered_done(&fixture, stages[0].id).await;
+
+    let outcome = tokio::time::timeout(*PATIENCE, running)
+        .await
+        .expect("the component should end")
+        .expect("the component's task should not panic");
+    assert_eq!(outcome.as_deref(), Some("started"));
+
+    let said = notices(&fixture.view().await);
+    assert!(
+        said.iter().any(|notice| notice.contains("<p>done</p>")),
+        "the component read stage 01 to Done: {said:?}",
+    );
+    assert!(
+        said.last()
+            .is_some_and(|notice| notice.contains("is already a branch of this repository")),
+        "and stage 02 started again is refused, its branch taken: {said:?}",
+    );
+}
+
+/// The limits are the host's: a start over the roadmap's places is refused as
+/// *no place*, with the sentence saying what it waits for and nothing made,
+/// and the same start succeeds once a place frees.
+#[tokio::test]
+async fn a_component_start_over_the_limit_waits_for_a_place() {
+    let fixture = grilling(&under_an_activity("    sleep 300")).await;
+    fixture.grilling_printed().await;
+    // Side by side, which is what makes the number the limit: in sequence the
+    // places are one whatever it says, and what a held stage is told is the
+    // sequence rather than the number (ADR-0031).
+    configure(
+        &fixture,
+        "at_once:\n  roadmap_stages: 1\n  stages_side_by_side: true\n",
+    );
+
+    let running = fixture.starting_stages(vec![
+        verkstead_server::plugins::manifest::Capability::Conversations,
+    ]);
+
+    let first = stage_of(&fixture).await;
+    assert_eq!(first.branch, "roadmaps/rate-limiting/01-counter");
+
+    let said = said_on(&fixture, fixture.id, "waiting for a place").await;
+    assert!(
+        said.contains("Stage 02") && said.contains("runs one stage at a time"),
+        "which stage waits, and the limit it waits on: {said:?}",
+    );
+    assert!(
+        !git(
+            &fixture.repo(),
+            &["branch", "--list", "roadmaps/rate-limiting/02-refusing"],
+        )
+        .contains("02-refusing"),
+        "and nothing was made for it",
+    );
+
+    steered_done(&fixture, first.id).await;
+
+    let outcome = tokio::time::timeout(*PATIENCE, running)
+        .await
+        .expect("the component should end")
+        .expect("the component's task should not panic");
+    assert_eq!(outcome.as_deref(), Some("started"));
+
+    assert_eq!(
+        notices(&fixture.view().await)
+            .last()
+            .map(|said| said.trim()),
+        Some("<p>roadmaps/rate-limiting/02-refusing</p>"),
+        "the place freed, the same start started",
+    );
+}
+
+/// A component whose plugin does not ask to start Conversations is refused at
+/// the call, in a sentence, and nothing starts.
+#[tokio::test]
+async fn a_component_not_granted_conversations_starts_none() {
+    let fixture = grilling(&under_an_activity("    sleep 300")).await;
+    fixture.grilling_printed().await;
+
+    let outcome = tokio::time::timeout(*PATIENCE, fixture.starting_stages(Vec::new()))
+        .await
+        .expect("the component should end")
+        .expect("the component's task should not panic");
+    assert_eq!(outcome.as_deref(), Some("unstarted"));
+
+    let said = notices(&fixture.view().await);
+    assert!(
+        said.iter().any(|notice| notice
+            .contains("Rounds doesn't ask to start conversations, so it can't start or read one.")),
+        "the refusal says why: {said:?}",
+    );
+    assert_eq!(
+        conversations(&fixture.app).await.len(),
+        1,
+        "and no Conversation was started",
+    );
+}
+
+/// A component that traps leaves the Conversation stopped with a Notice saying
+/// so — never a server that panics, and never one left looking driven.
+#[tokio::test]
+async fn a_component_that_traps_stops_the_conversation_saying_so() {
+    let fixture = grilling(&under_an_activity("    sleep 300")).await;
+    fixture.grilling_printed().await;
+
+    let outcome = fixture.activity(TRAPPING, &["committed"]).await.unwrap();
+
+    assert_eq!(outcome, None);
+
+    let notice = fixture.stopped().await;
+    assert!(
+        notice.html.contains("Rounds stopped while it was running")
+            && notice.html.contains("unreachable"),
+        "the Notice says the component trapped: {}",
+        notice.html,
+    );
+
+    let view = fixture.view().await;
+    assert!(!view.driven, "nothing is left looking driven");
+}
+
+/// The Activity built from `plugins/tests/activity-fixture`, which reaches
+/// every host function a wrap-up needs and answers what each came to.
+const ACTIVITY_FIXTURE: &str = env!("VERKSTEAD_ACTIVITY_FIXTURE_WASM");
+
+/// What the fixture answers where every host function did as the wrap-up
+/// needs: see its source.
+const ALL_AS_MEANT: &str = "tick first:steered second:done standing:cleanly:open \
+                            checks:lacking attempts:1 addressed:PRRC_1";
+
+/// The world grown for the wrap-up (Set 1838), through one component and
+/// nothing but its host functions.
+///
+/// **Waiting on several sessions and a timeout**: a wait on a session that
+/// outlives it is a tick; a wait on two is answered by the first to end —
+/// ended by the second's launch, which reads as the Conversation taken
+/// elsewhere — and a wait on the second by its Done signal, taken.
+///
+/// **The Forge**: a pull request's standing read through it, and its checks
+/// asked of a Forge said to lack them — which comes back `lacking`, the
+/// `checks` watcher over it settled at once.
+///
+/// **The wrap-up's records**, the host's and what the viewer's standings are
+/// drawn from: a watcher settled, a fix attempt counted and a comment marked
+/// addressed, each read back by the component and found in the store.
+#[tokio::test]
+async fn a_component_waits_on_sessions_asks_the_forge_and_keeps_the_wrap_ups_records() {
+    use verkstead_server::store::WaitingOn;
+
+    let fixture = on_a_forge_declaring(
+        &all_but(verkstead_server::forge::Capability::Checks),
+        grilling(
+            r#"
+case "$2" in
+*"first session waits"*)
+    printf 'the first session is waiting\n'
+    sleep 300
+    ;;
+*"second session signals"*)
+    printf 'the second session is done\n'
+    : > /tmp/verkstead/done
+    sleep 300
+    ;;
+*)
+    printf 'grilling\n'
+    sleep 300
+    ;;
+esac
+"#,
+        ),
+    )
+    .await;
+    fixture.grilling_printed().await;
+
+    let component = std::fs::read(ACTIVITY_FIXTURE).expect("the fixture's component is built");
+    let running = fixture.activity_of(component, &[ALL_AS_MEANT], &["verkstead/implementing"]);
+
+    let outcome = tokio::time::timeout(*PATIENCE, running)
+        .await
+        .expect("the component should end")
+        .expect("the component's task should not panic");
+
+    assert_eq!(
+        outcome.as_deref(),
+        Some(ALL_AS_MEANT),
+        "every host function answered as the wrap-up needs: {:?}",
+        notices(&fixture.view().await),
+    );
+
+    let repo_id = own_repo(&fixture).await;
+    let number = 41;
+
+    assert!(
+        settled(&fixture, WaitingOn::Checks { repo_id, number }).await,
+        "the checks the Forge lacks are settled at once",
+    );
+    assert!(
+        settled(&fixture, WaitingOn::Mergeable { repo_id, number }).await,
+        "and the watcher the component settled stands settled",
+    );
+    assert!(
+        !settled(&fixture, WaitingOn::Comments { repo_id, number }).await,
+        "and nothing it did not settle is",
+    );
+
+    let pool = open_database(&fixture.database).await.unwrap();
+    let attempts =
+        verkstead_server::store::fix_attempts(&pool, fixture.id, repo_id, number, "Rust")
+            .await
+            .unwrap();
+    let addressed = verkstead_server::store::addressed_comments(&pool, fixture.id, repo_id)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    assert_eq!(
+        attempts, 1,
+        "the fix attempt it counted is the host's record"
+    );
+    assert_eq!(addressed, ["PRRC_1"], "and so is the comment it marked");
+}
+
+/// And one that answers an Outcome it never declared stops it the same way,
+/// naming the word.
+#[tokio::test]
+async fn a_component_answering_an_undeclared_outcome_stops_the_conversation_saying_so() {
+    let fixture = grilling(&under_an_activity("    sleep 300")).await;
+    fixture.grilling_printed().await;
+
+    let answers_committed = include_str!("../fixtures/activity.wat");
+    let outcome = fixture
+        .activity(answers_committed, &["nothing"])
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, None);
+
+    let notice = fixture.stopped().await;
+    assert!(
+        notice.html.contains("<code>committed</code>")
+            && notice.html.contains("one of the outcomes it declares"),
+        "the Notice names the undeclared word: {}",
+        notice.html,
+    );
+
+    // And the server carries on: the next press is answered as ever.
+    assert_eq!(fixture.view().await.id, fixture.id);
+}
+
+/// A Force stop ends both the component's session and the component: the
+/// Outcome it would have read off the branch is never taken, and nothing is
+/// left driving.
+#[tokio::test]
+async fn a_force_stop_ends_a_components_session_and_the_component() {
+    let fixture = grilling(&under_an_activity(
+        "    printf 'the fixture is working\\n'\n    sleep 300",
+    ))
+    .await;
+    fixture.grilling_printed().await;
+
+    let running = fixture.activity(LAUNCHING, &["committed", "nothing"]);
+
+    fixture
+        .until(|view| {
+            outputs(view)
+                .into_iter()
+                .any(|output| output.running && output.latest.contains("the fixture is working"))
+                .then_some(())
+        })
+        .await;
+
+    assert_eq!(fixture.force_stop().await, ConversationStopped::Stopped);
+
+    let outcome = tokio::time::timeout(*PATIENCE, running)
+        .await
+        .expect("the component should be ended")
+        .expect("the component's task should not panic");
+
+    assert_eq!(outcome, None, "the component's Outcome is not taken");
+
+    fixture
+        .until(|view| {
+            (!view.driven && outputs(view).iter().all(|output| !output.running)).then_some(())
+        })
+        .await;
+}
+
+/// The uuid of the fixture plugin providing the Process *Two steps*.
+const TWO_STEPS: &str = "5e0c9a7e-2f4b-4c1d-8a3e-6b9f0d2c7a41";
+
+/// Install a plugin written under `elsewhere` providing the Process *Two
+/// steps* — two states, `drafting` and `checking`, each over the One session
+/// Activity Verkstead ships — through the presses the Plugins page makes.
+///
+/// Each state's session is told which it is by the opening line its options
+/// write: *Draft the change.* and *Check the change.*. One that ends without
+/// its Done signal stops the Conversation where it stands.
+///
+/// `more` is written under its two states: further states, each a YAML list
+/// item indented as the two are.
+async fn installing_two_steps_with(app: &axum::Router, elsewhere: &std::path::Path, more: &str) {
+    let plugin = elsewhere.join("two-steps");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(
+        plugin.join("plugin.yaml"),
+        format!(
+            "uuid: {TWO_STEPS}\n\
+             name: Two steps\n\
+             author:\n  name: Ada Lovelace\n  email: ada@example.com\n\
+             version: 1.0.0\n\
+             interface: 1\n\
+             dependencies:\n\
+             \x20 - uuid: d7a5e719-8491-46a7-b7d7-8f9f85e57bd6\n\
+             \x20   name: Activities\n\
+             \x20   author:\n      name: Tobias Cohen\n      email: tobi@tobico.net\n\
+             \x20   version: ^0.1\n\
+             \x20 - uuid: 15447a8d-f28d-4573-8b8b-a7226d477755\n\
+             \x20   name: Verkstead\n\
+             \x20   author:\n      name: Tobias Cohen\n      email: tobi@tobico.net\n\
+             \x20   version: ^0.1\n\
+             provides:\n\
+             \x20 - category: process\n\
+             \x20   id: two-steps\n\
+             \x20   name: Two steps\n\
+             \x20   description: Draft the change, then check it.\n\
+             \x20   roles:\n\
+             \x20     - {{ name: implementation, label: Implementation, building: true }}\n\
+             \x20   states:\n\
+             \x20     - id: drafting\n\
+             \x20       word: Drafting\n\
+             \x20       activity: one-session\n\
+             \x20       options: {{ skill: verkstead/instruction, prompt: Draft the change., evidence: nothing }}\n\
+             \x20     - id: checking\n\
+             \x20       word: Checking\n\
+             \x20       activity: one-session\n\
+             \x20       options: {{ skill: verkstead/instruction, prompt: Check the change., evidence: nothing }}\n\
+             {more}\
+             \x20   transitions:\n\
+             \x20     drafting: {{ done: checking, refused: stopped }}\n\
+             \x20     checking: {{ done: done, refused: stopped }}\n\
+             capabilities: []\n"
+        ),
+    )
+    .unwrap();
+    let consent: verkstead_render::PluginConsent = post(
+        app,
+        "/api/ui/plugins/read",
+        &serde_json::json!({ "source": plugin }),
+    )
+    .await;
+    let view: verkstead_render::PluginsView = post(
+        app,
+        "/api/ui/plugins",
+        &serde_json::json!({ "source": plugin, "granted": consent.capabilities }),
+    )
+    .await;
+    let row = view
+        .installed
+        .iter()
+        .find(|row| row.uuid == TWO_STEPS)
+        .expect("the plugin is listed");
+    assert_eq!(row.trouble, None, "and loads: {row:?}");
+}
+
+/// A Conversation on *Two steps*, its stub `stub`, picked, briefed and
+/// started through the presses the composer makes.
+async fn two_steps(spill: tempfile::TempDir, stub: &str) -> Grilling {
+    two_steps_with(spill, stub, "").await
+}
+
+/// The same Conversation, on the plugin with `more` states — see
+/// [`installing_two_steps_with`].
+async fn two_steps_with(spill: tempfile::TempDir, stub: &str, more: &str) -> Grilling {
+    let bench = bench_at_pace(spill, stub, gh_pull_request(), *BRISKLY, None).await;
+    let app = bench.app.clone();
+
+    installing_two_steps_with(&app, bench.elsewhere.path(), more).await;
+
+    let started: Started = post(
+        &app,
+        "/api/ui/conversations",
+        &serde_json::json!({ "repo_id": bench.repo_id }),
+    )
+    .await;
+    let Started::Started { id } = started else {
+        panic!("expected the Conversation to start, got {started:?}");
+    };
+    bench.the_one_an_investigation_runs_under(id).await;
+
+    let picked: ProcessPicked = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/process"),
+        &serde_json::json!({ "process": { "plugin": TWO_STEPS, "id": "two-steps" } }),
+    )
+    .await;
+    assert_eq!(picked, ProcessPicked::Picked);
+
+    let saved: BriefSaved = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/brief"),
+        &serde_json::json!({ "markdown": BRIEF }),
+    )
+    .await;
+    assert_eq!(saved, BriefSaved::Saved);
+
+    let start: GrillingStarted = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/grill"),
+        &serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(start, GrillingStarted::Started);
+
+    bench.holding(id)
+}
+
+/// A stub for *Two steps*: it appends which state's session it is to
+/// `{spill}/ran`, runs `drafting` or `checking` for that state's, and then
+/// idles.
+fn two_steps_stub(spill: &Path, drafting: &str, checking: &str) -> String {
+    let ran = spill.join("ran");
+    format!(
+        r#"case "$2" in
+*'Draft the change.'*) echo drafting >> {ran}
+{drafting}
+;;
+*'Check the change.'*) echo checking >> {ran}
+{checking}
+;;
+esac
+while :; do sleep 1; done"#,
+        ran = ran.display(),
+    )
+}
+
+/// The state word the column holds for this fixture's Conversation, read
+/// straight off the database.
+async fn stored_state(fixture: &Grilling) -> String {
+    let pool = open_database(&fixture.database).await.unwrap();
+    sqlx::query_scalar("SELECT state FROM conversations WHERE id = ?")
+        .bind(fixture.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+}
+
+/// The declared states and Verkstead's own a Timeline's moves entered, in
+/// order.
+fn entered(view: &ConversationView) -> Vec<String> {
+    view.timeline
+        .iter()
+        .filter_map(|event| match event {
+            TimelineEvent::Moved(moved) => Some(moved.state.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A Conversation on a plugin's Process runs Draft → its first declared
+/// state → its second → Done, over the One session Activity, each state's
+/// id what the `conversations.state` column holds while it is there.
+#[tokio::test]
+async fn a_conversation_on_a_plugins_process_runs_its_states_to_done() {
+    let spill = tempfile::tempdir().unwrap();
+    let stub = two_steps_stub(
+        spill.path(),
+        "while [ ! -f /tmp/verkstead/drafted ]; do sleep 0.05; done\n: > /tmp/verkstead/done",
+        "while [ ! -f /tmp/verkstead/checked ]; do sleep 0.05; done\n: > /tmp/verkstead/done",
+    );
+    let ran = spill.path().join("ran");
+    let fixture = two_steps(spill, &stub).await;
+
+    let view = fixture
+        .until(|view| (view.state == "drafting").then(|| view.clone()))
+        .await;
+    assert_eq!(view.process.plugin, TWO_STEPS);
+    assert_eq!(stored_state(&fixture).await, "drafting");
+
+    std::fs::write(handoff_directory(&fixture).join("drafted"), "").unwrap();
+
+    fixture
+        .until(|view| (view.state == "checking").then_some(()))
+        .await;
+    assert_eq!(stored_state(&fixture).await, "checking");
+
+    std::fs::write(handoff_directory(&fixture).join("checked"), "").unwrap();
+
+    let view = fixture
+        .until(|view| (view.state == "done").then(|| view.clone()))
+        .await;
+    assert_eq!(stored_state(&fixture).await, "done");
+    assert_eq!(
+        entered(&view),
+        ["drafting", "checking", "done"],
+        "each move on the Timeline, in order"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&ran).unwrap(),
+        "drafting\nchecking\n",
+        "one session per state, each told which it is",
+    );
+    assert!(
+        notices(&view).is_empty(),
+        "and nothing stopped: {:?}",
+        notices(&view)
+    );
+}
+
+/// A server that comes back up while a plugin's Process is in a declared
+/// state enters that state's Activity again, and the Conversation carries on
+/// from there.
+#[tokio::test]
+async fn a_restart_carries_a_plugins_process_on_from_the_state_it_was_in() {
+    let spill = tempfile::tempdir().unwrap();
+    let stub = two_steps_stub(spill.path(), ": > /tmp/verkstead/done", "");
+    let ran = spill.path().join("ran");
+    let again = two_steps_stub(spill.path(), "", ": > /tmp/verkstead/done-again");
+    let fixture = two_steps(spill, &stub).await;
+
+    fixture
+        .until(|view| (view.state == "checking").then_some(()))
+        .await;
+    let deadline = Instant::now() + *PATIENCE;
+    while std::fs::read_to_string(&ran).unwrap_or_default() != "drafting\nchecking\n" {
+        assert!(Instant::now() < deadline, "the checking session never ran");
+        pause(Duration::from_millis(25)).await;
+    }
+
+    // A second server over the same database: nothing drives the
+    // Conversation as far as it is concerned, and its own sessions signal
+    // through a marker of their own, posted to it here.
+    let restarted = fixture.restarted(&again, gh_pull_request()).await;
+    let marker = handoff_directory(&fixture).join("done-again");
+    let deadline = Instant::now() + *PATIENCE;
+    while !marker.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the restart never entered checking again"
+        );
+        pause(Duration::from_millis(25)).await;
+    }
+    let (status, said) = fetch(
+        &restarted,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/conversations/{}/api/v1/done", fixture.id))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+
+    let view = fixture
+        .until(|view| (view.state == "done").then(|| view.clone()))
+        .await;
+    assert_eq!(
+        std::fs::read_to_string(&ran).unwrap(),
+        "drafting\nchecking\nchecking\n",
+        "the state it was in entered again, and the one before it not",
+    );
+    assert_eq!(entered(&view), ["drafting", "checking", "done"]);
+}
+
+/// An Outcome a plugin's Process maps to `stopped` leaves the Conversation
+/// Stopped in the state it was in, with a Notice saying what the Activity
+/// ended in; Resume enters that state again.
+#[tokio::test]
+async fn an_outcome_mapped_to_stopped_stops_it_where_it_stands_until_resumed() {
+    let spill = tempfile::tempdir().unwrap();
+    let once = spill.path().join("once");
+    let stub = two_steps_stub(
+        spill.path(),
+        ": > /tmp/verkstead/done",
+        &format!(
+            "if [ ! -f {once} ]; then : > {once}; exit 0; fi\n: > /tmp/verkstead/done",
+            once = once.display()
+        ),
+    );
+    let ran = spill.path().join("ran");
+    let fixture = two_steps(spill, &stub).await;
+
+    let stopped = fixture.stopped().await;
+    assert!(
+        stopped.html.contains("ended in <code>refused</code>"),
+        "the Notice says what the Activity ended in: {:?}",
+        stopped.html,
+    );
+    let view = fixture.view().await;
+    assert_eq!(view.state, "checking");
+
+    assert_eq!(fixture.resume().await, Resumed::Resumed);
+
+    let view = fixture
+        .until(|view| (view.state == "done").then(|| view.clone()))
+        .await;
+    assert_eq!(
+        std::fs::read_to_string(&ran).unwrap(),
+        "drafting\nchecking\nchecking\n",
+        "Resume entered checking again",
+    );
+    assert_eq!(entered(&view), ["drafting", "checking", "done"]);
+}
+
+/// A Conversation on *Two steps* — whose manifest marks neither state as
+/// taking a steer — is offered Close alone on its Steer form, and a steer
+/// naming either state, or one of Verkstead's own, is refused naming it.
+#[tokio::test]
+async fn a_process_with_no_steerable_state_offers_close_alone() {
+    let spill = tempfile::tempdir().unwrap();
+    let stub = two_steps_stub(spill.path(), "", "");
+    let fixture = two_steps(spill, &stub).await;
+
+    let view = fixture
+        .until(|view| (view.state == "drafting").then(|| view.clone()))
+        .await;
+    let rows: Vec<_> = view
+        .steer_rows
+        .iter()
+        .map(|row| (row.target, row.word.as_str()))
+        .collect();
+    assert_eq!(rows, [(verkstead_render::SteerTarget::Close, "Close")]);
+
+    fixture.steer().await;
+    for (target, state, named) in [
+        ("Declared", Some("checking"), "checking"),
+        ("Declared", Some("nowhere"), "nowhere"),
+        ("Wrapping", None, "wrapping"),
+    ] {
+        let refused: ConversationSteered = post(
+            &fixture.app,
+            &format!("/api/ui/conversations/{}/steer/submit", fixture.id),
+            &serde_json::json!({ "target": target, "state": state, "interrupt": false }),
+        )
+        .await;
+        assert_eq!(
+            refused,
+            ConversationSteered::NotSteerable {
+                state: named.to_owned()
+            },
+            "{target} {state:?}"
+        );
+    }
+    assert_eq!(
+        stored_state(&fixture).await,
+        "drafting",
+        "and nothing moved"
+    );
+
+    // And Close, which is Verkstead's: the ordinary Close, made from the form.
+    let closed: ConversationSteered = post(
+        &fixture.app,
+        &format!("/api/ui/conversations/{}/steer/submit", fixture.id),
+        &serde_json::json!({ "target": "Close", "interrupt": true }),
+    )
+    .await;
+    assert_eq!(closed, ConversationSteered::Steered);
+    let view = fixture.view().await;
+    assert_eq!(view.state, "closed");
+    assert!(view.pending_steer.is_none(), "the form went with it");
+}
+
+/// *Two steps* with a third state, `asking`, marked as a detour that takes a
+/// steer with the brief kind `brief`, over the One session Activity expecting
+/// the evidence `evidence` of its session.
+fn asking(brief: &str, evidence: &str) -> String {
+    format!(
+        "\x20     - id: asking\n\
+         \x20       word: Asking\n\
+         \x20       activity: one-session\n\
+         \x20       options: {{ skill: verkstead/instruction, prompt: Answer the question., evidence: {evidence} }}\n\
+         \x20       steer: {{ brief: {brief} }}\n\
+         \x20       detour: true\n"
+    )
+}
+
+/// A stub for *Two steps* with `asking`: drafting waits on its marker,
+/// asking writes the prompt it was given to `{spill}/asked` and signals at
+/// once, and each appends which it is to `{spill}/ran`.
+fn asking_stub(spill: &Path) -> String {
+    format!(
+        r#"case "$2" in
+*'Draft the change.'*) echo drafting >> {ran}
+while [ ! -f /tmp/verkstead/drafted ]; do sleep 0.05; done
+: > /tmp/verkstead/done
+;;
+*'Answer the question.'*) echo asking >> {ran}
+printf '%s' "$2" > {asked}
+: > /tmp/verkstead/done
+;;
+*'Check the change.'*) echo checking >> {ran}
+;;
+esac
+while :; do sleep 1; done"#,
+        ran = spill.join("ran").display(),
+        asked = spill.join("asked").display(),
+    )
+}
+
+/// A steer into a declared detour runs its Activity with what the human
+/// wrote under it, and once that Activity ends the Conversation goes back to
+/// the state it was steered from — whose Activity is entered again.
+#[tokio::test]
+async fn a_steer_into_a_detour_returns_to_the_state_it_left() {
+    let spill = tempfile::tempdir().unwrap();
+    let stub = asking_stub(spill.path());
+    let ran = spill.path().join("ran");
+    let asked = spill.path().join("asked");
+    let fixture = two_steps_with(spill, &stub, &asking("instruction", "nothing")).await;
+
+    let view = fixture
+        .until(|view| (view.state == "drafting").then(|| view.clone()))
+        .await;
+    let rows: Vec<_> = view
+        .steer_rows
+        .iter()
+        .map(|row| {
+            (
+                row.target,
+                row.state.as_deref(),
+                row.word.as_str(),
+                row.brief,
+                row.detour,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                verkstead_render::SteerTarget::Declared,
+                Some("asking"),
+                "Asking",
+                verkstead_render::SteerBrief::Instruction,
+                true
+            ),
+            (
+                verkstead_render::SteerTarget::Close,
+                None,
+                "Close",
+                verkstead_render::SteerBrief::None,
+                false
+            ),
+        ]
+    );
+    let deadline = Instant::now() + *PATIENCE;
+    while std::fs::read_to_string(&ran).unwrap_or_default() != "drafting\n" {
+        assert!(Instant::now() < deadline, "the drafting session never ran");
+        pause(Duration::from_millis(25)).await;
+    }
+
+    fixture.steer().await;
+    let steered: ConversationSteered = post(
+        &fixture.app,
+        &format!("/api/ui/conversations/{}/steer/submit", fixture.id),
+        &serde_json::json!({
+            "target": "Declared",
+            "state": "asking",
+            "interrupt": true,
+            "instruction": "Find where the counter lives.",
+        }),
+    )
+    .await;
+    assert_eq!(steered, ConversationSteered::Steered);
+
+    let deadline = Instant::now() + *PATIENCE;
+    while std::fs::read_to_string(&ran).unwrap_or_default() != "drafting\nasking\ndrafting\n" {
+        assert!(
+            Instant::now() < deadline,
+            "the detour never went back to drafting: {:?}",
+            std::fs::read_to_string(&ran)
+        );
+        pause(Duration::from_millis(25)).await;
+    }
+    let view = fixture
+        .until(|view| (view.state == "drafting").then(|| view.clone()))
+        .await;
+    assert_eq!(entered(&view), ["drafting", "asking", "drafting"]);
+    let prompt = std::fs::read_to_string(&asked).unwrap();
+    assert!(
+        prompt.contains("# What I want done") && prompt.contains("Find where the counter lives."),
+        "the detour's session was started on what was written: {prompt}"
+    );
+    assert!(
+        notices(&view)
+            .iter()
+            .all(|notice| !notice.contains("ended in")),
+        "and nothing stopped: {:?}",
+        notices(&view)
+    );
+}
+/// *Two steps* with a third state, `probing`, marked as a detour over the
+/// **Follow-up rounds** Activity expecting an investigation's evidence.
+///
+/// Which is the one shape of detour whose session may leave scratch behind:
+/// an investigation's evidence is the only kind whose Done signal is given
+/// over uncommitted changes rather than refused by them, and it ends on the
+/// human's Nothing-else mark — see [`verkstead_server::done::Evidence`].
+fn probing() -> String {
+    "\x20     - id: probing\n\
+     \x20       word: Probing\n\
+     \x20       activity: follow-up-rounds\n\
+     \x20       options: { skill: verkstead/investigating, evidence: investigated }\n\
+     \x20       steer: { brief: question }\n\
+     \x20       detour: true\n"
+        .to_owned()
+}
+
+/// A stub for *Two steps* with `probing`: drafting waits on its marker, and
+/// the detour's session writes probes into the checkout and leaves every one
+/// of them where it wrote them — modified, staged and untracked — puts its
+/// round, and says it is done once the human has answered it.
+///
+/// Which is what a detour's session is for: find something out by writing and
+/// running whatever it takes, and commit none of it. Each appends which it is
+/// to `{spill}/ran`.
+fn probing_stub(spill: &Path) -> String {
+    format!(
+        r#"SAYING='finding it out'
+case "$2" in
+*'Draft the change.'*) echo drafting >> {ran}
+while [ ! -f /tmp/verkstead/drafted ]; do sleep 0.05; done
+: > /tmp/verkstead/done
+;;
+*'Check the change.'*) echo checking >> {ran}
+;;
+*) echo probing >> {ran}
+printf 'a probe\n' >> README.md
+printf 'staged\n' > probe.md
+git add probe.md
+printf 'stray\n' > scratch.md
+printf '%s\n' "$SAYING"
+{WHILE_NOBODY_HAS_ASKED}
+while [ ! -f /tmp/verkstead/answered ]; do sleep 0.1; done
+: > /tmp/verkstead/done
+;;
+esac
+while :; do sleep 1; done"#,
+        ran = spill.join("ran").display(),
+    )
+}
+
+/// **A declared detour's scratch comes out of the checkout when it ends**, as
+/// an investigation's does — the same rule and the same function, reached from
+/// the engine rather than from the host's Follow-up rounds: what the steer
+/// found is read at the submit and written down beside its Event, and
+/// everything the detour's session left that the record does not name is taken
+/// back out after the move and before the state it goes back to is worked in.
+///
+/// The point is the state it returns to. `drafting` hands the checkout to
+/// sessions that commit and push, and each opens its commit step with
+/// `git add -A` — so a probe left lying there is a probe on a pull request, and
+/// a session that did not commit it would have its own Done signal refused over
+/// a file it never wrote.
+#[tokio::test]
+async fn a_declared_detour_leaves_its_scratch_out_of_the_checkout() {
+    let spill = tempfile::tempdir().unwrap();
+    let stub = probing_stub(spill.path());
+    let ran = spill.path().join("ran");
+    let fixture = two_steps_with(spill, &stub, &probing()).await;
+
+    let view = fixture
+        .until(|view| (view.state == "drafting").then(|| view.clone()))
+        .await;
+    let worktree = PathBuf::from(
+        view.worktree
+            .expect("a Conversation drafting is checked out")
+            .path,
+    );
+
+    let deadline = Instant::now() + *PATIENCE;
+    while std::fs::read_to_string(&ran).unwrap_or_default() != "drafting\n" {
+        assert!(Instant::now() < deadline, "the drafting session never ran");
+        pause(Duration::from_millis(25)).await;
+    }
+
+    // What the human had already left uncommitted when the question was asked,
+    // which is what the record names and what stays: a note of their own, and a
+    // tracked file they were part way through that the detour writes to as well.
+    std::fs::write(worktree.join("half-done.md"), "a note to self\n").unwrap();
+    let readme = worktree.join("README.md");
+    let mut already = std::fs::read_to_string(&readme).unwrap_or_default();
+    already.push_str("a line the human had already written\n");
+    std::fs::write(&readme, &already).unwrap();
+
+    fixture.steer().await;
+    let steered: ConversationSteered = post(
+        &fixture.app,
+        &format!("/api/ui/conversations/{}/steer/submit", fixture.id),
+        &serde_json::json!({
+            "target": "Declared",
+            "state": "probing",
+            "interrupt": true,
+            "investigation": "Where does the counter live?",
+        }),
+    )
+    .await;
+    assert_eq!(steered, ConversationSteered::Steered);
+
+    // The round the detour's session puts, and the human ending it: the mark is
+    // what an investigation's evidence waits on, so nothing is done until it
+    // is given.
+    let set = fixture.ask(A_FOLLOW_UP_ROUND).await;
+    assert_eq!(fixture.answer_ending(set).await, Submitted::Accepted);
+    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
+
+    let deadline = Instant::now() + *PATIENCE;
+    while std::fs::read_to_string(&ran).unwrap_or_default() != "drafting\nprobing\ndrafting\n" {
+        if Instant::now() >= deadline {
+            let view = fixture.view().await;
+            panic!(
+                "the detour never went back to drafting: {:?} state={:?} notices={:?}",
+                std::fs::read_to_string(&ran),
+                view.state,
+                notices(&view),
+            );
+        }
+        pause(Duration::from_millis(25)).await;
+    }
+
+    // Waited for rather than read off the move: the tidying comes after it and
+    // is meant to, so a view reading `drafting` is not yet a checkout put back,
+    // and the probes go one path at a time.
+    let scratch = until_tidied(&worktree).await;
+
+    assert!(
+        !worktree.join("probe.md").exists() && !worktree.join("scratch.md").exists(),
+        "and gone off the disk rather than only out of the index: {scratch:?}",
+    );
+    assert!(
+        scratch.contains("half-done.md"),
+        "the note they had left themselves is still there: {scratch:?}",
+    );
+    assert!(
+        std::fs::read_to_string(&readme)
+            .unwrap()
+            .contains("a line the human had already written"),
+        "and the line they had written is still in the file the detour wrote to \
+         as well, the record holding paths rather than contents",
+    );
+}
+
+/// A declared state whose brief is a question takes the question in the
+/// field Investigating takes it in: refused without one, and with one its
+/// session is started on it.
+#[tokio::test]
+async fn a_declared_question_is_required_and_reaches_the_activity() {
+    let spill = tempfile::tempdir().unwrap();
+    let stub = asking_stub(spill.path());
+    let asked = spill.path().join("asked");
+    let fixture = two_steps_with(spill, &stub, &asking("question", "nothing")).await;
+
+    fixture
+        .until(|view| (view.state == "drafting").then_some(()))
+        .await;
+    fixture.steer().await;
+
+    let submit = |investigation: Option<&str>| {
+        let body = serde_json::json!({
+            "target": "Declared",
+            "state": "asking",
+            "interrupt": true,
+            "investigation": investigation,
+        });
+        let app = fixture.app.clone();
+        let uri = format!("/api/ui/conversations/{}/steer/submit", fixture.id);
+        async move { post::<ConversationSteered>(&app, &uri, &body).await }
+    };
+    assert_eq!(
+        submit(Some("  ")).await,
+        ConversationSteered::NoInvestigationBrief
+    );
+    assert_eq!(
+        submit(Some("Does it count the 429s?")).await,
+        ConversationSteered::Steered
+    );
+
+    let deadline = Instant::now() + *PATIENCE;
+    while !asked.exists() {
+        if Instant::now() >= deadline {
+            let view = fixture.view().await;
+            panic!(
+                "the question's session never ran: {:?} {:?} {:?}",
+                view.state,
+                notices(&view),
+                entered(&view)
+            );
+        }
+        pause(Duration::from_millis(25)).await;
+    }
+    let prompt = std::fs::read_to_string(&asked).unwrap();
+    assert!(
+        prompt.contains("# What I want found out") && prompt.contains("Does it count the 429s?"),
+        "{prompt}"
+    );
+}
+
+/// The uuid of the fixture plugin providing the Process *Sketching*, whose
+/// three roles are its own and whose building role is none of Verkstead's.
+const SKETCHING: &str = "9c2d7a51-3e6b-4f08-9a1c-5d4e2b7f0a63";
+
+/// Install a plugin providing the Process *Sketching*: three roles of its own
+/// — `sketching`, which it marks as building, `drawing` and `checking` — over
+/// two states, each a One session registered as building.
+///
+/// The `sketched` state runs under the building role and the `checked` state
+/// under one that is not, which is the whole of what the Memo and preview gate
+/// turns on (Set 1765, Q26). `drawing` is declared and run nowhere: a role a
+/// Process declares is a picker the press waits on whether or not a state names
+/// it.
+async fn installing_sketching(app: &axum::Router, elsewhere: &std::path::Path) {
+    let plugin = elsewhere.join("sketching");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(
+        plugin.join("plugin.yaml"),
+        format!(
+            "uuid: {SKETCHING}\n\
+             name: Sketching\n\
+             author:\n  name: Grace Hopper\n  email: grace@example.com\n\
+             version: 1.0.0\n\
+             interface: 1\n\
+             dependencies:\n\
+             \x20 - uuid: d7a5e719-8491-46a7-b7d7-8f9f85e57bd6\n\
+             \x20   name: Activities\n\
+             \x20   author:\n      name: Tobias Cohen\n      email: tobi@tobico.net\n\
+             \x20   version: ^0.1\n\
+             \x20 - uuid: 15447a8d-f28d-4573-8b8b-a7226d477755\n\
+             \x20   name: Verkstead\n\
+             \x20   author:\n      name: Tobias Cohen\n      email: tobi@tobico.net\n\
+             \x20   version: ^0.1\n\
+             provides:\n\
+             \x20 - category: process\n\
+             \x20   id: sketching\n\
+             \x20   name: Sketching\n\
+             \x20   description: Sketch it, then have it looked at.\n\
+             \x20   roles:\n\
+             \x20     - {{ name: sketching, label: Sketching, building: true }}\n\
+             \x20     - {{ name: drawing, label: Drawing }}\n\
+             \x20     - {{ name: checking, label: Checking }}\n\
+             \x20   states:\n\
+             \x20     - id: sketched\n\
+             \x20       word: Sketched\n\
+             \x20       activity: one-session\n\
+             \x20       roles: [sketching]\n\
+             \x20       options: {{ skill: verkstead/instruction, prompt: Sketch it., evidence: nothing, building: finish }}\n\
+             \x20     - id: checked\n\
+             \x20       word: Checked\n\
+             \x20       activity: one-session\n\
+             \x20       roles: [checking]\n\
+             \x20       options: {{ skill: verkstead/instruction, prompt: Check it., evidence: nothing, building: finish }}\n\
+             \x20   transitions:\n\
+             \x20     sketched: {{ done: checked, refused: stopped }}\n\
+             \x20     checked: {{ done: done, refused: stopped }}\n\
+             capabilities: []\n"
+        ),
+    )
+    .unwrap();
+
+    let consent: verkstead_render::PluginConsent = post(
+        app,
+        "/api/ui/plugins/read",
+        &serde_json::json!({ "source": plugin }),
+    )
+    .await;
+    let view: verkstead_render::PluginsView = post(
+        app,
+        "/api/ui/plugins",
+        &serde_json::json!({ "source": plugin, "granted": consent.capabilities }),
+    )
+    .await;
+    let row = view
+        .installed
+        .iter()
+        .find(|row| row.uuid == SKETCHING)
+        .expect("the plugin is listed");
+    assert_eq!(row.trouble, None, "and loads: {row:?}");
+}
+
+/// A Conversation on *Sketching*, picked for each of its three roles, briefed
+/// and started — plus the Repo it is on, for the memory the start writes.
+async fn sketching(spill: tempfile::TempDir, stub: &str) -> (Grilling, i64) {
+    let bench = bench_at_pace(spill, stub, gh_pull_request(), *BRISKLY, None).await;
+    let app = bench.app.clone();
+
+    installing_sketching(&app, bench.elsewhere.path()).await;
+
+    let started: Started = post(
+        &app,
+        "/api/ui/conversations",
+        &serde_json::json!({ "repo_id": bench.repo_id }),
+    )
+    .await;
+    let Started::Started { id } = started else {
+        panic!("expected the Conversation to start, got {started:?}");
+    };
+
+    let picked: ProcessPicked = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/process"),
+        &serde_json::json!({ "process": { "plugin": SKETCHING, "id": "sketching" } }),
+    )
+    .await;
+    assert_eq!(picked, ProcessPicked::Picked);
+
+    // Every role it declares, by the name it declares it under: none of the
+    // three is one Verkstead knows, and each is a picker the press waits on.
+    bench
+        .paired(id, &["sketching", "drawing", "checking"])
+        .await;
+
+    let saved: BriefSaved = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/brief"),
+        &serde_json::json!({ "markdown": BRIEF }),
+    )
+    .await;
+    assert_eq!(saved, BriefSaved::Saved);
+
+    let start: GrillingStarted = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/grill"),
+        &serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(start, GrillingStarted::Started);
+
+    let repo_id = bench.repo_id;
+
+    (bench.holding(id), repo_id)
+}
+
+/// A stub for *Sketching*, the shape [`two_steps_stub`] has: it runs
+/// `sketched` or `checked` for whichever state's session it is, and then idles.
+fn sketching_stub(sketched: &str, checked: &str) -> String {
+    format!(
+        r#"case "$2" in
+*'Sketch it.'*)
+{sketched}
+;;
+*'Check it.'*)
+{checked}
+;;
+esac
+while :; do sleep 1; done"#
+    )
+}
+
+/// Which roles a Conversation's **Agent** control draws a picker for, and what
+/// each is labelled: the Process's own, in the order its manifest writes them.
+///
+/// One role is a flat dropdown and more a panel, which is the viewer's reading
+/// of how many there are — see `ROLES` in `web/src/workbench/processes.ts`. The
+/// list and its labels are what this says.
+#[tokio::test]
+async fn the_roles_a_conversation_is_run_under_are_its_processs_own() {
+    let spill = tempfile::tempdir().unwrap();
+    let stub = sketching_stub("", "");
+    let (fixture, _) = sketching(spill, &stub).await;
+
+    let view = fixture.view().await;
+    let drawn = |roles: &[verkstead_render::RolePairingView]| {
+        roles
+            .iter()
+            .map(|role| (role.role.clone(), role.label.clone(), role.building))
+            .collect::<Vec<_>>()
+    };
+    let three = [
+        ("sketching".to_owned(), "Sketching".to_owned(), true),
+        ("drawing".to_owned(), "Drawing".to_owned(), false),
+        ("checking".to_owned(), "Checking".to_owned(), false),
+    ];
+
+    assert_eq!(
+        drawn(&view.pairings),
+        three,
+        "three roles of the Process's own, labelled as its manifest labels them",
+    );
+    assert!(
+        view.pairings
+            .iter()
+            .all(|role| matches!(role.picked, PickedView::Under(_))),
+        "each with the Pairing picked for it: {:?}",
+        view.pairings,
+    );
+
+    // And the Process's own entry says the same, which is what the composer
+    // draws its pickers off before there is a Conversation on it.
+    let processes: Vec<verkstead_render::ProcessEntry> =
+        get(&fixture.app, "/api/ui/processes").await;
+    let entry = |plugin: &str| {
+        processes
+            .iter()
+            .find(|entry| entry.plugin == plugin)
+            .unwrap_or_else(|| panic!("{plugin} is listed"))
+            .roles
+            .iter()
+            .map(|role| (role.role.clone(), role.label.clone(), role.building))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(entry(SKETCHING), three);
+
+    // Against a Process of one role, which is the other shape the control
+    // takes: one picker, and no panel over it. Develop's is the three
+    // Verkstead knows, in the order its manifest writes them.
+    assert_eq!(
+        entry(verkstead_server::plugins::built_in::INVESTIGATE),
+        [(
+            "implementation".to_owned(),
+            "Implementation".to_owned(),
+            true
+        )],
+    );
+    assert_eq!(
+        entry(verkstead_server::plugins::built_in::DEVELOP),
+        [
+            ("grilling".to_owned(), "Grilling".to_owned(), false),
+            (
+                "implementation".to_owned(),
+                "Implementation".to_owned(),
+                true
+            ),
+            ("review".to_owned(), "Review".to_owned(), false),
+        ],
+    );
+}
+
+/// A role name nobody has used before is remembered against the Repo once a
+/// Conversation is started under it, exactly as the three Verkstead knows are:
+/// the next Conversation on that Repo arrives with it prefilled.
+#[tokio::test]
+async fn a_role_nobody_has_used_before_is_remembered_against_the_repo() {
+    let spill = tempfile::tempdir().unwrap();
+    let stub = sketching_stub("", "");
+    let (fixture, repo_id) = sketching(spill, &stub).await;
+
+    let remembered: verkstead_render::RepoPairingsView =
+        get(&fixture.app, &format!("/api/ui/repos/{repo_id}/pairings")).await;
+
+    for role in ["sketching", "drawing", "checking"] {
+        let pairing = remembered
+            .under(role)
+            .unwrap_or_else(|| panic!("the Repo remembers the {role} role: {remembered:?}"));
+
+        assert_eq!(
+            pairing.profile.name.as_deref(),
+            Some(role),
+            "under the account that role was grilled with",
+        );
+        assert_eq!(
+            pairing.model.as_deref(),
+            Some(format!("claude-{role}-5").as_str()),
+        );
+    }
+}
+
+/// Only the building role's session may leave a Memo or suggest a preview, and
+/// the building role is the Process's: a session the `sketched` state launches
+/// may, and one the `checked` state launches is refused — on a Process whose
+/// building role is not `implementation`.
+#[tokio::test]
+async fn a_memo_is_the_building_roles_session_whichever_role_that_is() {
+    let spill = tempfile::tempdir().unwrap();
+    let stub = sketching_stub(
+        "while [ ! -f /tmp/verkstead/sketched ]; do sleep 0.05; done\n: > /tmp/verkstead/done",
+        "",
+    );
+    let (fixture, _) = sketching(spill, &stub).await;
+
+    fixture
+        .until(|view| (view.state == "sketched").then_some(()))
+        .await;
+
+    let (status, body) = until_a_memo(&fixture, "The stub idles", StatusCode::OK).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the building role's session: {body}"
+    );
+    assert_eq!(memos(&fixture).await.len(), 1, "and it lands");
+
+    let (status, body) = suggest_a_preview(&fixture, "Try it", "cargo run\n").await;
+    assert_eq!(status, StatusCode::OK, "and so may its preview: {body}");
+
+    // On to the state that runs under a role the Process does not mark as
+    // building, where the same two are refused.
+    std::fs::write(handoff_directory(&fixture).join("sketched"), "").unwrap();
+    fixture
+        .until(|view| (view.state == "checked").then_some(()))
+        .await;
+
+    let (status, body) = until_a_memo(&fixture, "Looks fine", StatusCode::CONFLICT).await;
+
+    assert_eq!(status, StatusCode::CONFLICT, "refused: {body}");
+    let said = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        said.contains("only a building session may leave a memo"),
+        "naming the rule: {body}",
+    );
+    assert_eq!(
+        memos(&fixture).await.len(),
+        1,
+        "and nothing lands beside the one the building role left",
+    );
+
+    let (status, body) = suggest_a_preview(&fixture, "Try it again", "cargo test\n").await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "and nor may its preview: {body}"
+    );
+}
+
+/// Leave a Memo until the server answers `wanted`, or until the patience runs
+/// out — and hand back whatever it last answered.
+///
+/// A state is entered before the session its Activity launches is running, so a
+/// memo pressed the moment the card changes is refused as *there is no session
+/// running*: the refusal this is waiting for is the one about the role, which
+/// only a session can be refused.
+async fn until_a_memo(fixture: &Grilling, title: &str, wanted: StatusCode) -> (StatusCode, String) {
+    let deadline = Instant::now() + *PATIENCE;
+
+    loop {
+        let answered = leave_a_memo(fixture, title, "Nothing to raise.\n").await;
+
+        if answered.0 == wanted || Instant::now() >= deadline {
+            return answered;
+        }
+
+        pause(Duration::from_millis(25)).await;
+    }
+}
+
+/// The uuid of the design Process's fixture plugin, `plugins/tests/design` —
+/// the manifest and two skills the repository holds, read from the checkout
+/// the way a human installs a local plugin.
+const DESIGN: &str = "0a31fe70-efc0-46eb-86a7-3df4b4fa69b6";
+
+/// Install it, through the presses the Plugins page makes.
+///
+/// From the checkout rather than written into a temporary directory: this one
+/// is the stage's acceptance test, so what runs has to be the plugin that is
+/// in the repository and passes `verkstead plugin check` there — see
+/// `crates/cli/tests/suite/plugin.rs`. A local plugin is read in place and
+/// nothing of it is copied, so the install writes nothing into it.
+async fn installing_design(app: &axum::Router) -> std::path::PathBuf {
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins/tests/design")
+        .canonicalize()
+        .expect("the design fixture plugin is in the checkout");
+
+    let consent: verkstead_render::PluginConsent = post(
+        app,
+        "/api/ui/plugins/read",
+        &serde_json::json!({ "source": plugin }),
+    )
+    .await;
+    assert!(
+        consent.capabilities.is_empty(),
+        "it asks for nothing: {consent:?}"
+    );
+
+    let view: verkstead_render::PluginsView = post(
+        app,
+        "/api/ui/plugins",
+        &serde_json::json!({ "source": plugin, "granted": consent.capabilities }),
+    )
+    .await;
+    let row = view
+        .installed
+        .iter()
+        .find(|row| row.uuid == DESIGN)
+        .expect("the plugin is listed");
+    assert_eq!(row.trouble, None, "and loads: {row:?}");
+
+    plugin
+}
+
+/// A Conversation on the design Process, with an MCP server and the plugin's
+/// own Skill Pack attached, briefed and started through the presses the
+/// composer makes.
+///
+/// Its building role is `design`, which Verkstead has never heard of, and its
+/// `review` role is answered with the row that runs no session — a picture is
+/// not a branch to read, which is what the manifest marks `away` for.
+async fn designing(spill: tempfile::TempDir, stub: &str) -> Grilling {
+    let bench = bench_at_pace(spill, stub, gh_about(GREEN, "", ""), *BRISKLY, None).await;
+    let app = bench.app.clone();
+
+    installing_design(&app).await;
+
+    let started: Started = post(
+        &app,
+        "/api/ui/conversations",
+        &serde_json::json!({ "repo_id": bench.repo_id }),
+    )
+    .await;
+    let Started::Started { id } = started else {
+        panic!("expected the Conversation to start, got {started:?}");
+    };
+
+    let picked: ProcessPicked = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/process"),
+        &serde_json::json!({ "process": { "plugin": DESIGN, "id": "design" } }),
+    )
+    .await;
+    assert_eq!(picked, ProcessPicked::Picked);
+
+    bench.paired(id, &["design"]).await;
+    bench.unreviewed(id).await;
+
+    // The MCP server the pictures are made through, declared on the settings
+    // page and then picked off the Attach menu — and the plugin's own pack
+    // beside it, which is how a session comes to be able to read the skill the
+    // Process names (ADR-0030, *Skill packs*).
+    std::fs::write(
+        bench.state.path().join("config.yaml"),
+        format!("{THE_AUTHOR}mcp_servers:\n  - name: modeller\n    url: https://mcp.example.com/modeller\n"),
+    )
+    .unwrap();
+
+    let attached: ServerAttached = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/mcp-servers/modeller"),
+        &serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(attached, ServerAttached::Attached);
+
+    let attached: verkstead_render::PackAttached = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/skill-packs/design"),
+        &serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(attached, verkstead_render::PackAttached::Attached);
+
+    let saved: BriefSaved = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/brief"),
+        &serde_json::json!({ "markdown": BRIEF }),
+    )
+    .await;
+    assert_eq!(saved, BriefSaved::Saved);
+
+    let start: GrillingStarted = post(
+        &app,
+        &format!("/api/ui/conversations/{id}/grill"),
+        &serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(start, GrillingStarted::Started);
+
+    bench.holding(id)
+}
+
+/// What a session started under one of the pack's skills is told to read, which
+/// is the opening line `crate::skills::declared` writes over the documents.
+const DRAWING: &str = "Read /verkstead/skills/design/drawing/SKILL.md and do what it says.";
+const EXPORTING: &str = "Read /verkstead/skills/design/exporting/SKILL.md and do what it says.";
+
+/// A stub for the design Process: it writes every prompt it is started on into
+/// `prompts`, and runs whichever of the three sessions this one is.
+///
+/// Which it is, is read off the **opening line** of the prompt rather than off
+/// the skill's path anywhere in it: an attached pack is listed to every session
+/// of the Conversation with each of its skills' paths, so the paths of both of
+/// these are in all three prompts and only the line that says *read this one*
+/// tells them apart.
+fn design_stub(prompts: &Path) -> String {
+    format!(
+        r#"printf '%s\n=====\n' "$2" >> {prompts}
+case "$2" in
+*'Read /verkstead/skills/design/drawing/SKILL.md and'*)
+    printf 'a cube, 40mm\n' >> cube.scad
+    git add -A
+    git commit --quiet -m 'feat: draw the cube'
+    SAYING='drawing it'
+    printf '%s\n' "$SAYING"
+    {WHILE_NOBODY_HAS_ASKED}
+    while [ ! -f /tmp/verkstead/answered ]; do sleep 0.1; done
+    printf 'nothing else then\n'
+    : > /tmp/verkstead/done
+    sleep 300
+    ;;
+*'Read /verkstead/skills/design/exporting/SKILL.md and'*)
+    printf 'solid cube\n' >> cube.stl
+    git add -A
+    git commit --quiet -m 'feat: export the cube'
+    : > /tmp/verkstead/done
+    printf 'exported it\n'
+    sleep 300
+    ;;
+*submitting/SKILL.md*)
+    printf 'the branch is pushed and the pull request is open\n'
+    ;;
+*)
+    printf 'nothing asked of this session\n'
+    ;;
+esac
+"#,
+        prompts = quoted(prompts),
+    )
+}
+
+/// The human's design Process, as a plugin that names nothing but the
+/// Activities Verkstead ships and a Skill Pack of its own: a Conversation on
+/// it runs its drawing rounds under that skill, then the export, then the
+/// wrap-up, to Done.
+///
+/// The stage's acceptance test, and the whole of what it is for: no state of
+/// this Process is one Verkstead words, no role of it is one Verkstead knows,
+/// its rounds run under a skill out of its own pack with an MCP server the
+/// human attached, and there is no code anywhere about any of it — the plugin
+/// is `plugins/tests/design`, a manifest and two `SKILL.md` files.
+#[tokio::test]
+async fn a_conversation_on_the_design_process_draws_exports_and_wraps_up_to_done() {
+    let spill = tempfile::tempdir().unwrap();
+    let prompts = spill.path().join("prompts");
+    let stub = design_stub(&prompts);
+    let fixture = designing(spill, &stub).await;
+
+    // Start enters the first state the manifest declares, worded as it words
+    // it rather than as Verkstead would.
+    let view = fixture
+        .until(|view| (view.state == "rounds").then(|| view.clone()))
+        .await;
+    assert_eq!(view.process.plugin, DESIGN);
+
+    // And every word drawn about it is the manifest's: its states, in the order
+    // it declares them, and its roles under the labels it labels them with.
+    let processes: Vec<verkstead_render::ProcessEntry> =
+        get(&fixture.app, "/api/ui/processes").await;
+    let entry = processes
+        .iter()
+        .find(|entry| entry.plugin == DESIGN)
+        .expect("the design Process is listed");
+
+    assert_eq!(entry.name, "Design");
+    assert_eq!(
+        entry
+            .states
+            .iter()
+            .map(|state| (state.id.as_str(), state.word.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("rounds", "Drawing"),
+            ("export", "Exporting"),
+            ("wrapping", "Wrapping"),
+        ],
+    );
+    assert_eq!(
+        entry
+            .roles
+            .iter()
+            .map(|role| (role.role.as_str(), role.label.as_str(), role.building))
+            .collect::<Vec<_>>(),
+        [("design", "Design", true), ("review", "Review", false)],
+        "a building role Verkstead has never heard of, and a review it may run without",
+    );
+
+    // The rounds session is started under the plugin's own skill, at the path
+    // its pack is mounted at — which is what waiting for that line proves —
+    // and with the server the human attached to make the pictures through.
+    let said = fixture
+        .until(|_| {
+            std::fs::read_to_string(&prompts)
+                .ok()
+                .filter(|said| said.contains(DRAWING))
+        })
+        .await;
+    assert!(
+        said.contains("# MCP servers") && said.contains("- `modeller`"),
+        "and the server the human attached is named to it: {said}"
+    );
+    assert!(
+        said.contains("- `design`\n  - `design/drawing`"),
+        "with the pack it came out of listed beside it: {said}"
+    );
+
+    // The round goes to the human, and the mark beside the comment box is what
+    // says the drawing is over.
+    let set = fixture.ask(A_FOLLOW_UP_ROUND).await;
+    assert_eq!(fixture.answer_ending(set).await, Submitted::Accepted);
+    std::fs::write(handoff_directory(&fixture).join("answered"), "").unwrap();
+
+    // The rounds committed, so the transition the manifest writes for
+    // `committed` is followed: the export, under the pack's other skill.
+    fixture
+        .until(|view| (view.state == "export").then_some(()))
+        .await;
+
+    fixture
+        .until(|_| {
+            std::fs::read_to_string(&prompts)
+                .ok()
+                .filter(|said| said.contains(EXPORTING))
+        })
+        .await;
+
+    // Its Done signal lands it in the wrap-up, which opens the pull request
+    // and sees it out — nothing to review, green checks, nothing said — and
+    // `settled` is Done.
+    fixture
+        .until(|view| (view.state == "wrapping").then_some(()))
+        .await;
+
+    let view = fixture
+        .until(|view| (view.state == "done").then(|| view.clone()))
+        .await;
+
+    assert_eq!(
+        entered(&view),
+        ["rounds", "export", "wrapping", "done"],
+        "the states its manifest declares, in the order it declares them",
+    );
+    assert!(
+        notices(&view).is_empty(),
+        "and nothing stopped along the way: {:?}",
+        notices(&view),
+    );
+    assert!(
+        pull_request(&view).is_some(),
+        "the wrap-up's pull request is pinned to it: {:?}",
+        view.pinned,
+    );
 }

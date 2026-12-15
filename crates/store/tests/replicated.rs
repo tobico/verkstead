@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use verkstead_store::open_database;
 use verkstead_store::replicated::{
     Kind, Record, Written, live_records, merge, records, remove, rewrite, take_up,
-    take_up_as_the_oldest, taken_up, write,
+    take_up_as_the_oldest, take_up_as_the_oldest_as, taken_up, taken_up_as, write,
 };
 
 /// A kind of no consequence, standing in for Authors.
@@ -297,6 +297,85 @@ async fn a_merge_keeps_the_newest_and_a_removal_final() {
     assert_eq!(held[1], arriving("two", 10, Some(10), "a", "removed"));
 }
 
+/// A kind standing in for one whose uuids come from outside, as the Plugins'
+/// do, so a removed one comes back when it is written again.
+struct Revived;
+
+impl Kind for Revived {
+    const NAME: &'static str = "revived";
+    type Fields = Note;
+    const REVIVES: bool = true;
+}
+
+/// In a kind that revives, a write after a removal makes the record again,
+/// stamped past the removal, and an edit of it is still refused.
+#[tokio::test]
+async fn a_removed_record_of_a_kind_that_revives_is_made_again_by_a_write() {
+    let (_dir, pool) = fresh_pool().await;
+
+    write::<Revived>(&pool, "a", "one", &note("first"))
+        .await
+        .unwrap();
+    remove::<Revived>(&pool, "a", "one").await.unwrap();
+    let removal = records::<Revived>(&pool).await.unwrap()[0].updated_at;
+
+    assert_eq!(
+        rewrite::<Revived>(&pool, "a", "one", &note("edited"))
+            .await
+            .unwrap(),
+        Written::Removed,
+        "an edit doesn't bring it back",
+    );
+    assert_eq!(
+        write::<Revived>(&pool, "b", "one", &note("first"))
+            .await
+            .unwrap(),
+        Written::Written,
+        "the same fields as the removed record are still a write",
+    );
+
+    let held = records::<Revived>(&pool).await.unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].deleted_at, None);
+    assert!(held[0].updated_at > removal);
+    assert_eq!(held[0].written_by, "b");
+    assert_eq!(held[0].fields, note("first"));
+}
+
+/// In a kind that revives, the merge keeps the newest write: a record made
+/// again after its removal wins over that removal, a removal after an edit wins
+/// over that edit, and an older write loses to either.
+#[tokio::test]
+async fn a_merge_in_a_kind_that_revives_keeps_the_newest_write() {
+    let (_dir, pool) = fresh_pool().await;
+
+    merge::<Revived>(&pool, &[arriving("one", 10, Some(10), "a", "removed")])
+        .await
+        .unwrap();
+
+    assert!(
+        !merge::<Revived>(&pool, &[arriving("one", 9, None, "b", "older")])
+            .await
+            .unwrap()
+    );
+    assert!(
+        merge::<Revived>(&pool, &[arriving("one", 11, None, "b", "again")])
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        records::<Revived>(&pool).await.unwrap(),
+        [arriving("one", 11, None, "b", "again")]
+    );
+
+    assert!(
+        merge::<Revived>(&pool, &[arriving("one", 12, Some(12), "a", "gone")])
+            .await
+            .unwrap()
+    );
+    assert!(live_records::<Revived>(&pool).await.unwrap().is_empty());
+}
+
 /// An Author mirror an older Verkstead wrote down is a record of the same uuid
 /// stamped older than anything, and the `author_mirrors` table is gone.
 #[tokio::test]
@@ -445,5 +524,95 @@ async fn a_take_up_as_the_oldest_loses_to_any_write_and_ties_by_device() {
     assert_eq!(
         records::<Notes>(&fresh).await.unwrap()[0].fields,
         note("edited")
+    );
+}
+
+/// A kind whose taken-up records are put together rather than picked between:
+/// a switch that is on wherever any device had it on.
+struct Switches;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Switch {
+    on: bool,
+    by: String,
+}
+
+impl Kind for Switches {
+    const NAME: &'static str = "switches";
+    type Fields = Switch;
+
+    fn taken_up_together(winner: &Switch, loser: &Switch) -> Option<Switch> {
+        Some(Switch {
+            on: winner.on || loser.on,
+            ..winner.clone()
+        })
+    }
+}
+
+fn switch(on: bool, by: &str) -> Switch {
+    Switch {
+        on,
+        by: by.to_owned(),
+    }
+}
+
+/// Two devices' taken-up records of a kind that puts them together come to
+/// one record, whichever arrives where: the Device Id's pick, with what the
+/// kind keeps of the other — and any write since still wins over both.
+#[tokio::test]
+async fn taken_up_records_a_kind_puts_together_come_to_one() {
+    let taken = |on: bool, by: &str| Record {
+        uuid: "one".to_owned(),
+        updated_at: 0,
+        deleted_at: None,
+        written_by: by.to_owned(),
+        fields: switch(on, by),
+    };
+
+    for (here, there) in [
+        (taken(true, "a"), taken(false, "b")),
+        (taken(false, "b"), taken(true, "a")),
+    ] {
+        let (_dir, pool) = fresh_pool().await;
+
+        take_up_as_the_oldest_as::<Switches>(
+            &pool,
+            &here.written_by,
+            "switches.taken",
+            &[("one".to_owned(), here.fields.clone())],
+        )
+        .await
+        .unwrap();
+        assert!(taken_up_as(&pool, "switches.taken").await.unwrap());
+        assert!(!taken_up::<Switches>(&pool).await.unwrap());
+
+        assert!(
+            merge::<Switches>(&pool, std::slice::from_ref(&there))
+                .await
+                .unwrap()
+        );
+        let held = records::<Switches>(&pool).await.unwrap();
+        assert_eq!(held.len(), 1);
+        assert_eq!(
+            (
+                held[0].updated_at,
+                held[0].written_by.as_str(),
+                &held[0].fields
+            ),
+            (0, "b", &switch(true, "b")),
+        );
+
+        // The same merged again moves nothing.
+        assert!(!merge::<Switches>(&pool, &[there]).await.unwrap());
+    }
+
+    let (_dir, pool) = fresh_pool().await;
+    write::<Switches>(&pool, "c", "one", &switch(false, "c"))
+        .await
+        .unwrap();
+    assert!(!merge::<Switches>(&pool, &[taken(true, "z")]).await.unwrap());
+    assert_eq!(
+        records::<Switches>(&pool).await.unwrap()[0].fields,
+        switch(false, "c")
     );
 }

@@ -29,7 +29,8 @@ use http_body_util::BodyExt;
 use sqlx::SqlitePool;
 use tower::ServiceExt;
 use verkstead_render::{
-    AuthorEntry, AuthorRemoved, ConversationView, DevicesView, PointingRepo, Registered, RepoEntry,
+    AuthorEntry, AuthorRemoved, ConversationView, DevicesView, PluginFieldValue,
+    PluginSettingsView, PluginSource, PluginsView, PointingRepo, Registered, RepoEntry,
     ServerAttached, Started, UnrepointedRepo, Unrepointing,
 };
 use verkstead_schema::Nudge;
@@ -66,6 +67,12 @@ const RECORDS: &str = "/api/peer/v1/records/authors";
 const TOKENS: &str = "/api/peer/v1/authors/";
 
 const WORK: &str = "6f1c2a52-7d0e-4c55-9a43-0d6b8f3e2a11";
+
+/// The built-in GitHub's plugin uuid, which its tokens are kept under.
+const GITHUB: &str = "b357e557-3716-4ea6-a3a8-d904c92c5eac";
+
+/// And another Forge's, a self-hosted one's plugin.
+const GITEA: &str = "7a3d1f20-5b4e-4c8a-9e61-2d0f4b7c9a35";
 const PERSONAL: &str = "0b7e5f3a-2c41-4d8e-b6a9-5e3f1c7d9a20";
 
 /// How long a dial in this suite gives one address, rather than the two seconds
@@ -308,8 +315,7 @@ impl Verkstead {
                         "name": name,
                         "email": email,
                     },
-                    "github_token": "Keep",
-                    "languages": [{ "name": "rust", "enabled": true, "size": "" }],
+                    "tokens": [],
                     "cleanup": {
                         "trim": { "enabled": true, "days": "" },
                         "delete": { "enabled": false, "days": "" },
@@ -345,7 +351,7 @@ impl Verkstead {
                     "display_name": "",
                     "name": name,
                     "email": email,
-                    "github_token": "Keep",
+                    "tokens": [],
                 })
                 .to_string(),
             ),
@@ -371,7 +377,7 @@ impl Verkstead {
                     "display_name": row.display_name,
                     "name": row.name,
                     "email": row.email,
-                    "github_token": token,
+                    "tokens": [{ "forge": GITHUB, "token": token }],
                 })
                 .to_string(),
             ),
@@ -404,8 +410,7 @@ impl Verkstead {
             Some(
                 &serde_json::json!({
                     "git_author": { "display_name": "", "name": "", "email": "" },
-                    "github_token": "Keep",
-                    "languages": [{ "name": "rust", "enabled": true, "size": "" }],
+                    "tokens": [],
                     "cleanup": {
                         "trim": { "enabled": true, "days": "" },
                         "delete": { "enabled": false, "days": "" },
@@ -482,8 +487,7 @@ impl Verkstead {
             Some(
                 &serde_json::json!({
                     "git_author": { "display_name": "", "name": "", "email": "" },
-                    "github_token": "Keep",
-                    "languages": [{ "name": "rust", "enabled": true, "size": "" }],
+                    "tokens": [],
                     "cleanup": {
                         "trim": { "enabled": true, "days": "" },
                         "delete": { "enabled": false, "days": "" },
@@ -632,6 +636,32 @@ impl Verkstead {
             .fetch_optional(&self.pool)
             .await
             .unwrap()
+    }
+
+    /// The token this device's `secrets.yaml` holds for the Author `id` for
+    /// the Forge `forge`.
+    fn token_here_on(&self, id: &str, forge: &str) -> Option<String> {
+        self.settings()
+            .secrets()
+            .author_token_on(id, forge)
+            .map(str::to_owned)
+    }
+
+    /// And wait for it to be `token`.
+    async fn token_saying_on(&self, id: &str, forge: &str, token: Option<&str>) {
+        let waited = tokio::time::timeout(WAITING, async {
+            while self.token_here_on(id, forge).as_deref() != token {
+                tokio::time::sleep(LOOKING).await;
+            }
+        })
+        .await;
+
+        waited.unwrap_or_else(|_| {
+            panic!(
+                "the {forge} token never said {token:?}: it said {:?}",
+                self.token_here_on(id, forge)
+            )
+        });
     }
 
     /// The token this device's `secrets.yaml` holds for the Author `id`.
@@ -819,6 +849,68 @@ impl Verkstead {
         .await;
 
         waited.unwrap_or_else(|_| panic!("the Authors never said it: {last:#?}"))
+    }
+
+    /// The Plugins page, read until `what` holds of it.
+    async fn plugins_saying(&self, what: impl Fn(&PluginsView) -> bool) -> PluginsView {
+        let mut last = None;
+
+        let waited = tokio::time::timeout(WAITING, async {
+            loop {
+                let view: PluginsView = reading(&self.workbench, "/api/ui/plugins").await;
+
+                if what(&view) {
+                    return view;
+                }
+
+                last = Some(view);
+                tokio::time::sleep(LOOKING).await;
+            }
+        })
+        .await;
+
+        waited.unwrap_or_else(|_| panic!("the Plugins page never said it: {last:#?}"))
+    }
+
+    /// A plugin written into this device's Data Directory, read through the
+    /// consent card and installed with the grant it showed.
+    async fn installs_plugin(&self, uuid: &str, name: &str) -> String {
+        let at = self.dir.path().join("plugin");
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(
+            at.join("plugin.yaml"),
+            format!(
+                "uuid: {uuid}\nname: {name}\nauthor:\n  name: Ada Lovelace\n  email: \
+                 ada@example.com\nversion: 1.4.0\ninterface: 1\nprovides:\n  - category: \
+                 forge\n    hosts: [gitlab.com]\n    noun: merge request\n    \
+                 credential:\n      username: oauth2\n"
+            ),
+        )
+        .unwrap();
+        let path = at.to_str().unwrap().to_owned();
+
+        self.installs_plugin_from(&path).await;
+        path
+    }
+
+    /// The plugin at a directory or git URL, read through the consent card and
+    /// installed with the grant it showed.
+    async fn installs_plugin_from(&self, source: &str) {
+        let (status, said) = pressing(
+            &self.workbench,
+            "/api/ui/plugins/read",
+            Some(&serde_json::json!({ "source": source }).to_string()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+
+        let (status, said) = pressing(
+            &self.workbench,
+            "/api/ui/plugins",
+            Some(&serde_json::json!({ "source": source, "granted": [] }).to_string()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{said}");
     }
 
     /// The stamps this device holds for the Author `id`: `updated_at` and the
@@ -1254,6 +1346,86 @@ async fn a_token_set_on_one_device_reaches_another_with_the_authors_maker_off() 
     a.token_saying(WORK, Some("ghp_rotatedonb")).await;
 }
 
+/// One token per Forge per Author: a second Forge's token held on A reaches B
+/// beside the GitHub one, each under its own Forge, and clearing GitHub's
+/// takes that copy away and leaves the other.
+#[tokio::test]
+async fn a_second_forges_token_reaches_another_device_beside_githubs() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _b_holding = b.holding();
+
+    a.saves_author(WORK, "Ada Lovelace", "ada@work.example")
+        .await;
+
+    // The second Forge's token written beside where the Git section would
+    // have put it, and the GitHub one set through the section — which is the
+    // write that says on the record what the file holds.
+    std::fs::write(
+        a.dir.path().join("secrets.yaml"),
+        format!("author_tokens:\n  {WORK}:\n    {GITEA}: gta_seton_a\n"),
+    )
+    .unwrap();
+    a.sets_token(WORK, "ghp_seton_a").await;
+
+    b.token_saying_on(WORK, GITEA, Some("gta_seton_a")).await;
+    b.token_saying_on(WORK, GITHUB, Some("ghp_seton_a")).await;
+
+    let held = with(&b.authors().await, WORK).cloned().unwrap();
+    assert_eq!(
+        held.tokens,
+        [GITEA.to_owned(), GITHUB.to_owned()],
+        "by uuid"
+    );
+
+    a.clears_token(WORK).await;
+
+    b.token_saying_on(WORK, GITHUB, None).await;
+    assert_eq!(
+        b.token_here_on(WORK, GITEA).as_deref(),
+        Some("gta_seton_a"),
+        "the other Forge's copy stays"
+    );
+}
+
+/// An older member reads GitHub's token off the two fields it has always had:
+/// a device of this release holding a second Forge's token beside it leaves
+/// those two saying the GitHub one, and puts the other in a map of its own.
+#[tokio::test]
+async fn an_older_members_record_is_read_and_written_as_githubs() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _b_holding = b.holding();
+
+    a.saves_author(WORK, "Ada Lovelace", "ada@work.example")
+        .await;
+    std::fs::write(
+        a.dir.path().join("secrets.yaml"),
+        format!("author_tokens:\n  {WORK}:\n    {GITHUB}: ghp_seton_a\n    {GITEA}: gta_seton_a\n"),
+    )
+    .unwrap();
+    a.sets_token(WORK, "ghp_seton_a").await;
+
+    let said: serde_json::Value = reading(&a.over_the_link, RECORDS).await;
+    let record = &said[0]["fields"];
+    assert_eq!(record["holds_token"], true, "{said}");
+    assert!(record["token_digest"].is_string(), "{said}");
+    assert!(
+        record["forge_tokens"][GITEA].is_string(),
+        "the second Forge's digest beside them: {said}"
+    );
+    assert!(
+        record["forge_tokens"].get(GITHUB).is_none(),
+        "and never GitHub's, which the two fields are: {said}"
+    );
+
+    // And B copies each, GitHub's by the two fields an older member reads.
+    b.token_saying_on(WORK, GITHUB, Some("ghp_seton_a")).await;
+    b.token_saying_on(WORK, GITEA, Some("gta_seton_a")).await;
+}
+
 /// A token's record saying one is held, before any copy has reached a device,
 /// is a token awaited there — and nothing else is.
 #[tokio::test]
@@ -1345,7 +1517,7 @@ async fn the_token_route_answers_from_whoever_holds_one() {
     a.sets_token(WORK, "ghp_seton_a").await;
     b.token_saying(WORK, Some("ghp_seton_a")).await;
 
-    let asked = |id: &'static str| replicating::authors::token_at(Some(&c.cluster), B, id);
+    let asked = |id: &'static str| replicating::authors::token_at(Some(&c.cluster), B, id, GITHUB);
 
     assert_eq!(
         asked(WORK).await.unwrap().as_deref(),
@@ -1458,7 +1630,7 @@ async fn a_repo_with_a_live_conversation_refuses_repointing_them_all_and_the_aut
         .await
         .unwrap()
         .unwrap();
-    verkstead_store::set_state(&a.pool, going, verkstead_store::Lifecycle::Grilling)
+    verkstead_store::set_state(&a.pool, going, verkstead_store::State::named("grilling"))
         .await
         .unwrap();
 
@@ -2090,4 +2262,345 @@ async fn the_values_route_answers_from_whoever_holds_them() {
     assert!(asked(id("tracker")).await.unwrap().is_empty(), "none held");
     let refused = asked("no-such-uuid".to_owned()).await.unwrap_err();
     assert!(refused.saying.contains("404"), "{}", refused.saying);
+}
+
+const PLUGIN: &str = "0b6f6b7e-5c3a-4d0e-9a51-2f7d8c1e4a90";
+
+/// A plugin installed from a directory on A is listed on B greyed, naming A,
+/// and loaded on neither but A; unticked on B, it reads disabled on A.
+#[tokio::test]
+async fn a_local_plugin_is_listed_on_another_device_as_the_ones_it_is_on() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _a_holding = a.holding();
+    let _b_holding = b.holding();
+
+    let path = a.installs_plugin(PLUGIN, "GitLab").await;
+
+    let on_a = a.plugins_saying(|view| !view.installed.is_empty()).await;
+    assert_eq!(on_a.installed[0].elsewhere, None);
+
+    let on_b = b
+        .plugins_saying(|view| view.installed.iter().any(|row| row.uuid == PLUGIN))
+        .await;
+    let row = &on_b.installed[0];
+    assert_eq!(row.name, "GitLab");
+    assert_eq!(row.version, "1.4.0");
+    assert_eq!(row.provides, ["forge"]);
+    assert_eq!(row.source, PluginSource::Local { path });
+    assert_eq!(row.elsewhere.as_deref(), Some(A_MACHINE));
+    assert_eq!(row.trouble, None, "nothing of it is loaded on B");
+
+    let (status, said) = pressing(
+        &b.workbench,
+        &format!("/api/ui/plugins/{PLUGIN}/enabled"),
+        Some(&serde_json::json!({ "enabled": false }).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+
+    a.plugins_saying(|view| view.installed.iter().any(|row| !row.enabled))
+        .await;
+}
+
+/// An installer's own language is one tick on every device whose
+/// `config.yaml` has its entry, and no row at all on a device whose file
+/// does not: unticked on A, B draws no row while it lacks the entry — the
+/// record there all the same — and draws it unticked once its file has it,
+/// its sessions reading it off.
+#[tokio::test]
+async fn an_installers_language_is_one_tick_on_every_device_with_its_entry() {
+    use verkstead_server::replicating::plugins::Plugins;
+    use verkstead_store::replicated;
+
+    const ZIG: &str = "languages:\n  zig:\n    label: Zig\n    env:\n      \
+                       ZIG_GLOBAL_CACHE_DIR: \"{cache}/zig\"\n";
+
+    let with_zig = tempfile::tempdir().unwrap();
+    std::fs::write(with_zig.path().join("config.yaml"), ZIG).unwrap();
+    let a = Verkstead::standing(A, with_zig).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _a_holding = a.holding();
+    let _b_holding = b.holding();
+
+    let on_a = a
+        .plugins_saying(|view| {
+            view.installed
+                .iter()
+                .any(|row| row.source == PluginSource::Config)
+        })
+        .await;
+    let zig = on_a.installed[0].clone();
+    assert_eq!((zig.name.as_str(), zig.enabled), ("Zig", true));
+
+    let (status, said) = pressing(
+        &a.workbench,
+        &format!("/api/ui/plugins/{}/enabled", zig.uuid),
+        Some(&serde_json::json!({ "enabled": false }).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+
+    // The record reaches B, which draws no row for it.
+    tokio::time::timeout(WAITING, async {
+        loop {
+            let records = replicated::live_records::<Plugins>(&b.pool).await.unwrap();
+            if records
+                .iter()
+                .any(|record| record.uuid == zig.uuid && !record.fields.enabled)
+            {
+                break;
+            }
+            tokio::time::sleep(LOOKING).await;
+        }
+    })
+    .await
+    .expect("A's untick reached B");
+    let on_b = b.plugins_saying(|_| true).await;
+    assert!(
+        on_b.installed.iter().all(|row| row.uuid != zig.uuid),
+        "B's file has no zig entry: {on_b:#?}",
+    );
+
+    // Its file given the entry, B draws the one tick, unticked.
+    std::fs::write(b.dir.path().join("config.yaml"), ZIG).unwrap();
+    b.plugins_saying(|view| {
+        view.installed
+            .iter()
+            .any(|row| row.uuid == zig.uuid && !row.enabled)
+    })
+    .await;
+    let settings = Settings::in_data_dir(b.dir.path());
+    replicating::plugins::held(&b.pool, &settings)
+        .await
+        .unwrap();
+    assert!(
+        !verkstead_server::languages::configured(&settings.config())
+            .get("zig")
+            .unwrap()
+            .enabled(),
+        "and B's sessions get no zig",
+    );
+
+    // Ticked on B, A reads it on.
+    let (status, said) = pressing(
+        &b.workbench,
+        &format!("/api/ui/plugins/{}/enabled", zig.uuid),
+        Some(&serde_json::json!({ "enabled": true }).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    a.plugins_saying(|view| {
+        view.installed
+            .iter()
+            .any(|row| row.uuid == zig.uuid && row.enabled)
+    })
+    .await;
+}
+
+/// One git command in `dir`, answering what it printed.
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=Ada Lovelace",
+            "-c",
+            "user.email=ada@example.com",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("git should be on the PATH for these tests");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed in {}: {}",
+        dir.display(),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// A plugin installed from git on A is listed on B, and B clones it for itself
+/// at the revision A pinned: loaded on both, and greyed on neither. Removed on
+/// A, it goes from B too, and B deletes its clone; installed on A again, it
+/// comes back on B, which clones it afresh.
+#[tokio::test]
+async fn a_git_plugin_is_cloned_by_another_device_at_the_pinned_revision() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _a_holding = a.holding();
+    let _b_holding = b.holding();
+
+    let sources = tempfile::tempdir().unwrap();
+    let origin = sources.path().join("gitlab");
+    std::fs::create_dir_all(&origin).unwrap();
+    std::fs::write(
+        origin.join("plugin.yaml"),
+        format!(
+            "uuid: {PLUGIN}\nname: GitLab\nauthor:\n  name: Ada Lovelace\n  email: \
+             ada@example.com\nversion: 1.4.0\ninterface: 1\nprovides:\n  - category: forge\n    hosts: [gitlab.com]\n    noun: merge request\n    \
+             credential:\n      username: oauth2\n"
+        ),
+    )
+    .unwrap();
+    git_in(&origin, &["init", "--quiet"]);
+    git_in(&origin, &["add", "plugin.yaml"]);
+    git_in(&origin, &["commit", "--quiet", "-m", "the manifest"]);
+    let revision = git_in(&origin, &["rev-parse", "HEAD"]);
+    let path = origin.to_string_lossy().replace('\\', "/");
+    let url = match path.starts_with('/') {
+        true => format!("file://{path}"),
+        false => format!("file:///{path}"),
+    };
+
+    a.installs_plugin_from(&url).await;
+
+    let on_b = b
+        .plugins_saying(|view| view.installed.iter().any(|row| row.uuid == PLUGIN))
+        .await;
+    let row = &on_b.installed[0];
+    assert_eq!(row.name, "GitLab");
+    assert_eq!(
+        row.source,
+        PluginSource::Git {
+            url: url.clone(),
+            revision: revision.clone()
+        }
+    );
+    assert_eq!(row.elsewhere, None, "a git plugin is every device's");
+
+    let checkout = b.dir.path().join("plugins").join(PLUGIN);
+    let cloned = tokio::time::timeout(WAITING, async {
+        loop {
+            if checkout.join("plugin.yaml").is_file() {
+                return git_in(&checkout, &["rev-parse", "HEAD"]);
+            }
+            tokio::time::sleep(LOOKING).await;
+        }
+    })
+    .await
+    .expect("B cloned the plugin");
+    assert_eq!(cloned, revision);
+
+    let on_b = b
+        .plugins_saying(|view| view.installed.iter().all(|row| row.trouble.is_none()))
+        .await;
+    assert!(on_b.installed[0].enabled);
+
+    // Removed on A, it goes from B's page, and B deletes its own clone.
+    let (status, said) = pressing(
+        &a.workbench,
+        &format!("/api/ui/plugins/{PLUGIN}/remove"),
+        Some("{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(!a.dir.path().join("plugins").join(PLUGIN).exists());
+
+    b.plugins_saying(|view| view.installed.is_empty()).await;
+    tokio::time::timeout(WAITING, async {
+        while checkout.exists() {
+            tokio::time::sleep(LOOKING).await;
+        }
+    })
+    .await
+    .expect("B deleted its clone");
+
+    // Installed on A again under the same uuid, it is B's again too.
+    a.installs_plugin_from(&url).await;
+
+    b.plugins_saying(|view| view.installed.iter().any(|row| row.uuid == PLUGIN))
+        .await;
+    tokio::time::timeout(WAITING, async {
+        while !checkout.join("plugin.yaml").is_file() {
+            tokio::time::sleep(LOOKING).await;
+        }
+    })
+    .await
+    .expect("B cloned it again");
+}
+
+/// A plugin's settings saved in its pane on A are read in its pane on B: a
+/// text field off the record, and a secret through the digest-and-fetch path
+/// into B's own `secrets.yaml`, which B's pane says is set without saying it.
+#[tokio::test]
+async fn a_plugins_settings_saved_on_one_device_are_read_on_the_other() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _a_holding = a.holding();
+    let _b_holding = b.holding();
+
+    let at = a.dir.path().join("plugin");
+    std::fs::create_dir_all(&at).unwrap();
+    std::fs::write(
+        at.join("plugin.yaml"),
+        format!(
+            "uuid: {PLUGIN}\nname: GitLab\nauthor:\n  name: Ada Lovelace\n  email: \
+             ada@example.com\nversion: 1.4.0\ninterface: 1\nsettings:\n  - key: host\n    \
+             label: Host\n    kind: text\n  - key: token\n    label: Token\n    kind: secret\n"
+        ),
+    )
+    .unwrap();
+    a.installs_plugin_from(at.to_str().unwrap()).await;
+
+    let settings = format!("/api/ui/plugins/{PLUGIN}/settings");
+    let (status, said) = pressing(
+        &a.workbench,
+        &settings,
+        Some(
+            &serde_json::json!({ "fields": [
+                { "key": "host", "value": { "kind": "Text", "value": "gitlab.example.com" } },
+                { "key": "token", "value": { "kind": "Secret", "value": "glpat-seton-a" } },
+            ] })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+
+    b.plugins_saying(|view| view.installed.iter().any(|row| row.uuid == PLUGIN))
+        .await;
+    let read = tokio::time::timeout(WAITING, async {
+        loop {
+            let pane: PluginSettingsView = reading(&b.workbench, &settings).await;
+            let host = pane.fields.iter().any(|field| {
+                field.value
+                    == PluginFieldValue::Text {
+                        value: "gitlab.example.com".to_owned(),
+                    }
+            });
+            let token = pane
+                .fields
+                .iter()
+                .any(|field| field.value == PluginFieldValue::Secret { set: true });
+            if host && token {
+                return pane;
+            }
+            tokio::time::sleep(LOOKING).await;
+        }
+    })
+    .await
+    .expect("B's pane reads what A saved");
+    assert!(!format!("{read:?}").contains("glpat-seton-a"));
+
+    tokio::time::timeout(WAITING, async {
+        loop {
+            let copy = b
+                .settings()
+                .secrets()
+                .plugin_secrets_of(PLUGIN)
+                .and_then(|secrets| secrets.get("token").cloned());
+            if copy.as_deref() == Some("glpat-seton-a") {
+                return;
+            }
+            tokio::time::sleep(LOOKING).await;
+        }
+    })
+    .await
+    .expect("B fetched its own copy of the secret");
 }

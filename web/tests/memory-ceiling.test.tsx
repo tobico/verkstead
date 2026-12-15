@@ -94,10 +94,9 @@ function theSettings(standing: SettingsView, ...answers: Array<Answer>) {
 function answering(standing: SettingsView): SettingsSaved {
   return {
     settings: standing,
-    verified: null,
+    verified: [],
     refused: [],
     refused_servers: [],
-    refused_sizes: [],
     tried: [],
   };
 }
@@ -209,10 +208,10 @@ describe("the figure saved", () => {
     await waitFor(() =>
       expect(sent(fetching)).toMatchObject({
         session_memory_ceiling: "12G",
-        // The credentials untouched, the languages and the binds as the read
-        // left them, and the rules and the declarations as actions: one request
-        // writes the whole file.
-        github_token: "Keep",
+        // The credentials untouched and the binds as the read left them, and
+        // the rules and the declarations as actions: one request writes the
+        // whole file. A token is a Forge's now, so none named is none written.
+        tokens: [],
         ignored_comments: "Keep",
         mcp_servers: "Keep",
         instructions: "Keep",

@@ -27,17 +27,19 @@
 //! about what crosses the wire — so what these read is the response body, whole,
 //! and what they assert about the token is its absence from it.
 //!
-//! GitHub is a shell script here, standing where `gh` goes. What a token
-//! verifies as is what that script says, which is what lets a test have a good
-//! token and a bad one without an account or a network — see [`app_asking`].
+//! GitHub is a stand-in here, with its own component in front of it. What a
+//! token verifies as is what the stand-in says, which is what lets a test have
+//! a good token and a bad one without an account or a network — see
+//! [`app_asking`].
 //!
-//! **On the platforms with a shell at `/bin/sh`.** Everything here reaches
-//! GitHub through a script standing where `gh` goes, and a script is what a
-//! machine with a shell can be handed. What is asserted — which token verifies,
-//! what a save writes — is nothing a platform changes.
+//! **On the Unixes.** What is asserted — which token verifies, what a save
+//! writes — is nothing a platform changes, and the stand-in is an HTTP listener
+//! rather than the shell script it was; what keeps the gate is that nobody has
+//! made the Windows run yet.
 #![cfg(unix)]
 
 use std::path::Path;
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
@@ -45,10 +47,11 @@ use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde::de::DeserializeOwned;
 use tower::ServiceExt;
+use verkstead_render::{AuthorSaved, ForgeToken, TokenSaved};
 use verkstead_render::{
     CompileCaching, ConflictResolution, DiskUse, Eviction, IgnoreRule, LanguageCleared,
-    LanguageView, McpHeader, McpServer, PathResolution, PathSource, RuleField, RunningOn,
-    ServerField, SettingsSaved, SettingsView, Verified,
+    LanguageView, McpHeader, McpServer, PathResolution, PathSource, PluginSettingsView,
+    PluginsView, RuleField, ServerField, SettingsSaved, SettingsView, Verified,
 };
 use verkstead_server::attachments::Attachments;
 use verkstead_server::build_cache::BuildCache;
@@ -57,8 +60,9 @@ use verkstead_server::platform::Platform;
 use verkstead_server::sandbox::{Homes, Reachable, SandboxConfig};
 use verkstead_server::settings::{Config, Settings};
 use verkstead_server::skills::Skills;
+use verkstead_server::stand_in::{Asked, Forge, GitHub, Said};
 use verkstead_server::{
-    Agents, Gh, open_database, router_asking_github, router_installed, router_running_sessions,
+    Agents, open_database, router_asking_github, router_installed, router_running_sessions,
 };
 
 /// A `gh` that answers `gh api user` with the token it was run with, as the
@@ -67,47 +71,106 @@ use verkstead_server::{
 /// The whole of what verifying does is hand a token to a child process and read
 /// what came back, so a child that answers *with* the token is the witness that
 /// the right one reached it.
-const SAYS_ITS_TOKEN: &str = r#"printf '{"login":"%s"}' "${GH_TOKEN-unset}""#;
+/// The built-in GitHub's plugin uuid, which its tokens are kept under.
+const GITHUB: &str = "b357e557-3716-4ea6-a3a8-d904c92c5eac";
 
-/// And one that refuses everything, in the words the real `gh` refuses a bad
-/// token in.
-const REFUSES: &str = r#"printf 'gh: Bad credentials (HTTP 401)\n' >&2; exit 1"#;
+/// The built-in GitHub's token of a read, as the one token there was before
+/// there was one per Forge.
+trait GithubToken {
+    fn github_token(&self) -> Option<TokenSaved>;
+}
 
-/// And one that answers as an account of its own, whatever token it was run
-/// with — for the test that reads the body looking for the token, where a stub
-/// that repeated it back would be the one doing the leaking.
-const SAYS_AN_ACCOUNT: &str = r#"printf '{"login":"tobico"}'"#;
+impl GithubToken for SettingsView {
+    fn github_token(&self) -> Option<TokenSaved> {
+        held(&self.tokens)
+    }
+}
 
-/// And one that answers with headers, naming the token it was run with as the
-/// scopes GitHub gave it. What a test that is about scopes rather than about
-/// accounts hands a scope list where a token goes.
-const SAYS_ITS_SCOPES: &str = r#"printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: %s\r\n\r\n{"login":"tobico"}' "${GH_TOKEN-unset}""#;
+impl GithubToken for AuthorSaved {
+    fn github_token(&self) -> Option<TokenSaved> {
+        held(&self.tokens)
+    }
+}
+
+fn held(tokens: &[ForgeToken]) -> Option<TokenSaved> {
+    tokens
+        .iter()
+        .find(|token| token.forge == GITHUB)
+        .map(|token| token.saved.clone())
+}
+
+/// And what GitHub made of the token a save set, where it set one.
+trait GithubVerified {
+    fn verified(&self) -> Option<Verified>;
+}
+
+impl GithubVerified for SettingsSaved {
+    fn verified(&self) -> Option<Verified> {
+        self.verified
+            .iter()
+            .find(|verified| verified.forge == GITHUB)
+            .map(|verified| verified.verified.clone())
+    }
+}
+
+/// A GitHub that answers `/user` as the token it was asked with, which is how
+/// a test says *this token verifies as somebody of its own*.
+fn says_its_token() -> Github {
+    Arc::new(|asked: &Asked| Said::Account {
+        login: asked.token.clone().unwrap_or_else(|| "unset".to_owned()),
+        scopes: None,
+    })
+}
+
+/// And one that refuses everything, the way GitHub refuses a bad token.
+fn refuses() -> Github {
+    Arc::new(|_: &Asked| Said::Refused(401, "Bad credentials".to_owned()))
+}
+
+/// And one that answers as an account of its own, whatever token it was asked
+/// with — for the test that reads the body looking for the token, where a
+/// stand-in that repeated it back would be the one doing the leaking.
+fn says_an_account() -> Github {
+    Arc::new(|_: &Asked| Said::Account {
+        login: "tobico".to_owned(),
+        scopes: None,
+    })
+}
+
+/// And one that names the token it was asked with as the scopes GitHub gave
+/// it. What a test that is about scopes rather than about accounts hands a
+/// scope list where a token goes.
+fn says_its_scopes() -> Github {
+    Arc::new(|asked: &Asked| Said::Account {
+        login: "tobico".to_owned(),
+        scopes: Some(asked.token.clone().unwrap_or_else(|| "unset".to_owned())),
+    })
+}
+
+/// What a stand-in here answers, which is a function of the question: the
+/// token each call carries is what several of these are about.
+type Github = Arc<dyn Fn(&Asked) -> Said + Send + Sync>;
 
 /// A server keeping its settings files in a directory of its own, reaching
-/// GitHub through `gh`.
-async fn app_asking(gh: &str) -> (tempfile::TempDir, Router) {
+/// `github` where it asks for GitHub.
+async fn app_asking(github: Github) -> (tempfile::TempDir, Router) {
     let dir = tempfile::tempdir().unwrap();
     let pool = open_database(&dir.path().join("verkstead.db"))
         .await
         .unwrap();
 
     let data_dir = dir.path().to_owned();
+    let standing = GitHub::answering(move |asked| github(asked)).await;
 
-    let gh = Gh::running(vec![
-        "/bin/sh".to_owned(),
-        "-c".to_owned(),
-        gh.to_owned(),
-        // `sh -c` gives `$0` the script's own name, so what Verkstead passes
-        // lands in `$1` onwards.
-        "gh".to_owned(),
-    ]);
-
-    (dir, router_asking_github(pool, data_dir, gh))
+    (
+        dir,
+        router_asking_github(pool, data_dir, Forge::standing_in(&standing)),
+    )
 }
 
-/// The ordinary one: a `gh` that verifies whatever it is given.
+/// The ordinary one: a GitHub that verifies whatever it is given.
 async fn app() -> (tempfile::TempDir, Router) {
-    app_asking(SAYS_ITS_TOKEN).await
+    app_asking(says_its_token()).await
 }
 
 /// And a second server over a Data Directory something has already been written
@@ -115,17 +178,9 @@ async fn app() -> (tempfile::TempDir, Router) {
 /// settings are, and nothing is carried from one process to the next.
 async fn app_over(data_dir: &Path) -> Router {
     let pool = open_database(&data_dir.join("verkstead.db")).await.unwrap();
+    let standing = GitHub::answering(move |asked| says_its_token()(asked)).await;
 
-    router_asking_github(
-        pool,
-        data_dir.to_owned(),
-        Gh::running(vec![
-            "/bin/sh".to_owned(),
-            "-c".to_owned(),
-            SAYS_ITS_TOKEN.to_owned(),
-            "gh".to_owned(),
-        ]),
-    )
+    router_asking_github(pool, data_dir.to_owned(), Forge::standing_in(&standing))
 }
 
 async fn settings(app: &Router) -> SettingsView {
@@ -138,8 +193,7 @@ async fn save_author(app: &Router, name: &str, email: &str) -> SettingsSaved {
         app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": name, "email": email },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -161,8 +215,7 @@ async fn save_token(app: &Router, token: &str) -> SettingsSaved {
         app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": { "Set": { "token": token } },
-            "languages": languages_unset(),
+            "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": token } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -182,8 +235,7 @@ async fn clear_token(app: &Router) -> SettingsSaved {
         app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Clear",
-            "languages": languages_unset(),
+            "tokens": [{ "forge": GITHUB, "token": "Clear" }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -196,47 +248,6 @@ async fn clear_token(app: &Router) -> SettingsSaved {
         }),
     )
     .await
-}
-
-/// The languages as a save that is not about them sends them: every one the
-/// last read listed, with its switch where the read left it and no size typed.
-///
-/// Which is Rust alone here, that being the only descriptor embedded in the
-/// binary — the page sends one entry per language the server gave it, so a
-/// machine with an installer's own descriptor sends that one too.
-fn languages_unset() -> serde_json::Value {
-    serde_json::json!([{ "name": "rust", "enabled": true, "size": "" }])
-}
-
-/// And one language as a save about it sends it, which is the checkbox's own
-/// press and the size's.
-fn rust(enabled: bool, size: &str) -> serde_json::Value {
-    serde_json::json!([{ "name": "rust", "enabled": enabled, "size": size }])
-}
-
-/// Every language the last read listed, as the page puts them back.
-///
-/// The page's own rule, which is `held.ts`'s `asEdit`: the switch where the
-/// read left it, and the size where somebody configured one — for **every**
-/// language, including the ones it drew no size field for. A test that sent
-/// only the languages it was interested in would be a test that could not see
-/// a save emptying the others.
-fn as_the_page_saves(told: &SettingsView) -> serde_json::Value {
-    serde_json::Value::Array(
-        told.languages
-            .iter()
-            .map(|language| {
-                serde_json::json!({
-                    "name": language.name,
-                    "enabled": language.enabled,
-                    "size": match language.size_configured {
-                        true => language.size.clone(),
-                        false => String::new(),
-                    },
-                })
-            })
-            .collect(),
-    )
 }
 
 /// The Cleanup as a save that is not about it sends it: both rows where nobody
@@ -279,8 +290,7 @@ async fn save_at_once(
         app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": {
                 "roadmap_stages": roadmap_stages,
@@ -306,8 +316,7 @@ async fn save_cleanup(app: &Router, trim: (bool, &str), delete: (bool, &str)) ->
         app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": {
                 "trim": { "enabled": trim.0, "days": trim.1 },
                 "delete": { "enabled": delete.0, "days": delete.1 },
@@ -395,7 +404,7 @@ async fn a_verkstead_nobody_has_told_anything_says_so() {
 
     assert_eq!(settings.git_author.name, "");
     assert_eq!(settings.git_author.email, "");
-    assert_eq!(settings.github_token, None);
+    assert_eq!(settings.github_token(), None);
     assert_eq!(
         settings.instructions, "",
         "and nothing every session is to be told, which is the section drawn \
@@ -412,7 +421,8 @@ async fn the_author_goes_in_and_comes_back() {
     assert_eq!(saved.settings.git_author.name, "Tobias Cohen");
     assert_eq!(saved.settings.git_author.email, "tobi@tobico.net");
     assert_eq!(
-        saved.verified, None,
+        saved.verified(),
+        None,
         "a save that was not about a token verified nothing"
     );
 
@@ -445,7 +455,10 @@ async fn the_first_save_makes_the_one_author_and_every_save_after_is_about_it() 
     let saved = save_author(&app, "Tobias Cohen", "tobi@tobico.net").await;
     assert_eq!(saved.settings.git_author.id.as_deref(), Some(id.as_str()));
     assert_eq!(saved.settings.git_author.name, "Tobias Cohen");
-    assert!(saved.settings.github_token.is_some(), "under the same uuid");
+    assert!(
+        saved.settings.github_token().is_some(),
+        "under the same uuid"
+    );
 
     let authors = Settings::in_data_dir(dir.path())
         .config()
@@ -461,8 +474,8 @@ async fn the_first_save_makes_the_one_author_and_every_save_after_is_about_it() 
 
     let secrets = std::fs::read_to_string(dir.path().join("secrets.yaml")).unwrap();
     assert!(
-        secrets.contains(&format!("{id}: ghp_thetoken")),
-        "{secrets}"
+        secrets.contains(&format!("{id}:\n    {GITHUB}: ghp_thetoken")),
+        "under the Author and then the Forge: {secrets}"
     );
 }
 
@@ -470,7 +483,7 @@ async fn the_first_save_makes_the_one_author_and_every_save_after_is_about_it() 
 /// every other Author in the file is left exactly as it was.
 #[tokio::test]
 async fn a_save_about_one_author_leaves_the_others_as_they_were() {
-    let (dir, app) = app_asking(SAYS_AN_ACCOUNT).await;
+    let (dir, app) = app_asking(says_an_account()).await;
 
     hand_edit(
         dir.path(),
@@ -487,8 +500,7 @@ async fn a_save_about_one_author_leaves_the_others_as_they_were() {
         &app,
         &serde_json::json!({
             "git_author": { "id": "work", "display_name": "", "name": "Tobias Cohen", "email": "tobi@tobico.net" },
-            "github_token": { "Set": { "token": "ghp_anewone" } },
-            "languages": languages_unset(),
+            "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_anewone" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -503,18 +515,18 @@ async fn a_save_about_one_author_leaves_the_others_as_they_were() {
     .await;
 
     assert!(
-        matches!(saved.verified, Some(Verified::Account { .. })),
+        matches!(saved.verified(), Some(Verified::Account { .. })),
         "the token typed was verified: {:?}",
-        saved.verified
+        saved.verified()
     );
 
     let config = Settings::in_data_dir(dir.path()).config();
     assert_eq!(config.author("home").unwrap().name(), Some("Home"));
     assert_eq!(config.author("work").unwrap().name(), Some("Tobias Cohen"));
 
-    let secrets = std::fs::read_to_string(dir.path().join("secrets.yaml")).unwrap();
-    assert!(secrets.contains("work: ghp_anewone"), "{secrets}");
-    assert!(secrets.contains("home: ghp_thehomeone"), "{secrets}");
+    let secrets = Settings::in_data_dir(dir.path()).secrets();
+    assert_eq!(secrets.author_token("work"), Some("ghp_anewone"));
+    assert_eq!(secrets.author_token("home"), Some("ghp_thehomeone"));
 }
 
 /// **Add author**: a save naming a uuid the file does not hold is a new Author,
@@ -545,8 +557,7 @@ async fn a_save_under_a_new_uuid_adds_an_author_and_the_read_carries_every_one()
                 "name": "Toby",
                 "email": "toby@example.com",
             },
-            "github_token": { "Set": { "token": "ghp_thehomeone" } },
-            "languages": languages_unset(),
+            "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_thehomeone" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -563,10 +574,9 @@ async fn a_save_under_a_new_uuid_adds_an_author_and_the_read_carries_every_one()
     // Verified as the token typed under the new Author, which is the stub's
     // way of naming the login.
     assert_eq!(
-        saved.verified,
+        saved.verified(),
         Some(Verified::Account {
             login: "ghp_thehomeone".to_owned(),
-            missing: Vec::new(),
         }),
     );
 
@@ -580,22 +590,19 @@ async fn a_save_under_a_new_uuid_adds_an_author_and_the_read_carries_every_one()
                 author.id.as_str(),
                 author.display_name.as_str(),
                 author.name.as_str(),
-                author
-                    .github_token
-                    .as_ref()
-                    .map(|token| token.last_four.as_str()),
+                author.github_token().map(|token| token.last_four),
             )
         })
         .collect();
     assert_eq!(
         rows,
         [
-            ("work", "", "Tobias Cohen", Some("kone")),
+            ("work", "", "Tobias Cohen", Some("kone".to_owned())),
             (
                 "a1b2c3d4-0000-4000-8000-000000000002",
                 "Home",
                 "Toby",
-                Some("eone")
+                Some("eone".to_owned())
             ),
         ],
     );
@@ -603,10 +610,10 @@ async fn a_save_under_a_new_uuid_adds_an_author_and_the_read_carries_every_one()
     // And the single fields are still the first Author's, which is what every
     // other section sends back and the wizard asks for.
     assert_eq!(read.git_author.id.as_deref(), Some("work"));
-    assert_eq!(read.github_token.unwrap().last_four, "kone");
+    assert_eq!(read.github_token().unwrap().last_four, "kone");
 
-    let secrets = std::fs::read_to_string(dir.path().join("secrets.yaml")).unwrap();
-    assert!(secrets.contains("work: ghp_theworkone"), "{secrets}");
+    let secrets = Settings::in_data_dir(dir.path()).secrets();
+    assert_eq!(secrets.author_token("work"), Some("ghp_theworkone"));
 }
 
 /// The promise the whole page rests on: a token that has gone in is never in a
@@ -615,14 +622,13 @@ async fn a_save_under_a_new_uuid_adds_an_author_and_the_read_carries_every_one()
 async fn the_token_appears_in_no_answer_this_endpoint_gives() {
     // A `gh` answering as an account of its own, so that the only thing that
     // could put the token in the body is the server.
-    let (_dir, app) = app_asking(SAYS_AN_ACCOUNT).await;
+    let (_dir, app) = app_asking(says_an_account()).await;
 
     let saving = save_body(
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "Tobias Cohen", "email": "tobi@tobico.net" },
-            "github_token": { "Set": { "token": "ghp_averysecrettoken" } },
-            "languages": languages_unset(),
+            "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_averysecrettoken" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -655,7 +661,10 @@ async fn a_saved_token_comes_back_as_its_last_four_and_when_it_was_saved() {
 
     let saved = save_token(&app, "ghp_averysecrettoken").await;
 
-    let token = saved.settings.github_token.expect("a token is configured");
+    let token = saved
+        .settings
+        .github_token()
+        .expect("a token is configured");
 
     assert_eq!(token.last_four, "oken");
     assert!(
@@ -672,54 +681,64 @@ async fn a_saved_token_is_verified_and_the_account_comes_back_with_the_save() {
     let saved = save_token(&app, "ghp_thetoken").await;
 
     assert_eq!(
-        saved.verified,
+        saved.verified(),
         Some(Verified::Account {
             // The stub answers with the token it was run with, so this is the
             // proof that the token just saved is the one GitHub was asked about.
             login: "ghp_thetoken".to_owned(),
             // And it names no scopes, which says nothing about what the token
-            // may do — see [`SAYS_ITS_SCOPES`] for the half that does.
-            missing: Vec::new(),
+            // may do — see [`says_its_scopes`] for the half that does.
         }),
     );
 }
 
-/// And what a token that authenticates and cannot publish comes back as: the
-/// account, and the one scope to go and tick.
+/// And a token short of the scopes the GitHub plugin's manifest declares —
+/// `repo` and `gist` — is refused: not written down, and the answer naming
+/// the account and what to go and tick. Whatever token was there before stays.
 ///
 /// A settings-page answer rather than a failure found later by a human pressing
-/// Share. The `gist` scope is Verkstead's own — publishing a share is its own
-/// write to GitHub — and a token issued for reading repositories does not carry
-/// it.
+/// Share, or a session's push refused.
 #[tokio::test]
-async fn a_token_that_cannot_write_a_gist_says_which_scope_is_missing() {
-    let (_dir, app) = app_asking(SAYS_ITS_SCOPES).await;
+async fn a_token_short_of_the_declared_scopes_is_refused_naming_them() {
+    let (dir, app) = app_asking(says_its_scopes()).await;
 
-    let saved = save_token(&app, "read:org, repo, workflow").await;
+    save_token(&app, "repo, gist, workflow").await;
+
+    let saved = save_token(&app, "read:org, workflow").await;
 
     assert_eq!(
-        saved.verified,
-        Some(Verified::Account {
+        saved.verified(),
+        Some(Verified::Short {
             login: "tobico".to_owned(),
-            missing: vec!["gist".to_owned()],
+            missing: vec!["repo".to_owned(), "gist".to_owned()],
         }),
+    );
+
+    let secrets = std::fs::read_to_string(dir.path().join("secrets.yaml")).unwrap();
+    assert!(
+        !secrets.contains("read:org"),
+        "the short one was written: {secrets}"
+    );
+    assert!(
+        secrets.contains("repo, gist, workflow"),
+        "the one before it stands: {secrets}"
     );
 }
 
-/// And one that does carry it comes back with nothing to do.
+/// And one that carries them all comes back with nothing to do.
 #[tokio::test]
-async fn a_token_that_can_write_a_gist_is_missing_nothing() {
-    let (_dir, app) = app_asking(SAYS_ITS_SCOPES).await;
+async fn a_token_carrying_the_declared_scopes_is_missing_nothing() {
+    let (_dir, app) = app_asking(says_its_scopes()).await;
 
     let saved = save_token(&app, "repo, gist").await;
 
     assert_eq!(
-        saved.verified,
+        saved.verified(),
         Some(Verified::Account {
             login: "tobico".to_owned(),
-            missing: Vec::new(),
         }),
     );
+    assert!(saved.settings.github_token().is_some());
 }
 
 /// The one that costs the human a trip back to GitHub if it goes wrong: a token
@@ -727,21 +746,21 @@ async fn a_token_that_can_write_a_gist_is_missing_nothing() {
 /// words beside it.
 #[tokio::test]
 async fn a_token_github_refuses_is_saved_anyway_and_the_refusal_is_in_words() {
-    let (dir, app) = app_asking(REFUSES).await;
+    let (dir, app) = app_asking(refuses()).await;
 
     let saved = save_token(&app, "ghp_thetoken").await;
 
     assert_eq!(
-        saved.verified,
+        saved.verified(),
         Some(Verified::Refused {
-            why: "The gh command said: gh: Bad credentials (HTTP 401).".to_owned(),
+            why: "GitHub said: HTTP 401: Bad credentials.".to_owned(),
         }),
     );
 
     assert_eq!(
         saved
             .settings
-            .github_token
+            .github_token()
             .expect("the token was saved regardless")
             .last_four,
         "oken",
@@ -760,13 +779,17 @@ async fn clearing_takes_the_token_away_and_the_read_says_so() {
     let (_dir, app) = app().await;
 
     save_token(&app, "ghp_thetoken").await;
-    assert!(settings(&app).await.github_token.is_some());
+    assert!(settings(&app).await.github_token().is_some());
 
     let cleared = clear_token(&app).await;
 
-    assert_eq!(cleared.settings.github_token, None);
-    assert_eq!(cleared.verified, None, "clearing asks GitHub about nothing");
-    assert_eq!(settings(&app).await.github_token, None);
+    assert_eq!(cleared.settings.github_token(), None);
+    assert_eq!(
+        cleared.verified(),
+        None,
+        "clearing asks GitHub about nothing"
+    );
+    assert_eq!(settings(&app).await.github_token(), None);
 }
 
 /// Saving the author must not take the credentials away, which is why the
@@ -781,12 +804,12 @@ async fn saving_the_author_leaves_the_token_where_it_was() {
     assert_eq!(
         saved
             .settings
-            .github_token
+            .github_token()
             .expect("the token is still configured")
             .last_four,
         "oken",
     );
-    assert_eq!(saved.verified, None);
+    assert_eq!(saved.verified(), None);
 }
 
 #[tokio::test]
@@ -836,7 +859,7 @@ async fn a_hand_edit_to_either_file_is_what_the_next_read_says() {
 
     assert_eq!(
         settings
-            .github_token
+            .github_token()
             .expect("the hand-edited token is configured")
             .last_four,
         "abcd",
@@ -866,8 +889,7 @@ async fn a_save_carrying_the_binds_as_they_stand_leaves_them() {
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "Tobias Cohen", "email": "tobi@tobico.net" },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -901,9 +923,10 @@ async fn a_token_that_is_nothing_but_whitespace_configures_nothing() {
 
     let saved = save_token(&app, "   \n").await;
 
-    assert_eq!(saved.settings.github_token, None);
+    assert_eq!(saved.settings.github_token(), None);
     assert_eq!(
-        saved.verified, None,
+        saved.verified(),
+        None,
         "there is no token to ask GitHub about"
     );
 }
@@ -927,15 +950,14 @@ fn rust_compiling(settings: &SettingsView) -> CompileCaching {
         .expect("Rust's descriptor names the sccache capability")
 }
 
-/// The one language every machine has, said the way the page reads it: on, at
-/// the default size, with the size marked as nobody's choice so the page can
-/// draw it as a placeholder.
+/// The one language every machine has, said the way the page reads it: on,
+/// and compiling through the Compile Server.
 ///
 /// The whole point of the shape — a fresh install should not be the one paying
 /// for every dependency to be compiled twice, and nothing here asks the human to
 /// find a setting first.
 #[tokio::test]
-async fn a_language_nobody_has_configured_is_on_at_the_default_size() {
+async fn a_language_nobody_has_configured_is_on() {
     let (_dir, app) = app().await;
 
     let told = settings(&app).await;
@@ -947,11 +969,6 @@ async fn a_language_nobody_has_configured_is_on_at_the_default_size() {
     );
     assert!(rust.enabled, "on is what an untouched setting means");
 
-    assert_eq!(rust.size, "30G");
-    assert!(
-        !rust.size_configured,
-        "the default is shown rather than chosen"
-    );
     assert_ne!(
         rust_compiling(&told),
         CompileCaching::Cached,
@@ -959,15 +976,14 @@ async fn a_language_nobody_has_configured_is_on_at_the_default_size() {
     );
 }
 
-/// Save the languages as given and leave everything else alone, which is what
-/// either of the language pane's presses sends.
-async fn save_languages(app: &Router, languages: serde_json::Value) -> SettingsSaved {
+/// Save every section as it stands, which is what a save about nothing the
+/// languages hold sends.
+async fn save_as_it_stands(app: &Router) -> SettingsSaved {
     save(
         app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": languages,
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -982,48 +998,51 @@ async fn save_languages(app: &Router, languages: serde_json::Value) -> SettingsS
     .await
 }
 
-/// Every language with a store of its own has a size the page draws a field
-/// for, with its default as the placeholder: Rust's sccache keeps the 30G it
-/// always had, and every other store starts at 10G. C/C++ has no store — the
-/// one Compile Server is Rust's — and so no field.
+/// Every built-in Language plugin's pane draws each of its languages at its
+/// own default size — Rust's sccache keeps the 30G it always had, and every
+/// other store starts at 10G — and, on a server that has not measured a
+/// store, says so rather than keeping the pane waiting; C/C++, naming no
+/// store, has nothing to measure.
 #[tokio::test]
-async fn every_language_with_a_store_is_sized_at_its_own_default() {
+async fn every_language_is_sized_at_its_own_default_and_not_yet_measured() {
     let (_dir, app) = app().await;
 
-    let told = settings(&app).await;
+    let mut drawn = Vec::new();
+    for uuid in language_plugins(&app).await {
+        drawn.extend(plugin_pane(&app, &uuid).await.languages);
+    }
+    assert_eq!(drawn.len(), 7, "every built-in: {drawn:?}");
 
-    assert!(told.languages.len() > 2, "every built-in: {told:?}");
-
-    for language in &told.languages {
-        let (default, store) = match language.name.as_str() {
-            "rust" => ("30G", true),
-            "cpp" => ("10G", false),
-            _ => ("10G", true),
+    for language in &drawn {
+        let (size, disk_use) = match language.name.as_str() {
+            "rust" => ("30G", DiskUse::NotMeasured),
+            "cpp" => ("10G", DiskUse::NoStore),
+            _ => ("10G", DiskUse::NotMeasured),
         };
 
-        assert_eq!(language.default_size, default, "{}", language.name);
-        assert_eq!(language.size, default, "{}", language.name);
-        assert!(!language.size_configured, "{}", language.name);
-        assert_eq!(language.size_unread, None, "{}", language.name);
-        assert_eq!(language.store, store, "{}", language.name);
+        assert_eq!(language.size, size, "{}", language.name);
+        assert_eq!(language.disk_use, disk_use, "{}", language.name);
     }
 }
 
-/// Every language naming a store has a disk use on the page, and on a server
-/// that has not measured it the page is told so rather than kept waiting;
-/// C/C++, naming none, has nothing to measure.
-#[tokio::test]
-async fn a_store_not_yet_measured_says_so_and_cpp_has_none() {
-    let (_dir, app) = app().await;
+/// The uuids of the built-in Language plugins, off the Plugins page.
+async fn language_plugins(app: &Router) -> Vec<String> {
+    let (status, body) = fetch(
+        app,
+        Request::builder()
+            .uri("/api/ui/plugins")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
 
-    for language in settings(&app).await.languages {
-        let expected = match language.name.as_str() {
-            "cpp" => DiskUse::NoStore,
-            _ => DiskUse::NotMeasured,
-        };
-
-        assert_eq!(language.disk_use, expected, "{}", language.name);
-    }
+    assert_eq!(status, StatusCode::OK, "the page couldn't be read: {body}");
+    let view: PluginsView = read(&body);
+    view.built_in
+        .into_iter()
+        .filter(|row| !row.languages.is_empty())
+        .map(|row| row.uuid)
+        .collect()
 }
 
 /// A server that runs sessions, over a Build Cache the test holds a handle on
@@ -1050,14 +1069,9 @@ async fn app_with_a_cache() -> (tempfile::TempDir, Router, BuildCache) {
         Settings::in_data_dir(&data_dir),
     );
 
-    let gh = Gh::running(vec![
-        "/bin/sh".to_owned(),
-        "-c".to_owned(),
-        SAYS_ITS_TOKEN.to_owned(),
-        "gh".to_owned(),
-    ]);
+    let standing = GitHub::answering(move |asked| says_its_token()(asked)).await;
 
-    let app = router_running_sessions(pool, data_dir, agents, gh);
+    let app = router_running_sessions(pool, data_dir, agents, Forge::standing_in(&standing));
 
     (dir, app, cache)
 }
@@ -1109,19 +1123,12 @@ async fn a_clear_empties_one_languages_stores_and_its_disk_use_drops() {
     }
 
     assert!(npm.exists(), "and another language's store is untouched");
-
-    let go = settings
-        .languages
-        .iter()
-        .find(|language| language.name == "go")
-        .unwrap();
-
-    assert_eq!(
-        go.disk_use,
-        DiskUse::Measured {
-            bytes: 0,
-            in_units: Some(0)
-        }
+    assert!(
+        settings
+            .languages
+            .iter()
+            .any(|language| language.name == "go"),
+        "and the page it answers with is the settings as they stand",
     );
 }
 
@@ -1173,142 +1180,118 @@ async fn a_language_with_no_store_has_nothing_to_clear() {
     );
 }
 
-/// The page is told how each directory of a store is held to its size: Rust's
-/// cargo half by the sweep and its sccache by its own tool, NuGet's scratch
-/// directory not at all, and C/C++ naming no directory to say it of.
+/// A built-in Language plugin's pane, read with nothing written to its record.
+async fn plugin_pane(app: &Router, uuid: &str) -> PluginSettingsView {
+    let (status, body) = fetch(
+        app,
+        Request::builder()
+            .uri(format!("/api/ui/plugins/{uuid}/settings"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "the pane couldn't be read: {body}");
+    read(&body)
+}
+
+/// A Language plugin's pane draws each language it provides under its fields:
+/// Rust's store against the size in force, its directories and how each is
+/// held, and C/C++ as compiling through Rust's — and a Clear of Go's store is
+/// what Go's pane draws next.
+#[tokio::test]
+async fn a_language_plugins_pane_draws_its_cache_and_a_clear_redraws_it() {
+    const RUST_CPP: &str = "795515ae-96cd-4d7c-8071-e6753b3f4624";
+    const GO: &str = "01b5328a-3524-457d-ab88-1af1c65079ea";
+
+    let (dir, app, _cache) = app_with_a_cache().await;
+
+    let pane = plugin_pane(&app, RUST_CPP).await;
+    let named: Vec<&str> = pane.languages.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(named, ["rust", "cpp"]);
+
+    let rust = &pane.languages[0];
+    assert_eq!(rust.label, "Rust");
+    assert_eq!(rust.size, "30G");
+    assert_ne!(rust.disk_use, DiskUse::NoStore);
+    assert_eq!(
+        rust.stores
+            .iter()
+            .map(|store| (store.name.as_str(), store.eviction))
+            .collect::<Vec<_>>(),
+        [
+            ("cargo", Eviction::ByUnit),
+            ("sccache", Eviction::ByItsTool)
+        ],
+    );
+    assert_eq!(rust.through, None);
+
+    let cpp = &pane.languages[1];
+    assert_eq!(cpp.disk_use, DiskUse::NoStore);
+    assert_eq!(cpp.through.as_deref(), Some("Rust"));
+    assert_eq!((pane.running.sessions, pane.running.terminals), (0, 0));
+
+    let module = dir.path().join("cache/go/mod/example.test/greet@v1.0.0");
+    std::fs::create_dir_all(&module).unwrap();
+    std::fs::write(module.join("greet.go"), "package greet\n").unwrap();
+
+    assert!(matches!(
+        clear_language(&app, "go").await,
+        LanguageCleared::Cleared { .. }
+    ));
+
+    let go = plugin_pane(&app, GO).await;
+    assert_eq!(go.languages.len(), 1);
+    assert_eq!(go.languages[0].size, "10G");
+    assert_eq!(
+        go.languages[0].disk_use,
+        DiskUse::Measured {
+            bytes: 0,
+            in_units: Some(0)
+        }
+    );
+}
+
+/// A pane is told how each directory of a store is held to its size: NuGet's
+/// scratch directory not at all — Rust's halves are the pane test's above.
 #[tokio::test]
 async fn each_store_says_how_it_is_held_to_its_size() {
     let (_dir, app) = app().await;
-    let languages = settings(&app).await.languages;
 
-    let stores = |name: &str| -> Vec<(String, Eviction)> {
-        languages
-            .iter()
-            .find(|language| language.name == name)
-            .unwrap()
-            .stores
-            .iter()
-            .map(|store| (store.name.clone(), store.eviction))
-            .collect()
-    };
+    let mut stores = Vec::new();
+    for uuid in language_plugins(&app).await {
+        for language in plugin_pane(&app, &uuid).await.languages {
+            for store in language.stores {
+                stores.push((language.name.clone(), store.name, store.eviction));
+            }
+        }
+    }
 
-    assert_eq!(
-        stores("rust"),
-        [
-            (String::from("cargo"), Eviction::ByUnit),
-            (String::from("sccache"), Eviction::ByItsTool),
-        ],
-    );
-    assert!(stores("dotnet").contains(&(String::from("scratch"), Eviction::NotSwept)));
-    assert!(stores("cpp").is_empty());
+    assert!(stores.contains(&(
+        String::from("dotnet"),
+        String::from("scratch"),
+        Eviction::NotSwept
+    )));
+    assert!(stores.iter().all(|(language, _, _)| language != "cpp"));
 }
 
-/// A size Verkstead cannot read is refused at the save, with the reason the
-/// page draws at the field, and neither file is touched.
+/// And a size written into `config.yaml` by hand that is not one goes back as
+/// it was on a save: the entry is an installer's, and the page draws none of
+/// it.
 #[tokio::test]
-async fn a_size_that_is_not_one_is_refused_at_the_save() {
-    let (dir, app) = app().await;
-
-    save_languages(&app, rust(true, "40G")).await;
-
-    let saved = save_languages(&app, rust(true, "1.5G")).await;
-
-    assert_eq!(saved.refused_sizes.len(), 1, "{saved:?}");
-    assert_eq!(saved.refused_sizes[0].language, "rust");
-    assert!(
-        saved.refused_sizes[0].why.starts_with("isn't a size"),
-        "{:?}",
-        saved.refused_sizes[0],
-    );
-    assert_eq!(
-        rust_told(&saved.settings).size,
-        "40G",
-        "and what is drawn is how things stood",
-    );
-
-    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
-    assert!(
-        written.contains("40G") && !written.contains("1.5G"),
-        "nothing was written: {written}",
-    );
-}
-
-/// And one written into `config.yaml` by hand is the default until it is
-/// fixed, with the reason on the pane — and a save about something else puts
-/// it back as it was rather than being refused over a field nobody touched.
-#[tokio::test]
-async fn a_hand_written_size_that_is_not_one_is_the_default_and_survives_a_save() {
+async fn a_hand_written_size_that_is_not_one_survives_a_save() {
     let (dir, app) = app().await;
 
     hand_edit(
         dir.path(),
         "config.yaml",
-        "languages:\n  rust:\n    size: lots\n",
+        "languages:\n  gleam:\n    size: lots\n",
     );
 
-    let told = settings(&app).await;
-    let rust = rust_told(&told);
-
-    assert_eq!((rust.size.as_str(), rust.size_configured), ("lots", true));
-    assert_eq!(rust.default_size, "30G");
-    assert!(
-        rust.size_unread
-            .as_deref()
-            .is_some_and(|why| why.starts_with("isn't a size")),
-        "the pane says why: {rust:?}",
-    );
-
-    let saved = save_languages(&app, as_the_page_saves(&told)).await;
-
-    assert!(saved.refused_sizes.is_empty(), "{saved:?}");
+    save_as_it_stands(&app).await;
 
     let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
     assert!(written.contains("lots"), "kept as written: {written}");
-}
-
-/// And what a save of it says: both halves come back off the file, and the
-/// switch is what the next session is built against.
-#[tokio::test]
-async fn a_languages_switch_and_size_go_in_and_come_back() {
-    let (dir, app) = app().await;
-
-    let saved = save(
-        &app,
-        &serde_json::json!({
-            "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": rust(false, "5G"),
-            "cleanup": cleanup_unset(),
-            "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
-            "sandbox_binds": [],
-            "session_memory_ceiling": "",
-            "ignored_comments": "Keep",
-            "mcp_servers": "Keep",
-            "instructions": "Keep",
-        }),
-    )
-    .await;
-
-    assert!(!rust_told(&saved.settings).enabled);
-    assert_eq!(rust_told(&saved.settings).size, "5G");
-    assert!(rust_told(&saved.settings).size_configured);
-
-    // In the file the next session reads, rather than only in the answer — and
-    // under the map the page writes now rather than under the key it replaced.
-    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
-    assert!(
-        written.contains("languages")
-            && written.contains("rust")
-            && written.contains("enabled: false")
-            && written.contains("5G"),
-        "the switch and the size are Rust's entry in config.yaml: {written}"
-    );
-
-    let read_back = settings(&app).await;
-    assert!(!rust_told(&read_back).enabled);
-    assert_eq!(rust_told(&read_back).size, "5G");
 }
 
 /// A language an installer wrote a descriptor for is on the page, under the
@@ -1370,14 +1353,10 @@ async fn a_language_with_no_label_is_drawn_under_its_own_name() {
     assert_eq!(zig.label, "zig");
 }
 
-/// And a language whose entry the server could not read reaches the page with
-/// the reason and what it is running on — and a save leaves that entry in the
-/// file as it was written.
-///
-/// The whole of what *falls back to the built-in* comes to, end to end: the
-/// built-in is what the language runs on, the page says which of the two
-/// happened and why, and the text the installer is about to fix is still theirs
-/// after somebody has been to the settings page and pressed something.
+/// And a language whose entry the server could not read is still on the
+/// page — on where it has a built-in to fall back to, off where it has none —
+/// and a save leaves that entry in the file as it was written. Why is its
+/// plugin's row's trouble, on the Plugins page.
 #[tokio::test]
 async fn an_entry_that_would_not_load_says_so_on_the_page_and_stays_in_the_file() {
     let (dir, app) = app().await;
@@ -1391,21 +1370,7 @@ async fn an_entry_that_would_not_load_says_so_on_the_page_and_stays_in_the_file(
 
     let told = settings(&app).await;
     let rust = rust_told(&told);
-    let unread = rust
-        .unread
-        .as_ref()
-        .unwrap_or_else(|| panic!("the entry was refused, so the page says so: {told:?}"));
-
-    assert_eq!(
-        unread.why,
-        "sets RUSTUP_HOME, which the sandbox sets itself. Take that name out of the entry",
-        "the reason names the variable, because that is what there is to fix",
-    );
-    assert!(
-        matches!(unread.running_on, RunningOn::BuiltIn),
-        "and Rust is running on the descriptor Verkstead ships",
-    );
-    assert!(rust.enabled, "which is what it was running on before");
+    assert!(rust.enabled, "Rust runs on the descriptor Verkstead ships");
 
     let gleam = told
         .languages
@@ -1414,37 +1379,13 @@ async fn an_entry_that_would_not_load_says_so_on_the_page_and_stays_in_the_file(
         .unwrap_or_else(|| panic!("and the language beside it is still listed: {told:?}"));
 
     assert!(
-        matches!(
-            gleam.unread.as_ref().map(|unread| &unread.running_on),
-            Some(RunningOn::Nothing)
-        ),
-        "with nothing to fall back to, this one being nobody's built-in",
+        !gleam.enabled,
+        "with nothing to fall back to, it is off rather than on at nothing"
     );
-    assert!(!gleam.enabled, "so it is off rather than on at nothing");
 
-    // And a save from the page — which draws two keys and writes two keys —
-    // puts both entries back the way the installer typed them.
-    save(
-        &app,
-        &serde_json::json!({
-            "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": [
-                { "name": "rust", "enabled": true, "size": "" },
-                { "name": "gleam", "enabled": false, "size": "" },
-            ],
-            "cleanup": cleanup_unset(),
-            "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
-            "sandbox_binds": [],
-            "session_memory_ceiling": "",
-            "ignored_comments": "Keep",
-            "mcp_servers": "Keep",
-            "instructions": "Keep",
-        }),
-    )
-    .await;
+    // And a save from the page puts both entries back the way the installer
+    // typed them.
+    save_as_it_stands(&app).await;
 
     let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
 
@@ -1454,16 +1395,13 @@ async fn an_entry_that_would_not_load_says_so_on_the_page_and_stays_in_the_file(
     );
 }
 
-/// The key the map replaced is read where it is written, and a save carries
-/// what it said into the map and leaves it out of the file.
-///
-/// Which is the migration, done by the one press that was always going to
-/// rewrite the file: a `config.yaml` written by the released version says what
-/// it always said until somebody presses something, and says it in the new
-/// place afterwards. Leaving both would leave two opinions about Rust's switch
-/// in one file.
+/// The key the map replaced is read as Rust's two until the plugins' records
+/// are held, and a save then writes it away and carries nothing of it into
+/// the map: Rust's switch and size were taken up into its plugin's record at
+/// the start — see `replicating::plugins`' own tests — and are not the
+/// page's.
 #[tokio::test]
-async fn a_save_carries_the_old_key_into_the_map_and_writes_it_away() {
+async fn a_save_writes_the_old_key_away() {
     let (dir, app) = app().await;
 
     hand_edit(
@@ -1472,43 +1410,28 @@ async fn a_save_carries_the_old_key_into_the_map_and_writes_it_away() {
         "rust_build_cache:\n  enabled: false\n  size: 5G\n",
     );
 
-    // Read as Rust's two before anything is saved, which is the compatibility
-    // rule: an install that wrote one keeps exactly what it said.
-    let told = settings(&app).await;
-    assert!(!rust_told(&told).enabled);
-    assert_eq!(rust_told(&told).size, "5G");
+    // A tick on Go, which is what has the server hold every built-in's.
+    let ticked = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/ui/plugins/01b5328a-3524-457d-ab88-1af1c65079ea/enabled")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"enabled":true}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ticked.status(), StatusCode::OK);
 
     // And the page saves what it was just given, the way every pane does.
-    let saved = save(
-        &app,
-        &serde_json::json!({
-            "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": rust(false, "5G"),
-            "cleanup": cleanup_unset(),
-            "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
-            "sandbox_binds": [],
-            "session_memory_ceiling": "",
-            "ignored_comments": "Keep",
-            "mcp_servers": "Keep",
-            "instructions": "Keep",
-        }),
-    )
-    .await;
-
-    assert!(!rust_told(&saved.settings).enabled, "nothing changed");
-    assert_eq!(rust_told(&saved.settings).size, "5G");
+    save_as_it_stands(&app).await;
 
     let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
     assert!(
-        !written.contains("rust_build_cache"),
-        "the key the map replaced is out of the file: {written}"
-    );
-    assert!(
-        written.contains("languages") && written.contains("5G"),
-        "and what it said is Rust's entry: {written}"
+        !written.contains("rust_build_cache") && !written.contains("5G"),
+        "the key the map replaced is out of the file, and nothing of it in the map: {written}"
     );
 }
 
@@ -1623,8 +1546,7 @@ async fn a_save_carrying_the_cleanup_as_it_stands_leaves_it() {
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": rust(true, "5G"),
+            "tokens": [],
             "cleanup": {
                 "trim": { "enabled": false, "days": "5" },
                 "delete": { "enabled": true, "days": "90" },
@@ -1641,7 +1563,6 @@ async fn a_save_carrying_the_cleanup_as_it_stands_leaves_it() {
     )
     .await;
 
-    assert_eq!(rust_told(&saved.settings).size, "5G");
     assert!(!saved.settings.cleanup.trim.enabled, "the switch stands");
     assert_eq!(saved.settings.cleanup.delete.days, 90, "and the duration");
 }
@@ -1754,8 +1675,7 @@ async fn a_save_carrying_the_limit_as_it_stands_leaves_it() {
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": rust(true, "5G"),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": {
                 "roadmap_stages": "1",
@@ -1773,7 +1693,6 @@ async fn a_save_carrying_the_limit_as_it_stands_leaves_it() {
     )
     .await;
 
-    assert_eq!(saved.settings.languages[0].size, "5G");
     assert_eq!(
         saved.settings.at_once.roadmap_stages, 1,
         "and the limit stands"
@@ -1872,21 +1791,24 @@ async fn running_stages_side_by_side_goes_in_and_comes_back() {
 /// A save from another section carries the tick as it stands, and that is what
 /// leaves it alone — the same contract both limits above are saved under,
 /// because one request writes the whole of `config.yaml`.
+///
+/// **The section here is the instructions one**, which has no control for the
+/// tick and so can only send it as the page read it. Main's version of this
+/// used the Language support section and its size, which is no longer a section
+/// of this page at all: a Language is a plugin, and its size is saved through
+/// its own pane — see `plugins/settings.rs`. The contract is the page's rather
+/// than any one section's, so it is read through a section that is still here.
 #[tokio::test]
 async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
     let (_dir, app) = app().await;
 
     save_at_once(&app, "", "", true).await;
 
-    // The Language support section's own save, which is about a size and carries
-    // every other section as the page read it — the tick included, there being
-    // nothing else a section with no control for it could honestly send.
     let saved = save(
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": rust(true, "5G"),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": {
                 "roadmap_stages": "",
@@ -1899,12 +1821,11 @@ async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
             "mcp_servers": "Keep",
-            "instructions": "Keep",
+            "instructions": { "Set": { "text": "Say what you changed." } },
         }),
     )
     .await;
 
-    assert_eq!(rust_told(&saved.settings).size, "5G");
     assert!(
         saved.settings.at_once.stages_side_by_side,
         "the tick stands"
@@ -1937,8 +1858,7 @@ async fn how_a_conflict_is_resolved_goes_in_and_comes_back() {
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Rebase",
@@ -1976,8 +1896,7 @@ async fn how_a_conflict_is_resolved_goes_in_and_comes_back() {
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -2021,8 +1940,7 @@ async fn sharing_on_done_goes_in_and_comes_back() {
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -2065,8 +1983,7 @@ async fn a_save_carrying_the_switch_as_it_stands_leaves_it() {
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -2086,8 +2003,7 @@ async fn a_save_carrying_the_switch_as_it_stands_leaves_it() {
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": rust(true, "5G"),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -2101,7 +2017,6 @@ async fn a_save_carrying_the_switch_as_it_stands_leaves_it() {
     )
     .await;
 
-    assert_eq!(rust_told(&saved.settings).size, "5G");
     assert!(saved.settings.share_on_done, "the switch stands");
 }
 
@@ -2190,8 +2105,7 @@ async fn a_save_from_another_section_leaves_the_instructions() {
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": rust(true, "5G"),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -2205,7 +2119,6 @@ async fn a_save_from_another_section_leaves_the_instructions() {
     )
     .await;
 
-    assert_eq!(rust_told(&saved.settings).size, "5G");
     assert_eq!(
         saved.settings.instructions, "Prefer the smallest change.",
         "the text stands",
@@ -2246,16 +2159,10 @@ async fn a_save_on_a_kept_server_leaves_its_keeper_where_it_is() {
 /// And a language an installer wrote a descriptor for rides along the same way,
 /// every key of it — **its size included**.
 ///
-/// The page draws two keys of an entry — the switch and the size — and an
-/// installer owns the rest: the label, the manifests and the variables. One
-/// request writes the whole of `config.yaml`, so a save built out of what the
-/// page sent would take a language off the machine at the next session.
-///
-/// The size is the one of the two that has to be *sent* to survive, and a
-/// language may have no field for it — C/C++ has none, having no store of its
-/// own. A page that sent only the sizes it drew would be a save that emptied
-/// that one's — which is why the save below is every language the read listed,
-/// exactly as the pane's own `asEdit` puts them back.
+/// The page draws no key of an entry: an installer owns all of it — the
+/// label, the size, the manifests and the variables. One request writes the
+/// whole of `config.yaml`, so a save built out of what the page sent would
+/// take a language off the machine at the next session.
 #[tokio::test]
 async fn a_save_leaves_an_installers_own_descriptor_exactly_as_the_file_had_it() {
     let (dir, app) = app().await;
@@ -2266,33 +2173,11 @@ async fn a_save_leaves_an_installers_own_descriptor_exactly_as_the_file_had_it()
 
     hand_edit(dir.path(), "config.yaml", descriptor);
 
-    let told = settings(&app).await;
-    let gleam = told
-        .languages
-        .iter()
-        .find(|language| language.name == "gleam")
-        .unwrap_or_else(|| panic!("the descriptor in the file is on the page: {told:?}"));
-
-    assert_eq!(
-        (gleam.size.as_str(), gleam.size_configured),
-        ("8G", true),
-        "the size an installer wrote reaches the page",
-    );
-    assert!(
-        gleam.store,
-        "and its store is under the Build Cache, so there is a field for it"
-    );
-    assert_eq!(
-        gleam.default_size, "10G",
-        "an installer's own starts at 10G"
-    );
-
     save(
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "Ada", "email": "ada@example.com" },
-            "github_token": "Keep",
-            "languages": as_the_page_saves(&told),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -2330,14 +2215,13 @@ async fn a_save_leaves_an_installers_own_descriptor_exactly_as_the_file_had_it()
 
     // And off the file rather than only out of the answer, which is what the
     // next session reads.
-    let read_back = settings(&app).await;
-    let gleam = read_back
-        .languages
-        .iter()
-        .find(|language| language.name == "gleam")
-        .unwrap();
-
-    assert_eq!((gleam.size.as_str(), gleam.size_configured), ("8G", true));
+    assert!(
+        settings(&app)
+            .await
+            .languages
+            .iter()
+            .any(|language| language.name == "gleam" && language.label == "Gleam")
+    );
 }
 
 /// Save a text and leave everything else alone, which is what the instructions
@@ -2347,8 +2231,7 @@ async fn save_instructions(app: &Router, instructions: &str) -> SettingsSaved {
         app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -2372,61 +2255,8 @@ async fn restarted(data_dir: &Path) -> Router {
     router_asking_github(
         pool,
         data_dir.to_owned(),
-        Gh::running(vec![
-            "/bin/sh".to_owned(),
-            "-c".to_owned(),
-            SAYS_ITS_TOKEN.to_owned(),
-            "gh".to_owned(),
-        ]),
+        Forge::standing_in(&*GitHub::answering(move |asked| says_its_token()(asked)).await),
     )
-}
-
-/// Clearing the size field is asking for the default back rather than asking
-/// for a cache of no size at all.
-#[tokio::test]
-async fn a_size_cleared_is_the_default_again_and_not_a_size_of_nothing() {
-    let (_dir, app) = app().await;
-
-    save(
-        &app,
-        &serde_json::json!({
-            "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": rust(true, "5G"),
-            "cleanup": cleanup_unset(),
-            "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
-            "sandbox_binds": [],
-            "session_memory_ceiling": "",
-            "ignored_comments": "Keep",
-            "mcp_servers": "Keep",
-            "instructions": "Keep",
-        }),
-    )
-    .await;
-
-    let saved = save(
-        &app,
-        &serde_json::json!({
-            "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": rust(true, "  "),
-            "cleanup": cleanup_unset(),
-            "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
-            "sandbox_binds": [],
-            "session_memory_ceiling": "",
-            "ignored_comments": "Keep",
-            "mcp_servers": "Keep",
-            "instructions": "Keep",
-        }),
-    )
-    .await;
-
-    assert_eq!(rust_told(&saved.settings).size, "30G");
-    assert!(!rust_told(&saved.settings).size_configured);
 }
 
 /// The Sandbox binds half of the page: every Sandbox Configuration bind, from
@@ -2446,12 +2276,7 @@ async fn app_installed(binds: &[String]) -> (tempfile::TempDir, Router) {
         pool,
         SandboxConfig::resolve(binds).unwrap(),
         dir.path().to_owned(),
-        Gh::running(vec![
-            "/bin/sh".to_owned(),
-            "-c".to_owned(),
-            SAYS_ITS_TOKEN.to_owned(),
-            "gh".to_owned(),
-        ]),
+        Forge::standing_in(&*GitHub::answering(move |asked| says_its_token()(asked)).await),
     );
 
     (dir, app)
@@ -2464,8 +2289,7 @@ async fn save_paths(app: &Router, binds: &[&str]) -> SettingsSaved {
         app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -2696,8 +2520,7 @@ async fn save_rules(app: &Router, rules: serde_json::Value) -> SettingsSaved {
         app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -2862,8 +2685,7 @@ async fn a_refused_save_writes_nothing_at_all() {
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "Tobias Cohen", "email": "tobi@tobico.net" },
-            "github_token": { "Set": { "token": "ghp_thetoken" } },
-            "languages": languages_unset(),
+            "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_thetoken" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -2878,9 +2700,9 @@ async fn a_refused_save_writes_nothing_at_all() {
     .await;
 
     assert_eq!(saved.refused.len(), 1);
-    assert!(saved.verified.is_none(), "no token was tried");
+    assert!(saved.verified().is_none(), "no token was tried");
     assert_eq!(saved.settings.git_author.name, "Ada Lovelace");
-    assert!(saved.settings.github_token.is_none());
+    assert!(saved.settings.github_token().is_none());
     assert_eq!(settings(&app).await.git_author.name, "Ada Lovelace");
 }
 
@@ -3016,8 +2838,7 @@ async fn save_servers_removing(
         app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -3283,8 +3104,7 @@ async fn a_save_refused_over_a_name_writes_nothing_at_all() {
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "Tobias Cohen", "email": "tobi@tobico.net" },
-            "github_token": { "Set": { "token": "ghp_thetoken" } },
-            "languages": languages_unset(),
+            "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_thetoken" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -3300,9 +3120,9 @@ async fn a_save_refused_over_a_name_writes_nothing_at_all() {
 
     assert_eq!(saved.refused_servers.len(), 1);
     assert!(saved.refused.is_empty());
-    assert!(saved.verified.is_none(), "no token was tried");
+    assert!(saved.verified().is_none(), "no token was tried");
     assert_eq!(saved.settings.git_author.name, "Ada Lovelace");
-    assert!(saved.settings.github_token.is_none());
+    assert!(saved.settings.github_token().is_none());
     assert_eq!(settings(&app).await.git_author.name, "Ada Lovelace");
 }
 
@@ -3489,14 +3309,13 @@ async fn a_headers_name_comes_back_and_its_value_never_does() {
 /// has gone in is never in a response body again, whichever body it is.
 #[tokio::test]
 async fn a_header_value_appears_in_no_answer_this_endpoint_gives() {
-    let (_dir, app) = app_asking(SAYS_AN_ACCOUNT).await;
+    let (_dir, app) = app_asking(says_an_account()).await;
 
     let saving = save_body(
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
-            "github_token": "Keep",
-            "languages": languages_unset(),
+            "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Merge",
@@ -3738,7 +3557,7 @@ async fn a_server_and_the_token_are_saved_without_taking_each_other_away() {
     assert_eq!(
         settings(&app)
             .await
-            .github_token
+            .github_token()
             .expect("the token survived the server's save")
             .last_four,
         "oken"
@@ -4251,8 +4070,7 @@ mod trying {
             &app,
             &serde_json::json!({
                 "git_author": { "display_name": "", "name": "", "email": "" },
-                "github_token": "Keep",
-                "languages": super::languages_unset(),
+                "tokens": [],
                 "cleanup": super::cleanup_unset(),
                 "at_once": super::at_once_unset(),
                 "conflict_resolution": "Merge",

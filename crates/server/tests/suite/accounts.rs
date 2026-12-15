@@ -55,12 +55,14 @@ use verkstead_server::sandbox::{Executable, Homes, Reachable, SandboxConfig};
 use verkstead_server::settings::Settings;
 use verkstead_server::skills::Skills;
 use verkstead_server::{
-    Agents, Gh, Refusal, Routers, mirroring, open_database, routers_answering_devices_telling,
+    Agents, Refusal, Routers, mirroring, open_database, routers_answering_devices_telling,
     routers_running_sessions_answering_devices, store,
 };
 
 use crate::pace::{paced, pause};
 use verkstead_store::{Linking, record_member};
+
+use crate::stub_harness::{self, StubHarness};
 
 /// The device the account is at home on.
 const A: &str = "aa00bb11cc22dd33ee44ff5566778899";
@@ -134,15 +136,25 @@ done
 printf 'ran\n'
 "#;
 
+/// And what stands where the **stub harness plugin** goes when the question is
+/// its memory sync: a session that reads out what its store holds and what its
+/// configuration file says, and writes a memory of its own beside them.
+const STUB_PRINTS_AND_WRITES_ITS_MEMORY: &str = r#"
+for file in "$HOME"/.stub/memory/*; do
+  [ -f "$file" ] || continue
+  printf 'memory: %s\n' "$(cat "$file")"
+done
+
+printf 'what the session learned\n' > "$HOME/.stub/memory/learned.jsonl"
+
+printf 'ran\n'
+"#;
+
 /// And what stands there on the device the account is at home on, which starts no
 /// session of its own: a Verkstead that keeps what it makes in a Data Directory,
 /// because a memory sync asks the home device for its worktrees directory and a
 /// router with nowhere to keep anything has none.
 const NOTHING_RUNS: &str = "exit 0";
-
-/// A `gh` that answers nothing: no finish step in this suite reaches GitHub, and
-/// the real one would need an account.
-const NO_GITHUB: &str = "exit 1";
 
 /// How long one address has to answer here, rather than the two seconds a running
 /// server gives one.
@@ -269,7 +281,7 @@ impl Verkstead {
                 pool.clone(),
                 dir.path().to_owned(),
                 agents(stub, home.path(), dir.path()),
-                gh_stub(NO_GITHUB),
+                verkstead_server::stand_in::Forge::unanswerable(),
                 cluster.clone(),
                 nudges.clone(),
                 probing(dir.path()),
@@ -394,8 +406,10 @@ impl Verkstead {
                     "name": name,
                     "account": {
                         "agent_type": "Claude",
-                        "claude_dir": claude_dir,
-                        "config_file": config_file,
+                        "paths": {
+                            "claude_dir": claude_dir,
+                            "config_file": config_file,
+                        },
                     },
                     "models": [MODEL],
                     "memory": true,
@@ -427,8 +441,10 @@ impl Verkstead {
                     "name": name,
                     "account": {
                         "agent_type": "Claude",
-                        "claude_dir": self.elsewhere.path().join(name).join(".claude"),
-                        "config_file": self.elsewhere.path().join(name).join(".claude.json"),
+                        "paths": {
+                            "claude_dir": self.elsewhere.path().join(name).join(".claude"),
+                            "config_file": self.elsewhere.path().join(name).join(".claude.json"),
+                        },
                     },
                     "models": [MODEL],
                     "memory": false,
@@ -441,6 +457,42 @@ impl Verkstead {
         assert_eq!(said, "\"Saved\"", "switching {name}'s memory off");
 
         profile
+    }
+
+    /// An account of the **stub harness plugin**, really on disk, its memory
+    /// declared synced whole, with a Profile saved over it — see
+    /// [`linked_up_on_the_stub_harness`].
+    async fn stub_account(&self, name: &str) -> String {
+        let under = self.elsewhere.path().join(name);
+        let paths = stub_harness::account(&under);
+        std::fs::write(under.join(".stub/auth.json"), "{\"access\":\"the-desk\"}").unwrap();
+
+        let said = press(
+            &self.workbench,
+            PROFILES,
+            Some(
+                &serde_json::json!({
+                    "name": name,
+                    "account": { "agent_type": StubHarness::Silent.uuid(), "paths": paths },
+                    "models": [MODEL],
+                    "memory": true,
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+
+        assert_eq!(said, "\"Saved\"", "saving {name}");
+
+        called(&self.profiles().await, name)
+            .expect("the Profile that was just saved is on the list")
+            .id
+            .clone()
+    }
+
+    /// The stub harness account's memory directory.
+    fn stub_memory(&self, name: &str) -> PathBuf {
+        self.elsewhere.path().join(name).join(".stub/memory")
     }
 
     /// A repository of this device's own, registered — which is what makes it one
@@ -779,13 +831,14 @@ impl Verkstead {
             panic!("the Conversation was not started: {started}")
         };
 
-        let pairing = serde_json::json!({ "profile_id": profile, "model": MODEL });
-        let role = serde_json::json!({ "pairing": pairing });
+        let role = serde_json::json!({
+            "pairing": { "profile_id": profile, "model": MODEL },
+        });
 
         for (path, saying) in [
-            ("grilling-pairing", &pairing),
-            ("implementation-pairing", &pairing),
-            ("review-pairing", &role),
+            ("pairings/grilling", &role),
+            ("pairings/implementation", &role),
+            ("pairings/review", &role),
         ] {
             let said = press(
                 &self.workbench,
@@ -895,16 +948,6 @@ fn agents(stub: &str, home: &Path, data_dir: &Path) -> Agents {
 const LISTENING: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 8422);
 
-/// A `gh` that is a shell script, so nothing here reaches GitHub.
-fn gh_stub(script: &str) -> Gh {
-    Gh::running(vec![
-        "/bin/sh".to_owned(),
-        "-c".to_owned(),
-        script.to_owned(),
-        "gh".to_owned(),
-    ])
-}
-
 /// The streams one device is holding, given back when the test drops it.
 struct Holding(tokio::task::JoinHandle<()>);
 
@@ -934,7 +977,7 @@ fn probing(dir: &Path) -> Machine {
     let bin = dir.join("probed");
     std::fs::create_dir_all(&bin).unwrap();
 
-    for harness in ["claude", "codex", "grok", "opencode", "agy"] {
+    for harness in ["claude", "codex", "grok", "opencode", "agy", "stub-harness"] {
         let at = bin.join(harness);
 
         std::fs::write(&at, "#!/bin/sh\nexit 0\n").unwrap();
@@ -981,6 +1024,33 @@ async fn linked_up_running(stub: &str) -> (Verkstead, Verkstead, Holding) {
 async fn linked_up_at_home_too(stub: &str) -> (Verkstead, Verkstead, Holding) {
     let a = Verkstead::running(A, NOTHING_RUNS).await;
     let b = Verkstead::running(B, stub).await;
+
+    joined(&a, &b).await;
+
+    let holding = b.holding();
+
+    (a, b, holding)
+}
+
+/// The same with the **stub harness plugin** installed on both devices before
+/// they are linked, as it is on every device a Profile of it runs on.
+///
+/// Before rather than after: an install replicates to the other members, and
+/// one made on both ends of a link at once races the record arriving from the
+/// other end.
+async fn linked_up_on_the_stub_harness(stub: &str) -> (Verkstead, Verkstead, Holding) {
+    let a = Verkstead::running(A, NOTHING_RUNS).await;
+    let b = Verkstead::running(B, stub).await;
+
+    for device in [&a, &b] {
+        StubHarness::Silent
+            .installed(
+                &device.workbench,
+                device.elsewhere.path(),
+                [MODEL, "stub-grilling"],
+            )
+            .await;
+    }
 
     joined(&a, &b).await;
 
@@ -1238,10 +1308,7 @@ async fn a_login_refreshed_at_home_is_the_one_the_next_launch_gets() {
 
     assert_eq!(
         fetched.profile.account,
-        verkstead_store::Account::Claude {
-            claude_dir: under.join(".claude"),
-            config_file: under.join(".claude.json"),
-        },
+        verkstead_store::Account::claude(under.join(".claude"), under.join(".claude.json")),
         "the launch reads the mirror as the account, in the shape the harness \
          keeps one",
     );
@@ -1426,6 +1493,31 @@ async fn nothing_lands_in_the_mirror_but_the_files_a_root_is_made_of() {
     );
 }
 
+/// And a **plugin harness's** mirror holds what its `write-configuration`
+/// answers handed the account's configuration and no servers — not the file as
+/// the account has it, whose own MCP servers are the human's.
+#[tokio::test]
+async fn a_plugin_harness_s_mirror_holds_what_its_component_writes() {
+    let (a, b, _holding) = linked_up_on_the_stub_harness(NOTHING_RUNS).await;
+
+    a.stub_account("work").await;
+
+    let mirror = b.mirror_of("work").await;
+    let under = b.mirror_directory(&mirror.id);
+
+    b.fetches(&mirror).await.expect("A answered");
+
+    let held: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(under.join(".stub/settings.json")).unwrap()).unwrap();
+
+    assert_eq!(
+        held,
+        serde_json::json!({ "theme": "dark" }),
+        "what the stub's component wrote back for the account's settings, with the \
+         account's own servers taken out before it was handed them",
+    );
+}
+
 /// A home that is not answering is a launch refused **by name**: the account was
 /// never fetched, and a session started anyway would come up logged out.
 #[tokio::test]
@@ -1448,10 +1540,10 @@ async fn a_home_that_is_not_answering_refuses_the_launch_by_name() {
         A,
         &store::ProfileFacts {
             name: Some("work".to_owned()),
-            account: store::Account::Claude {
-                claude_dir: PathBuf::from("/home/you/accounts/work/.claude"),
-                config_file: PathBuf::from("/home/you/accounts/work/.claude.json"),
-            },
+            account: store::Account::claude(
+                PathBuf::from("/home/you/accounts/work/.claude"),
+                PathBuf::from("/home/you/accounts/work/.claude.json"),
+            ),
             models: vec![MODEL.to_owned()],
             memory: true,
         },
@@ -1502,10 +1594,10 @@ async fn a_home_that_has_left_the_cluster_is_not_asked_for_the_account() {
         A,
         &store::ProfileFacts {
             name: Some("work".to_owned()),
-            account: store::Account::Claude {
-                claude_dir: PathBuf::from("/home/you/accounts/work/.claude"),
-                config_file: PathBuf::from("/home/you/accounts/work/.claude.json"),
-            },
+            account: store::Account::claude(
+                PathBuf::from("/home/you/accounts/work/.claude"),
+                PathBuf::from("/home/you/accounts/work/.claude.json"),
+            ),
             models: vec![MODEL.to_owned()],
             memory: true,
         },
@@ -2077,6 +2169,48 @@ async fn no_repo_match_is_said_on_the_timeline_and_starts_the_session_anyway() {
             .await,
         "a transcript of the session\n",
         "and the session ran, and its transcript came home",
+    );
+}
+
+/// A session on B under A's **plugin harness** Profile starts with what A's
+/// account remembered, in the memory directory its manifest declares synced,
+/// and a memory it writes is in A's account afterwards.
+#[tokio::test]
+async fn a_plugin_harness_s_memory_crosses_to_a_session_away_from_home_and_back() {
+    let (a, b, _holding) = linked_up_on_the_stub_harness(STUB_PRINTS_AND_WRITES_ITS_MEMORY).await;
+
+    a.repo().await;
+    a.stub_account("work").await;
+    std::fs::write(
+        a.stub_memory("work").join("remembered.jsonl"),
+        "what this account remembers\n",
+    )
+    .unwrap();
+
+    let mirror = b.mirror_of("work").await;
+    let conversation = b.grilling_under(&mirror.id).await;
+    let said = b.printed(conversation, "ran").await;
+
+    assert!(
+        said.contains("memory: what this account remembers"),
+        "the session started with what A remembered. It printed: {said:?}",
+    );
+
+    let learned = a.stub_memory("work").join("learned.jsonl");
+    let deadline = Instant::now() + WAITING;
+    while !learned.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "what the session wrote never reached the account on {A_MACHINE}. It holds: {:?}",
+            walked(&a.stub_memory("work")),
+        );
+        tokio::time::sleep(LOOKING).await;
+    }
+
+    assert_eq!(
+        std::fs::read_to_string(&learned).unwrap(),
+        "what the session learned\n",
+        "and what it wrote is in the account on {A_MACHINE}",
     );
 }
 

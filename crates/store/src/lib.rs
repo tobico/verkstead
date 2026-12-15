@@ -79,6 +79,7 @@ mod session_names;
 mod session_pairings;
 mod set_additions;
 mod shares;
+mod skill_packs;
 mod slices;
 mod steers;
 mod stops;
@@ -118,25 +119,26 @@ pub use continuations::{
     take_up_the_conversation, the_last_session, the_last_session_asked,
 };
 pub use conversations::{
-    AdoptedPullRequest, Base, Chosen, Closable, ClosableCompanion, Closing, Conversation,
-    ConversationRow, Directing, Driven, Edited, Ending, Entering, Event, Grilling, Implementing,
-    Investigated, Joined, Landed, Landing, Lifecycle, Planned, Process, Queued, Rebuilding,
-    Resolving, RoadmapStage, Role, RowState, SetOnTimeline, Settling, StageOf, StageStanding,
-    StageStandings, Staged, Steer, Steering, Switched, Taking, TimelineEvent, Work,
-    adopted_pull_request, adopting, ask, ask_on_our_own, asked_from, closable, close_conversation,
-    conversation_at_worktree, conversation_branch, conversation_rank, conversation_ranks,
-    conversations, driven_roadmaps, fill_process, fill_repo, fill_target, follow_branch,
-    follow_up_done, follow_up_over, hold_pull_request, implement_again, investigation_over,
-    join_queue, last_batch_proposal, last_proposal, load_conversation, note, open_set, opened_at,
-    pick_direction, picked_direction, picked_wants, process, queue_to_join, rank_conversation,
-    record_backlog, record_handoff, record_roadmap, recorded_conversations, recorded_worktrees,
-    reinvent_branch, rename_branch, repo_to_fill, resolve_conflicts, roadmap_planner, save_brief,
-    set_asked_from, set_base_commit, set_grilling_pairing, set_implementation_pairing, set_process,
-    set_review_pairing, set_state, set_target, settle_naming, skip_review, stacks_on, stage_chain,
-    stage_roadmap, stage_standings, start_adoption, start_conversation, start_grilling,
-    start_implementing, start_investigating, start_stage, start_tinkering,
-    start_unnamed_conversation, state, steer_conversation, switch_repo, take_up, target, timeline,
-    unfinished_conversations, waiting, work_on_repo,
+    AdoptedPullRequest, BUILT_IN_PROCESSES, Base, BuiltInProcess, Chosen, Closable,
+    ClosableCompanion, Closing, Conversation, ConversationRow, Directing, Driven, Edited, Ending,
+    Entering, Event, Grilling, Investigated, Joined, Landed, Landing, Pairings, Planned, Process,
+    Queued, Rebuilding, Resolving, RoadmapStage, Role, SetOnTimeline, Settling, StageOf,
+    StageStanding, StageStandings, Staged, State, Steer, Steering, Switched, Taking, TimelineEvent,
+    Transitioned, Work, adopted_pull_request, adopting, ask, ask_on_our_own, asked_from, closable,
+    close_conversation, conversation_at_worktree, conversation_branch, conversation_rank,
+    conversation_ranks, conversation_standing, conversations, driven_roadmaps, fill_process,
+    fill_repo, fill_target, follow_branch, follow_up_over, hold_pull_request, implement_again,
+    investigation_over, join_queue, last_batch_proposal, last_proposal, load_conversation, note,
+    open_set, opened_at, pick_direction, picked_direction, picked_wants, process, queue_to_join,
+    rank_conversation, record_backlog, record_handoff, record_roadmap, recorded_conversations,
+    recorded_worktrees, reinvent_branch, rename_branch, repo_to_fill, resolve_conflicts,
+    roadmap_planner, save_brief, set_asked_from, set_base_commit, set_grilling_pairing,
+    set_implementation_pairing, set_pairing, set_process, set_review_pairing, set_state,
+    set_target, settle_naming, skip_review, skip_role, stacks_on, stage_chain, stage_roadmap,
+    stage_standings, start_adoption, start_conversation, start_in, start_stage,
+    start_unnamed_conversation, state, state_under, steer_conversation, switch_repo, take_up,
+    target, timeline, timeline_as_held, transition, unfinished_conversations, waiting,
+    work_on_repo,
 };
 pub use deferrals::{Ask, Unfolded, asked_as, record_folded, stored_on_timeline, unfolded};
 pub use deliveries::{delivered, record_delivery};
@@ -180,18 +182,19 @@ pub use pending_steers::{
 pub use permitted::{forbid_device, permit_device, permitted_devices};
 pub use previews::{Preview, retire_preview, standing_previews, suggest_preview};
 pub use profiles::{
-    Account, AgentType, Binding, Bindings, BoundWhere, Channel, Clash, Deleting, Minted, Pairing,
-    Picked, Profile, ProfileFacts, ProfileRecord, Profiles, Saving, Settled, Unbound,
-    bind_profile_here, binding_uuid, bound_where, create_profile, create_profile_holding,
-    delete_profile, load_profile, logins_held, profile_arrived, profiles, profiles_as_saved,
-    settle, this_device_called, update_profile, update_profile_holding,
+    Account, AgentType, BUILT_IN, Binding, Bindings, BoundWhere, BuiltIn, CLAUDE_DIR, CONFIG_FILE,
+    Channel, Clash, Deleting, HOME, Minted, Pairing, Picked, Profile, ProfileFacts, ProfileRecord,
+    Profiles, Saving, Settled, Unbound, bind_profile_here, binding_uuid, bound_where,
+    create_profile, create_profile_holding, delete_profile, load_profile, logins_held,
+    profile_arrived, profiles, profiles_as_saved, settle, this_device_called, update_profile,
+    update_profile_holding,
 };
 pub use pull_requests::{
-    Merging, PullRequest, Rollup, Standing, Unfinished, Wrapping, check_rollup,
-    conversation_on_pull_request, merges, merging, other_conversation_on_pull_request,
-    pull_request, pull_request_numbered, pull_request_repo, pull_requests,
-    record_another_pull_request, record_check_rollup, record_merging, record_pull_request,
-    record_standing, rollups, stack, standing, unfinished_pull_requests,
+    Merging, PullRequest, Rollup, Standing, Unfinished, Unforged, Wrapping, check_rollup,
+    conversation_on_pull_request, land_on_no_forge, merges, merging,
+    other_conversation_on_pull_request, pull_request, pull_request_numbered, pull_request_repo,
+    pull_requests, record_another_pull_request, record_check_rollup, record_merging,
+    record_pull_request, record_standing, rollups, stack, standing, unfinished_pull_requests,
 };
 pub use push::{
     PushSubscription, Subscribing, VapidKeys, forget_subscription, push_subscriptions,
@@ -216,16 +219,17 @@ pub use set_additions::{
     carried_sets, conversation_additions, set_additions, take_off_set,
 };
 pub use shares::{Share, record_share, record_share_comment, share, share_commented};
+pub use skill_packs::{attach_skill_pack_to_draft, detach_skill_pack_from_draft, skill_packs};
 pub use slices::{
     Cell, MOST_A_SLICE_IS, Marks, Renaming, Rows, STAYS_BEHIND, Slice, carried_tables, land, slice,
 };
 pub use steers::{
-    PickedPairing, Recorded, RecordedPairing, Scratch, SteerAddition, SteerRecord, SteerUpgrade,
-    scratch,
+    LatestSteer, PickedPairing, Recorded, RecordedPairing, Scratch, SteerAddition, SteerRecord,
+    SteerUpgrade, latest_steer, scratch,
 };
 pub use stops::{
     Decision, Stopped, Stopping, ask_to_stop, asked_to_stop, clear_stop, forget_stop,
-    signed_out_on, stop, stop_as_asked, stop_signed_out, stopped,
+    signed_out_on, stop, stop_as_asked, stop_signed_out, stop_undriven, stopped,
 };
 pub use transcripts::{append_transcript, transcript, transcript_after};
 pub use transfers::{
@@ -236,10 +240,11 @@ pub use unseen::{see_conversation, stamp_unseen};
 pub use waits::{WaitHeld, Waits};
 pub use wrap_up::{
     Finished, Narrowing, WAITED_ON, WaitingOn, addressed_comments, batch_over,
-    conflict_fix_attempts, finish_wrap_up, fix_attempts, forget_addressed_comments,
-    forget_every_addressed_comment, forget_fix_attempts, forget_narrowing, most_fix_attempts,
-    narrowed_to_checks, narrowing, record_addressed_comments, record_conflict_fix_attempt,
-    record_fix_attempt, review_over, settle_wrap_up, unsettle_wrap_up, wrap_up_settled,
+    conflict_fix_attempts, finish_merged_wrap_up, finish_wrap_up, fix_attempts,
+    forget_addressed_comments, forget_every_addressed_comment, forget_fix_attempts,
+    forget_narrowing, most_fix_attempts, narrowed_to_checks, narrowing, record_addressed_comments,
+    record_conflict_fix_attempt, record_fix_attempt, review_over, settle_wrap_up, unsettle_wrap_up,
+    wrap_up_settled, wrap_up_would_finish,
 };
 
 /// A Set as the store holds it: what was asked plus the identity the server
@@ -267,6 +272,12 @@ pub struct StoredSet {
 /// Nothing here ever rewrites a stored body. It is the record of what was
 /// asked, and a Verkstead that can read it again later should still find it as
 /// it was written.
+///
+/// The Set is much the larger variant, which is what the size lint is about —
+/// a proposal grew when it gained the Directions it offers. Left as it is: on a
+/// Timeline it already rides in a box of its own, and a stored body is read
+/// one Set at a time.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asked {
     /// The Set, as the agent sent it.
@@ -621,6 +632,19 @@ pub async fn unresolved(
 /// raised because the Response is stored by the time this runs, and failing the
 /// submission now would leave a waiting agent holding a Set that has in fact been
 /// answered.
+///
+/// **And a pick that arrives after the interview that proposed is over informs
+/// nothing**, which is [`Directing::NotGrilling`]. What says the interview is
+/// over is a move on the Timeline above the Set: the Conversation went
+/// somewhere, so the session that put the proposal up has been seen out and the
+/// Direction the work is being built as is settled. A pick landing then would
+/// write over it — see [`pick_direction`], whose upsert is *latest pick wins*
+/// while a round is still being had.
+///
+/// **The Timeline rather than the state**, because what state an interview runs
+/// in is its Process's to declare and no column holds it (ADR-0030, *Process*):
+/// a Set was asked at a position, and anything that moved the Conversation since
+/// is past it.
 async fn accept_proposal(
     pool: &SqlitePool,
     set_id: i64,
@@ -630,7 +654,34 @@ async fn accept_proposal(
         return Ok(Directing::NoSuchConversation);
     };
 
+    if moved_since(pool, set_id).await? {
+        return Ok(Directing::NotGrilling);
+    }
+
     pick_direction(pool, conversation_id, direction).await
+}
+
+/// Whether the Conversation has moved since Set `set_id` was put to the human —
+/// see [`accept_proposal`], which is the one caller.
+async fn moved_since(pool: &SqlitePool, set_id: i64) -> Result<bool> {
+    let moved: (bool,) = sqlx::query_as(
+        "SELECT EXISTS (
+                   SELECT 1
+                   FROM timeline_events m
+                   JOIN set_events s ON s.set_id = ?
+                   JOIN timeline_events a ON a.id = s.event_id
+                   WHERE m.conversation_id = a.conversation_id
+                     AND m.kind = ?
+                     AND m.id > a.id
+               )",
+    )
+    .bind(set_id)
+    .bind(conversations::MOVED)
+    .fetch_one(pool)
+    .await
+    .with_context(|| format!("reading whether a Conversation moved since set {set_id}"))?;
+
+    Ok(moved.0)
 }
 
 /// What became of locking a Set unanswered.
@@ -1115,6 +1166,10 @@ async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     // declared in `config.yaml`, which this crate has never heard of — see
     // [`mcp_servers`].
     mcp_servers::apply_schema(pool).await?;
+
+    // And the Skill Packs each of them asks its sessions to be given, beside
+    // those servers and for their reasons — see [`skill_packs`].
+    skill_packs::apply_schema(pool).await?;
 
     // And what the human picked to add to the work from a Question Set's sheet,
     // which hangs off the Set it was picked on as an Answer's file does — see

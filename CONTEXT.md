@@ -80,8 +80,9 @@ there, as a **Clonable Repo**, and the other sends the human to the machine.
 _Avoid_: project, codebase, checkout
 
 **Author**:
-Who a Repo's work is committed and pushed as: a git name, an email and, where
-GitHub is in use, a token — the human's own name on the work, where an **Agent
+Who a Repo's work is committed and pushed as: a git name, an email and a token
+for each enabled **Forge** it is used on — one token per Forge per Author — the
+human's own name on the work, where an **Agent
 Profile** is the account the agent runs under, and the two are picked
 independently. Keyed by a uuid, with an optional display name that falls back to
 the git name: the uuid is what a Repo records and what every device of a cluster
@@ -103,10 +104,13 @@ close**: every harness login names its account, and a Profile whose memory is
 shared carries the transcripts of every Repo it worked on, so keeping two
 Authors apart takes a Profile per Author, its memory not shared across them —
 said rather than refused. And everything Verkstead itself does on a Repo —
-every `gh` call, every fetch and push of its own, the GitHub repository
+every call it makes on that Repo's Forge, every fetch and push of its own,
+the GitHub repository
 **Create repo** makes — authenticates as that Author's token, through the
 credential helper publishing already hands one to; an Author with no token
-leaves git to the host's own credentials. A **Share** is published as its Repo's
+for the Repo's Forge leaves git to the host's own credentials and the Forge
+unasked, which the wrap-up and `verkstead done` read as the Forge out of reach
+— no login the machine happens to hold ever stands in. A **Share** is published as its Repo's
 Author too, the gist and the comment linking it alike, and an Author with no
 token refuses the publish rather than lending it another's.
 **Refused rather than mixed.** Repointing a Repo is refused while a Conversation
@@ -153,7 +157,7 @@ foot, the way the Repo dropdown carries its two presses. Every Author of the
 cluster is a row of it and of every picker, wherever it was made, with no
 machine on it; two with one name and email are two rows until the human removes
 one. Add, edit and Remove are writes on the device pressed, a token verified
-there with that device's `gh`, and the others pull them. The onboarding wizard
+there through that Forge's own plugin, and the others pull them. The onboarding wizard
 asks for one. The first start moves a single `git_author` and `github_token`
 into the list as that one Author, and records every Repo as its, unregistered
 ones included, so no Repo is ever without one.
@@ -354,6 +358,10 @@ those three are said — and nowhere else: the state word already says where the
 work is. Offered on the picker
 only once its stage has landed, as an agent type is offered only once it can
 launch the real thing. See ADR-0020.
+**From the plugins roadmap on a Process is a Plugin**: its states, each running
+an **Activity**, its transitions from each **Outcome**, its roles, the directions
+it offers and its words all declared in the manifest, the five above bundled as
+Plugins of that shape and a sixth installed. See ADR-0030.
 _Avoid_: mode, kind, type, workflow, flow, template, Direction (that is how
 Develop's building is run, and is picked inside it)
 **Rank**:
@@ -1585,11 +1593,11 @@ What a language *is* to Verkstead: **data**, in one grammar, saying a label for
 the settings page, the manifests that detect it in a Repo, the variables a
 session is given, and the **capabilities** it names. Seven ship — Rust and
 C/C++, which compile, the four **package stores**, Go, Node, Python and
-.NET, and the JVM, whose one entry is Maven and Gradle — and there is nothing special about any of them: the built-ins are a YAML file embedded in the
-binary, written the way an installer writes one, so they are the grammar's own
-worked examples rather than a second shape nobody ever sees. **One entry per
+.NET, and the JVM, whose one entry is Maven and Gradle — and there is nothing special about any of them: the built-ins are the `language` entries of six
+built-in **Plugins**, written the way an installer writes one, so they are the
+grammar's own worked examples rather than a second shape nobody ever sees. **One entry per
 ecosystem rather than per tool**, which is what makes Node six tools, Python
-four and the JVM two: what one box on the settings page turns off is every tool that installs
+four and the JVM two: what one plugin's tick turns off is every tool that installs
 from one registry.
 **Data rather than behaviour.** A descriptor cannot say a command to run: a
 settings file that started programs would be one whose sandbox somebody then
@@ -1609,11 +1617,12 @@ in `config.yaml` is that same grammar again, and each entry goes into the
 built-in of its name one key at a time — so changing one variable still gets
 every later fix to the rest, and a variable set to `null` is taken **out**. An
 entry naming a language Verkstead has never heard of is a descriptor in its own
-right: on by default, with its variables in the next session and its box on the
-settings page, and no release needed to put it there. **The file only**, there
-being no descriptor editor: `enabled` and `size` are keys of the same entry and
-the only two the settings page ever writes, which is what lets one save write
-the whole of `config.yaml` without taking an installer's own keys away. Absent
+right: on by default, with its variables in the next session and a row of its
+own on the Plugins page, and no release needed to put it there. **The file
+only**, there being no descriptor editor: `enabled` and `size` are keys of the
+same entry, read once into a Language plugin's record, and the settings page
+writes no key of any entry, so a save of it never takes an installer's own
+keys away. Absent
 `enabled` is on and absent `size` is 10G — 30G for Rust, whose sccache has
 always been started at that — so a language nobody has said anything about is
 one that works and one whose stores are held to something. `rust_build_cache`, where Rust's two used to
@@ -1657,13 +1666,24 @@ working build cache to one mistyped variable is the worse experience for not
 having checked. What was written stays written, exactly as it was typed,
 because a save from the settings page writes the whole file and an entry
 nothing could read is still text somebody is about to fix — and while it is
-there the **Build caches** part of the Sandbox pane draws that language's box off with the
-reason under it, naming the variable where a variable is what was
-refused and saying to take that name out of the entry — the list the sandbox
-sets itself grows, so a name written by hand to get a value the sandbox now says
-is the ordinary way an entry stops loading — and saying which of the two became
-of it.
-_Avoid_: language plugin, language definition, toolchain, language config
+there that language's plugin's row carries the reason as its trouble, naming
+the variable where a variable is what was refused and saying to take that name
+out of the entry — the list the sandbox sets itself grows, so a name written by
+hand to get a value the sandbox now says is the ordinary way an entry stops
+loading — and saying which of the two became of it.
+**A descriptor is a Language Plugin's**: the `language` entry of its
+`provides:` list, in the grammar above (`docs/plugins.md`'s *Language*), the
+seven shipping as six built-in Plugins with Rust and C/C++ sharing one for
+their Compile Server, and an installer's `languages:` entry merging over the
+language of its name. A plugin's entry is refused by field where an
+installer's falls back, and cannot hold `enabled` or `size`, which are the
+installation's. A Language plugin's tick on the Plugins page is its
+languages' switch, cluster-wide, in place of a Build caches box, and its
+declared `size` setting, drawn in its pane, their size — an installer's own
+language's included, drawn as a plugin of its own from `config.yaml`, under a
+uuid derived from its name, on every device whose file has the entry. See
+ADR-0030.
+_Avoid_: language definition, toolchain, language config
 
 **Build Cache**:
 One directory of Verkstead's own that every Sandbox gets writable, so what a
@@ -1692,10 +1712,10 @@ and `%LOCALAPPDATA%\Verkstead\Cache` on Windows, the local rather than the
 roaming application data because a compiled crate follows nobody between
 machines. The packaged unit says `/var/cache/verkstead`); which languages a
 Sandbox gets at all, and how big each one's stores may grow, is the human's, in
-the workbench settings — a row per descriptor under **Build caches**: its
-box, and on every one that has a store of its own a link saying what the store
-holds against its size, which opens the size, a Clear and the rest (C/C++'s
-link saying instead that its objects are Rust's sccache's). It is kept under those sizes
+the workbench settings — each language's Language plugin, cluster-wide: its
+tick on the Plugins page, and in its pane the size and, for every language
+with a store of its own, what the store holds against it, its directories and
+a Clear (C/C++'s saying instead that its objects are Rust's sccache's). It is kept under those sizes
 by sccache for the compiled half and by the **Sweep** for the rest. The one control
 there that only ever *closes* a hole — the **Sandbox
 Configuration** beside it opens them, and does so only for what somebody typed.
@@ -2905,6 +2925,10 @@ the later of this device's now and one past the stamp it holds for the record,
 so a device whose clock runs behind never has its own edit reverted by the next
 pull. Removed records are kept, never pruned: the deletion stamp is what tells a
 device that was off when the removal happened that its edit stays removed.
+**The installed Plugins are the one exception**
+([ADR-0030](docs/adr/0030-plugins.md)): a plugin's uuid is its author's, so
+installing a removed one again makes its record again, and the merge for that
+kind keeps the newest write, a removal included.
 _Avoid_: mirror (the home-device model this replaces), synced row, tombstone
 (which is a Conversation that moved away; this is a deletion stamp)
 
@@ -3137,9 +3161,9 @@ wizard is the page), setup mode, install wizard, onboarding flow, skip
 
 **Components**:
 A settings card, and the pane behind it, for what Verkstead installs onto
-this machine after the wizard has done its one pass — the place a harness
-added later will live, and today the one row that is there: the **Annex**,
-reading *Linux development (WSL)* on a Windows machine (ADR-0024). The row
+this machine after the wizard has done its one pass, and today the one row
+that is there: the **Annex**, reading *Linux development (WSL)* on a Windows
+machine (ADR-0024). The row
 carries its status — running or stopped, the release it runs, the disk it
 takes — **Install** where there is none, which is the wizard's own install run
 started from here, and **Update**, which moves both nixpkgs inputs — NixOS-WSL
@@ -3241,8 +3265,103 @@ rather than whatever the machine or the account happens to keep. That path is
 they were installed in where it cannot, which is the whole of the difference: a
 session is put inside a Skill by the prompt it is started on, which names it
 above the Brief, and what a prompt names is where the file really is. What the
-account keeps under its own skills is not reachable at all.
+account keeps under its own skills is not reachable at all. **Grouped in Skill
+Packs**, and named `<pack>/<skill>` everywhere one is named: Verkstead's own are
+the pack `verkstead`, so a session is sent to
+`/verkstead/skills/verkstead/grilling/SKILL.md` — see **Skill Pack**, and
+ADR-0030.
 _Avoid_: prompt, instructions, plugin, workflow file
+
+**Plugin**:
+One directory with a `plugin.yaml` at its root, which is how Verkstead is
+extended and, from the plugins roadmap on, how it is made: a harness, a
+Process, a Forge, a Language, an Activity and a pack of Skills are each one,
+the ones Verkstead ships are Plugins of the same shape bundled inside the
+binary, and a human installs their own from a git URL or a local directory.
+Declarative first — the manifest says who it is, by a **uuid** that is its
+identity, a display name, an author and a semantic version, the **dependencies**
+it needs by uuid and version specifier, what it **provides**, a list each of one
+**Category**, the **capabilities** it asks for and the settings fields it
+wants drawn — and a **wasm component** where a piece is code, run by
+wasmtime over a WIT interface whose version the manifest names. Always *wasm
+component*, never a bare *component*: **Components** is the settings card for
+what Verkstead installs onto a machine, a different thing on the same page. Installed into
+`plugins/` under the Data Directory, tracked as a Replicated record so the
+cluster has it, enabled or disabled by its checkbox on the **Plugins** page,
+and listed there with its trouble where it failed to load or a dependency is
+missing, disabled or outdated, which stops nothing else. Its code runs on the host beside the server, with what the human
+granted at **Install** and nothing more, and never inside a Sandbox. See
+ADR-0030.
+_Avoid_: extension, module, add-on, integration, package, mod
+
+**Category**:
+Which of the six kinds of thing a Plugin provides an entry is: **Agent**, a
+harness; **Process**; **Forge**; **Language**, a Descriptor; **Activity**;
+**Skills**, a Skill Pack. One Plugin may provide several, across several
+Categories, and is listed once. The viewer draws every Category from the data
+its manifest declares and a Plugin ships no viewer code.
+_Avoid_: kind, type, plugin type, slot
+
+**Activity**:
+What a Process's state runs: a wasm component the server drives, started with
+the Conversation's facts and its Timeline, handed events, lent sessions — one
+launched under a named Skill and role, waited on for its Done signal — the
+Forge, Question Sets of Verkstead's own, Timeline notices, the Worktree's git
+facts and the Repo's committed files, a task placed by platform, a roadmap's
+chain to join, and the capabilities its manifest asked for — starting a
+**Conversation** among them — and ending in one of the **Outcomes** its
+manifest declares. Stateless across a restart: started again with the same
+facts, it works out where it was from them and from the files in the Repo,
+which stay the truth. Six are Verkstead's — the interview, one session,
+follow-up rounds, the wrap-up with its declared watchers, the backlog runner
+and the stage runner, each a component of the built-in Activities plugin — and
+a Plugin may bring one of its own.
+_Avoid_: step, stage, phase, task, runner, driver, handler
+
+**Outcome**:
+How an Activity ends, by one of the names its manifest declares; what a
+Process's transitions map to a state, every one of them, or the Process is
+refused by `verkstead plugin check` and by the loader alike.
+_Avoid_: result, exit code, event, transition, status
+
+**Forge**:
+Where a Repo's pull requests live, as a Plugin says it: the hosts it covers
+and the ones the human adds for a self-hosted instance, the **noun** it uses —
+pull request, merge request — which the viewer says wherever a Repo on it is
+drawn, the credential helper's username for git inside the Sandbox, the CLI
+tool and token variable to lend a session, and the **capabilities** it has —
+checks, review, publish, stacks, create — a wrap-up watcher over an absent one
+being settled at once. A Repo is on the Forge whose hosts its remote names,
+and on none where none match, which is a Repo with no wrap-up. An Author holds
+one token per Forge. GitHub is the one Verkstead ships, a wasm component over
+HTTP since `gh` left the server; GitLab is the demonstration written against it.
+_Avoid_: git host, provider, remote, backend, SCM, platform
+
+**Pull request**:
+What a Forge holds a branch's work in for review and merging: the documents'
+word for it, whatever the Forge calls it. **The screen says what the Forge
+says** — the noun the Repo's Forge declares, *merge request* on one that calls
+it that, with its article and plural — on the pinned card, the pane, the
+Target field's placeholder, the Share row, Steer's notes and the push
+notification; a Repo on GitHub reads *pull request*, and a Repo on no Forge
+has none and says *No forge*.
+**A session opens one with `verkstead pull-request open`**, which asks the
+Repo's Forge as the Repo's Author for a draft, records it on the Conversation
+and prints where it is: no Skill names a Forge's own tool to open one, so a
+Skill reads the same on every Forge. Refused where the branch is not pushed,
+where the Author holds no token for that Forge, or where the Repo is on none.
+_Avoid_: PR, merge request (in the documents)
+
+**Skill Pack**:
+A directory of Skills a Plugin provides, named `<pack>/<skill>` and mounted
+read-only at `/verkstead/skills/<pack>/<skill>/` in every session that has it;
+Verkstead's thirteen are one pack named `verkstead`. A Process or an Activity
+names the Skill it runs by that path, and a pack is **attachable** to a
+Conversation from the Attach menu the way an MCP server is, its Skills
+mounted and listed in the prompt beside the servers — said, as ADR-0021 has a
+server said, rather than found; what an account keeps under its own skills is
+still not reachable at all.
+_Avoid_: skill set, skill library, skills folder, plugin skills
 
 **Brief**:
 The editable markdown document a round of a Conversation starts from, and the
@@ -3671,7 +3790,7 @@ back.
 where to send somebody now, and whatever was already sent goes on standing where
 it was.
 This is Verkstead's own write to GitHub rather than a session's, so it happens as
-the configured token and never as whatever login the host's `gh` has — a
+the configured token and never as a login the machine happens to hold — a
 Verkstead with no token configured refuses instead of falling back.
 _Avoid_: upload, hosting, sharing (the Share is the file; publishing is what is
 done with it), gist link (the gist is where it went, not what it is)
@@ -4239,21 +4358,23 @@ tooltip and hint (the card holds markdown, not a line), caption
 **Agent Profile**:
 A coding-agent account Verkstead can run a session under: an agent type, the
 account itself, the models that account can run, and a name where there is
-anything for one to tell apart. **The account's shape is its type's**, rather
-than one shape every Profile is assumed to have — Claude Code's is the directory
-and config file pair at `~/.claude` / `~/.claude.json`, and every backend after
-it keeps its whole account under one relocatable home — Codex's at `~/.codex`,
-Grok Build's at `~/.grok`, the Antigravity CLI's at `~/.gemini`, found where it
-holds `antigravity-cli/`, and OpenCode's at neither, opencode keeping no
+anything for one to tell apart. **The agent type is a harness's id** — a
+built-in's word, `claude`, or a plugin's uuid — and **the account is the
+labelled paths that harness declares**, rather than one shape every Profile is
+assumed to have: Claude Code's is two declared paths, the directory and config
+file pair at `~/.claude` / `~/.claude.json`, and every built-in after it keeps
+its whole account under one declared home — Codex's at `~/.codex`, Grok Build's
+at `~/.grok`, the Antigravity CLI's at `~/.gemini`, found where it holds
+`antigravity-cli/`, and OpenCode's at neither, opencode keeping no
 dot-directory of its own: its home is the directory its XDG config and data
-directories sit inside. Whichever it is, a session is given a **Built Root**
-made out of that one account and no other, never the account whole, which is
-what keeps accounts separate. A type is offered
-to the human only once it can launch the real thing: one that cannot would be a
-lie in a picker, so the form offers Claude, Codex, Grok Build, OpenCode and the
-Antigravity CLI, and
-a Profile of a type whose stage has not landed is one saved over the API until
-it does. Picking a type on the form asks for that type's own account paths.
+directories sit inside. A plugin harness declares its own (ADR-0030, *Agent*).
+Whichever it is, a session is given a **Built Root** made out of that one
+account and no other, never the account whole, which is what keeps accounts
+separate. A harness is offered to the human only once this Verkstead can launch
+it: the form offers the harnesses the server lists, and picking one asks for the
+paths it declares, a field apiece, labelled as it labels them. A Profile naming
+a harness this Verkstead has not got — a plugin installed on the device that
+saved it — is read like any other, drawn **broken**, and offered on no picker.
 **A Claude account nobody has run yet is made by its save** — the directory,
 and the config file as an empty object, each where the directory it goes in is
 already there — because the login that would make them is made under a Profile,
@@ -4815,11 +4936,21 @@ work, the wrap-up's review — of which a Conversation fixes the ones its
 **Process** uses before the work starts: all three for Develop, the second and
 third for Review and Tinker, the second alone for Investigate and Fix Merge
 Issues. They are roles rather than kinds of Pairing: the same Profile, even the
-same model, may fill all three. The first line between them is planning
-against building: the grilling session's tail — writing the handoff, the backlog
-or the roadmap — is the Grilling Pairing's, and the Implementation Pairing
-drives what builds. Distinct accounts are why an inline implementation is a
-fresh session rather than the grilling session carrying on.
+same model, may fill all three.
+
+**Which roles there are is the Process's** (2026-11-22): each declares them in
+its manifest by name and label, marks the one that **builds**, and says which
+of them offer the row that runs no session — see
+[ADR-0030](docs/adr/0030-plugins.md), *Process*. These three are what the five
+Verkstead ships declare, and nothing but a plugin's Process names anything else;
+a role is a word from the store up, so a name nobody has used before is a role
+with a Pairing memory of its own the first time something is picked for it.
+
+The first line between the three roles is planning against building: the
+grilling session's tail — writing the handoff, the backlog or the roadmap — is
+the Grilling Pairing's, and the Implementation Pairing drives what builds.
+Distinct accounts are why an inline implementation is a fresh session rather
+than the grilling session carrying on.
 
 The second line is reviewing against fixing. The Review Pairing reaches exactly
 one kind of session — the wrap-up's review, including the fresh one that runs
@@ -4970,9 +5101,14 @@ for it, carried as a block on a Question Set. What can end a grilling rather
 than continue it — no button anywhere ends one. Ordinary grilling Sets carry
 none, and at most one Proposal is ever in flight.
 
-A Set carrying a Proposal is drawn with the Direction chooser on it: all three
-Directions offered every time, the recommendation marked and never preselected,
-the rationale beside them, and the chooser itself saying what picking does.
+A Set carrying a Proposal is drawn with the Direction chooser on it: the
+Directions its interview offers — all three unless the Process declares fewer
+(Set 1765, Q27), stamped on the Proposal as `offers` by the server as the Set
+arrives — the recommendation marked and never preselected, the rationale beside
+them, and the chooser itself saying what picking does. One Direction offered is
+no chooser at all: a tick that accepts the Proposal with it. A recommendation,
+a pick or a Done signal over a Direction not offered is refused, naming the
+ones that are.
 Picking a Direction accepts the Proposal. **Every other way of answering sends
 it back**: an answer in the human's own words, questions left open, anything
 without a pick. That is how the human disagrees, and it is the whole way back.
@@ -5598,7 +5734,7 @@ pull request itself — its draft flag, its description — is touched.
 
 **And a Fix Merge Issues walks the chain around it**, where the other Processes
 take the one pull request they were pointed at. The Repo's open pull requests
-are read through `gh` once and the **stack** assembled out of that answer, both
+are read off the Forge once and the **stack** assembled out of that answer, both
 ways from what was named — a base that is another open pull request's head, a
 head that is another's base — as far as the chain goes; a fork is no link, its
 head being in another repository, and neither is a branch two pull requests sit
@@ -5612,7 +5748,7 @@ neighbours are watched, and a press pointed straight at one of them meets the
 Conversation that took *it* up — refused where it is still at work, and closed
 where it has finished, exactly as a lone pull request's holder is. A lone pull
 request finds a chain of itself, and nothing is said about a stack there is
-none of — but a `gh` that would not answer the question is said, that and a
+none of — but a Forge that would not answer the question is said, that and a
 lone pull request leaving the same record otherwise and nothing walking a
 second time.
 
@@ -5844,16 +5980,22 @@ _Avoid_: retry, remedy, restart (that is the server's), continue, unblock
 **Steer**:
 The human saying where the work goes, from wherever it has got to: a row in the
 Conversation's own menu beside **Stop**, and a form over one question — where
-does this go? Targets are **Grilling**, **Implementing**, **Wrapping**,
-**Investigating**, **Follow-up** and **Done** — the states the work is done in,
-Investigating among them because a question about the work can arise in any
-state and it takes a brief the way Follow-up does; Draft and Closed are
-not among them, each having a way in of its own. **What state it was steered
-from is written down beside the Steer**, because one target reads it back:
-Investigating ends in the state it left rather than at Done — see
-**Investigating**. So is **what each checkout was already holding uncommitted**,
-for the same target and the same ending: what the investigation wrote comes out
-on the way back to work, and what the human had left half done stays.
+does this go? **The targets are the states the Conversation's Process marks as
+taking one** (2026-11-23), each with the kind of brief it takes, and beside them
+**Done**, which is Verkstead's own and a word no Process declares, and **Close**,
+which is on every form at all. The five Verkstead ships mark the states the work
+is done in — **Grilling**, **Implementing**, **Wrapping**, **Follow-up** and
+**Investigating**, the last of them among the targets because a question about
+the work can arise in any state and it takes a brief the way Follow-up does —
+and each marks only the states it has, so an Investigate's form is its
+Investigating alone and a Review's offers no Grilling. Draft and Closed are
+never targets, each having a way in of its own. **What state it was steered
+from is written down beside the Steer**, because a **detour** reads it back: a
+state marked as one ends in the state it left rather than at Done — see
+**Investigating**, which is the detour all five of them mark. So is **what each
+checkout was already holding uncommitted**, for every detour and the same
+ending: what its session wrote comes out on the way back to work, and what the
+human had left half done stays.
 Sources are every state there
 is — a Draft nothing has run in, a run in flight, work Verkstead has finished
 with — because a steer is the human stepping outside the pipeline's path rather
@@ -6144,7 +6286,7 @@ that one is waiting on is somebody resolving a conflict rather than GitHub
 finishing something.
 
 A condition of Wrapping rather than a state, exactly as *blocked on you* is a
-condition of an active state: the Lifecycle is untouched, and the only thing
+condition of an active state: the state word is untouched, and the only thing
 stored is the mark saying the line has been written. What it is drawn from is
 the wrap-up's own settle facts and the sessions register, read together every
 time they are asked.
@@ -6175,7 +6317,7 @@ settles. So two Stages finishing close together are let in one at a time, in the
 order their tasks finished, and the first one *joining* releases nobody.
 
 A condition of Implementing rather than a state, drawn exactly as *Waiting on
-checks* is drawn one state later: the Lifecycle is untouched, nothing is pushed
+checks* is drawn one state later: the state word is untouched, nothing is pushed
 to any device, and the run holds its registration across the whole wait, so a
 held Stage is one being driven rather than one standing still. The hold itself is
 stored nowhere — it is a task of the running server, so a restart is holding
@@ -6213,14 +6355,14 @@ check by name, with its own mark and a link to its run.
 
 Never guessed at. A pull request nothing has asked GitHub about has no rollup,
 and neither has one in a repository with no CI — *not known* is a third thing
-beside green and red, exactly as it is for the watcher meeting a `gh` that will
-not answer, and what a card with no rollup draws is no icon.
+beside green and red, exactly as it is for the watcher meeting a Forge that
+will not answer, and what a card with no rollup draws is no icon.
 _Avoid_: status, CI (the word here is checks), green as a state name, one check
 (the rollup is the whole suite)
 
 **Mergeable**:
 Whether GitHub can merge a pull request into its base as it stands, asked of the
-same `gh` call the **check rollup** comes back in and written down per pull
+same call the **check rollup** comes back in and written down per pull
 request. A branch its base has moved under conflicts without anybody having
 touched it, and nothing lands after that — so being mergeable is one of the
 things a wrap-up waits on before it reaches Done, one settlement per pull
@@ -6229,7 +6371,7 @@ request beside the checks and the comments.
 Three answers and each is its own thing: *mergeable* settles it, *conflicting*
 puts it back to waiting, and *unknown* — which is what GitHub says while it is
 still working the answer out — changes nothing at all and is written down
-nowhere, exactly as a `gh` that will not answer about the checks is. So what
+nowhere, exactly as a Forge that will not answer about the checks is. So what
 stands about a pull request is the last thing GitHub actually said about it.
 
 **A conflicting pull request has a session sent at it**, the way a failed check
@@ -6263,10 +6405,12 @@ one pull request per repository and is the paragraph above.
 **And the extension is asked for before anything is sent at a stack.** `gh
 stack` is a separate install and a session's `gh` runs under a home of
 Verkstead's own, so the host having it says nothing about what a session would
-find: it is asked by running it in the environment a session gets, and a
-Sandbox without it stops the run with a Notice naming the extension and the one
-command that installs it — before a go is spent, rather than after two sessions
-have failed at their first command. Nothing else about the wrap-up stops with
+find: it is asked by **looking for the directory it would be in** under that
+home — an extension of a command-line tool being a directory inside the tool's
+own data directory, and the server running no `gh` of its own to ask with — and
+a Sandbox without it stops the run with a Notice naming the extension and the
+one command that installs it, before a go is spent rather than after two
+sessions have failed at their first command. Nothing else about the wrap-up stops with
 it: the checks and the merge are read and written down on that same poll, so
 what the human comes back to says where the stack had got to.
 

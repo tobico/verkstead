@@ -51,7 +51,13 @@
 //! `crates/render/src/onboarding.rs`, which carries the rows and the distro and
 //! no prose at all.
 
-import type { Dependency, DependencyState, Distro } from "../api/types";
+import type {
+  Dependency,
+  DependencyState,
+  Distro,
+  HarnessInstall,
+} from "../api/types";
+import { harness } from "../harnesses";
 
 /// One row's instruction, on one operating system.
 ///
@@ -91,7 +97,7 @@ export type Instruction = {
 };
 
 /// One operating system's answers: what the tab is called, and an instruction
-/// for each of the nine rows.
+/// for each row it knows by name.
 ///
 /// Where a session looks is not among them. That was a sentence per tab naming
 /// the fixed list a session's `PATH` used to be; a session's `PATH` is now the
@@ -101,9 +107,14 @@ export type Guide = {
   /// What the tab is called.
   title: string;
 
-  /// One instruction per row. Every row, on every OS: a tab with a gap in it is
-  /// a row somebody is left staring at.
-  rows: Record<Dependency, Instruction>;
+  /// One instruction per row that is not a harness. Every row, on every OS: a
+  /// tab with a gap in it is a row somebody is left staring at.
+  rows: Record<"Sandbox" | "Git" | "Gh" | "Wsl", Instruction>;
+
+  /// And one per harness built into the server, by its id. A plugin's
+  /// harness is not here, Codex's included, its instruction being what its
+  /// manifest declares for the machine the server is on — see [`declared`].
+  harnesses: Record<BuiltIn, Instruction>;
 
   /// And what every command on this tab wants first, where they all want the
   /// same thing.
@@ -126,7 +137,15 @@ export type Guide = {
   /// line, and a sentence rather than an instruction, because there is nothing
   /// here to run.
   about?: string;
+
+  /// And what a Linux tab installs npm with, which a plugin harness that npm
+  /// carries is told it wants first — the same words the built-ins' npm lines
+  /// say on that tab.
+  node?: string;
 };
+
+/// The harnesses built into Verkstead, by the ids the wire spells them as.
+type BuiltIn = "Claude" | "Grok" | "OpenCode" | "Agy";
 
 /// The nine tabs, in the order they are drawn — the order
 /// `verkstead_render::Distro` is written in, which is the two Macs beside each
@@ -459,16 +478,15 @@ export const GUIDES: Record<Distro, Guide> = {
             "first.",
         },
       },
+      Gh: { command: "brew install gh" },
+      Wsl: WSL_ELSEWHERE,
+    },
+
+    harnesses: {
       Claude: CLAUDE_ON_A_MAC,
-      Codex: {
-        command: "brew install --cask codex",
-        note: "A cask rather than a formula.",
-      },
       Grok: GROK_UNIX,
       OpenCode: { command: "brew install opencode" },
       Agy: AGY_ON_A_MAC,
-      Gh: { command: "brew install gh" },
-      Wsl: WSL_ELSEWHERE,
     },
   },
 
@@ -506,23 +524,6 @@ export const GUIDES: Record<Distro, Guide> = {
           "opens the same dialog.",
       },
 
-      Claude: CLAUDE_ON_A_MAC,
-
-      // Neither a script nor a package this machine can use: the npm the other
-      // Unix tabs install it from wants a node this Mac has no package manager
-      // to fetch, and the cask beside it is Homebrew's.
-      Codex: {
-        link: "https://github.com/openai/codex/releases",
-        note:
-          "Codex has no installer script, and the other tabs' package needs " +
-          "npm. Put the binary in ~/.local/bin, which is on every Mac " +
-          "session's PATH.",
-      },
-
-      Grok: GROK_UNIX,
-      OpenCode: OPENCODE_ON_INTEL,
-      Agy: AGY_ON_A_MAC,
-
       Gh: {
         link: "https://github.com/cli/cli/releases",
         note:
@@ -530,6 +531,15 @@ export const GUIDES: Record<Distro, Guide> = {
           "~/.local/bin, which is on every Mac session's PATH.",
       },
       Wsl: WSL_ELSEWHERE,
+    },
+
+    harnesses: {
+
+      Claude: CLAUDE_ON_A_MAC,
+
+      Grok: GROK_UNIX,
+      OpenCode: OPENCODE_ON_INTEL,
+      Agy: AGY_ON_A_MAC,
     },
   },
 
@@ -546,16 +556,18 @@ export const GUIDES: Record<Distro, Guide> = {
           "once from a terminal opened with Run as administrator.",
       },
       Git: { command: "winget install --id Git.Git" },
+      Gh: { command: "winget install --id GitHub.cli" },
+      Wsl: WSL_ON_WINDOWS,
+    },
+
+    harnesses: {
       Claude: orElse(
         CLAUDE_NATIVE_WINDOWS,
         windowsNpm("@anthropic-ai/claude-code"),
       ),
-      Codex: windowsNpm("@openai/codex"),
       Grok: GROK_WINDOWS,
       OpenCode: OPENCODE_WINDOWS,
       Agy: AGY_WINDOWS,
-      Gh: { command: "winget install --id GitHub.cli" },
-      Wsl: WSL_ON_WINDOWS,
     },
   },
 
@@ -569,85 +581,99 @@ export const GUIDES: Record<Distro, Guide> = {
           "session looks along the machine's profile.",
       ),
       Git: nixos("git"),
+      Gh: nixos("gh"),
+      Wsl: WSL_ELSEWHERE,
+    },
+
+    harnesses: {
       Claude: orElse(CLAUDE_NATIVE, nixos("claude-code")),
-      Codex: nixos("codex"),
       Grok: GROK_UNIX,
       OpenCode: nixos("opencode"),
       Agy: AGY_UNIX,
-      Gh: nixos("gh"),
-      Wsl: WSL_ELSEWHERE,
     },
   },
 
   Ubuntu: {
     title: "Ubuntu",
+    node: "sudo apt install nodejs npm",
     rows: {
       Sandbox: { command: "sudo apt install bubblewrap" },
       Git: { command: "sudo apt install git" },
+      Gh: { command: "sudo apt install gh" },
+      Wsl: WSL_ELSEWHERE,
+    },
+
+    harnesses: {
       Claude: orElse(
         CLAUDE_NATIVE,
         npm("@anthropic-ai/claude-code", "sudo apt install nodejs npm"),
       ),
-      Codex: npm("@openai/codex", "sudo apt install nodejs npm"),
       Grok: GROK_UNIX,
       OpenCode: opencodeFromNpm("sudo apt install nodejs npm"),
       Agy: AGY_UNIX,
-      Gh: { command: "sudo apt install gh" },
-      Wsl: WSL_ELSEWHERE,
     },
   },
 
   Fedora: {
     title: "Fedora",
+    node: "sudo dnf install nodejs npm",
     rows: {
       Sandbox: { command: "sudo dnf install bubblewrap" },
       Git: { command: "sudo dnf install git" },
+      Gh: { command: "sudo dnf install gh" },
+      Wsl: WSL_ELSEWHERE,
+    },
+
+    harnesses: {
       Claude: orElse(
         CLAUDE_NATIVE,
         npm("@anthropic-ai/claude-code", "sudo dnf install nodejs npm"),
       ),
-      Codex: npm("@openai/codex", "sudo dnf install nodejs npm"),
       Grok: GROK_UNIX,
       OpenCode: opencodeFromNpm("sudo dnf install nodejs npm"),
       Agy: AGY_UNIX,
-      Gh: { command: "sudo dnf install gh" },
-      Wsl: WSL_ELSEWHERE,
     },
   },
 
   Debian: {
     title: "Debian",
+    node: "sudo apt install nodejs npm",
     rows: {
       Sandbox: { command: "sudo apt install bubblewrap" },
       Git: { command: "sudo apt install git" },
+      Gh: { command: "sudo apt install gh" },
+      Wsl: WSL_ELSEWHERE,
+    },
+
+    harnesses: {
       Claude: orElse(
         CLAUDE_NATIVE,
         npm("@anthropic-ai/claude-code", "sudo apt install nodejs npm"),
       ),
-      Codex: npm("@openai/codex", "sudo apt install nodejs npm"),
       Grok: GROK_UNIX,
       OpenCode: opencodeFromNpm("sudo apt install nodejs npm"),
       Agy: AGY_UNIX,
-      Gh: { command: "sudo apt install gh" },
-      Wsl: WSL_ELSEWHERE,
     },
   },
 
   Arch: {
     title: "Arch",
+    node: "sudo pacman -S npm",
     rows: {
       Sandbox: { command: "sudo pacman -S bubblewrap" },
       Git: { command: "sudo pacman -S git" },
+      Gh: { command: "sudo pacman -S github-cli" },
+      Wsl: WSL_ELSEWHERE,
+    },
+
+    harnesses: {
       Claude: orElse(
         CLAUDE_NATIVE,
         npm("@anthropic-ai/claude-code", "sudo pacman -S npm"),
       ),
-      Codex: npm("@openai/codex", "sudo pacman -S npm"),
       Grok: GROK_UNIX,
       OpenCode: opencodeFromNpm("sudo pacman -S npm"),
       Agy: AGY_UNIX,
-      Gh: { command: "sudo pacman -S github-cli" },
-      Wsl: WSL_ELSEWHERE,
     },
   },
 
@@ -655,6 +681,7 @@ export const GUIDES: Record<Distro, Guide> = {
   /// command that would be wrong on the machine it was pasted into.
   OtherLinux: {
     title: "Other Linux",
+    node: "install your distribution's nodejs and npm",
     rows: {
       Sandbox: {
         note:
@@ -663,6 +690,15 @@ export const GUIDES: Record<Distro, Guide> = {
           "switched off.",
       },
       Git: { note: "Install your distribution's git package." },
+      Gh: {
+        note:
+          "Install your distribution's GitHub CLI package, which is gh or " +
+          "github-cli.",
+      },
+      Wsl: WSL_ELSEWHERE,
+    },
+
+    harnesses: {
       Claude: orElse(
         CLAUDE_NATIVE,
         npm(
@@ -670,16 +706,9 @@ export const GUIDES: Record<Distro, Guide> = {
           "install your distribution's nodejs and npm",
         ),
       ),
-      Codex: npm("@openai/codex", "install your distribution's nodejs and npm"),
       Grok: GROK_UNIX,
       OpenCode: opencodeFromNpm("install your distribution's nodejs and npm"),
       Agy: AGY_UNIX,
-      Gh: {
-        note:
-          "Install your distribution's GitHub CLI package, which is gh or " +
-          "github-cli.",
-      },
-      Wsl: WSL_ELSEWHERE,
     },
   },
 };
@@ -710,11 +739,111 @@ function theAccount(directory: string | null): Instruction {
   return { ...bare, command: `${bare.command} --data-dir "${directory}"` };
 }
 
+/// What a plugin's harness is told, out of what its manifest declares: the
+/// package a tab's own package manager carries it as, said the way that tab
+/// says a built-in's — see [`packaged`] — or else the commands that install
+/// it, the link to its own instructions, or, where it declares none of those,
+/// that it has to be found by hand.
+///
+/// **Read for the platform the server is on.** A manifest's install is, so
+/// another platform's tab has only what this one's says to show; and it is
+/// what the run would have run, which is what this screen is the by-hand
+/// version of.
+function declared(
+  install: HarnessInstall | null | undefined,
+  distro: Distro,
+  name: string,
+): Instruction {
+  const commands = install?.commands ?? [];
+  // A web page and nothing else, as the server reads a manifest's: what is
+  // drawn here is a link the human presses, and a plugin is not to put one in
+  // front of them that runs anything.
+  const link = /^https?:\/\//i.test(install?.instructions ?? "")
+    ? (install?.instructions ?? undefined)
+    : undefined;
+
+  const byPackage = install ? packaged(install, distro, name, link) : undefined;
+
+  if (byPackage !== undefined) {
+    return byPackage;
+  }
+
+  if (commands.length === 0 && link === undefined) {
+    return { note: "Its plugin doesn't say how to install it." };
+  }
+
+  return {
+    // A line apiece, as the run takes them: joined with `&&`, a comment ending
+    // one would swallow the rest, and Windows PowerShell has no `&&` at all.
+    ...(commands.length > 0 ? { command: commands.join("\n") } : {}),
+    ...(link !== undefined ? { link } : {}),
+    note: "As its plugin declares it for the machine Verkstead runs on.",
+  };
+}
+
+/// A plugin harness's package, as `distro`'s tab says a built-in's: npm's
+/// with the tab's own node line, a formula or a cask on the Mac with a
+/// Homebrew, the nixpkgs attribute on NixOS — or `undefined` where the
+/// manifest names none this tab installs from.
+///
+/// **And the Intel Mac's sentence**, where it names a Homebrew one: Homebrew
+/// has dropped that Mac, so what is left is the binary its own instructions
+/// offer, in the directory every Mac session looks in — the words the
+/// server's run says on the row.
+function packaged(
+  install: HarnessInstall,
+  distro: Distro,
+  name: string,
+  link: string | undefined,
+): Instruction | undefined {
+  switch (distro) {
+    case "MacOs":
+      if (install.cask) {
+        return {
+          command: `brew install --cask ${install.cask}`,
+          note: "A cask rather than a formula.",
+        };
+      }
+      return install.brew
+        ? { command: `brew install ${install.brew}` }
+        : undefined;
+
+    case "MacOsIntel":
+      return install.cask || install.brew
+        ? {
+            ...(link !== undefined ? { link } : {}),
+            note:
+              `${name} installs with Homebrew, which no longer supports Intel ` +
+              "Macs. Put its binary in ~/.local/bin, which every Mac session " +
+              "looks in.",
+          }
+        : undefined;
+
+    case "Windows":
+      return install.npm ? windowsNpm(install.npm) : undefined;
+
+    case "NixOs":
+      return install.nix ? nixos(install.nix) : undefined;
+
+    case "Ubuntu":
+    case "Fedora":
+    case "Debian":
+    case "Arch":
+    case "OtherLinux": {
+      const node = GUIDES[distro].node;
+      return install.npm && node !== undefined
+        ? npm(install.npm, node)
+        : undefined;
+    }
+  }
+}
+
 /// The instruction for one row on one tab, as this machine reads it.
 ///
-/// The written-down answer for every row but two — see [`theAccount`], which is
-/// the row this server has a word about, and [`WSL_RESTART`], which is what the
-/// WSL row is told on a machine whose `state` says its restart is still owed.
+/// The written-down answer for every row but three — see [`theAccount`], which
+/// is the row this server has a word about, [`WSL_RESTART`], which is what the
+/// WSL row is told on a machine whose `state` says its restart is still owed,
+/// and a plugin's harness, which is [`declared`].
 export function instructionFor(
   distro: Distro,
   dependency: Dependency,
@@ -725,7 +854,20 @@ export function instructionFor(
     return WSL_RESTART;
   }
 
-  return distro === "Windows" && dependency === "Sandbox"
-    ? theAccount(directory)
-    : GUIDES[distro].rows[dependency];
+  if (distro === "Windows" && dependency === "Sandbox") {
+    return theAccount(directory);
+  }
+
+  const guide = GUIDES[distro];
+
+  if (Object.hasOwn(guide.rows, dependency)) {
+    return guide.rows[dependency as keyof Guide["rows"]];
+  }
+
+  if (Object.hasOwn(guide.harnesses, dependency)) {
+    return guide.harnesses[dependency as BuiltIn];
+  }
+
+  const entry = harness(dependency);
+  return declared(entry?.install, distro, entry?.name ?? "It");
 }

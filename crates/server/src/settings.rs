@@ -13,10 +13,14 @@
 //!
 //! ```yaml
 //! author_tokens:
-//!   3f2c9a4e-8d1b-4c7a-9e2f-5b6d7c8e9f01: ghp_...
+//!   3f2c9a4e-8d1b-4c7a-9e2f-5b6d7c8e9f01:
+//!     b357e557-3716-4ea6-a3a8-d904c92c5eac: ghp_...
 //! mcp_headers:
 //!   9c1d7e52-4b3a-5f08-8e6d-2a7c0b9f3e14:
 //!     Authorization: Bearer ...
+//! plugin_secrets:
+//!   0b6f6b7e-5c3a-4d0e-9a51-2f7d8c1e4a90:
+//!     token: glpat-...
 //! ```
 //!
 //! and `config.yaml` is the one that could be read over anybody's shoulder:
@@ -114,11 +118,12 @@
 //! and because a descriptor is the sort of thing somebody hand-edits — see
 //! [`crate::build_cache`] for what Rust's entry switches.
 //!
-//! `enabled` and `size` are keys of the same entry and the only two the
-//! settings page ever writes, so an installer's own keys survive a save. And an
-//! entry nothing here could read survives one too, as the text it was written
-//! in: the language falls back to the descriptor Verkstead ships, the settings
-//! page says why, and the file is still the installer's to fix.
+//! `enabled` and `size` are keys of the same entry, taken up once into the
+//! record of the Language plugin it is drawn as, and the settings page writes
+//! no key of any entry, so an installer's own survive a save. And an entry
+//! nothing here could read survives one too, as the text it was written in:
+//! the language falls back to the descriptor Verkstead ships, its plugin's
+//! row says why, and the file is still the installer's to fix.
 //!
 //! `rust_build_cache` is where Rust's two used to be said, and it is **read
 //! and never written**: a `config.yaml` from before the map says exactly what
@@ -138,7 +143,7 @@
 //! Two numbers, because there are two limits and both are in force:
 //! `roadmap_stages` is how many stages of one roadmap may be under way together,
 //! three where nobody has said otherwise — see [`AtOnce`], and
-//! [`crate::stages::next_stage`], which is handed it at every start — and
+//! [`crate::continuing::begin`], which holds every start to it — and
 //! `conversations` is how many Conversations take a place across the **whole
 //! server**, whatever roadmap or Process they belong to, four where nobody has
 //! said otherwise. The second sits beside the first so that one roadmap cannot
@@ -270,6 +275,16 @@ struct Held {
     /// And whether the log has been told about an `mcp_servers:` key nothing
     /// reads any more.
     ignoring_servers_said: AtomicBool,
+
+    /// And what the built-in Language plugins' records say of their
+    /// languages — see [`Settings::holding_plugin_languages`]. `None` until
+    /// they first are.
+    plugin_languages: RwLock<Option<crate::languages::Held>>,
+
+    /// And the languages the installed Language plugins loaded here provide —
+    /// see [`Settings::holding_installed_languages`]. Empty until a load has
+    /// read them.
+    installed_languages: RwLock<Vec<(String, crate::languages::Provided)>>,
 }
 
 /// Every Data Directory's held lists, so that every handle on one directory
@@ -393,6 +408,48 @@ impl Settings {
             .mcp_servers
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(servers);
+    }
+
+    /// Hold `held` as what the built-in Language plugins' records say — which
+    /// languages are unticked, and the size each was saved at — for
+    /// [`Settings::config`] to lay beside whatever `config.yaml` says.
+    ///
+    /// **And from then on a built-in language's `enabled` and `size` in
+    /// `config.yaml` are not read**: the plugin's tick is its switch and its
+    /// `size` setting its size, cluster-wide — see
+    /// [`crate::replicating::plugins::taken_up`] and
+    /// [`crate::languages::configured`].
+    pub fn holding_plugin_languages(&self, held: crate::languages::Held) {
+        *self
+            .held
+            .plugin_languages
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(held);
+    }
+
+    /// Hold the languages the installed Language plugins loaded here provide,
+    /// each beside its plugin's uuid, in the order they were installed — what
+    /// the next [`crate::replicating::plugins::held`] lays beside the
+    /// built-ins'. Set by every load, so a plugin unticked or in trouble takes
+    /// its languages with it.
+    pub fn holding_installed_languages(
+        &self,
+        installed: Vec<(String, crate::languages::Provided)>,
+    ) {
+        *self
+            .held
+            .installed_languages
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = installed;
+    }
+
+    /// And those languages, as the last load left them.
+    pub fn installed_languages(&self) -> Vec<(String, crate::languages::Provided)> {
+        self.held
+            .installed_languages
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Forget the declarations held, as a new start of the server would.
@@ -519,6 +576,15 @@ impl Settings {
             config.mcp_servers = servers;
         }
 
+        // And which built-in languages are off, and at what size, out of
+        // their plugins' records.
+        config.plugin_languages = self
+            .held
+            .plugin_languages
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+
         // The table's Authors over the file's, once there are any held: the
         // file was emptied of them as they were taken up, so an `authors:` key
         // in it now is a hand-edit nothing reads.
@@ -544,18 +610,23 @@ impl Settings {
 
         let secrets = authors
             .iter()
-            .any(|recorded| recorded.holds_token)
+            .any(|recorded| !recorded.holds_tokens.is_empty())
             .then(|| self.secrets());
 
         config.awaited = authors
             .iter()
-            .filter(|recorded| recorded.holds_token)
-            .filter(|recorded| {
+            .flat_map(|recorded| {
+                recorded
+                    .holds_tokens
+                    .iter()
+                    .map(move |forge| (recorded.author.id(), forge.as_str()))
+            })
+            .filter(|(id, forge)| {
                 secrets
                     .as_ref()
-                    .is_some_and(|secrets| secrets.author_token(recorded.author.id()).is_none())
+                    .is_some_and(|secrets| secrets.author_token_on(id, forge).is_none())
             })
-            .map(|recorded| recorded.author.id().to_owned())
+            .map(|(id, forge)| (id.to_owned(), forge.to_owned()))
             .collect();
 
         config.authors = authors
@@ -830,19 +901,43 @@ impl Settings {
     /// **A file nothing can parse is an error** rather than a file of nothing
     /// to write the token into: written back from nothing, it would lose
     /// whatever else the human kept in it.
+    #[cfg(test)]
     pub(crate) fn setting_author_token(
         &self,
         id: &str,
         token: Option<String>,
     ) -> std::io::Result<()> {
+        self.setting_author_token_on(id, crate::plugins::built_in::GITHUB, token)
+    }
+
+    /// The same for the token of the Author `id` for the Forge `forge`.
+    pub(crate) fn setting_author_token_on(
+        &self,
+        id: &str,
+        forge: &str,
+        token: Option<String>,
+    ) -> std::io::Result<()> {
         let secrets = Self::parsed(&self.secrets_path(), Secrets::read)
             .ok_or_else(|| std::io::Error::other("secrets.yaml won't parse"))?;
 
-        if token.is_none() && secrets.author_token(id).is_none() {
+        if token.is_none() && secrets.author_token_on(id, forge).is_none() {
             return Ok(());
         }
 
-        self.save_secrets(&secrets.with_author_token(id, token))
+        self.save_secrets(&secrets.with_author_token_on(id, forge, token))
+    }
+
+    /// And every token of the Author `id` taken away, for its removal — an
+    /// error where the file will not parse, for the token's reason.
+    pub(crate) fn clearing_author_tokens(&self, id: &str) -> std::io::Result<()> {
+        let secrets = Self::parsed(&self.secrets_path(), Secrets::read)
+            .ok_or_else(|| std::io::Error::other("secrets.yaml won't parse"))?;
+
+        if secrets.author_tokens_of(id).is_empty() {
+            return Ok(());
+        }
+
+        self.save_secrets(&secrets.without_author_tokens(id))
     }
 
     /// Set the header values of the declaration whose uuid is `server` in
@@ -862,6 +957,25 @@ impl Settings {
         }
 
         self.save_secrets(&secrets.with_mcp_headers_of(server, values))
+    }
+
+    /// Set the `secret` settings of the plugin whose uuid is `plugin` in
+    /// `secrets.yaml`, or take them away with `None`, every other secret as it
+    /// stands — and an error where the file will not parse, for the token's
+    /// reason — see [`Settings::setting_author_token`].
+    pub(crate) fn setting_plugin_secrets(
+        &self,
+        plugin: &str,
+        values: Option<BTreeMap<String, String>>,
+    ) -> std::io::Result<()> {
+        let secrets = Self::parsed(&self.secrets_path(), Secrets::read)
+            .ok_or_else(|| std::io::Error::other("secrets.yaml won't parse"))?;
+
+        if values.is_none() && secrets.plugin_secrets_of(plugin).is_none() {
+            return Ok(());
+        }
+
+        self.save_secrets(&secrets.with_plugin_secrets_of(plugin, values))
     }
 
     /// What the settings file at `path` says read by `read`, nothing written
@@ -1080,17 +1194,28 @@ pub struct Secrets {
     #[serde(default, skip_serializing)]
     github_token: Option<String>,
 
-    /// The GitHub token of each Author, by the Author's uuid: what a session on
-    /// a Repo of that Author is given as `GH_TOKEN`, and what a host-side `gh`
-    /// about such a Repo authenticates as. Empty where no Author holds one.
+    /// The tokens of each Author, by the Author's uuid and then by the uuid
+    /// of the Forge plugin each is for — **one token per Forge per Author**
+    /// (ADR-0030, *Forge*; ADR-0025). The built-in GitHub's is what a session
+    /// on a Repo of that Author is given as `GH_TOKEN`, and what a host-side
+    /// `gh` about such a Repo authenticates as. Empty where no Author holds
+    /// one.
+    ///
+    /// **A file from before held one token per Author**, a string under the
+    /// uuid, which was GitHub's: it reads as the built-in GitHub's, and the
+    /// next write is in the shape above — see [`per_forge`].
     ///
     /// Keyed by the uuid the way `mcp_headers` below is keyed by a server's
-    /// name, and for its reason: the Author itself is in `config.yaml`, which
-    /// is what says which Authors there are, and this holds the one part of it
-    /// that may not be read back. An Author with no token simply has nothing
-    /// here. Sorted, so that what a save writes is the same file twice over.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    author_tokens: BTreeMap<String, String>,
+    /// name, and for its reason: the Author itself is a record, which is what
+    /// says which Authors there are, and this holds the one part of it that
+    /// may not be read back. An Author with no token simply has nothing here.
+    /// Sorted, so that what a save writes is the same file twice over.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "per_forge"
+    )]
+    author_tokens: BTreeMap<String, BTreeMap<String, String>>,
 
     /// And the password of the local account a Windows session runs as, or
     /// `None` on a machine where the elevated verb has not been run — which is
@@ -1140,6 +1265,14 @@ pub struct Secrets {
     /// twice over.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     mcp_headers: BTreeMap<String, BTreeMap<String, String>>,
+
+    /// And the values of the `secret` settings each installed Plugin declares,
+    /// by the plugin's uuid and then by the setting's key — where MCP header
+    /// values go, and for their reason (ADR-0030, Set 1769, Q43). The plugin's
+    /// record carries a digest of each, never the value, and nothing here is
+    /// returned to the viewer, which learns only whether one is set.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    plugin_secrets: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Secrets {
@@ -1159,11 +1292,7 @@ impl Secrets {
             github_token: secrets.github_token.and_then(blank_is_nothing),
             // A token emptied by hand is an Author with none, as a header
             // emptied by hand is a header nothing is sent in.
-            author_tokens: secrets
-                .author_tokens
-                .into_iter()
-                .filter_map(|(id, token)| Some((id, blank_is_nothing(token)?)))
-                .collect(),
+            author_tokens: headers_kept(secrets.author_tokens),
             session_account_password: secrets.session_account_password.and_then(blank_is_nothing),
             // And the headers with the blanks taken out of them: a value
             // somebody emptied by hand is a header nothing is sent in, and a
@@ -1172,11 +1301,19 @@ impl Secrets {
             // that a file written by hand and a file written by the page read
             // alike.
             mcp_headers: headers_kept(secrets.mcp_headers),
+            // The same of a plugin's secrets: one emptied by hand is unset.
+            plugin_secrets: headers_kept(secrets.plugin_secrets),
         })
     }
 
-    /// These secrets with the GitHub token of the Author `id` replaced: `token`
-    /// as it was typed, or `None` where the human cleared it.
+    /// These secrets with the built-in GitHub's token of the Author `id`
+    /// replaced — see [`Secrets::with_author_token_on`].
+    pub fn with_author_token(&self, id: &str, token: Option<String>) -> Secrets {
+        self.with_author_token_on(id, crate::plugins::built_in::GITHUB, token)
+    }
+
+    /// These secrets with the token of the Author `id` for the Forge `forge`
+    /// replaced: `token` as it was typed, or `None` where the human cleared it.
     ///
     /// On the secrets that are already there rather than on nothing, because
     /// what a save writes is the whole file — see
@@ -1186,13 +1323,32 @@ impl Secrets {
     /// Whitespace is nothing, as it is on the way in — see [`blank_is_nothing`].
     /// A token pasted with the newline that came with it is the ordinary case,
     /// and one that was only spaces is a cleared field spelled another way.
-    pub fn with_author_token(&self, id: &str, token: Option<String>) -> Secrets {
+    pub fn with_author_token_on(&self, id: &str, forge: &str, token: Option<String>) -> Secrets {
         let mut author_tokens = self.author_tokens.clone();
+        let tokens = author_tokens.entry(id.to_owned()).or_default();
 
         match token.and_then(blank_is_nothing) {
-            Some(token) => author_tokens.insert(id.to_owned(), token),
-            None => author_tokens.remove(id),
+            Some(token) => tokens.insert(forge.to_owned(), token),
+            None => tokens.remove(forge),
         };
+
+        // An Author left holding none is not written at all, which is what a
+        // hand-written file with none for it reads as.
+        if tokens.is_empty() {
+            author_tokens.remove(id);
+        }
+
+        Secrets {
+            author_tokens,
+            ..self.clone()
+        }
+    }
+
+    /// And these secrets with every token of the Author `id` taken away, which
+    /// is what removing the Author does.
+    pub fn without_author_tokens(&self, id: &str) -> Secrets {
+        let mut author_tokens = self.author_tokens.clone();
+        author_tokens.remove(id);
 
         Secrets {
             author_tokens,
@@ -1294,6 +1450,33 @@ impl Secrets {
         }
     }
 
+    /// And these secrets with the `secret` settings of the plugin whose uuid
+    /// is `plugin` replaced: `values` by key, or `None` where every one was
+    /// cleared or the plugin removed — every other plugin's as it stands. What
+    /// a save of a plugin's pane and the copying of a member's values write.
+    pub fn with_plugin_secrets_of(
+        &self,
+        plugin: &str,
+        values: Option<BTreeMap<String, String>>,
+    ) -> Secrets {
+        let mut plugin_secrets = self.plugin_secrets.clone();
+
+        match values.map(|values| {
+            values
+                .into_iter()
+                .filter_map(|(key, value)| Some((key, blank_is_nothing(value)?)))
+                .collect::<BTreeMap<_, _>>()
+        }) {
+            Some(values) if !values.is_empty() => plugin_secrets.insert(plugin.to_owned(), values),
+            _ => plugin_secrets.remove(plugin),
+        };
+
+        Secrets {
+            plugin_secrets,
+            ..self.clone()
+        }
+    }
+
     /// The whole of `secrets.yaml` as these secrets write it: an empty text
     /// where nothing is set — see [`Settings::save_secrets`].
     ///
@@ -1307,9 +1490,23 @@ impl Secrets {
         }
     }
 
-    /// The GitHub token of the Author `id`, or `None` where it holds none.
+    /// The built-in GitHub's token of the Author `id`, or `None` where it holds
+    /// none — what a session's `GH_TOKEN` is, while GitHub is the one Forge a
+    /// session is lent a tool for.
     pub fn author_token(&self, id: &str) -> Option<&str> {
-        self.author_tokens.get(id).map(String::as_str)
+        self.author_token_on(id, crate::plugins::built_in::GITHUB)
+    }
+
+    /// The token of the Author `id` for the Forge `forge`, or `None` where it
+    /// holds none.
+    pub fn author_token_on(&self, id: &str, forge: &str) -> Option<&str> {
+        self.author_tokens.get(id)?.get(forge).map(String::as_str)
+    }
+
+    /// Every token the Author `id` holds, by the uuid of the Forge each is
+    /// for — empty where it holds none.
+    pub fn author_tokens_of(&self, id: &str) -> BTreeMap<String, String> {
+        self.author_tokens.get(id).cloned().unwrap_or_default()
     }
 
     /// And the session account's password, or `None` where the elevated verb
@@ -1338,6 +1535,12 @@ impl Secrets {
         self.mcp_headers.get(server)
     }
 
+    /// And every `secret` setting kept for the plugin whose uuid is `plugin`,
+    /// by key, or `None` where none is.
+    pub fn plugin_secrets_of(&self, plugin: &str) -> Option<&BTreeMap<String, String>> {
+        self.plugin_secrets.get(plugin)
+    }
+
     /// Whether anything at all is configured here, which is what says a save
     /// writes a file rather than empties one.
     ///
@@ -1350,9 +1553,13 @@ impl Secrets {
             author_tokens,
             session_account_password,
             mcp_headers,
+            plugin_secrets,
         } = self;
 
-        !author_tokens.is_empty() || session_account_password.is_some() || !mcp_headers.is_empty()
+        !author_tokens.is_empty()
+            || session_account_password.is_some()
+            || !mcp_headers.is_empty()
+            || !plugin_secrets.is_empty()
     }
 }
 
@@ -1397,7 +1604,15 @@ pub struct Config {
     /// this file nor written to it, but laid beside it by
     /// [`Settings::config`]. See [`Config::token_awaited`].
     #[serde(skip)]
-    awaited: BTreeSet<String>,
+    awaited: BTreeSet<(String, String)>,
+
+    /// What the built-in Language plugins' records say of their languages,
+    /// once they are held — never read from this file nor written to it, but
+    /// laid beside it by [`Settings::config`]. `None` before then, when each
+    /// language's `enabled` and `size` here are still its own. See
+    /// [`crate::languages::configured`].
+    #[serde(skip)]
+    plugin_languages: Option<crate::languages::Held>,
 
     /// And how the shared Rust build cache is set: whether sessions get one at
     /// all, and how big its compiled half may grow — see [`crate::build_cache`].
@@ -1428,9 +1643,9 @@ pub struct Config {
     /// `enabled` and `size`, and this map wins where both are written — see
     /// [`Config::languages`], which is where the two are put together.
     ///
-    /// **The page writes `enabled` and `size` and nothing else.** A save sends
-    /// the whole file, so what keeps an installer's own keys — and, once a
-    /// descriptor will not load, the entry nothing could read — is
+    /// **The page writes nothing here.** A save sends the whole file, so what
+    /// keeps an installer's own entries — and, once a descriptor will not load,
+    /// the entry nothing could read — is
     /// [`Config::keeping_what_the_page_never_drew`], said at the endpoint over
     /// what the file already holds.
     #[serde(default, skip_serializing_if = "Languages::is_empty")]
@@ -1450,8 +1665,8 @@ pub struct Config {
 
     /// And how much Verkstead runs at once: how many stages of one roadmap may be
     /// under way together, and how many Conversations take a place across the
-    /// whole server — see [`AtOnce`], [`crate::stages::next_stage`], which is
-    /// handed both numbers at every start, and [`crate::places`], which counts the
+    /// whole server — see [`AtOnce`], [`crate::continuing::begin`], which holds
+    /// every start to both numbers, and [`crate::places`], which counts the
     /// second at every look.
     ///
     /// Written the way the two above it are: an absent key, an absent file and one
@@ -1665,6 +1880,7 @@ impl Config {
             // dropped — see [`authors_kept`].
             authors: authors_kept(config.authors),
             awaited: BTreeSet::new(),
+            plugin_languages: None,
             rust_build_cache: RustBuildCache {
                 enabled: config.rust_build_cache.enabled,
                 size: config.rust_build_cache.size.and_then(blank_is_nothing),
@@ -1710,7 +1926,6 @@ impl Config {
     #[allow(clippy::too_many_arguments)]
     pub fn of(
         author: Option<Author>,
-        languages: Languages,
         cleanup: Cleanup,
         at_once: AtOnce,
         conflict_resolution: ConflictResolution,
@@ -1729,18 +1944,18 @@ impl Config {
             // installer's descriptor keys are.
             authors: author.into_iter().collect(),
             awaited: BTreeSet::new(),
+            plugin_languages: None,
             // And nothing for the key the map replaced: the two keys the page
             // draws of Rust are in `languages` below now, so writing this one
             // as well would leave a second opinion about them in the file. A
             // save is what migrates it, and the reading half is what keeps an
             // install that wrote one working until somebody presses anything.
             rust_build_cache: RustBuildCache::default(),
-            // The two keys the page writes, per language it was given, and only
-            // those two: the rest of an entry is an installer's. What keeps
-            // their descriptors — and an entry the page was never given at all
-            // — is [`Config::keeping_what_the_page_never_drew`], which puts the
-            // file underneath this.
-            languages,
+            // And no languages: every one of them is a Language plugin's now,
+            // switched and sized on the Plugins page, and an entry in the file
+            // is an installer's alone — see
+            // [`Config::keeping_what_the_page_never_drew`], which keeps them.
+            languages: Languages::default(),
             // As the page set it: both switches written down, and each duration
             // only where somebody typed one — see [`CleanupStep::of`], where an
             // empty box is the default asked for back rather than a duration of
@@ -1817,8 +2032,19 @@ impl Config {
     /// device's `secrets.yaml` yet — it travels from whichever member holds
     /// one (ADR-0028). Working as that Author without it was turned down, and
     /// so was the host's own login in its place (ADR-0025).
+    ///
+    /// The built-in GitHub's token, which is the one a Repo's Author is asked
+    /// for while GitHub is the Forge every matched Repo is on — see
+    /// [`Config::token_awaited_on`] for any other.
     pub(crate) fn token_awaited(&self, id: &str) -> bool {
-        self.awaited.contains(id)
+        self.token_awaited_on(id, crate::plugins::built_in::GITHUB)
+    }
+
+    /// And the same of the Author's token for the Forge `forge`.
+    pub(crate) fn token_awaited_on(&self, id: &str, forge: &str) -> bool {
+        self.awaited
+            .iter()
+            .any(|(author, awaited)| author == id && awaited == forge)
     }
 
     /// The Author a Repo recorded as `recorded` is committed and pushed as:
@@ -1869,6 +2095,17 @@ impl Config {
         secrets.author_token(author.id())
     }
 
+    /// And the one they work as on the Forge `forge`, which is the same
+    /// reading for any Forge: one token per Forge per Author (ADR-0030).
+    pub(crate) fn token_of_on<'s>(
+        &self,
+        author: &Author,
+        secrets: &'s Secrets,
+        forge: &str,
+    ) -> Option<&'s str> {
+        secrets.author_token_on(author.id(), forge)
+    }
+
     /// The config a **Keeper** writes for its **Annex** before the Annex first
     /// starts: whose it is, and nothing else, so every other section reads as
     /// nobody having said. **No Author of its own**: the Annex is a linked
@@ -1906,6 +2143,12 @@ impl Config {
             self.rust_build_cache.size(),
         )
         .merged(&self.languages)
+    }
+
+    /// What the built-in Language plugins' records say of their languages,
+    /// where they are held — see [`Config::plugin_languages`].
+    pub fn plugin_languages(&self) -> Option<&crate::languages::Held> {
+        self.plugin_languages.as_ref()
     }
 
     /// And what the Cleanup is to do after an archiving, which is a trim at
@@ -2052,23 +2295,17 @@ impl Config {
     /// - `kept_by`, which the page has no field for either — the Keeper writes
     ///   it, and a save that dropped it would leave an Annex that has forgotten
     ///   who keeps it.
-    /// - the descriptor half of every `languages` entry. The page draws
-    ///   `enabled` and `size` and writes those two, so what the file already
-    ///   holds is kept underneath and what the page sent is written over it —
-    ///   which leaves an installer's label, manifests and variables exactly as
-    ///   they were written, and leaves an entry the page never drew at all
-    ///   untouched. Written over rather than merged, because the page's two
-    ///   keys are the page's word even when it sends neither: see
-    ///   [`Languages::under_the_page`]. An entry nothing could read is the
-    ///   furthest case of the same rule — it goes back as the text it was
-    ///   written in, that being the whole of what is left of it once it did not
-    ///   load, and it is still what the installer is about to go and fix.
+    /// - every `languages` entry, whole: each is an installer's, the page
+    ///   drawing none of them now that every language is a Language plugin's.
+    ///   An entry nothing could read goes back as the text it was written in,
+    ///   that being the whole of what is left of it once it did not load, and
+    ///   it is still what the installer is about to go and fix.
     /// - every Author but the one the Git section is about, which the page
     ///   sends alone.
     pub fn keeping_what_the_page_never_drew(mut self, kept: &Config) -> Config {
         self.session_path = kept.session_path.clone();
         self.kept_by = kept.kept_by.clone();
-        self.languages = kept.languages.under_the_page(&self.languages);
+        self.languages = kept.languages.clone();
 
         // And every Author the page did not draw, the one it did written over
         // its own entry where the file already has it and on the end where it
@@ -2397,9 +2634,9 @@ fn days_typed(days: String) -> Option<u32> {
 ///
 /// Two numbers, because there are two limits and both are in force: how many
 /// stages of **one roadmap** may be under way together — see
-/// [`crate::stages::next_stage`], which is handed it at every start — and how
+/// [`crate::continuing::begin`], which holds every start to it — and how
 /// many Conversations take a place across the **whole server**, whatever roadmap
-/// or Process they belong to, which the same reading is handed beside it and
+/// or Process they belong to, which the same start is held to beside it and
 /// [`crate::places`] counts at every look. ADR-0021 is where the three and the
 /// four came from, and why the second sits beside the first: one roadmap cannot
 /// take the whole server by default.
@@ -2603,14 +2840,28 @@ pub enum Unauthored {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recorded {
     author: Author,
-    holds_token: bool,
+
+    /// The Forges its record says a token is held for, by plugin uuid.
+    holds_tokens: BTreeSet<String>,
 }
 
 impl Recorded {
+    /// An Author whose record says a token is held for the built-in GitHub
+    /// where `holds_token`, and for nothing else.
     pub fn of(author: Author, holds_token: bool) -> Recorded {
+        let holds_tokens = match holds_token {
+            true => BTreeSet::from([crate::plugins::built_in::GITHUB.to_owned()]),
+            false => BTreeSet::new(),
+        };
+
+        Recorded::holding(author, holds_tokens)
+    }
+
+    /// And one whose record says a token is held for each of `holds_tokens`.
+    pub fn holding(author: Author, holds_tokens: BTreeSet<String>) -> Recorded {
         Recorded {
             author,
-            holds_token,
+            holds_tokens,
         }
     }
 
@@ -3422,6 +3673,36 @@ fn servers_kept(servers: Vec<McpServer>) -> Vec<McpServer> {
 /// looked up, so one left here by an edit to `config.yaml` is spent rather than
 /// wrong — and dropping it would be throwing away a value the human could not
 /// type again.
+/// `author_tokens` as a file holds it, in either shape: a map of Forge uuid to
+/// token under each Author, or — written before there was more than one Forge
+/// — the one token alone, which was the built-in GitHub's.
+fn per_forge<'de, D: serde::Deserializer<'de>>(
+    written: D,
+) -> Result<BTreeMap<String, BTreeMap<String, String>>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Held {
+        One(String),
+        PerForge(BTreeMap<String, String>),
+    }
+
+    let written: BTreeMap<String, Held> = Deserialize::deserialize(written)?;
+
+    Ok(written
+        .into_iter()
+        .map(|(author, held)| {
+            let tokens = match held {
+                Held::One(token) => {
+                    BTreeMap::from([(crate::plugins::built_in::GITHUB.to_owned(), token)])
+                }
+                Held::PerForge(tokens) => tokens,
+            };
+
+            (author, tokens)
+        })
+        .collect())
+}
+
 fn headers_kept(
     headers: BTreeMap<String, BTreeMap<String, String>>,
 ) -> BTreeMap<String, BTreeMap<String, String>> {
@@ -3492,8 +3773,8 @@ mod tests {
 
     use super::{
         AtOnce, AttachedServer, Author, Cleanup, CleanupStep, Config, ConflictResolution,
-        GitAuthor, HeaderValue, IgnoreRule, KeptBy, Languages, McpServer, Recorded, RuleTrouble,
-        Secrets, ServerTrouble, Settings, Signature, Unauthored, trouble_among, yaml,
+        GitAuthor, HeaderValue, IgnoreRule, KeptBy, McpServer, Recorded, RuleTrouble, Secrets,
+        ServerTrouble, Settings, Signature, Unauthored, trouble_among, yaml,
     };
 
     /// The Author the tests here write and read back, keyed `work` — any
@@ -3563,6 +3844,61 @@ mod tests {
             settings.secrets().session_account_password(),
             Some("Vk1-hunter2"),
             "clearing a token should not have taken the session account's password with it",
+        );
+    }
+
+    /// An installation from before held one token per Author: it reads as
+    /// the built-in GitHub's, for every Author, and the next write is in the
+    /// shape keyed by the Forge too — a second Forge's token set beside it.
+    #[test]
+    fn a_token_per_author_from_before_reads_as_githubs_and_is_written_per_forge() {
+        const GITHUB: &str = crate::plugins::built_in::GITHUB;
+        const GITEA: &str = "7a3d1f20-5b4e-4c8a-9e61-2d0f4b7c9a35";
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings::in_data_dir(dir.path());
+        std::fs::write(
+            settings.secrets_path(),
+            "author_tokens:\n  work: ghp_theworkone\n  home: ghp_thehomeone\n",
+        )
+        .unwrap();
+
+        let secrets = settings.secrets();
+        assert_eq!(
+            secrets.author_token_on("work", GITHUB),
+            Some("ghp_theworkone")
+        );
+        assert_eq!(
+            secrets.author_token_on("home", GITHUB),
+            Some("ghp_thehomeone")
+        );
+        assert_eq!(secrets.author_token_on("work", GITEA), None);
+
+        settings
+            .setting_author_token_on("work", GITEA, Some("gta_theworkone".to_owned()))
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(settings.secrets_path()).unwrap(),
+            format!(
+                "author_tokens:\n  home:\n    {GITHUB}: ghp_thehomeone\n  work:\n    \
+                 {GITEA}: gta_theworkone\n    {GITHUB}: ghp_theworkone\n"
+            ),
+        );
+
+        let secrets = settings.secrets();
+        assert_eq!(secrets.author_token("work"), Some("ghp_theworkone"));
+        assert_eq!(
+            secrets.author_token_on("work", GITEA),
+            Some("gta_theworkone")
+        );
+
+        // And an Author's every token goes with it, and nobody else's.
+        settings.clearing_author_tokens("work").unwrap();
+        assert!(settings.secrets().author_tokens_of("work").is_empty());
+        assert_eq!(
+            settings.secrets().author_token("home"),
+            Some("ghp_thehomeone")
         );
     }
 
@@ -4167,7 +4503,6 @@ mod tests {
             settings
                 .save_config(&Config::of(
                     None,
-                    Languages::default(),
                     Cleanup::default(),
                     AtOnce::default(),
                     ConflictResolution::Merge,
@@ -4218,7 +4553,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::of(Some("1".to_owned()), Some("2".to_owned()), false),
                 ConflictResolution::Merge,
@@ -4252,7 +4586,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::of(Some(String::new()), Some(String::new()), false),
                 ConflictResolution::Merge,
@@ -4463,7 +4796,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::of(Some("2".to_owned()), Some("6".to_owned()), false),
                 ConflictResolution::Merge,
@@ -4558,7 +4890,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Rebase,
@@ -4579,7 +4910,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -4661,7 +4991,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -4679,7 +5008,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -4800,7 +5128,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::of(
                     CleanupStep::of(false, Some("14".to_owned())),
                     CleanupStep::of(true, Some("2".to_owned())),
@@ -4840,7 +5167,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::of(
                     CleanupStep::of(true, Some(String::new())),
                     CleanupStep::of(false, Some("  ".to_owned())),
@@ -5092,7 +5418,6 @@ mod tests {
                     Some("Tobias Cohen".to_owned()),
                     Some("tobi@tobico.net".to_owned()),
                 ),
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -5131,7 +5456,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -5165,7 +5489,6 @@ mod tests {
                     Some("Cohen, Tobias: #1".to_owned()),
                     Some("tobi@tobico.net".to_owned()),
                 ),
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -5192,7 +5515,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 author(Some("Tobias Cohen".to_owned()), Some(String::new())),
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -5265,7 +5587,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 author(Some("Tobias Cohen".to_owned()), None),
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -5306,7 +5627,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 author(Some("Tobias Cohen".to_owned()), None),
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -5373,7 +5693,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -5396,7 +5715,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -5482,7 +5800,6 @@ mod tests {
 
         let page = Config::of(
             author(Some("Ada".to_owned()), Some("ada@example.com".to_owned())),
-            Languages::default(),
             Cleanup::default(),
             AtOnce::default(),
             ConflictResolution::Merge,
@@ -5562,7 +5879,6 @@ mod tests {
 
         let page = Config::of(
             author(Some("Ada".to_owned()), Some("ada@example.com".to_owned())),
-            Languages::default(),
             Cleanup::default(),
             AtOnce::default(),
             ConflictResolution::Merge,
@@ -5643,12 +5959,12 @@ mod tests {
     }
 
     /// And a save from the settings page leaves an installer's own descriptor
-    /// keys exactly as the file had them.
+    /// exactly as the file had it.
     ///
-    /// The page draws `enabled` and `size` and writes those two. Everything
-    /// else in an entry — the label, the manifests, the variables — is the
-    /// file's, and one request writes the whole of `config.yaml`, so a save
-    /// built out of what the page sent would take a language off the machine.
+    /// The page draws no language: every entry — the label, the manifests, the
+    /// variables — is the file's, and one request writes the whole of
+    /// `config.yaml`, so a save built out of what the page sent would take a
+    /// language off the machine.
     #[test]
     fn a_save_from_the_settings_page_keeps_the_descriptor_keys_it_never_drew() {
         let dir = tempfile::tempdir().unwrap();
@@ -5663,7 +5979,6 @@ mod tests {
 
         let page = Config::of(
             author(Some("Ada".to_owned()), Some("ada@example.com".to_owned())),
-            Languages::default(),
             Cleanup::default(),
             AtOnce::default(),
             ConflictResolution::Merge,
@@ -5724,10 +6039,6 @@ mod tests {
 
         let page = Config::of(
             None,
-            crate::languages::Languages::of_page([
-                (crate::languages::RUST.to_owned(), false, String::new()),
-                ("gleam".to_owned(), true, String::new()),
-            ]),
             Cleanup::default(),
             AtOnce::default(),
             ConflictResolution::Merge,
@@ -5750,11 +6061,6 @@ mod tests {
             "the entry the page could not be drawn from is still the installer's \
              own to fix: {written}",
         );
-        assert!(
-            !written.contains("enabled: false"),
-            "and nothing the page sent was written into it, there being no entry \
-             there that could be read to write it into: {written}",
-        );
 
         let languages = crate::languages::configured(&settings.config());
 
@@ -5768,7 +6074,7 @@ mod tests {
         );
         assert!(
             languages.get("gleam").unwrap().enabled(),
-            "while the language beside it took what the page sent",
+            "while the language beside it is as it was",
         );
     }
 
@@ -5871,7 +6177,6 @@ mod tests {
     fn config_saying(instructions: &str) -> Config {
         Config::of(
             None,
-            Languages::default(),
             Cleanup::default(),
             AtOnce::default(),
             ConflictResolution::Merge,
@@ -5949,7 +6254,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -6130,7 +6434,6 @@ mod tests {
         settings
             .save_config(&Config::of(
                 None,
-                Languages::default(),
                 Cleanup::default(),
                 AtOnce::default(),
                 ConflictResolution::Merge,
@@ -6595,7 +6898,6 @@ mod tests {
                 Some("T. Cohen".to_owned()),
                 Some("tobi@tobico.net".to_owned()),
             ),
-            Languages::default(),
             Cleanup::default(),
             AtOnce::default(),
             ConflictResolution::Merge,

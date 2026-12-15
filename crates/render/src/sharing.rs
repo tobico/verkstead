@@ -46,7 +46,7 @@ use crate::conversations::{
     CommitPane, CompanionView, ConversationView, SteerEvent, SteerPairingView, SteerRecordView,
     TimelineEvent,
 };
-use crate::profiles::{PairingView, PickedView, ProfileAccount, ProfileEntry};
+use crate::profiles::{HarnessEntry, PairingView, ProfileAccount, ProfileEntry};
 use crate::repos::RepoEntry;
 use crate::view::SetView;
 
@@ -98,6 +98,13 @@ pub struct SharedConversation {
     /// reader is owed the date of the thing in their hands, and sharing again
     /// makes another one rather than freshening this.
     pub exported_at: String,
+
+    /// Every harness the server that took it could run, for the names and the
+    /// marks the record draws its runs under.
+    ///
+    /// Carried for the reason the sheets are: the workbench reads the list off
+    /// its server, and a share has none to read it off.
+    pub harnesses: Vec<HarnessEntry>,
 }
 
 /// One commit as a share carries it: the pane the workbench would have fetched,
@@ -178,6 +185,7 @@ pub fn shared(
     sets: Vec<SetView>,
     commits: Vec<SharedCommit>,
     exported_at: String,
+    harnesses: Vec<HarnessEntry>,
 ) -> SharedConversation {
     let timeline: Vec<TimelineEvent> = conversation
         .timeline
@@ -286,6 +294,10 @@ pub fn shared(
             // work might be going rather than where it went.
             pending_steer: None,
 
+            // And where a steer could send it, which is the same: nothing the
+            // reader has a form to submit.
+            steer_rows: Vec::new(),
+
             // And the Previews suggested for trying the work, which are not on
             // the record either: a press in a Code pane the reader does not
             // have, typing a command into a terminal that is not theirs.
@@ -321,13 +333,12 @@ pub fn shared(
             repo,
             companions,
             worktree: None,
-            grilling_pairing: None,
-            implementation_pairing: None,
-            review_pairing: PickedView::Nothing,
+            pairings: Vec::new(),
 
             ..conversation
         },
         exported_at,
+        harnesses,
     }
 }
 
@@ -424,7 +435,7 @@ fn boarding(event: TimelineEvent) -> TimelineEvent {
 /// the human filled and what they picked to run the work is part of that form.
 /// What a reader has no business with is the same thing the Repo's `path` and
 /// the Worktree are: **where** it is kept. An account is directories — Claude's
-/// pair, and the one home every type after it keeps — and a share is a file
+/// pair, and the one home every built-in after it keeps — and a share is a file
 /// that is emailed about and attached to pull requests.
 ///
 /// Emptied rather than dropped, for the reason the Repo's path is: what a share
@@ -433,23 +444,13 @@ fn boarding(event: TimelineEvent) -> TimelineEvent {
 /// the model stay — those are what the pane says, and they say nothing about
 /// this machine.
 fn unpathed(account: ProfileAccount) -> ProfileAccount {
-    match account {
-        ProfileAccount::Claude { .. } => ProfileAccount::Claude {
-            claude_dir: String::new(),
-            config_file: String::new(),
-        },
-        ProfileAccount::Codex { .. } => ProfileAccount::Codex {
-            home: String::new(),
-        },
-        ProfileAccount::Grok { .. } => ProfileAccount::Grok {
-            home: String::new(),
-        },
-        ProfileAccount::OpenCode { .. } => ProfileAccount::OpenCode {
-            home: String::new(),
-        },
-        ProfileAccount::Agy { .. } => ProfileAccount::Agy {
-            home: String::new(),
-        },
+    ProfileAccount {
+        paths: account
+            .paths
+            .into_keys()
+            .map(|key| (key, String::new()))
+            .collect(),
+        ..account
     }
 }
 
@@ -483,6 +484,14 @@ pub enum SharePublished {
 
     /// Something else, in `gh`'s or git's own words.
     Refused { why: String },
+
+    /// The Conversation's Repo is on no Forge — its remote names `host`, which
+    /// no enabled Forge answers for — so there is nowhere to publish to.
+    NoForge { host: Option<String> },
+
+    /// The Conversation's Repo is on `forge`, which declares no `publish`:
+    /// there is nowhere on it to publish to.
+    NoPublish { forge: String },
 }
 
 /// What became of sharing a Conversation to the pull requests its work is on.

@@ -1,0 +1,1099 @@
+/// What a Plugin's wasm component is written against (ADR-0030).
+///
+/// The package's major version is the manifest's `interface:` — a component
+/// built against a newer one is a plugin for a newer Verkstead, and the
+/// manifest says so before anything here is read.
+///
+/// **WASI is not named here.** The host links WASI 0.2 and WASI HTTP beside
+/// these worlds whatever a component imports of them, and what any of it can
+/// reach is what the manifest's `capabilities:` granted at Install: a path
+/// never granted is a directory the component has no handle on, and a host
+/// never named is a request refused.
+package verkstead:plugin@1.0.0;
+
+/// What every plugin component may target, and the one a component that
+/// provides nothing in code is checked against.
+world plugin {}
+
+/// One world per Category, each the base and, once the stage that gives the
+/// Category its grammar lands, what a component providing it exports.
+///
+/// **An agent's is the three things about a harness that are code** (ADR-0030,
+/// *Agent*): everything else about it — its binary, its launch line, its
+/// account's paths, how it idles and asks — is data, written in the manifest's
+/// `agent` provision, and the host reads it there.
+world agent {
+  include plugin;
+
+  /// Who said something in a session's record.
+  enum voice {
+    /// The agent, in its own words.
+    agent,
+    /// The agent, thinking.
+    reasoning,
+    /// Whoever put a turn to the agent: the human, or Verkstead for them.
+    put,
+  }
+
+  /// Something said, as markdown.
+  record said {
+    voice: voice,
+    markdown: string,
+  }
+
+  /// A tool the agent called.
+  record tool-call {
+    /// What the tool is called.
+    name: string,
+    /// The name the harness gave this call, which its result names back;
+    /// empty where the record gave none.
+    call: string,
+    /// One line about the call, or empty.
+    about: string,
+    /// What it was called with, whole.
+    input: string,
+  }
+
+  /// What a tool answered.
+  record tool-result {
+    /// The call this answers, by the name the harness gave it; empty where
+    /// the record gave none.
+    call: string,
+    failed: bool,
+    text: string,
+  }
+
+  /// A line of the harness's own bookkeeping: a mode it switched to, a title
+  /// it invented. Folded away under `kind`.
+  record notice {
+    kind: string,
+    line: string,
+  }
+
+  /// A line the parser does not know, kept rather than dropped (ADR-0006):
+  /// with the kind the record called it, it folds away under that name;
+  /// with none, it stands in the conversation where it was found.
+  record unknown {
+    kind: option<string>,
+    line: string,
+  }
+
+  /// One thing the record of a session holds, in the kinds the Transcript
+  /// pane draws.
+  variant entry {
+    said(said),
+    tool-call(tool-call),
+    tool-result(tool-result),
+    notice(notice),
+    unknown(unknown),
+  }
+
+  /// One of the account's configuration files as the host found it, said
+  /// from the account's directory: its contents, or none where the account
+  /// has no such file.
+  record found {
+    path: string,
+    contents: option<list<u8>>,
+  }
+
+  /// An MCP server attached to the Conversation (ADR-0021).
+  record server {
+    /// What the agent sees in front of its tool names.
+    name: string,
+    url: string,
+    headers: list<tuple<string, string>>,
+  }
+
+  /// A file the Built Root is to hold, said from where the account lands.
+  record file {
+    path: string,
+    contents: list<u8>,
+  }
+
+  /// What a session's root holds of the account's configuration.
+  record configuration {
+    files: list<file>,
+    /// The session-only settings the launch line's `{settings}` names, as
+    /// JSON, or none.
+    settings: option<string>,
+  }
+
+  /// What the host does next in a login, having fed the export what the
+  /// harness wrote.
+  variant login-step {
+    /// Nothing yet: feed it more.
+    waiting,
+    /// The address to show the human.
+    address(string),
+    /// The harness is waiting for the code the human brings back, to be
+    /// typed into it.
+    code,
+    /// Words to say to the human, such as that the code was cut short.
+    words(string),
+    /// The login is over.
+    done,
+  }
+
+  /// What a session's record is looked for by, and how far it was read.
+  record looking {
+    /// The id the session is known by, where there is one: Verkstead's own
+    /// for a harness named on its line, or the one an earlier answer gave.
+    session: option<string>,
+    /// The Worktree it runs in, for a harness that takes no id and has to be
+    /// found by it.
+    worktree: option<string>,
+    /// And when it was launched, in milliseconds since the epoch: a record
+    /// older than that is an earlier session's.
+    launched: u64,
+    /// What the last answer said to carry on from; none to read from the top.
+    cursor: option<string>,
+  }
+
+  /// What a session's record holds past where it was last read.
+  record transcript {
+    /// The id the record was found under — what a resume names. None where
+    /// the record does not say.
+    session: option<string>,
+    /// Only what is past the cursor it was handed.
+    entries: list<entry>,
+    /// Where this answer read to, handed back on the next call: the export's
+    /// own, which the host never reads.
+    cursor: string,
+  }
+
+  /// The record of the session `looking` describes, found under the account
+  /// rooted at `account` and read in the kinds above from where `looking`'s
+  /// cursor says — or none where there is no record of it yet. Where the
+  /// record is kept is the harness's own business, so finding it is this
+  /// export's as much as reading it. `account` is always `/account`: the
+  /// account's directory, granted read-only under that name on every
+  /// platform, whatever its path on the host.
+  ///
+  /// **A harness that names itself** — one whose launch line names no
+  /// `{session}` — is looked for by `worktree` and `launched` until an answer
+  /// gives its id, and by that id from then on: the host writes it down as
+  /// what the session is called, and a resume names it.
+  export parse-transcript: func(account: string, looking: looking) -> option<transcript>;
+
+  /// What a session's root is to hold, given the account's configuration
+  /// files as found — with the account's own MCP servers already taken out
+  /// by the host (ADR-0011) — and the servers the Conversation attached.
+  export write-configuration: func(found: list<found>, servers: list<server>) -> configuration;
+
+  /// The next step of a login, given what the harness has written since the
+  /// last call — on either of its outputs, in whatever pieces it arrived in.
+  /// Called only for a harness whose manifest declares a login, in an instance
+  /// of the component started for that one harness, so what it was handed
+  /// before is its own to keep.
+  ///
+  /// After any answer but `waiting` it is asked again with nothing new, so
+  /// that one piece carrying an address and a prompt is answered as both.
+  ///
+  /// `words` said while the code handed over is being checked put the human
+  /// back at the same address with them — a code cut short. Said otherwise,
+  /// and followed by the harness exiting without a login, they are what the
+  /// human reads beside the fresh address the host starts — a harness giving
+  /// up — as they are beside one after a code it refused.
+  export login: func(written: string) -> login-step;
+}
+
+world process {
+  include plugin;
+}
+
+/// What a Forge's component exports: one function per operation the server
+/// asks of a Forge (ADR-0030, *Forge*), and the four kinds a Forge's own
+/// answer can fail with.
+///
+/// **The remote is the whole of what says which repository.** Every operation
+/// about one is handed the `origin` remote as git holds it, and works out from
+/// it which repository on which host it is — a Forge answering for a
+/// self-hosted instance derives its API from the host there and nowhere else.
+/// A remote this Forge does not answer for is `no-remote`.
+///
+/// **The token is the host's to set, never a parameter.** The Author's token
+/// for this Forge is put in the component's environment for the one call it
+/// was set for, under the variable the manifest's `secrets` capability names,
+/// so no operation here takes one and nothing of one is ever answered back.
+world forge {
+  include plugin;
+
+  /// Why the Forge gave no answer. The host's own kind — a failure in
+  /// Verkstead rather than at the Forge — is not here: it is what a call that
+  /// could not be made at all comes to, and the host words it.
+  variant trouble {
+    /// Nothing is open under what was asked about: no pull request on the
+    /// branch, or none under the number.
+    no-pull-request,
+    /// The Forge turned the token down, or there was none to ask with.
+    not-logged-in,
+    /// The remote is not one this Forge answers for, so there is no
+    /// repository to ask about.
+    no-remote,
+    /// Something else, in the Forge's own words.
+    refused(string),
+  }
+
+  /// A pull request to open: the branch it is from and the one it goes into,
+  /// and what it says.
+  record opening {
+    head: string,
+    base: string,
+    title: string,
+    body: string,
+  }
+
+  /// The pull request open on a branch, as the five facts worth recording.
+  record found {
+    number: s64,
+    title: string,
+    url: string,
+    head: option<string>,
+    base: option<string>,
+  }
+
+  /// One pull request of the repository by its number, open or not: the head
+  /// and the base are what a stack's links are followed by, `fork` is whether
+  /// the head is in another repository, and `open` is whether the Forge still
+  /// has it open.
+  record numbered {
+    number: s64,
+    title: string,
+    url: string,
+    head: string,
+    base: string,
+    fork: bool,
+    open: bool,
+  }
+
+  /// Whether the pull request merges into its base as it stands. `unknown` is
+  /// the Forge still working it out, and no conflict.
+  enum mergeable {
+    cleanly,
+    conflicting,
+    unknown,
+  }
+
+  /// Where a pull request has got to. `unknown` concludes nothing.
+  enum stands {
+    open,
+    merged,
+    closed,
+    unknown,
+  }
+
+  /// Whether it merges, and where it has got to.
+  record landing {
+    mergeable: mergeable,
+    stands: stands,
+  }
+
+  /// How one check is getting on: skipped counts as passed, cancelled as
+  /// failed, and a word the Forge has not said before as failed.
+  enum checked {
+    passed,
+    failed,
+    running,
+  }
+
+  /// One check against a pull request's head: what to call it and count it
+  /// by, how it is getting on, and where its run is — empty where the Forge
+  /// gave none.
+  record check {
+    name: string,
+    how: checked,
+    link: string,
+  }
+
+  /// The checks against a pull request's head, the commit they are about —
+  /// empty where the Forge gave none — whether it merges, and where it has got
+  /// to, both of which ride the same question.
+  ///
+  /// **`stands` on this answer and not a question of its own**, because a
+  /// wrap-up that asked where a pull request had got to would be one waiting
+  /// for a merge, and a Conversation that waited for one would hold up every
+  /// stage stacked behind it. What it is for is the other way round: a pull
+  /// request merged or closed while a wrap-up is still running is one nothing
+  /// is waiting on any more, so the session it has out is seen out rather than
+  /// left holding the Worktree for nobody.
+  record suite {
+    head: string,
+    checks: list<check>,
+    mergeable: mergeable,
+    stands: stands,
+  }
+
+  /// One thing said on a pull request: in its conversation, at the top of a
+  /// review, or on a line of the diff.
+  record comment {
+    /// What it is for as long as it exists, which is what it is marked
+    /// addressed by.
+    which: string,
+    /// Who said it; empty for an account that has since gone.
+    author: string,
+    /// When, RFC 3339.
+    at: string,
+    /// The file and the line, for one left on the diff; empty otherwise.
+    about: string,
+    markdown: string,
+  }
+
+  /// One commit a pull request carries, as the details pane draws it.
+  record landed {
+    sha: string,
+    subject: string,
+  }
+
+  /// Everything one reading of a pull request comes back with: what the
+  /// details pane draws, and the facts that ride the same question.
+  record details {
+    commits: list<landed>,
+    comments: list<comment>,
+    checks: list<check>,
+    landing: landing,
+  }
+
+  /// What the Forge said about a token's scopes, which has three answers
+  /// rather than two: a fine-grained token has permissions rather than
+  /// scopes, and the Forge answers for one by saying nothing — which is not
+  /// the same as saying none.
+  variant scopes {
+    /// It named them. Empty is a token with none, which can do nothing.
+    named(list<string>),
+    /// It named none, which says nothing either way.
+    unsaid,
+  }
+
+  /// Who a token is, and what the Forge will let it do.
+  record account {
+    login: string,
+    scopes: scopes,
+  }
+
+  /// A Share published: the Forge's id for it, the page a link points at, and
+  /// the git remote behind that page, over which the bytes arrive.
+  record published {
+    id: string,
+    url: string,
+    push: string,
+  }
+
+  /// A repository the Forge has just made: where a reader goes, and the
+  /// remote the host writes as `origin` and pushes to.
+  record made {
+    url: string,
+    push: string,
+  }
+
+  /// A pull request a piece of prose or a Target field named: its number, and
+  /// the repository the name said where it said one.
+  record named-pull-request {
+    number: s64,
+    repository: option<string>,
+  }
+
+  /// Who the token in this call's environment is, and what the Forge will let
+  /// it do — the scopes it found, which the host reads against the ones the
+  /// manifest declares are needed.
+  export verify: func() -> result<account, trouble>;
+
+  /// The pull request open on `branch` of the repository `remote` names.
+  export pull-request: func(remote: string, branch: string) -> result<found, trouble>;
+
+  /// The pull request numbered `number` there, open or not.
+  export pull-request-numbered: func(remote: string, number: s64) -> result<numbered, trouble>;
+
+  /// Open `opening` as a draft, and answer it as the Forge now has it.
+  export open-pull-request: func(remote: string, opening: opening) -> result<numbered, trouble>;
+
+  /// Every pull request open on it, which is what a stack is walked off.
+  export open-pull-requests: func(remote: string) -> result<list<numbered>, trouble>;
+
+  /// What the details pane draws of pull request `number`, and the facts that
+  /// ride the same question.
+  export details: func(remote: string, number: s64) -> result<details, trouble>;
+
+  /// The checks against its head, and whether it merges.
+  export checks: func(remote: string, number: s64) -> result<suite, trouble>;
+
+  /// Whether it merges, and where it has got to.
+  export landing: func(remote: string, number: s64) -> result<landing, trouble>;
+
+  /// Everything said on it, in the order it was said.
+  export comments: func(remote: string, number: s64) -> result<list<comment>, trouble>;
+
+  /// Say `body` on it, and answer where it was said.
+  export comment: func(remote: string, number: s64, body: string) -> result<string, trouble>;
+
+  /// Publish a Share: one file, `name`, holding `content`, unlisted.
+  export publish: func(description: string, name: string, content: string)
+    -> result<published, trouble>;
+
+  /// And take a published one down again.
+  export unpublish: func(id: string) -> result<_, trouble>;
+
+  /// Make a private repository called `name`, and answer where it is and the
+  /// remote to push it to. The pushing is the host's: it holds the
+  /// repository.
+  export create-repository: func(name: string) -> result<made, trouble>;
+
+  /// Whether `said`, which a publish failed with, is the Forge turning the
+  /// token down for what it may do rather than turning the request down.
+  export lacks-scope: func(said: string) -> bool;
+
+  /// The first pull request `prose` names, which is what a saved Brief fills
+  /// an empty Target with.
+  export target-in: func(prose: string) -> option<named-pull-request>;
+
+  /// The pull request a Target field names as the whole of it, or none where
+  /// what it holds is a branch.
+  export target-named: func(target: string) -> option<named-pull-request>;
+
+  /// The repository a pull request's `url` is in, as the Forge names one.
+  export repository-in: func(url: string) -> option<string>;
+
+  /// The repository on this Forge that the remote `origin` is, or none where
+  /// it is not one of this Forge's own.
+  export repository-of: func(origin: string) -> option<string>;
+}
+
+world language {
+  include plugin;
+}
+
+/// What an Activity is handed, what it may ask of the host, and how it ends
+/// (ADR-0030, *Activity*). The words are CONTEXT.md's.
+interface activity-types {
+  /// A repository the Conversation works in, as its Worktree stands.
+  record checkout {
+    /// The Repo's name, which is what `git-facts` asks after it by.
+    repo: string,
+    /// The Worktree's path on this device.
+    path: string,
+    /// The branch the Worktree holds, and the one it was cut from.
+    branch: string,
+    base: string,
+    /// Whether the Conversation may commit in it: always, for the Worktree,
+    /// and as the Companion was attached, for a Companion.
+    writable: bool,
+  }
+
+  /// A role of the Conversation's Process, and the Pairing it runs under.
+  record pairing {
+    role: string,
+    profile: string,
+    model: string,
+  }
+
+  /// One entry of the Timeline so far: its kind and its body, the body as the
+  /// text the Timeline stores, which is not JSON. A brief, a handoff or a
+  /// notice is its markdown; a move is the state's word, `follow-up` say; a
+  /// steer is the state's word, then a newline and the instruction where the
+  /// human wrote one; and a kind whose substance is held elsewhere — a
+  /// session's output, a question set, a commit — has an empty body.
+  record entry {
+    id: s64,
+    kind: string,
+    body: string,
+  }
+
+  /// A skill the Activity's block declared, `<pack>/<skill>`, and where a
+  /// session reads its `SKILL.md`, so the Activity can name it in the prompt
+  /// it writes.
+  record skill {
+    name: string,
+    path: string,
+  }
+
+  /// Everything an Activity starts with. Nothing is kept for it between
+  /// starts: a server restarted starts it again with these, the Timeline as
+  /// it now stands, and the files in the Repo, which are the truth.
+  record facts {
+    worktree: checkout,
+    companions: list<checkout>,
+    pairings: list<pairing>,
+    brief: string,
+    /// The handoff document, where the Conversation has one.
+    handoff: option<string>,
+    timeline: list<entry>,
+    /// What the Process configured this state's Activity with, by key.
+    options: list<tuple<string, string>>,
+    skills: list<skill>,
+  }
+
+  /// A file whose arrival or going says a session is done.
+  variant landing {
+    /// This path, inside the Worktree, is gone.
+    gone(string),
+    /// This path, inside the Worktree, has arrived.
+    arrived(string),
+    /// `.tasks/TODO.md`'s entry with this number is ticked and committed.
+    ticked(u32),
+    /// The roadmap with this name is written and committed.
+    roadmap(string),
+    /// The handoff document has been written, at this absolute path.
+    handoff(string),
+  }
+
+  /// What `verkstead done` is checked against for a session.
+  variant evidence {
+    landed(landing),
+    /// The Conversation's commits stand past this many, the count at launch.
+    committed-since(s64),
+    /// Nothing to show: the work is judged elsewhere.
+    nothing,
+    /// The human's newest answered round carries the Nothing-else mark.
+    nothing-else,
+    /// The same mark in Investigating's window, uncommitted changes allowed.
+    investigated,
+    /// The artefact of the Direction the human picks on the session's own
+    /// proposal — the handoff, the plan commit, or the roadmap commit and its
+    /// pull request — the latest pick superseding any before it. Nothing is
+    /// expected before a pick, so a signal then is refused.
+    picked,
+  }
+
+  /// How a session ends once it is done: with the work standing, or on a pull
+  /// request it opened, in every repository it committed in.
+  enum ends {
+    with-its-work,
+    on-a-pull-request,
+  }
+
+  /// A session the Activity launched, which it waits on by this.
+  type session = u64;
+
+  /// What a wait on a session came to. Every event the Activity is handed
+  /// arrives here.
+  variant waited {
+    /// It gave its Done signal, which was taken, and is idle.
+    done,
+    /// It ended without one, or was ended: with the host's sentence for how,
+    /// where the ending itself was the trouble — *The session exited with …* —
+    /// and none where it finished, or a stop already says why.
+    gone(option<string>),
+    /// It stalled, and the rescue did not bring it back.
+    stalled,
+    /// The human steered the Conversation elsewhere. The Activity ends
+    /// `steered`.
+    steered,
+    /// The human answered a round with the Nothing-else mark.
+    marked,
+    /// It gave its Done signal over the artefact of the Direction the human
+    /// picked, which was taken, and is idle — or it ended with that artefact
+    /// written: the Direction, `inline`, `task-list` or `roadmap`. Only a
+    /// session launched expecting `picked` is answered this.
+    picked(string),
+  }
+
+  /// What one repository's branch holds, read-only.
+  record branch-facts {
+    branch: string,
+    /// Commits on the branch past its base.
+    commits: u32,
+    /// Whether anything in the Worktree is not committed.
+    uncommitted: bool,
+  }
+
+  /// What a wait on several sessions woke to: one of them, and what its wait
+  /// came to — or the timeout running out first.
+  variant woke {
+    waited(tuple<session, waited>),
+    tick,
+  }
+
+  /// A pull request the Conversation's work is on: the Repo's name, as
+  /// `git-facts` takes it, and its number there.
+  record pull-request {
+    repo: string,
+    number: s64,
+  }
+
+  /// One of the things a wrap-up waits on, whose standing the viewer draws:
+  /// a pull request's checks, what has been said on it, whether it merges —
+  /// and the review, which is one across the whole of the work.
+  variant watcher {
+    checks(pull-request),
+    comments(pull-request),
+    mergeable(pull-request),
+    review,
+  }
+
+  /// Why the Forge gave no answer.
+  variant unforged {
+    /// The Forge lacks what the call needs, so the watcher that needed it has
+    /// been settled at once, and there is nothing to watch.
+    lacking,
+    /// It couldn't be asked, in a sentence. Nothing is concluded from it.
+    unasked(string),
+  }
+
+  /// Whether the Forge can merge a pull request into its base as it stands.
+  /// `unknown` is the Forge still working it out, and no conflict.
+  enum mergeable {
+    cleanly,
+    conflicting,
+    unknown,
+  }
+
+  /// Where a pull request has got to. `unknown` concludes nothing.
+  enum pull-request-stands {
+    open,
+    merged,
+    closed,
+    unknown,
+  }
+
+  /// A pull request's state and whether it merges.
+  record pull-request-standing {
+    mergeable: mergeable,
+    stands: pull-request-stands,
+  }
+
+  /// How one check is getting on: skipped counts as passed, cancelled as
+  /// failed.
+  enum checked {
+    passed,
+    failed,
+    running,
+  }
+
+  record check {
+    name: string,
+    how: checked,
+    /// Where its run is, or empty.
+    link: string,
+  }
+
+  /// A pull request's checks, the commit they are about, whether it merges,
+  /// and where it has got to — all of them off the one question. See the
+  /// forge world's `suite`, which is where that is argued.
+  record suite {
+    head: string,
+    checks: list<check>,
+    mergeable: mergeable,
+    stands: pull-request-stands,
+  }
+
+  /// One thing said on a pull request: in its conversation, at the top of a
+  /// review, or on a line of the diff.
+  record comment {
+    /// What it is for as long as it exists, which is what it is marked
+    /// addressed by.
+    which: string,
+    author: string,
+    /// When, RFC 3339.
+    at: string,
+    /// The file and line, for one left on the diff; empty otherwise.
+    about: string,
+    markdown: string,
+  }
+
+  /// Where a wrap-up stands, by the host's record of what it waits on.
+  variant wrapped {
+    /// Something it waits on is still unsettled.
+    waiting,
+    /// Everything it waits on is settled: Verkstead has finished with the
+    /// work, and what is left is the human's merge.
+    settled,
+    /// The host gave up on it — a check or a conflict out of fix sessions, a
+    /// Companion committed in and left without a pull request — and holds
+    /// the stop that says why. The Activity ends `given-up`.
+    given-up,
+    /// The Conversation is not wrapping up any more, or its run has stopped.
+    /// The Activity ends `steered`.
+    over,
+  }
+
+  /// A pull request found open on a branch.
+  record opened {
+    number: s64,
+    title: string,
+    url: string,
+    head: option<string>,
+    base: option<string>,
+  }
+}
+
+/// What the host lends an Activity: every way it reaches the server.
+interface host {
+  use activity-types.{
+    evidence, ends, session, waited, branch-facts, woke, pull-request, watcher,
+    unforged, pull-request-standing, suite, comment, opened, wrapped,
+  };
+
+  /// Launch a session under `skill`, `<pack>/<skill>`, as `role`, with the
+  /// prompt the Activity wrote — the host adds what every session is told —
+  /// expecting `evidence` of it and ending as `ends` says. Refused, in a
+  /// sentence, where it cannot be launched.
+  ///
+  /// `repo` is which of the Conversation's repositories the session is *for*,
+  /// by the Repo's name, and the Conversation's own where it says none. What
+  /// turns on it is the paragraph the host adds naming the forge: a session
+  /// sent at a Companion's pull request is told about *that* repository's
+  /// pull request and base, not the work's own. The Activity has to say,
+  /// because the host reads the skill and the role and neither of those names
+  /// a repository — and a session told the wrong pull request's number is one
+  /// whose whole prompt is about somebody else's branch. A name that is
+  /// neither the Conversation's repo nor one of its Companions is refused.
+  launch: func(skill: string, role: string, prompt: string, evidence: evidence, ends: ends,
+    repo: option<string>) -> result<session, string>;
+
+  /// Wait on a session until something happens to it or the Conversation.
+  /// Its Done signal is checked against the `evidence` it was launched
+  /// expecting for as long as it is waited on, and refused while it is not.
+  wait: func(session: session) -> waited;
+
+  /// Wait on several sessions at once, for at most `timeout` milliseconds:
+  /// woken by whichever of them something happens to first, as `wait` would
+  /// answer it, or by a `tick` where nothing does. What an Activity running
+  /// several watchers polls them on. One Worktree holds one session, so at
+  /// most one of them is running and checked for its Done signal — the newest
+  /// — and the rest are waited on to end; the check stands across ticks, so a
+  /// signal given between two waits is not lost. A session launched expecting
+  /// `picked` is waited on alone.
+  wait-any: func(sessions: list<session>, timeout: u64) -> woke;
+
+  /// The git facts of the Worktree's repository or a Companion's, by the
+  /// Repo's name. Refused where it is neither.
+  git-facts: func(repo: string) -> result<branch-facts, string>;
+
+  /// Put a notice on the Timeline.
+  notice: func(text: string);
+
+  /// Every pull request the Conversation's work is on, as recorded: its own
+  /// Repo's first, then the Companions', a stack from the bottom.
+  pull-requests: func() -> list<pull-request>;
+
+  /// The Forge's word on a pull request's state and whether it merges.
+  forge-standing: func(pull-request: pull-request) -> result<pull-request-standing, unforged>;
+
+  /// Its checks. Where the Forge has no checks, the `checks` watcher over it
+  /// is settled at once and the answer is `lacking`.
+  forge-checks: func(pull-request: pull-request) -> result<suite, unforged>;
+
+  /// Whether **nobody has read this branch yet** — a wrap-up whose review has
+  /// not run, and is not over, stopped or settled.
+  ///
+  /// Asked in front of a check's goes, so that a suite already red when the
+  /// pull request opened cannot spend them and stop the run before the review
+  /// has read a line: the reading is what a wrap-up settles on, and a human
+  /// told about a red check instead of a branch is told the wrong thing. A
+  /// poll inside that window spends nothing and writes nothing — looking again
+  /// later costs the check none of its goes.
+  ///
+  /// Only until the branch has been read **once**: a review whose session is
+  /// gone has read it, so the window before the next launch is still a fix
+  /// session's to take. The waiting has a floor — a review session that could
+  /// not be launched at all stops the run instead, so a reading that can never
+  /// happen is not a wrap-up that waits for ever.
+  review-unread: func() -> bool;
+
+  /// Everything said on it, in the order it was said. Where the Forge has no
+  /// review, the `comments` watcher over it is settled at once and the answer
+  /// is `lacking`.
+  forge-comments: func(pull-request: pull-request) -> result<list<comment>, unforged>;
+
+  /// Say `markdown` on it, as the Repo's Author, answering where it landed.
+  /// `lacking` as `forge-comments` is.
+  forge-reply: func(pull-request: pull-request, markdown: string) -> result<string, unforged>;
+
+  /// The pull request open on `branch` of the Repo named `repo`, where there
+  /// is one. `lacking` where the Forge cannot open one, which settles nothing.
+  forge-opened: func(repo: string, branch: string) -> result<option<opened>, unforged>;
+
+  /// Where the wrap-up stands, asked each time round its watchers.
+  wrap-up: func() -> wrapped;
+
+  /// Record the pull request the work's own branch is on, which a
+  /// `submitting` session the wrap-up launched has just opened, so there is
+  /// something to watch. Refused, in a sentence, where there is none — and
+  /// the Conversation is then stopped over what that session last said.
+  record-opened: func() -> result<pull-request, string>;
+
+  /// Record one of the things a wrap-up waits on as settled, or as not —
+  /// what the viewer draws the wrap-up's standing from. Saying it twice is
+  /// saying the same thing twice.
+  settle: func(watcher: watcher);
+  unsettle: func(watcher: watcher);
+
+  /// How many fix sessions `check` on the pull request has had.
+  fix-attempts: func(pull-request: pull-request, check: string) -> result<s64, string>;
+
+  /// Count one more, as the session is dispatched, and say how many that
+  /// makes.
+  count-fix-attempt: func(pull-request: pull-request, check: string) -> result<s64, string>;
+
+  /// What origin holds the pull request's branch at — the commit a suite has
+  /// to be about to be this branch's — or none where that can't be told: no
+  /// origin, a remote that didn't answer, a branch it doesn't hold.
+  pushed-head: func(pull-request: pull-request) -> option<string>;
+
+  /// How many resolution sessions the conflicts in the pull request's Repo
+  /// have had: one count for the Repo, which is one for a stack, a session
+  /// resolving a stack whole.
+  conflict-attempts: func(pull-request: pull-request) -> result<s64, string>;
+
+  /// Count one more, as the session is dispatched, and say how many that
+  /// makes.
+  count-conflict-attempt: func(pull-request: pull-request) -> result<s64, string>;
+
+  /// What a session sent to resolve the pull request's conflict with its base
+  /// is told: where to work, and how — by the strategy the human configured,
+  /// or for a stack, synced whole. Refused, in a sentence, where it is one of
+  /// a stack this Sandbox can't sync — and the run is then stopped saying how
+  /// to put that right, nothing spent.
+  resolution: func(pull-request: pull-request) -> result<string, string>;
+
+  /// Give the wrap-up up over the pull request, saying `how` about `what` it
+  /// was doing, with the tail of the newest session launched here — unless
+  /// another of the work's pull requests still has a fix or a resolution
+  /// coming, which a stop would spend: then nothing is written, and the
+  /// answer is false. Once given up, `wrap-up` says so.
+  give-up: func(pull-request: pull-request, what: string, how: string) -> bool;
+
+  /// Which of the comments said in the Repo named `repo` have already been
+  /// marked addressed, by what each is.
+  addressed: func(repo: string) -> result<list<string>, string>;
+
+  /// Mark these addressed, all or none, as the session about them is
+  /// dispatched.
+  mark-addressed: func(repo: string, comments: list<string>) -> result<_, string>;
+
+  /// Which of these comments said in the Repo named `repo` are nobody's to
+  /// answer, by what each is: the one a share of the Conversation left, and
+  /// what the human's ignore rules match — the second marked addressed on the
+  /// way past, so that taking a rule away changes what happens next rather
+  /// than what happened.
+  ignored: func(repo: string, comments: list<comment>) -> list<string>;
+
+  /// Whether one of the things a wrap-up waits on is settled, by the host's
+  /// record — the review being over is what lets a batch of comments be
+  /// answered.
+  settled: func(watcher: watcher) -> bool;
+
+  /// Find the pull requests the work's Companions were committed in and
+  /// carried to, and record each beside the Conversation's own — giving the
+  /// wrap-up up where one was committed in and left without any. Asked once
+  /// as the wrap-up starts, before anything reads the work whole.
+  cover: func();
+
+  /// Whether the branch is to be reviewed now: false where it has been
+  /// already, or is not to be at all — which settles the review — or where
+  /// the review's own proposal is standing with nobody behind it, which stops
+  /// the run. `afresh` reads past such a proposal, closing it, which is what
+  /// Resume asks for.
+  review-wanted: func(afresh: bool) -> bool;
+
+  /// What the review session is told: the documents, where every pull request
+  /// is where there are several, and `said` — what was standing on them as it
+  /// starts — under it.
+  reviewing: func(said: option<string>) -> result<string, string>;
+
+  /// The review session launched here is over, `how` it ended where that was
+  /// the trouble: settle the review, send the work back to build what it split
+  /// out, or stop over a proposal left with nobody behind it.
+  review-over: func(how: option<string>);
+
+  /// The same for a session answering a batch of comments on the pull
+  /// request, `comments` being which: carry on, or stop — and read them again
+  /// — where it did not finish.
+  batch-over: func(pull-request: pull-request, comments: list<string>, how: option<string>);
+
+  /// Whether a batch session's proposal is standing with nobody behind it,
+  /// which stops the run as it is found: nothing said is settled or answered
+  /// while it is.
+  left-behind: func() -> bool;
+
+  /// Stop: the Conversation stays where it is, the reason goes on the
+  /// Timeline, and any Set left open is closed — unless the newest session
+  /// launched was building (a backlog task, the finish, a stage's planning),
+  /// whose Sets stand to be answered into the next session's prompt. What
+  /// `run` returns after is not read.
+  stop: func(reason: string);
+
+  // Reading the Repo (stage 10). Committed bytes only, never the working
+  // tree: what a session has merely written is not there until it commits.
+  // **No capability is declared for these**: the Repos read are the
+  // Conversation's own, on the same footing as `git-facts`, and nothing else
+  // on the device is reachable through them.
+
+  /// Where in a Repo's history a read is made.
+  variant revision {
+    /// The HEAD of the named Repo's Worktree: what the Conversation has
+    /// committed there.
+    head,
+    /// A branch or a commit, resolved in the Repo itself, so a branch no
+    /// Worktree holds — a roadmap chain's top, say — reads as well as one
+    /// that does.
+    named(string),
+  }
+
+  /// The file at `path` in `repo` — the Worktree's Repo or a Companion's, by
+  /// the name `git-facts` takes — as committed at `at`, from the Repo's root:
+  /// its bytes, or none where nothing is there. Refused, in a sentence, for a
+  /// Repo that is neither, a revision that names no commit, a path that leads
+  /// out of the Repo, or a path that is a directory.
+  read-file: func(repo: string, at: revision, path: string)
+    -> result<option<list<u8>>, string>;
+
+  /// The names of the entries of the directory at `path` in `repo` as
+  /// committed at `at`, `""` being the Repo's root: files and directories
+  /// alike, sorted as git sorts them, or none where nothing is there. Refused
+  /// as `read-file` is, and for a path that is a file.
+  list-directory: func(repo: string, at: revision, path: string)
+    -> result<option<list<string>>, string>;
+
+  // Placing work by platform (stage 10). Which device runs it is the host's
+  // (ADR-0029): the Activity names the platform a line of the Repo wants, and
+  // never a device.
+
+  /// Where a task is to run, once the host has placed it.
+  enum placed {
+    /// On this device: launch its session here.
+    here,
+    /// Not here: the Conversation is moving to a device of that platform, or
+    /// the human is being asked where it runs. Launch nothing. The Activity is
+    /// started again wherever the Conversation lands, so it ends `steered`.
+    elsewhere,
+  }
+
+  /// Place the backlog task numbered `task` — `label` being that number as
+  /// `.tasks/TODO.md` writes it — whose line wants `platform`, the word after
+  /// its `on`, before its session is launched. A word that is not `linux`,
+  /// `macos` or `windows` wants no platform, and the task runs here.
+  place-task: func(task: u32, label: string, platform: string) -> placed;
+
+  // Joining a roadmap's chain (stage 10). Which stages joined, and in what
+  // order, is the host's record; the rebase onto the top is the session's.
+
+  /// One branch of the chain a stage joins.
+  record link {
+    /// Which stage of the roadmap the branch is, or none for the branch the
+    /// chain starts at, at its foot.
+    stage: option<string>,
+    branch: string,
+  }
+
+  /// Hold the finish until this Conversation may join its roadmap's chain —
+  /// every stage already in it settled — and answer the chain, bottom to top,
+  /// for the finish's prompt. A Conversation that is no roadmap's stage joins
+  /// nothing: it is answered at once, with no branches.
+  join-chain: func() -> list<link>;
+
+  // Starting Conversations (stage 10). **Behind a capability**, the one an
+  // Activity's manifest writes as `- conversations: start`: an Activity that
+  // can start work is one worth knowing about at Install. Every call below is
+  // refused, in a sentence, for a plugin that does not declare it.
+
+  /// A roadmap stage to start as a Conversation of its own, against this
+  /// Conversation's Repo, under its Pairings and with its companions.
+  record stage {
+    /// The roadmap's directory under `docs/roadmaps/`: `mvp`.
+    roadmap: string,
+    /// The stage's number as the roadmap's line writes it: `05`.
+    label: string,
+    /// What the stage is called.
+    title: string,
+    /// Where its brief is, from the Repo's root, under the roadmap's
+    /// directory. Its name is what the stage's branch is named for.
+    brief-path: string,
+    /// The brief, which is the new Conversation's Brief.
+    brief: string,
+    /// The branch it is cut from.
+    base: string,
+    /// The word after its line's `on`, or empty: which device it starts on
+    /// is the host's (ADR-0029). A word that is no platform wants none.
+    platform: string,
+    /// Whether the Repo records a way to stack a stage for review, which
+    /// changes what the Timeline is told and nothing else.
+    stacks: bool,
+  }
+
+  /// A stage started: its Conversation, and the branch it is on.
+  record started {
+    conversation: s64,
+    branch: string,
+  }
+
+  /// Why a stage did not start.
+  variant not-started {
+    /// There is no place for it: its roadmap runs as many stages as it may,
+    /// or the server as many Conversations. The sentence says which. Nothing
+    /// was made, and the same start may be asked again once a place frees.
+    no-place(string),
+    /// It could not start, for the sentence's reason: a branch already
+    /// taken, no git author, a fetch git would not make. The host has said
+    /// so where it says such things already.
+    halted(string),
+  }
+
+  /// Start `stage`. The host checks and makes everything around it: the
+  /// branch and its Worktree, the companions, the record of which roadmap
+  /// and stage it is, where it runs, and the Timeline sentences.
+  start-conversation: func(stage: stage) -> result<started, not-started>;
+
+  /// What the record says of a stage, or of the Conversation that wrote a
+  /// roadmap.
+  enum standing {
+    /// Its work finished: it reached Done once, or it was closed having
+    /// wrapped up.
+    settled,
+    /// Somebody, or some run, is on it.
+    in-flight,
+    /// Closed without having wrapped up.
+    abandoned,
+  }
+
+  /// Where a Conversation is.
+  record stands {
+    /// The state's word: `implementing`, `done`.
+    state: string,
+    /// Whether it has settled, as `standing` says.
+    settled: bool,
+  }
+
+  /// The state of `conversation`, one of this Repo's. Refused, in a sentence,
+  /// for one that is not.
+  conversation-state: func(conversation: s64) -> result<stands, string>;
+
+  /// One stage the record holds.
+  record stage-standing {
+    label: string,
+    standing: standing,
+    /// Whether it has stopped: in flight still, and waiting on Resume.
+    stopped: bool,
+    /// The Conversation the standing is read from.
+    conversation: s64,
+  }
+
+  /// What the record holds of one roadmap of this Repo.
+  record standings {
+    /// The Conversation that wrote the roadmap, where the record holds one.
+    planner: option<standing>,
+    /// Every stage it holds a row for, in no order of the roadmap's.
+    stages: list<stage-standing>,
+  }
+
+  /// What the record holds of `roadmap`, in this Repo.
+  stage-standings: func(roadmap: string) -> result<standings, string>;
+
+  /// The stages of `roadmap` that have joined its chain, bottom to top.
+  stage-chain: func(roadmap: string) -> result<list<link>, string>;
+}
+
+/// An Activity's component, run once per start.
+world activity {
+  include plugin;
+  import host;
+  use activity-types.{facts};
+
+  /// Run to the end, answering the Outcome: one of the words the block
+  /// declares under `outcomes`, or `steered`, which every Activity has. An
+  /// Outcome never names a state; the Process maps it to one.
+  export run: func(facts: facts) -> string;
+}
+
+world skills {
+  include plugin;
+}

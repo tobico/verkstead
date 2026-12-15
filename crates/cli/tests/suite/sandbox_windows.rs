@@ -390,10 +390,7 @@ fn standing(granting: bool) -> Grilling {
             &pool,
             &store::ProfileFacts {
                 name: Some("work".to_owned()),
-                account: store::Account::Claude {
-                    claude_dir,
-                    config_file,
-                },
+                account: store::Account::claude(claude_dir, config_file),
                 models: vec!["claude-opus-5".to_owned()],
                 memory: true,
             },
@@ -413,9 +410,16 @@ fn standing(granting: bool) -> Grilling {
         store::set_implementation_pairing(&pool, id, &profile.id, None)
             .await
             .unwrap();
-        store::start_grilling(&pool, id, &commit, &worktree, &[])
-            .await
-            .unwrap();
+        store::start_in(
+            &pool,
+            id,
+            &store::State::named("grilling"),
+            &commit,
+            &worktree,
+            &[],
+        )
+        .await
+        .unwrap();
 
         let conversation = store::load_conversation(&pool, id)
             .await

@@ -453,8 +453,12 @@ fi
             std::fs::write(home.join(file), contents).unwrap();
         }
 
-        self.profile_of("codex", store::Account::Codex { home }, "gpt-5-codex")
-            .await
+        self.profile_of(
+            "codex",
+            store::Account::home(store::AgentType::CODEX, home),
+            "gpt-5-codex",
+        )
+        .await
     }
 
     /// And one of the third, whose account is one home as the second's is.
@@ -487,8 +491,12 @@ fi
             std::fs::write(home.join(file), contents).unwrap();
         }
 
-        self.profile_of("grok", store::Account::Grok { home }, "grok-4.6")
-            .await
+        self.profile_of(
+            "grok",
+            store::Account::home(store::AgentType::GROK, home),
+            "grok-4.6",
+        )
+        .await
     }
 
     /// And one of the fourth, whose account is one home holding the two
@@ -518,7 +526,7 @@ fi
 
         self.profile_of(
             "opencode",
-            store::Account::OpenCode { home },
+            store::Account::home(store::AgentType::OPENCODE, home),
             "opencode/big-pickle",
         )
         .await
@@ -645,10 +653,7 @@ async fn grilling_alongside(companions: &[(&str, store::CompanionMode)]) -> Gril
         &pool,
         &store::ProfileFacts {
             name: Some("work".to_owned()),
-            account: store::Account::Claude {
-                claude_dir,
-                config_file,
-            },
+            account: store::Account::claude(claude_dir, config_file),
             models: vec!["claude-opus-5".to_owned()],
             memory: true,
         },
@@ -750,9 +755,16 @@ async fn grilling_alongside(companions: &[(&str, store::CompanionMode)]) -> Gril
         });
     }
 
-    store::start_grilling(&pool, id, &commit, &worktree, &checkouts)
-        .await
-        .unwrap();
+    store::start_in(
+        &pool,
+        id,
+        &store::State::named("grilling"),
+        &commit,
+        &worktree,
+        &checkouts,
+    )
+    .await
+    .unwrap();
 
     let conversation = store::load_conversation(&pool, id)
         .await
@@ -1469,9 +1481,7 @@ async fn one_accounts_sessions_cannot_reach_anothers() {
     let other = fixture.codex_profile().await;
     let sandbox = fixture.sandbox();
 
-    let store::Account::Codex { home: theirs } = &other.account else {
-        panic!("a Codex Profile's account is one home");
-    };
+    let theirs = other.account.directory();
 
     let reported = probe(
         &sandbox,
@@ -1514,12 +1524,12 @@ async fn the_skills_inside_are_the_bundled_ones_and_only_those() {
         &format!(
             r#"
             file {grilling} grilling
-            say installed "$(ls {inside} | sort | tr '\n' ' ')"
+            say installed "$(ls {inside}/verkstead | sort | tr '\n' ' ')"
             dir {data} data-dir
             file "$HOME/.claude/CLAUDE.md" claude-md
             dir "$HOME/.claude/skills" the-accounts-own
             "#,
-            grilling = quoted(&inside.join("grilling/SKILL.md")),
+            grilling = quoted(&inside.join("verkstead/grilling/SKILL.md")),
             inside = quoted(&inside),
             data = quoted(fixture.state.path()),
         ),
@@ -2722,11 +2732,12 @@ fn entry_named(path: &Path) -> String {
         .collect()
 }
 
-/// The skill names as they sit on the host, in the shape the probe reports them
-/// from inside — so the assertion above is "the installed set, whatever it is
-/// this release" rather than a list to be edited every time a skill lands.
+/// The shipped pack's skill names as they sit on the host, in the shape the
+/// probe reports them from inside — so the assertion above is "the installed
+/// set, whatever it is this release" rather than a list to be edited every time
+/// a skill lands.
 fn installed_on_the_host(skills: &Skills) -> String {
-    let mut names: Vec<String> = std::fs::read_dir(skills.path())
+    let mut names: Vec<String> = std::fs::read_dir(skills.path().join("verkstead"))
         .expect("the skills are installed")
         .map(|entry| entry.expect("a readable entry").file_name())
         .map(|name| name.to_string_lossy().into_owned())
@@ -3033,7 +3044,7 @@ async fn the_grilling_skill_names_the_handoff_where_a_session_would_find_it() {
     let fixture = grilling().await;
 
     let grilling_skill =
-        std::fs::read_to_string(fixture.skills.path().join("grilling/SKILL.md")).unwrap();
+        std::fs::read_to_string(fixture.skills.path().join("verkstead/grilling/SKILL.md")).unwrap();
 
     assert!(
         grilling_skill.contains("$HOME/verkstead/handoff.md"),

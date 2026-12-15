@@ -16,9 +16,9 @@
 //! without reaching anything at all. It draws nothing on a Mac or a Windows box,
 //! whose sandboxes bound the first and not the second.
 //!
-//! The card's line says what is waiting on the human in either part first — an
-//! unreadable entry, no sccache, a bind the server cannot see — and otherwise
-//! how many caches are on and how many binds there are.
+//! The card's line says what is waiting on the human in either part first — no
+//! sccache, a bind the server cannot see — and otherwise how many binds there
+//! are. A language's cache is its plugin's, on the Plugins page.
 //!
 //! **And one line over both parts that is neither**: whether Smart App Control
 //! is on, which is the machine rather than a setting and is read here long
@@ -35,7 +35,7 @@ import type { AppControl } from "../api/types";
 import { APP_CONTROL } from "../appControl";
 import { Empty, ErrorLine } from "../notices";
 import { PaneHead } from "../workbench/PaneHead";
-import { BuildCaches, cacheWarnings, cachesOn } from "./Languages";
+import { BuildCaches, cacheWarnings } from "./Languages";
 import { MemoryCeiling } from "./MemoryCeiling";
 import { useSettings } from "./PathEditor";
 import { SandboxBinds, unseen } from "./SandboxBinds";
@@ -117,10 +117,7 @@ export function SandboxCard(props: {
               status={
                 waiting().length > 0
                   ? waiting().join(" · ")
-                  : `${counted(cachesOn(told()), "build cache")} · ${counted(
-                      told().paths.binds.length,
-                      "bind",
-                    )}`
+                  : counted(told().paths.binds.length, "bind")
               }
             />
           );

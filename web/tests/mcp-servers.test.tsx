@@ -61,23 +61,10 @@ const BESIDE = TOLD.mcp_servers[1]!;
 /// said, left exactly where it was.
 const REST = {
   git_author: TOLD.git_author,
-  github_token: "Keep",
+  tokens: [],
   // The rules ride along as an action rather than a value: nothing this pane
   // does says anything about them — see [`IgnoredCommentsEdit`].
   ignored_comments: "Keep",
-  // And the languages, for the reason the rules do: one request writes the whole
-  // of `config.yaml`, so a list left out would be a list emptied. See
-  // [`heldLanguages`].
-  languages: [
-    { name: "rust", enabled: true, size: "50G" },
-    { name: "go", enabled: true, size: "" },
-    { name: "node", enabled: true, size: "" },
-    { name: "python", enabled: true, size: "" },
-    { name: "dotnet", enabled: true, size: "" },
-    { name: "cpp", enabled: true, size: "" },
-    { name: "jvm", enabled: true, size: "" },
-    { name: "gleam", enabled: true, size: "8G" },
-  ],
   cleanup: {
     trim: { enabled: true, days: "5" },
     delete: { enabled: true, days: "90" },
@@ -141,10 +128,9 @@ function holding(
 ): SettingsSaved {
   return {
     settings: { ...standing, mcp_servers },
-    verified: null,
+    verified: [],
     refused: [],
     refused_servers: [],
-    refused_sizes: [],
     // What came of speaking to each of them, which every save that landed
     // carries — empty where the test is not about that.
     tried,
@@ -166,10 +152,9 @@ function unreached(server: string, why: string): ServerTried {
 function turnedDown(...refused_servers: ServerRefused[]): SettingsSaved {
   return {
     settings: TOLD,
-    verified: null,
+    verified: [],
     refused: [],
     refused_servers,
-    refused_sizes: [],
     tried: [],
   };
 }
@@ -392,15 +377,6 @@ describe("the pane", () => {
         // The read this pane sent from is the one nobody has been to, so what
         // rides along is that file rather than the told one.
         git_author: UNSET.git_author,
-        languages: [
-          { name: "rust", enabled: true, size: "" },
-          { name: "go", enabled: true, size: "" },
-          { name: "node", enabled: true, size: "" },
-          { name: "python", enabled: true, size: "" },
-          { name: "dotnet", enabled: true, size: "" },
-          { name: "cpp", enabled: true, size: "" },
-          { name: "jvm", enabled: true, size: "" },
-        ],
         cleanup: {
           trim: { enabled: true, days: "" },
           delete: { enabled: false, days: "" },

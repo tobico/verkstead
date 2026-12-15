@@ -23,7 +23,8 @@
 //! **And the control is the composer's plus-menu**, at every Question and at
 //! the comment box alike: *Attach file…* first — at the comment box a file is
 //! on the Set as a whole, answering nothing — then the declared MCP servers the Conversation does not have yet, and *Add
-//! a server…*. A server picked there is recorded on the Set the moment it is
+//! a server…*, then the Skill Packs the installed plugins provide that it does
+//! not have yet. A server picked there is recorded on the Set the moment it is
 //! picked, under the Question it was picked at or under none at the comment
 //! box, and drawn as a chip beside that Answer's files — read back off the Set
 //! like them, so it survives a reload and shows on another device. Nothing
@@ -84,14 +85,13 @@ import {
   DIRECTION,
   DIRECTION_LABEL,
   DIRECTION_NOTE,
-  DIRECTIONS,
 } from "../directions";
 import { ErrorLine, Note } from "../notices";
 import { keyOf, useDevice } from "../reaching";
 import { addingServer } from "../workbench/AddServer";
 import { otherAuthor } from "../workbench/Timeline";
 import { addingRepo } from "./AddingRepo";
-import { ServerRows } from "../workbench/Composer";
+import { PackRows, ServerRows } from "../workbench/Composer";
 import { rowPress } from "../rows";
 import styles from "./Answering.module.css";
 import { AskText } from "./AskText";
@@ -160,6 +160,9 @@ export function Answering(props: {
   /// The MCP servers the Conversation has already, which the menus leave out.
   servers: string[];
 
+  /// And the Skill Packs it has already, for the same reason.
+  packs: string[];
+
   /// And the rest of what the menus offer: Repos to add alongside, read-only
   /// companions to open up, and devices the work may be transferred to.
   addable: AddableView;
@@ -184,7 +187,11 @@ export function Answering(props: {
   const [sheet, setSheet] = createStore({
     filled: kept?.filled ?? asked.map(blank),
     comment: kept?.comment ?? "",
-    direction: kept?.direction ?? null,
+    // A kept pick the proposal no longer offers is no pick to restore.
+    direction:
+      kept?.direction && props.proposal?.offers.includes(kept.direction)
+        ? kept.direction
+        : null,
     nothing_else: kept?.nothing_else ?? false,
   });
 
@@ -250,8 +257,9 @@ export function Answering(props: {
 
   /// The rows an Attach menu holds under *Attach file…*, at `label` or at the
   /// comment box where `null`: the servers the Conversation does not have and
-  /// this Set has not had picked, and *Add a server…*; then the repos and the
-  /// devices, past what this Set has had picked already.
+  /// this Set has not had picked, and *Add a server…*; the packs the same way;
+  /// then the repos and the devices, past what this Set has had picked
+  /// already.
   const offering = (label: string | null) => (shut: () => void) => (
     <>
       <ServerRows
@@ -264,6 +272,13 @@ export function Answering(props: {
           shut();
           openedAt = label;
           declaring.open();
+        }}
+      />
+      <PackRows
+        attached={[...props.packs, ...additions.packs()]}
+        attach={(name) => {
+          shut();
+          additions.pick(label, { Pack: { name } }, name);
         }}
       />
       <AddableRows
@@ -588,9 +603,11 @@ export function Answering(props: {
 /// run of controls it briefly was — the label keeps the place a Question's
 /// number keeps, so the two line up down the page.
 ///
-/// All three every time, whichever one was recommended — the recommendation is
-/// marked and never preselected, exactly as an Option's ★ is, so nothing is
-/// picked until the human picks it. The rationale sits beside the three, because
+/// The Directions the interview offers — all three unless its Process declares
+/// fewer — whichever one was recommended: the recommendation is marked and
+/// never preselected, exactly as an Option's ★ is, so nothing is picked until
+/// the human picks it. One alone is no choice, so it is drawn as a tick that
+/// accepts the proposal with it rather than as a group of one. The rationale sits beside the three, because
 /// what they are deciding against is the agent's argument rather than a bare
 /// word.
 ///
@@ -639,45 +656,78 @@ function Choosing(props: {
             html={props.proposal.rationale_html}
           />
         </div>
-        <ul class={page.directions}>
-          <For each={DIRECTIONS}>
-            {(offered) => {
-              const recommended = () => props.proposal.direction === offered;
+        {/* One Direction offered is no choice: the row is a tick that
+            accepts the proposal with it, cleared by a second press as the
+            Nothing-else box is. More than one is the radio group. */}
+        <Show
+          when={only(props.proposal.offers)}
+          fallback={
+            <ul class={page.directions}>
+              <For each={props.proposal.offers}>
+                {(offered) => {
+                  const recommended = () => props.proposal.direction === offered;
 
-              return (
-                <li
-                  class={page.direction}
-                  classList={{ [page.recommended!]: recommended() }}
-                >
-                  <label onClick={rowPress(() => props.pick(offered))}>
-                    <input
-                      type="radio"
-                      id={`direction-${offered}`}
-                      name="direction"
-                      value={offered}
-                      checked={props.picked() === offered}
-                      // Both gestures, for the reason an Option answers
-                      // both: an arrow key fires a change and never a click,
-                      // and a click on the radio itself when it is already
-                      // picked fires a click and never a change. A press
-                      // anywhere else in the row is the row's own — see
-                      // [`rowPress`].
-                      onChange={() => props.move(offered)}
-                      onClick={() => props.pick(offered)}
-                    />
-                    <span class={page.directionName}>{DIRECTION[offered]}</span>
-                    <Show when={recommended()}>
-                      <span class={page.star} title="The agent's recommendation">
-                        ★
-                      </span>
-                    </Show>
-                  </label>
-                  <Note class={page.means}>{DIRECTION_NOTE[offered]}</Note>
-                </li>
-              );
-            }}
-          </For>
-        </ul>
+                  return (
+                    <li
+                      class={page.direction}
+                      classList={{ [page.recommended!]: recommended() }}
+                    >
+                      <label onClick={rowPress(() => props.pick(offered))}>
+                        <input
+                          type="radio"
+                          id={`direction-${offered}`}
+                          name="direction"
+                          value={offered}
+                          checked={props.picked() === offered}
+                          // Both gestures, for the reason an Option answers
+                          // both: an arrow key fires a change and never a click,
+                          // and a click on the radio itself when it is already
+                          // picked fires a click and never a change. A press
+                          // anywhere else in the row is the row's own — see
+                          // [`rowPress`].
+                          onChange={() => props.move(offered)}
+                          onClick={() => props.pick(offered)}
+                        />
+                        <span class={page.directionName}>{DIRECTION[offered]}</span>
+                        <Show when={recommended()}>
+                          <span class={page.star} title="The agent's recommendation">
+                            ★
+                          </span>
+                        </Show>
+                      </label>
+                      <Note class={page.means}>{DIRECTION_NOTE[offered]}</Note>
+                    </li>
+                  );
+                }}
+              </For>
+            </ul>
+          }
+        >
+          {(only) => (
+            <ul class={page.directions}>
+              <li class={page.direction}>
+                <label onClick={rowPress(() => props.pick(only()))}>
+                  <input
+                    type="checkbox"
+                    id={`direction-${only()}`}
+                    name="direction"
+                    value={only()}
+                    checked={props.picked() === only()}
+                    // A tick picks it and a tick taken off clears it, which
+                    // is what a press on the one already picked does.
+                    onChange={(event) =>
+                      event.currentTarget.checked
+                        ? props.move(only())
+                        : props.pick(only())
+                    }
+                  />
+                  <span class={page.directionName}>{DIRECTION[only()]}</span>
+                </label>
+                <Note class={page.means}>{DIRECTION_NOTE[only()]}</Note>
+              </li>
+            </ul>
+          )}
+        </Show>
         {/* What the work wants: ticks where there is a cluster to place it
             on, and the line of prose where there is none. */}
         <Show
@@ -695,13 +745,23 @@ function Choosing(props: {
           )}
         </Show>
         <p class={page.semantics}>
-          Picking a direction accepts the proposal and the agent gets on with
-          it. Anything else, your own answer included, sends it back for
-          another round.
+          {only(props.proposal.offers)
+            ? "Ticking this accepts the proposal and the agent gets on with it. " +
+              "Anything else, your own answer included, sends it back for " +
+              "another round."
+            : "Picking a direction accepts the proposal and the agent gets on " +
+              "with it. Anything else, your own answer included, sends it back " +
+              "for another round."}
         </p>
       </div>
     </section>
   );
+}
+
+/// The one Direction a proposal offers, where it offers one alone — which is
+/// drawn as accepting it or not rather than as a choice.
+function only(offers: Direction[]): Direction | null {
+  return offers.length === 1 ? offers[0]! : null;
 }
 
 /// The Nothing-else option, drawn in the closing section of a follow-up's Sets
@@ -1295,7 +1355,8 @@ function putting(what: {
 }
 
 /// What could not be picked on a Set or taken off it, one sentence per way of
-/// being refused — the files' own, with the two only a server meets.
+/// being refused — the files' own, with those only a server, a pack, a repo or
+/// a device meets.
 export const ADDITION_REFUSAL: Record<
   Exclude<AdditionMade | AdditionRemoved, { Added: unknown } | "Removed">,
   string
@@ -1306,6 +1367,7 @@ export const ADDITION_REFUSAL: Record<
   Closed: "This conversation is closed.",
   NoSuchLabel: "This question set doesn't ask that question.",
   NoSuchServer: "That server is no longer declared in the settings.",
+  NoSuchPack: "No plugin installed here provides that skill pack.",
   AlreadyOn: "This conversation has that already.",
   NoSuchRepo: "That repo is no longer registered.",
   NotACompanion: "That repo isn't alongside this conversation, so there's nothing to open up.",
@@ -1324,7 +1386,9 @@ type Picking = {
   /// leave out: a Set adds a server once.
   servers: () => string[];
 
-  /// And every repo, added or opened up, and every device, for the same reason.
+  /// And every pack, every repo, added or opened up, and every device, for
+  /// the same reason.
+  packs: () => string[];
   repos: () => number[];
   devices: () => string[];
 
@@ -1479,6 +1543,13 @@ function picking(what: {
         "Server" in addition.added ? [addition.added.Server.name] : [],
       );
 
+  const packs = () =>
+    what
+      .picked()
+      .flatMap((addition) =>
+        "Pack" in addition.added ? [addition.added.Pack.name] : [],
+      );
+
   const repos = () =>
     what.picked().flatMap((addition) => {
       if ("Companion" in addition.added) return [addition.added.Companion.repo_id];
@@ -1496,6 +1567,7 @@ function picking(what: {
   return {
     chips,
     servers,
+    packs,
     repos,
     devices,
     pick,
@@ -1519,6 +1591,10 @@ export function chipped(
 
   if ("Server" in added) {
     return { name: added.Server.name, gone: !added.Server.declared };
+  }
+
+  if ("Pack" in added) {
+    return { kind: "pack", name: added.Pack.name, gone: !added.Pack.installed };
   }
 
   if ("Companion" in added) {
@@ -1715,6 +1791,9 @@ function refused(outcome: Submitted | undefined, error: Error | null): string | 
 
   if ("ServerGone" in outcome) {
     return `The MCP server ${outcome.ServerGone} is no longer declared, so your response wasn't stored. Remove it, or declare it again in settings.`;
+  }
+  if ("PackGone" in outcome) {
+    return `The ${outcome.PackGone} skill pack is no longer installed here, so your response wasn't stored. Remove it to send your answers without it.`;
   }
   if ("RepoGone" in outcome) {
     return `The ${outcome.RepoGone} repo is no longer registered, so your response wasn't stored. Remove it, or register it again.`;

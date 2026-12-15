@@ -1,0 +1,518 @@
+{
+  "built_in": [
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "Verkstead",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "skills"
+      ],
+      "settings": 0,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "15447a8d-f28d-4573-8b8b-a7226d477755",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [
+        "Follow-up rounds",
+        "Backlog runner",
+        "Stage runner",
+        "One session",
+        "Interview",
+        "Wrap-up"
+      ],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "Activities",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "activity"
+      ],
+      "settings": 0,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "d7a5e719-8491-46a7-b7d7-8f9f85e57bd6",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "Codex",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "agent"
+      ],
+      "settings": 0,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "49ea40c6-298c-412a-95b5-c89b9f539616",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "Develop",
+      "needs": [],
+      "processes": [
+        "Develop"
+      ],
+      "profiles": 0,
+      "provides": [
+        "process"
+      ],
+      "settings": 0,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "2bcf359e-071a-4237-8741-9897cf06ac15",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [
+        ".NET"
+      ],
+      "name": ".NET",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "language"
+      ],
+      "settings": 1,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "4447ae00-3e89-4ccc-bd80-4a7e1fb1da25",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "Fix merge issues",
+      "needs": [],
+      "processes": [
+        "Fix merge issues"
+      ],
+      "profiles": 0,
+      "provides": [
+        "process"
+      ],
+      "settings": 0,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "0b4f33da-1f61-46dd-aa82-3983d627e192",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "GitHub",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "forge"
+      ],
+      "settings": 1,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "b357e557-3716-4ea6-a3a8-d904c92c5eac",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [
+        "Go"
+      ],
+      "name": "Go",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "language"
+      ],
+      "settings": 1,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "01b5328a-3524-457d-ab88-1af1c65079ea",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "Investigate",
+      "needs": [],
+      "processes": [
+        "Investigate"
+      ],
+      "profiles": 0,
+      "provides": [
+        "process"
+      ],
+      "settings": 0,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "53f22a43-806b-4019-8798-c014fa9a0239",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [
+        "JVM"
+      ],
+      "name": "JVM",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "language"
+      ],
+      "settings": 1,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "4f815023-0bb7-481d-975d-5609e829fb8f",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [
+        "Node"
+      ],
+      "name": "Node",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "language"
+      ],
+      "settings": 1,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "c5afa04c-6946-40e0-8933-2ae1570aa8d8",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [
+        "Python"
+      ],
+      "name": "Python",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "language"
+      ],
+      "settings": 1,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "1afdba16-24b2-4e2d-9a79-80edac364c7a",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "Review",
+      "needs": [],
+      "processes": [
+        "Review"
+      ],
+      "profiles": 0,
+      "provides": [
+        "process"
+      ],
+      "settings": 0,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "0b55843a-7c93-47cc-9655-e5f6ec3cf019",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [
+        "Rust",
+        "C/C++"
+      ],
+      "name": "Rust & C/C++",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "language"
+      ],
+      "settings": 1,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "795515ae-96cd-4d7c-8071-e6753b3f4624",
+      "version": "0.1.0"
+    },
+    {
+      "activities": [],
+      "author": "Tobias Cohen",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "Tinker",
+      "needs": [],
+      "processes": [
+        "Tinker"
+      ],
+      "profiles": 0,
+      "provides": [
+        "process"
+      ],
+      "settings": 0,
+      "source": {
+        "kind": "BuiltIn"
+      },
+      "trouble": null,
+      "uuid": "591db9f3-2cb1-4adb-bf35-ff046f5be6f0",
+      "version": "0.1.0"
+    }
+  ],
+  "installed": [
+    {
+      "activities": [
+        "Review rounds"
+      ],
+      "author": "Ada Lovelace",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "GitLab",
+      "needs": [],
+      "processes": [
+        "Review watch"
+      ],
+      "profiles": 0,
+      "provides": [
+        "forge",
+        "activity",
+        "process"
+      ],
+      "settings": 4,
+      "source": {
+        "kind": "Local",
+        "path": "/home/you/src/gitlab"
+      },
+      "trouble": null,
+      "uuid": "0b6f6b7e-5c3a-4d0e-9a51-2f7d8c1e4a90",
+      "version": "1.4.0"
+    },
+    {
+      "activities": [],
+      "author": "Ada Lovelace",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "Broken",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "forge"
+      ],
+      "settings": 0,
+      "source": {
+        "kind": "Local",
+        "path": "/home/you/src/broken"
+      },
+      "trouble": "`version` isn't a semantic version. Write one like `1.4.0`.",
+      "uuid": "4c1d2e3f-8a9b-4c0d-9e1f-2a3b4c5d6e7f",
+      "version": "1.4.0"
+    },
+    {
+      "activities": [],
+      "author": "Ada Lovelace",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "Shared skills",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "forge"
+      ],
+      "settings": 0,
+      "source": {
+        "kind": "Git",
+        "revision": "2ee58b6366234dfb7a2c233beeb5d2ce78515af6",
+        "url": "file:///home/you/src/sources/skills"
+      },
+      "trouble": null,
+      "uuid": "2e4f6a8b-1c3d-4e5f-8a7b-9c0d1e2f3a4b",
+      "version": "1.4.0"
+    },
+    {
+      "activities": [],
+      "author": "Ada Lovelace",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [],
+      "name": "Dependent",
+      "needs": [
+        {
+          "fix": {
+            "kind": "Install",
+            "repository": "https://example.com/base.git"
+          },
+          "name": "Base",
+          "uuid": "8e7d6c5b-4a39-4281-9f0e-1d2c3b4a5968"
+        }
+      ],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "forge"
+      ],
+      "settings": 0,
+      "source": {
+        "kind": "Local",
+        "path": "/home/you/src/dependent"
+      },
+      "trouble": "It needs Base, which isn't installed.",
+      "uuid": "3b2a1f0e-9d8c-4b7a-8f6e-5d4c3b2a1f0e",
+      "version": "1.4.0"
+    },
+    {
+      "activities": [],
+      "author": "",
+      "dependents": [],
+      "elsewhere": null,
+      "enabled": true,
+      "harness": null,
+      "languages": [
+        "Zig"
+      ],
+      "name": "Zig",
+      "needs": [],
+      "processes": [],
+      "profiles": 0,
+      "provides": [
+        "language"
+      ],
+      "settings": 1,
+      "source": {
+        "kind": "Config"
+      },
+      "trouble": null,
+      "uuid": "6f3e7cf1-6d73-837a-86b6-d13f2f603f3a",
+      "version": ""
+    }
+  ]
+}

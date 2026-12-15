@@ -44,7 +44,7 @@ import {
   retrying,
 } from "../src/api/client";
 import { osIcon } from "../src/devices";
-import { PROCESS } from "../src/workbench/processes";
+import { named, whose } from "./processes";
 import { Reaching, rowKey } from "../src/reaching";
 import sheet from "../src/set/Sheet.module.css";
 import { Asked } from "../src/workbench/Asked";
@@ -293,7 +293,7 @@ describe("a press on a conversation that lives on another device", () => {
       author: null,
       author_unpicked: false,
       github: null,
-      origin: null,
+      forge: null,
     };
     const fetching = theMember(
       whenever(at("/repos"), json({ Added: opened }), "POST"),
@@ -354,7 +354,7 @@ describe("a press on a conversation that lives on another device", () => {
       author: null,
       author_unpicked: false,
       github: null,
-      origin: null,
+      forge: null,
     };
     const fetching = theMember(
       whenever(
@@ -421,7 +421,7 @@ describe("a press on a conversation that lives on another device", () => {
       author: null,
       author_unpicked: false,
       github: null,
-      origin: null,
+      forge: null,
     };
     const fetching = theMember(
       whenever("/api/ui/devices", json(KEEPING)),
@@ -540,11 +540,11 @@ describe("the process and the target of a draft on another device", () => {
     mount(on(`/conversations/${OPEN.id}`));
 
     await waitFor(() => picker("Process"));
-    pick("Process", PROCESS.Tinker);
+    pick("Process", named("tinker"));
 
     await waitFor(() =>
       expect(written(fetching, at(`/conversations/${OPEN.id}/process`))).toEqual(
-        [{ process: "Tinker" }],
+        [{ process: whose("tinker") }],
       ),
     );
     expect(localWrites(fetching)).toEqual([]);
@@ -554,7 +554,7 @@ describe("the process and the target of a draft on another device", () => {
     const fetching = theMember(
       whenever(
         at(`/conversations/${OPEN.id}`),
-        json({ ...OPEN, process: "Review", target: null }),
+        json({ ...OPEN, process: whose("review"), target: null }),
       ),
       whenever(at(`/conversations/${OPEN.id}/target`), json("Recorded"), "POST"),
       whenever(at(`/conversations/${OPEN.id}/seen`), json({}), "POST"),
@@ -667,7 +667,8 @@ describe("the merged sidebar", () => {
     ...HERE,
     id: SIDEBAR[0]!.id,
     branch: "over-on-the-member",
-    state: "Closed",
+    state: "closed",
+
     archived: false,
   };
 

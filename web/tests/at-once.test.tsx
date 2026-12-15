@@ -63,24 +63,13 @@ const UNSET = unset as SettingsView;
 /// said, left exactly where it was.
 const REST = {
   git_author: TOLD.git_author,
-  github_token: "Keep",
+  tokens: [],
   // The rules ride along as an action rather than a value: nothing this form
   // does says anything about them — see [`IgnoredCommentsEdit`].
   ignored_comments: "Keep",
   // And the declared servers likewise, and for the same reason — see
   // [`McpServersEdit`].
   mcp_servers: "Keep",
-  // And the languages as the read left them — see [`heldLanguages`].
-  languages: [
-    { name: "rust", enabled: true, size: "50G" },
-    { name: "go", enabled: true, size: "" },
-    { name: "node", enabled: true, size: "" },
-    { name: "python", enabled: true, size: "" },
-    { name: "dotnet", enabled: true, size: "" },
-    { name: "cpp", enabled: true, size: "" },
-    { name: "jvm", enabled: true, size: "" },
-    { name: "gleam", enabled: true, size: "8G" },
-  ],
   // And the Cleanup as the read left it, each duration as the string a form
   // holds — see [`heldCleanup`].
   cleanup: {
@@ -172,10 +161,9 @@ function theSettings(
 function answering(standing: SettingsView): SettingsSaved {
   return {
     settings: standing,
-    verified: null,
+    verified: [],
     refused: [],
     refused_servers: [],
-    refused_sizes: [],
     tried: [],
   };
 }

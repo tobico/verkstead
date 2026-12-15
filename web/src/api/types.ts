@@ -100,7 +100,7 @@ base: string, };
  *
  * **And it is the whole account**, in the shape the profile form sends one:
  * the wizard saves a ticked row by handing it straight back to the profile
- * create, with no name and the models this build knows for its harness, rather
+ * create, with no name and the models its harness declares, rather
  * than by naming paths of its own.
  */
 export type AccountView = { 
@@ -162,15 +162,16 @@ branch: string, };
 /**
  * What was picked.
  */
-export type Added = { "Server": { name: string, declared: boolean, } } | { "Companion": { repo_id: number, name: string | null, mode: CompanionMode, base_ref: string | null, branch: string | null, } } | { "OpenedUp": { repo_id: number, name: string | null, base_ref: string | null, branch: string | null, } } | { "Device": { device: string, name: string | null, } } | { "Unmatched": { name: string, } };
+export type Added = { "Server": { name: string, declared: boolean, } } | { "Pack": { name: string, installed: boolean, } } | { "Companion": { repo_id: number, name: string | null, mode: CompanionMode, base_ref: string | null, branch: string | null, } } | { "OpenedUp": { repo_id: number, name: string | null, base_ref: string | null, branch: string | null, } } | { "Device": { device: string, name: string | null, } } | { "Unmatched": { name: string, } };
 
 /**
  * What became of a pick.
  *
  * The refusals a file on an Answer meets, for the same reasons — see
- * [`AnswerAttached`] — and the two only a server can.
+ * [`AnswerAttached`] — and those only a server, a pack, a Repo or a device
+ * can.
  */
-export type AdditionMade = { "Added": { addition: AdditionView, } } | "NoSuchSet" | "Answered" | "Locked" | "Closed" | "NoSuchLabel" | "NoSuchServer" | "AlreadyOn" | "NoSuchRepo" | "NotACompanion" | "NotAMember" | "WorkIsHere";
+export type AdditionMade = { "Added": { addition: AdditionView, } } | "NoSuchSet" | "Answered" | "Locked" | "Closed" | "NoSuchLabel" | "NoSuchServer" | "NoSuchPack" | "AlreadyOn" | "NoSuchRepo" | "NotACompanion" | "NotAMember" | "WorkIsHere";
 
 /**
  * And of taking a pick off again, refused by the same freezes.
@@ -207,7 +208,7 @@ label: string | null, added: Added, state: AdditionState, };
  * watching says itself on a Timeline instead — see the server's `continuing`
  * module, which starts the same stage by the other route.
  */
-export type Adopted = "Adopted" | "NoSuchConversation" | "NotDrafting" | "NotAdopting" | "NoGrillingProfile" | "NoImplementationProfile" | "NoReviewProfile" | { "ProfileBroken": ProfileTrouble } | "NoGitAuthor" | { "RepoAuthorGone": { repo: string, } } | { "RepoAuthorUnpicked": { repo: string, } } | { "RepoAuthorTokenAwaited": { repo: string, } } | { "OtherAuthor": OtherAuthor } | "FetchFailed" | "NoBaseCommit" | "NoRoadmap" | { "Misdeclared": { 
+export type Adopted = "Adopted" | "NoSuchConversation" | "NotDrafting" | "NotAdopting" | { "NoPairing": RoleWanted } | { "ProfileBroken": ProfileTrouble } | "NoGitAuthor" | { "RepoAuthorGone": { repo: string, } } | { "RepoAuthorUnpicked": { repo: string, } } | { "RepoAuthorTokenAwaited": { repo: string, } } | { "OtherAuthor": OtherAuthor } | "FetchFailed" | "NoBaseCommit" | "NoRoadmap" | { "Misdeclared": { 
 /**
  * Why, as the judgement put it.
  */
@@ -384,7 +385,7 @@ profile: string | null,
 model: string | null, 
 /**
  * And which agent ran it, which is what says whose mark goes beside the
- * reading — the same four words a Profile's account is discriminated by.
+ * reading — the id a Profile names its harness by.
  *
  * Off the record beside the other two and for their reason. `null` for a
  * session started before this was written down, which the reading draws
@@ -410,18 +411,21 @@ agent_type: AgentType | null,
 release: string | null, };
 
 /**
- * Which agent a session runs, on its own rather than as an account's shape.
+ * Which agent a session runs: the id of its harness, as the server's harness
+ * list gives it — see [`HarnessEntry`].
  *
- * The same four words [`ProfileAccount`]'s discriminator is written in, so a
- * viewer narrowing on one narrows on the other: what a Profile runs and what a
- * finished session ran are the same fact about the same set of backends, and
- * two spellings of it would be two things for the viewer to keep in step.
+ * **A string rather than a closed list** (ADR-0030, *Agent*): a harness is a
+ * Plugin of the Agent Category, so the ids are whatever this server can run
+ * and whatever a Profile written elsewhere names. The five built-ins are
+ * spelled as they always were on the wire — `Claude`, `Codex`, `Grok`,
+ * `OpenCode`, `Agy` — so that a device still on an older release reads what
+ * this one sends it; a plugin harness is its plugin's uuid.
  *
- * Its own type because the account is not always there to carry it — a Timeline
- * Event says which agent ran a session and holds no account at all, the
- * Profile it was launched from being a thing that can since have gone.
+ * Its own type because the account is not always there to carry it — a
+ * Timeline Event says which agent ran a session and holds no account at all,
+ * the Profile it was launched from being a thing that can since have gone.
  */
-export type AgentType = "Claude" | "Codex" | "Grok" | "OpenCode" | "Agy";
+export type AgentType = string;
 
 /**
  * The Annex's row: how its box stands, the release it runs and the disk it
@@ -686,7 +690,7 @@ export type AtOnceView = {
  * always: a roadmap with no places would start nothing at all.
  *
  * A count of places rather than a quantity of anything, which is what the
- * scheduler is handed — see `stages::next_stage` on the server.
+ * host holds a *start a Conversation* to — see `continuing::begin` on the server.
  */
 roadmap_stages: number, 
 /**
@@ -735,6 +739,28 @@ places_taken: number, };
  * Only a server that could not write the file at all answers with one.
  */
 export type Attached = { "Attached": { attachment: AttachmentView, } } | "NoSuchConversation" | "NotDrafting" | "TooLarge" | "NotAName";
+
+/**
+ * One Skill Pack a Conversation has attached, as the composer draws it: the
+ * name it was attached under, and whether a plugin loaded on this device
+ * still provides it.
+ *
+ * [`AttachedServerView`]'s shape for its reasons: a pack whose plugin was
+ * disabled or removed since — or a local plugin's, on a device without its
+ * directory after a Transfer — keeps its chip, drawn saying it is gone, and is
+ * neither mounted nor listed to a session.
+ */
+export type AttachedPackView = { 
+/**
+ * What it is called, which is the directory its skills are under:
+ * `/verkstead/skills/<name>/`.
+ */
+name: string, 
+/**
+ * Whether a plugin loaded on this device provides it, read at the moment
+ * the Conversation is.
+ */
+installed: boolean, };
 
 /**
  * One MCP server a Conversation has attached, as the composer draws it: the
@@ -882,12 +908,17 @@ display_name: string, name: string, email: string, };
  * files it is made on. The fields are values and the token is an action, as
  * they are in a settings save, for its reason.
  */
-export type AuthorEdit = { display_name: string, name: string, email: string, github_token: TokenEdit, };
+export type AuthorEdit = { display_name: string, name: string, email: string, 
+/**
+ * What is to become of its tokens, one per Forge the edit is about —
+ * empty where it is about none, which leaves every one where it is.
+ */
+tokens: Array<ForgeTokenEdit>, };
 
 /**
  * What became of an [`AuthorEdit`].
  */
-export type AuthorEdited = { "Saved": { verified: Verified | null, } } | "NoSuchAuthor";
+export type AuthorEdited = { "Saved": { verified: Array<ForgeVerified>, } } | "NoSuchAuthor";
 
 /**
  * One Author of the cluster's **one list**: a record every device holds,
@@ -904,9 +935,10 @@ export type AuthorEntry = { id: string,
  */
 display_name: string, name: string, email: string, 
 /**
- * Whether this device's `secrets.yaml` holds a GitHub token for it.
+ * The Forges this device's `secrets.yaml` holds a token for it for, by
+ * plugin uuid — empty where it holds none.
  */
-holds_token: boolean, };
+tokens: Array<string>, };
 
 /**
  * What became of removing an Author, from the Git section's switcher — or of
@@ -935,9 +967,10 @@ export type AuthorSaved = { id: string,
  */
 display_name: string, name: string, email: string, 
 /**
- * What can be said about its token, or `null` where it holds none.
+ * What can be said about each of its tokens, one per Forge it holds one
+ * for — empty where it holds none.
  */
-github_token: TokenSaved | null, };
+tokens: Array<ForgeToken>, };
 
 /**
  * The backlog opened: every task document of it, rendered.
@@ -1092,7 +1125,7 @@ export type BriefSaved = "Saved" | "NoSuchConversation" | "NotDrafting";
  * a picker, and a Pairing made against one goes on reading as a Pairing — with
  * a broken Profile in it.
  */
-export type Broken = "DirMissing" | "ConfigMissing" | "HomeMissing" | "NoBoundDevice" | "HarnessMissing" | "HarnessTooOld" | "SignedOut";
+export type Broken = "DirMissing" | "ConfigMissing" | "HomeMissing" | "NoBoundDevice" | "HarnessUnknown" | "HarnessDisabled" | "HarnessMissing" | "HarnessTooOld" | "SignedOut";
 
 /**
  * One session's Capture, whole, as the details pane receives it.
@@ -1710,7 +1743,21 @@ naming: boolean,
 /**
  * What the Repo this Conversation is against is called.
  */
-repo: string, state: Lifecycle, 
+repo: string, 
+/**
+ * The word its `state` column holds, which the row's word is read off its
+ * Process by — see [`ProcessEntry::states`].
+ *
+ * Verkstead's own three — `draft`, `done` and `closed` — are the viewer's
+ * to word, no Process declaring them. Every other word is one its Process
+ * declares, and a row whose Process this server holds nothing for is read
+ * aloud as the word it has.
+ */
+state: string, 
+/**
+ * And the Process to read it against.
+ */
+process: ProvidedProcess, 
 /**
  * Whether a session is running on this Conversation right now.
  *
@@ -1933,7 +1980,7 @@ export type ConversationPorts = { conversation: number, terminals: Array<Termina
  * the target's work can be set going rather than about where the work has got
  * to here.
  */
-export type ConversationSteered = "Steered" | "NoSuchConversation" | "NoPullRequest" | "NoInstruction" | "NoFollowUpBrief" | "NoInvestigationBrief" | "EmptyBrief" | "NoPairing" | "NoSuchProfile" | "NoSuchModel" | { "AlreadyHeld": { 
+export type ConversationSteered = "Steered" | "NoSuchConversation" | "NoPullRequest" | "NoInstruction" | "NoFollowUpBrief" | "NoInvestigationBrief" | { "NotSteerable": { state: string, } } | "EmptyBrief" | "NoPairing" | "NoSuchProfile" | "NoSuchModel" | { "AlreadyHeld": { 
 /**
  * The Conversation that has it, for the way there.
  */
@@ -1989,7 +2036,8 @@ export type ConversationView = { id: number,
 repo: RepoEntry, 
 /**
  * What kind of work it is: the Process, picked on the composer between the
- * Repo and the Pairings and frozen when the work starts — see [`Process`].
+ * Repo and the Pairings and frozen when the work starts — see
+ * [`ProvidedProcess`], and [`ProcessEntry`] for what it is called.
  *
  * Never `null`. Every Conversation has one, including every one started
  * before there were any: where the record holds no pick the reading stands,
@@ -2000,7 +2048,7 @@ repo: RepoEntry,
  * the machine the work was done on, and a Process is a fact about the work.
  * So it is one of the facts a published share says.
  */
-process: Process, branch: string, 
+process: ProvidedProcess, branch: string, 
 /**
  * Whether that name is one somebody settled on, rather than the one
  * Verkstead prefilled the record with — see
@@ -2036,32 +2084,30 @@ base_commit: string | null,
  * and settled in the same place and at the same moment: the setup card
  * while the Brief drafts, frozen when grilling starts.
  */
-companions: Array<CompanionView>, state: Lifecycle, 
+companions: Array<CompanionView>, 
 /**
- * The Profile and model the grilling session will run under, whole rather
- * than by id: the pane says what they are, and whether the Profile is
+ * The word its `state` column holds, which the card's word is read off
+ * its Process by — see [`ProcessEntry::states`].
+ *
+ * All five of Verkstead's own Processes are plugins whose states are named
+ * with the words the record holds, so a Grilling reads `grilling` here and
+ * is worded *Grilling* off Develop's manifest; Verkstead's own three are
+ * the viewer's to word.
+ */
+state: string, 
+/**
+ * What each role its Process declares will run its sessions under, in the
+ * order the **Agent** control draws them — whole rather than by id: the
+ * pane says what the Profile and model are, and whether the Profile is
  * still runnable.
  *
- * A Pairing or nothing, the picker having no row that runs no session:
- * *No grilling* is retired, and a record written while it was there reads
- * as nothing picked — see [`crate::PickedView`], which the two roles that
- * do have one still use.
+ * One entry per role rather than three fields, a Conversation's roles
+ * being its Process's (ADR-0030, *Process*). Each says which of three the
+ * human picked rather than whether they picked at all — a Pairing, the row
+ * that runs no session, or nothing yet; a picker that offers no such row
+ * simply never reads it back.
  */
-grilling_pairing: PairingView | null, 
-/**
- * And the ones the implementation will run under. Chosen separately
- * because it is genuinely a separate account and model.
- */
-implementation_pairing: PairingView | null, 
-/**
- * And what the wrap-up's review session will run under, chosen separately
- * again: reviewing is a fresh set of eyes on what was built.
- *
- * The other role the picker offers a row that runs no session for, so this
- * says which of three the human picked rather than whether they picked at
- * all.
- */
-review_pairing: PickedView, 
+pairings: Array<RolePairingView>, 
 /**
  * Whether everything needed before the work will start is settled: every
  * role picked — a Pairing complete and no Profile broken, or the row that
@@ -2195,9 +2241,9 @@ adopting: AdoptionView | null,
  * is decided at Start and not before, so there is nothing here saying
  * which the page is looking at.
  *
- * Drawn in the Repo panel under the Branch field, for the Processes that
- * take a target and no others — see `processes.ts`, where that list is
- * kept beside the role table.
+ * Drawn in the Repo panel under the Branch field, for the Processes whose
+ * manifest says they take a target and no others — see
+ * [`ProcessEntry::target`], which is where the page asks.
  */
 target: string | null, 
 /**
@@ -2459,6 +2505,13 @@ attachments: Array<AttachmentView>,
  */
 mcp_servers: Array<AttachedServerView>, 
 /**
+ * And the Skill Packs it has attached, in the order they were attached in
+ * — chips beside the servers', settled at the same control and frozen at
+ * the same moment. Names, read beside whether this device has each pack
+ * loaded — see [`AttachedPackView`].
+ */
+skill_packs: Array<AttachedPackView>, 
+/**
  * The steer somebody has started on this Conversation and not yet decided,
  * where there is one.
  *
@@ -2474,6 +2527,12 @@ mcp_servers: Array<AttachedServerView>,
  * a Share, which is the record, carries no trace of it.
  */
 pending_steer: PendingSteerView | null, 
+/**
+ * The rows the Steer form draws, in the order it draws them: each state
+ * the Conversation's Process marks as taking a steer, then Close, which
+ * is Verkstead's and on every form (ADR-0030, *Process*).
+ */
+steer_rows: Array<SteerRow>, 
 /**
  * The Previews standing on this Conversation, oldest first: what a
  * building session suggested for trying its work by hand (ADR-0024).
@@ -2595,13 +2654,39 @@ github: boolean,
 author?: string, };
 
 /**
+ * A declared state and its word.
+ */
+export type DeclaredStateEntry = { 
+/**
+ * What the `conversations.state` column holds.
+ */
+id: string, word: string, 
+/**
+ * Whether its Activity is the **Interview**, which is the one thing the
+ * page has to know about a state besides its word.
+ *
+ * What a round is: a steer into it opens one on a Brief of its own, and
+ * the digest tick on its form is what primes the interview that round
+ * runs. Off the manifest rather than off the state's name, as everything
+ * about a state is (Set 1765, Q29).
+ */
+interviews: boolean, };
+
+/**
  * What a row is about.
  *
- * Flat rather than a harness variant carrying an [`crate::AgentType`]: the
- * step draws nine rows with an instruction apiece, and which of them are
- * harnesses is a fact about the objective rather than about the drawing.
+ * **A harness's row is the harness**, by its id: the five built-ins and every
+ * harness an enabled Agent plugin declares (ADR-0030, *Agent*), so which of
+ * them a machine is asked about is the harness list's to say rather than a
+ * closed word list's here.
+ *
+ * **One string on the wire**, the way it always was: `Sandbox`, `Git`, `Gh`,
+ * `Wsl`, or the harness's id — and a built-in's id is the word its row was
+ * called before a harness could be a plugin's, `Claude` to `Agy`, so a
+ * built-in's row reads exactly as it did. A plugin's id is its uuid, which
+ * none of the four words is.
  */
-export type Dependency = "Sandbox" | "Git" | "Claude" | "Codex" | "Grok" | "OpenCode" | "Agy" | "Gh" | "Wsl";
+export type Dependency = "Sandbox" | "Git" | "Gh" | "Wsl" | AgentType;
 
 /**
  * And whether the machine has it.
@@ -3528,6 +3613,48 @@ export type FolderListing = { "Listed": {
 path: string, entries: Array<FolderEntry>, } } | "Outside" | "UnderGit" | "RootGone" | "Missing" | "NotAFolder" | { "Unreadable": { why: string, } };
 
 /**
+ * Something a Forge can do, in ADR-0030's words.
+ */
+export type ForgeCapability = "checks" | "review" | "publish" | "stacks" | "create";
+
+/**
+ * Which Forge a Repo is on, by its remote's host (ADR-0030, *Forge*).
+ */
+export type ForgeMatch = { "kind": "On", uuid: string, name: string, noun: string, 
+/**
+ * What it can do, as its manifest declares — where one is absent,
+ * the viewer draws nothing that would ask for it, and says so.
+ */
+capabilities: Array<ForgeCapability>, } | { "kind": "Unmatched", host: string | null, };
+
+/**
+ * One Author's token for one Forge, as everything but the token.
+ */
+export type ForgeToken = { 
+/**
+ * The Forge plugin's uuid.
+ */
+forge: string, saved: TokenSaved, };
+
+/**
+ * What is to become of one Author's token for one Forge.
+ */
+export type ForgeTokenEdit = { 
+/**
+ * The Forge plugin's uuid.
+ */
+forge: string, token: TokenEdit, };
+
+/**
+ * What a Forge made of one token that was just set.
+ */
+export type ForgeVerified = { 
+/**
+ * The Forge plugin's uuid.
+ */
+forge: string, verified: Verified, };
+
+/**
  * Why a Forward could not be held.
  */
 export type ForwardSkip = "port_busy" | "not_permitted";
@@ -3602,7 +3729,7 @@ export type FoundOn = "Lan" | "Tailscale";
  * the Repo they are about. Nothing gates the button on a companion: the
  * configuration is always complete, so refusal at the start is the whole story.
  */
-export type GrillingStarted = "Started" | "NoSuchConversation" | "NotDrafting" | "NoGrillingProfile" | "NoImplementationProfile" | "NoReviewProfile" | { "ProfileBroken": ProfileTrouble } | "EmptyBrief" | "NoGitAuthor" | { "RepoAuthorGone": { repo: string, } } | { "RepoAuthorUnpicked": { repo: string, } } | { "RepoAuthorTokenAwaited": { repo: string, } } | { "OtherAuthor": OtherAuthor } | "FetchFailed" | "NoBaseCommit" | "BranchExists" | "WorktreeRefused" | { "Companion": { 
+export type GrillingStarted = "Started" | "NoSuchConversation" | "NotDrafting" | { "NoPairing": RoleWanted } | { "ProfileBroken": ProfileTrouble } | "EmptyBrief" | "ProcessNotOffered" | "NoGitAuthor" | { "RepoAuthorGone": { repo: string, } } | { "RepoAuthorUnpicked": { repo: string, } } | { "RepoAuthorTokenAwaited": { repo: string, } } | { "OtherAuthor": OtherAuthor } | "FetchFailed" | "NoBaseCommit" | "BranchExists" | "WorktreeRefused" | { "Companion": { 
 /**
  * What the companion Repo is called, which is what the human picked it
  * by and what they will go and look at.
@@ -3627,6 +3754,170 @@ at: string,
  * agent markdown on this wire is.
  */
 html: string, };
+
+/**
+ * One harness this server can run a session on, as the Profile form, the
+ * cards and the pickers draw it: everything about it the viewer used to keep
+ * a table of.
+ */
+export type HarnessEntry = { 
+/**
+ * The id a Profile of it names.
+ */
+id: AgentType, 
+/**
+ * What it is called where a sentence names it: *Claude Code*.
+ */
+name: string, 
+/**
+ * Its mark, as the SVG document it ships. Drawn as an image rather than
+ * put into the page, so that nothing in it runs.
+ */
+mark: string, 
+/**
+ * The paths an account of it is made of, in the order the form draws
+ * them.
+ */
+paths: Array<HarnessPath>, 
+/**
+ * What its login calls it — *Claude*, *Antigravity* — where Verkstead
+ * runs its login, so that a Profile card offers one; `null` where it does
+ * not.
+ */
+login: string | null, 
+/**
+ * Whether a session of this harness needs that login file to run at all.
+ *
+ * The server's `AgentType::needs_a_login`, said on the wire for the one
+ * thing the viewer does with it: choosing which sentence a Profile with no
+ * device to fetch from reads as — see `src/broken.ts`. OpenCode alone runs
+ * without one, its free models answering with no credentials at all, so a
+ * Profile of its with no login is one that has not logged in to a provider
+ * rather than one that has lapsed.
+ */
+needs_a_login: boolean, 
+/**
+ * Whether this harness can be **asked what an account of its can run**, so
+ * that a Profile's models are the account's own listing rather than the
+ * declared list above.
+ *
+ * OpenCode alone can say: `opencode models` prints every model that account
+ * reaches, none of which a list kept in the viewer could know — which is
+ * why the viewer's list for it went stale the week it was written. Where it
+ * answers, what it lists is what the form offers; where it cannot, the
+ * declared models are what is left. See `src/models.ts`.
+ */
+lists_its_models: boolean, 
+/**
+ * Where an account of it is kept in a home, said from `~` as the human
+ * would recognise it: what onboarding draws under an account it found.
+ */
+found_at: Array<string>, 
+/**
+ * What to run in a terminal to make an account of it.
+ */
+first_run: string, 
+/**
+ * The models a Profile of it is offered, in the order the form offers
+ * them.
+ */
+models: Array<HarnessModel>, 
+/**
+ * The short names it answers to beyond those — `opus` — each with what
+ * it reads as: recognised where a Profile holds one, never offered.
+ */
+aliases: Array<HarnessModel>, 
+/**
+ * The program a session of it is run as, looked for on a session's
+ * `PATH` by this name: what its onboarding row names under the harness.
+ */
+binary: string, 
+/**
+ * How a plugin's harness is put on a machine, as its manifest declares
+ * it for this one — or `null` for a built-in, whose instructions are
+ * the wizard's own, one per tab.
+ */
+install: HarnessInstall | null, 
+/**
+ * Whether this server offers it: `false` for a disabled Agent plugin's
+ * harness, listed only so that the Profiles that still stand on it are
+ * drawn under its name and mark (Set 1764, Q20). Never on a picker, and
+ * never a harness a new Profile is made of.
+ */
+offered: boolean, };
+
+/**
+ * How a plugin's harness is installed, as its manifest declares it for the
+ * platform this server is on.
+ */
+export type HarnessInstall = { 
+/**
+ * Where its own install instructions are.
+ */
+instructions: string | null, 
+/**
+ * The lines that install it, which the wizard's install run runs on a
+ * press and at no other time.
+ */
+commands: Array<string>, 
+/**
+ * The package npm carries it as, which the wizard installs as it does a
+ * built-in's npm package.
+ */
+npm: string | null, 
+/**
+ * The Homebrew formula it is.
+ */
+brew: string | null, 
+/**
+ * Or the Homebrew cask.
+ */
+cask: string | null, 
+/**
+ * And the nixpkgs attribute, which the NixOS tab's line names.
+ */
+nix: string | null, };
+
+/**
+ * One model a harness declares: what it travels as, and what a human reads
+ * instead.
+ */
+export type HarnessModel = { 
+/**
+ * The id the harness is launched with, and the string a Profile carries.
+ */
+id: string, 
+/**
+ * What it reads as.
+ */
+name: string, };
+
+/**
+ * One path an account of a harness is made of.
+ */
+export type HarnessPath = { 
+/**
+ * The key it is kept under in a [`ProfileAccount`].
+ */
+key: string, 
+/**
+ * What the form labels its field.
+ */
+label: string, 
+/**
+ * What it is for, said under the field, with what is to be read as code
+ * between backticks.
+ */
+purpose: string, 
+/**
+ * What the field shows before anything is typed into it.
+ */
+placeholder: string, 
+/**
+ * Whether it is a file rather than a directory, which is what the field's
+ * picker offers.
+ */
+file: boolean, };
 
 /**
  * What is to become of one header's value.
@@ -3757,7 +4048,25 @@ here: string,
 /**
  * And what that device's is called.
  */
-there: string, } } | { "RepoAuthorUnpicked": { name: string, companion: boolean, } } | { "Harness": { role: PairingRole, 
+there: string, } } | { "RepoAuthorUnpicked": { name: string, companion: boolean, } } | { "Process": { 
+/**
+ * What this device calls it — the name its manifest gives the
+ * Process, which is what the human picked it by. Its id where this
+ * device holds no manifest for it either, which is legible where a
+ * blank would not be.
+ */
+name: string, } } | { "Harness": { 
+/**
+ * The role whose Pairing wants it, as its Process labels it.
+ *
+ * Named rather than read off a Profile, because what a missing harness
+ * has to be named against is the Pairing that wants it: two roles can
+ * want two harnesses, and a sentence that said only *Claude Code is
+ * not over there* would leave the human to work out which picker to go
+ * and change. The label rather than a word of Verkstead's, a
+ * Conversation's roles being its Process's (ADR-0030, *Process*).
+ */
+role: string, 
 /**
  * The Agent Profile's name as it reads here, or nothing for the one
  * account on its harness that nobody named.
@@ -3771,54 +4080,23 @@ profile: string | null, agent_type: AgentType, } };
 export type LanguageCleared = { "Cleared": { settings: SettingsView, } } | { "Running": Running } | "NoSuchLanguage";
 
 /**
- * One language as the human has just left it: the two keys of its entry the
- * settings page writes, and nothing else.
- *
- * The size is a string because it is sccache's own word for one, and an empty
- * one is *no size configured* rather than a size of nothing — which is what
- * clearing the field means and what puts the default back.
- *
- * **Sent for every language, whether the page drew a field for it or not.**
- * It draws one only where something reads a size, and a save built out of the
- * fields alone would write the file with every other language's size gone —
- * see [`LanguageView::size`], which is where this comes back from.
- *
- * Whether compiling is cached is not here. It is the server's own
- * circumstance rather than anything a page can decide, so it travels one way
- * only — see [`LanguageView::compiling`].
- */
-export type LanguageEdit = { 
-/**
- * Which language this is about, by the name `config.yaml` keys it by — a
- * name the server has never heard of is an entry written into that file
- * under it, which is how an installer's own language is saved.
- */
-name: string, enabled: boolean, size: string, };
-
-/**
- * One language as the settings page draws it: what to call it, whether
- * sessions get it, and how big its store may grow.
- *
- * **Every key of an entry that a save writes is here, the size included.**
- * One request writes the whole of `config.yaml`, so a page that only knew the
- * sizes it drew a field for would be a save that emptied the rest — see
- * [`LanguageEdit`], which is those same two keys going the other way.
+ * One language as the settings page is told it: what it is called, whether
+ * sessions get it, and whether its compiling is cached — which is all the
+ * **Build caches** part reads, for its line saying there is no sccache.
+ * Everything else about a language is its Language plugin's, drawn on the
+ * Plugins page and in that plugin's pane — see [`crate::PluginLanguageCache`].
  *
  * The switch is never null. Nothing configured is on, so what comes back is
- * where the switch *sits* rather than whether anybody has touched it — a page
- * that drew a third state would be asking the human to understand a
- * distinction the server does not make.
+ * where the switch *sits* rather than whether anybody has touched it.
  */
 export type LanguageView = { 
 /**
- * The name `config.yaml` keys it by — `rust` — which is what a save names
- * it back and what nothing on the page ever shows.
+ * The name `config.yaml` keys it by — `rust`.
  */
 name: string, 
 /**
  * And what to call it where somebody reads it: the descriptor's `label`,
- * or the name above where the file gave none. Always a word to draw, so
- * the page never has to decide what an unlabelled language is called.
+ * or the name above where the file gave none.
  */
 label: string, 
 /**
@@ -3826,104 +4104,16 @@ label: string,
  */
 enabled: boolean, 
 /**
- * How big its store may grow, in sccache's own words — `30G`, `500M`:
- * what is written down where somebody wrote one, and the default where
- * nobody did. Always a value, so the page always has a word to draw.
- *
- * **As written, even where it is not a size** — which only a hand-edit of
- * `config.yaml` can make it, and which `size_unread` below then says. It
- * is what a save puts back, and a save about a checkbox has no business
- * rewriting a word somebody typed into the file.
- *
- * **Every language's, not only the ones with a field for it.** It is a key
- * of that language's entry whoever wrote it, and the page sends both keys
- * of every entry back; what decides whether there is a field is `store`
- * below.
- */
-size: string, 
-/**
- * Whether that size is one somebody typed, rather than the default being
- * shown. What says which of the two a save is putting back.
- */
-size_configured: boolean, 
-/**
- * And the default itself: what the store is held to where nobody has
- * said, and where what they said is not a size. `30G` for Rust, `10G` for
- * everything else. What a field draws as its placeholder — a value nobody
- * chose should not look like a choice.
- */
-default_size: string, 
-/**
- * Why the size written down is not the one in force, where it is not: a
- * clause following the word, the same one a save sending it would have
- * been refused in. The store is held to `default_size` meanwhile.
- */
-size_unread: string | null, 
-/**
- * Whether the language has a store of its own, which is what says there is
- * a size field to draw under its box. False for C/C++, whose whole
- * descriptor is the Compile Server's launchers: that server's store is
- * sized by the first language naming it, which says so under its own box.
- */
-store: boolean, 
-/**
- * And how much its store holds on disk, beside the size above — measured
- * in the background and handed over as it was last measured, so a read of
- * this page never waits on a walk of a store.
- */
-disk_use: DiskUse, 
-/**
- * And each directory of that store, with how it is kept under the size
- * above — in the order the descriptor names them, and empty for a
- * language naming none.
- */
-stores: Array<StoreView>, 
-/**
- * And when those of its stores the sweep keeps under the size were last
- * swept, RFC 3339 — null where they have not been since the server
- * started, which is also every language whose stores the sweep never
- * touches.
- *
- * A sweep runs only while no session or terminal does, so a machine that
- * is never idle is never swept, and this is where that is seen.
- */
-swept: string | null, 
-/**
  * Whether this language compiles through the Compile Server, and where it
  * does, whether that compiling is really being cached — null for a
  * language whose descriptor names no such capability.
  *
- * Hung off the language rather than standing beside the list, because it
- * is the language's: the server runs one Compile Server, sized by
- * whichever switched-on language asks for it.
- *
- * Read-only, and the one fact here nobody can set from a page: it is the
- * server's own environment and its own platform. Anything but
- * [`CompileCaching::Cached`] means a session's downloads are still shared
- * and its dependencies are compiled every time, which is a slow build
- * rather than a broken one.
+ * Read-only: it is the server's own environment and its own platform.
+ * Anything but [`CompileCaching::Cached`] means a session's downloads are
+ * still shared and its dependencies are compiled every time, which is a
+ * slow build rather than a broken one.
  */
-compiling: CompileCaching | null, 
-/**
- * And why this language's entry in `config.yaml` was not used, where it
- * was not — null for the ordinary case, which is every language on a
- * machine whose file reads.
- *
- * Read-only, the way `compiling` above is: what it reports is the file
- * rather than a setting, and the fix is in the file. Which is
- * what makes it the one thing on this page that turns a language's
- * controls off — see [`UnreadEntry`].
- */
-unread: UnreadEntry | null, };
-
-/**
- * Where a Conversation has got to.
- *
- * The whole ladder, though only the first two are reachable yet: the states are
- * the domain's, and the page says which one a Conversation is in rather than
- * assuming the only one it can currently be.
- */
-export type Lifecycle = "Draft" | "Grilling" | "Implementing" | "Wrapping" | "FollowUp" | "Investigating" | "Done" | "Closed";
+compiling: CompileCaching | null, };
 
 /**
  * One device linked to this one: what it says it is, and whether the last dial
@@ -4376,7 +4566,12 @@ export type MovedEvent = { id: number,
 /**
  * When it moved, RFC 3339.
  */
-at: string, state: Lifecycle, };
+at: string, 
+/**
+ * The word the record holds for the state it moved to, which is what the
+ * line's word is read off its Process by.
+ */
+state: string, };
 
 /**
  * The local branch a press says to give up, as the press before it named it.
@@ -4516,7 +4711,7 @@ name: string | null, };
  * the behaviour every kind used to get — so a new kind is safe to add and an
  * old page stays correct against a newer server.
  */
-export type Nudge = { "kind": "transcript", conversation: number, } | { "kind": "screen", conversation: number, } | { "kind": "commit", conversation: number, } | { "kind": "files", conversation: number, } | { "kind": "ports", conversation: number, } | { "kind": "terminals", conversation: number, } | { "kind": "forwards" } | { "kind": "set", conversation: number, } | { "kind": "liveness", conversation: number, } | { "kind": "conversation", conversation: number, } | { "kind": "conversations" } | { "kind": "repos" } | { "kind": "joins" } | { "kind": "devices" } | { "kind": "discovered" } | { "kind": "profiles" } | { "kind": "authors" } | { "kind": "instructions" } | { "kind": "mcp_servers" } | { "kind": "heirs" } | { "kind": "login", profile: string, } | { "kind": "logged_in", profile: string, } | { "kind": "everything" };
+export type Nudge = { "kind": "transcript", conversation: number, } | { "kind": "screen", conversation: number, } | { "kind": "commit", conversation: number, } | { "kind": "files", conversation: number, } | { "kind": "ports", conversation: number, } | { "kind": "terminals", conversation: number, } | { "kind": "forwards" } | { "kind": "set", conversation: number, } | { "kind": "liveness", conversation: number, } | { "kind": "conversation", conversation: number, } | { "kind": "conversations" } | { "kind": "repos" } | { "kind": "joins" } | { "kind": "devices" } | { "kind": "discovered" } | { "kind": "profiles" } | { "kind": "authors" } | { "kind": "instructions" } | { "kind": "mcp_servers" } | { "kind": "heirs" } | { "kind": "plugins" } | { "kind": "login", profile: string, } | { "kind": "logged_in", profile: string, } | { "kind": "everything" };
 
 /**
  * One Nudge as it goes down a stream: what moved, and **whose news it is**.
@@ -4541,7 +4736,26 @@ export type Nudged = {
  * Device Id — absent for this device's own, which is every Nudge a
  * workbench has ever sent about its own work.
  */
-device?: string | null, } & ({ "kind": "transcript", conversation: number, } | { "kind": "screen", conversation: number, } | { "kind": "commit", conversation: number, } | { "kind": "files", conversation: number, } | { "kind": "ports", conversation: number, } | { "kind": "terminals", conversation: number, } | { "kind": "forwards" } | { "kind": "set", conversation: number, } | { "kind": "liveness", conversation: number, } | { "kind": "conversation", conversation: number, } | { "kind": "conversations" } | { "kind": "repos" } | { "kind": "joins" } | { "kind": "devices" } | { "kind": "discovered" } | { "kind": "profiles" } | { "kind": "authors" } | { "kind": "instructions" } | { "kind": "mcp_servers" } | { "kind": "heirs" } | { "kind": "login", profile: string, } | { "kind": "logged_in", profile: string, } | { "kind": "everything" });
+device?: string | null, } & ({ "kind": "transcript", conversation: number, } | { "kind": "screen", conversation: number, } | { "kind": "commit", conversation: number, } | { "kind": "files", conversation: number, } | { "kind": "ports", conversation: number, } | { "kind": "terminals", conversation: number, } | { "kind": "forwards" } | { "kind": "set", conversation: number, } | { "kind": "liveness", conversation: number, } | { "kind": "conversation", conversation: number, } | { "kind": "conversations" } | { "kind": "repos" } | { "kind": "joins" } | { "kind": "devices" } | { "kind": "discovered" } | { "kind": "profiles" } | { "kind": "authors" } | { "kind": "instructions" } | { "kind": "mcp_servers" } | { "kind": "heirs" } | { "kind": "plugins" } | { "kind": "login", profile: string, } | { "kind": "logged_in", profile: string, } | { "kind": "everything" });
+
+/**
+ * One Skill Pack the Attach menu offers: an enabled installed plugin's, loaded
+ * on this device. The built-in `verkstead` is never one — every session has
+ * it already.
+ */
+export type OfferedPack = { 
+/**
+ * The pack's name, which is what a pick attaches.
+ */
+name: string, 
+/**
+ * The plugin providing it, by its manifest's name.
+ */
+plugin: string, 
+/**
+ * Its skills, by name, in the order the pack lists them.
+ */
+skills: Array<string>, };
 
 /**
  * And the same of every Conversation at once: what a member offers the device
@@ -4718,14 +4932,18 @@ author: string, };
 export type Owed = "Restart" | "Annex";
 
 /**
- * Which of a Conversation's three roles a Pairing is for.
+ * What became of attaching an installed Skill Pack to a Conversation.
  *
- * Here rather than read off a Profile, because what a missing harness has to be
- * named against is the Pairing that wants it: two roles can want two harnesses,
- * and a sentence that said only *Claude Code is not over there* would leave the
- * human to work out which picker to go and change.
+ * [`ServerAttached`]'s shape, with *no such pack* in place of its two about
+ * declarations: a pack is installed or it is not, and two plugins never hold
+ * one name — the second is refused as it loads.
  */
-export type PairingRole = "Grilling" | "Implementation" | "Review";
+export type PackAttached = "Attached" | "NoSuchConversation" | "NotDrafting" | "NoSuchPack";
+
+/**
+ * And of taking one off again — [`ServerRemoved`]'s reasons, said of a pack.
+ */
+export type PackRemoved = "Removed" | "NoSuchConversation" | "NotDrafting";
 
 /**
  * One of a Conversation's Pairings, as the page shows it: the Profile
@@ -4920,7 +5138,7 @@ export type Permitting = "Recorded" | "NotAMember" | "DraftedThere" | "WorkIsHer
 /**
  * What a row of the menu picks.
  */
-export type Pick = { "Server": { name: string, } } | { "Companion": { repo_id: number, mode: CompanionMode, base_ref: string | null, branch: string | null, } } | { "OpenedUp": { repo_id: number, base_ref: string | null, branch: string | null, } } | { "Device": { device: string, } };
+export type Pick = { "Server": { name: string, } } | { "Pack": { name: string, } } | { "Companion": { repo_id: number, mode: CompanionMode, base_ref: string | null, branch: string | null, } } | { "OpenedUp": { repo_id: number, base_ref: string | null, branch: string | null, } } | { "Device": { device: string, } };
 
 /**
  * What a Conversation has settled about one of its roles, as the page shows
@@ -4979,6 +5197,298 @@ export type PinnedEvent = { "AgentOutput": AgentOutputEvent } | { "TaskList": Ta
  * being Apple's own on either.
  */
 export type Platform = "Linux" | "MacOs" | "Windows";
+
+/**
+ * Where to read a manifest for the consent card: a directory's absolute path,
+ * or a git URL.
+ */
+export type PluginAt = { source: string, };
+
+/**
+ * One capability a plugin's wasm component asks for.
+ */
+export type PluginCapability = { "kind": "Filesystem", path: string, writable: boolean, } | { "kind": "Outbound", host: string, } | { "kind": "Environment", name: string, } | { "kind": "Conversations" } | { "kind": "Secrets", name: string, };
+
+/**
+ * The consent card: who the plugin is, what it provides, and every
+ * capability it asks for.
+ */
+export type PluginConsent = { uuid: string, name: string, version: string, author: string, email: string, description: string | null, provides: Array<string>, 
+/**
+ * The drawn name of each Activity it provides.
+ */
+activities: Array<string>, 
+/**
+ * The drawn name of each Process it provides.
+ */
+processes: Array<string>, capabilities: Array<PluginCapability>, };
+
+/**
+ * The checkbox.
+ */
+export type PluginEnabled = { enabled: boolean, };
+
+/**
+ * One settings field, as its manifest declares it.
+ */
+export type PluginField = { 
+/**
+ * What the value is kept under, unique among the plugin's fields.
+ */
+key: string, label: string, description: string | null, 
+/**
+ * What an empty box shows: the value in force where none is set, where
+ * there is one — a Language plugin's default size.
+ */
+placeholder: string | null, value: PluginFieldValue, };
+
+/**
+ * One field's new value.
+ */
+export type PluginFieldEdit = { key: string, value: PluginFieldWrite, };
+
+/**
+ * One field a save was refused over, and why, to be drawn at the field.
+ */
+export type PluginFieldRefused = { key: string, why: string, };
+
+/**
+ * A field's kind and what the cluster holds for it. A secret's value never
+ * comes back: only whether one is set.
+ */
+export type PluginFieldValue = { "kind": "Text", value: string, } | { "kind": "Size", value: string, } | { "kind": "List", values: Array<string>, } | { "kind": "Secret", set: boolean, };
+
+/**
+ * What a field is to hold. Empty text, an empty size and an empty list each
+ * clear it.
+ */
+export type PluginFieldWrite = { "kind": "Text", value: string, } | { "kind": "Size", value: string, } | { "kind": "List", values: Array<string>, } | { "kind": "Secret", value: string, } | { "kind": "SecretCleared" };
+
+/**
+ * What puts a dependency right. A disabled one is put right by ticking its
+ * own row, which the trouble says, and needs no press of its own here.
+ */
+export type PluginFix = { "kind": "Install", repository: string, } | { "kind": "Update" };
+
+/**
+ * The harness an Agent plugin's row provides, as this device has it.
+ */
+export type PluginHarness = { 
+/**
+ * Its id, which the install run is pressed with.
+ */
+id: AgentType, 
+/**
+ * The program a session of it runs, looked for on a session's `PATH`.
+ */
+binary: string, 
+/**
+ * Whether a session here would find it, which is its onboarding row's
+ * answer.
+ */
+present: boolean, 
+/**
+ * Whether its manifest declares commands that install it here, which is
+ * what the row's **Install** runs.
+ */
+installable: boolean, 
+/**
+ * And what the install run has made of it, where one has been started.
+ */
+install: InstallState, };
+
+/**
+ * **Install**: the directory or git URL, and the capabilities the card
+ * showed, which is the grant.
+ */
+export type PluginInstall = { source: string, granted: Array<PluginCapability>, };
+
+/**
+ * One language of a Language plugin, as its pane draws its cache.
+ */
+export type PluginLanguageCache = { 
+/**
+ * The name `config.yaml` keys it by, which a Clear names.
+ */
+name: string, label: string, 
+/**
+ * The size its store is held to now: the plugin's `size` where it is
+ * one, and the default otherwise.
+ */
+size: string, 
+/**
+ * What its store holds, as last measured.
+ */
+disk_use: DiskUse, 
+/**
+ * Each directory of its store, and how it is kept under the size.
+ */
+stores: Array<StoreView>, 
+/**
+ * When its swept stores were last swept, RFC 3339, or null where they
+ * have not been since the server started.
+ */
+swept: string | null, 
+/**
+ * Whether it compiles through the Compile Server, and whether that is
+ * cached — null where it names no such capability.
+ */
+compiling: CompileCaching | null, 
+/**
+ * The label of the language whose store its compiles are kept in, where
+ * that is another's: C/C++, compiling through Rust's.
+ */
+through: string | null, };
+
+/**
+ * A dependency a row's plugin is in trouble over, with the press that would
+ * put it right from that row.
+ */
+export type PluginNeed = { 
+/**
+ * The dependency's uuid, which an **Update** names.
+ */
+uuid: string, 
+/**
+ * Its display name, as the dependent's manifest writes it.
+ */
+name: string, fix: PluginFix, };
+
+/**
+ * One Plugin's row.
+ */
+export type PluginRow = { 
+/**
+ * Its identity, which every press names it by.
+ */
+uuid: string, name: string, version: string, 
+/**
+ * The author's name.
+ */
+author: string, 
+/**
+ * The Category of each thing it provides, as the manifest writes it, once
+ * each.
+ */
+provides: Array<string>, 
+/**
+ * The languages it provides, by label — `Rust`, `C/C++` — in the order
+ * its manifest lists them. Empty for one providing none.
+ */
+languages: Array<string>, 
+/**
+ * The drawn name of each Activity it provides, in the order written.
+ */
+activities: Array<string>, 
+/**
+ * The drawn name of each Process it provides, in the order written.
+ */
+processes: Array<string>, source: PluginSource, 
+/**
+ * Its checkbox: whether the cluster has it on.
+ */
+enabled: boolean, 
+/**
+ * Why it didn't load here, where it didn't. A plugin with trouble counts
+ * as disabled.
+ */
+trouble: string | null, 
+/**
+ * The press that would put right a dependency its trouble names, where
+ * there is one: one per dependency, in the order the manifest lists them.
+ */
+needs: Array<PluginNeed>, 
+/**
+ * The device it is on, by name, where it is a local plugin on another
+ * device: drawn greyed, and not loaded here.
+ */
+elsewhere: string | null, 
+/**
+ * The names of the ticked plugins that go with it when it is unticked,
+ * depending on it or on one of those: what the checkbox says first.
+ */
+dependents: Array<string>, 
+/**
+ * How many settings fields its manifest declares: where any, the row
+ * opens a pane drawing them.
+ */
+settings: number, 
+/**
+ * How many Agent Profiles name the harness it provides, whatever the
+ * checkbox says: a disabled one's stay, offered on no picker, and while
+ * any stand **Remove** is refused.
+ */
+profiles: number, 
+/**
+ * The harness it provides, where it provides one and has loaded here:
+ * whether its binary is on this machine, and the press that installs
+ * it.
+ */
+harness: PluginHarness | null, };
+
+/**
+ * A save of a Plugin's pane: the fields it changed, each by key. A field
+ * left out is left as it is, which is how a secret nobody typed is kept.
+ */
+export type PluginSettingsSave = { fields: Array<PluginFieldEdit>, };
+
+/**
+ * What a save of a Plugin's pane came to: the pane read again, and the
+ * fields it was refused over, where any — in which case nothing was written.
+ */
+export type PluginSettingsSaved = { settings: PluginSettingsView, refused: Array<PluginFieldRefused>, };
+
+/**
+ * A Plugin's settings pane: the fields its manifest declares, each with the
+ * cluster's value, drawn whether or not the plugin loaded here, so that a
+ * setting it needs can be put right from the pane.
+ */
+export type PluginSettingsView = { uuid: string, name: string, 
+/**
+ * Why it didn't load here, where it didn't: the row's own trouble.
+ */
+trouble: string | null, fields: Array<PluginField>, 
+/**
+ * What a Language plugin's pane draws under its fields: each language it
+ * provides, with what its store holds and its Clear. Empty for a plugin
+ * providing none. Drawn whether or not the plugin is ticked, because an
+ * off language still holds what it fetched.
+ */
+languages: Array<PluginLanguageCache>, 
+/**
+ * What is running as this was drawn, which a Clear is refused over.
+ */
+running: Running, };
+
+/**
+ * Where a Plugin came from.
+ */
+export type PluginSource = { "kind": "Local", path: string, } | { "kind": "Git", url: string, revision: string, } | { "kind": "BuiltIn" } | { "kind": "Config" };
+
+/**
+ * **Update**: nothing the first time, and the capabilities the card showed
+ * where the manifest asked for more and the card was confirmed.
+ */
+export type PluginUpdate = { granted: Array<PluginCapability> | null, };
+
+/**
+ * What an **Update** came to: the page read again, or the consent card where
+ * the manifest now asks for more than was granted.
+ */
+export type PluginUpdated = { "kind": "Updated", plugins: PluginsView, } | { "kind": "Consent", consent: PluginConsent, };
+
+/**
+ * The Plugins page: the installed above the built-in.
+ */
+export type PluginsView = { installed: Array<PluginRow>, 
+/**
+ * The ones this binary ships and lists, the Skill Pack `verkstead` first;
+ * the fixture that proves the path is not listed, and the group is drawn
+ * only once it has a row. A built-in has no **Remove** and no **Update**,
+ * and is always on but for a Language plugin, which is on until it is
+ * unticked.
+ */
+built_in: Array<PluginRow>, };
 
 /**
  * A Repo an Author's removal found pointing at it, named with its device.
@@ -5089,57 +5599,107 @@ command: string,
 description?: string, };
 
 /**
- * What kind of work a Conversation is for, and so which states it runs
- * through.
- *
- * [`Lifecycle`]'s pair rather than a schema type: a Process rides no Question
- * Set, so it is the viewer's half of a fact of the record's — the store's own
- * enum is in `crates/store/src/conversations.rs`, and the two vocabularies are
- * held to each other in one function on the server.
- *
- * All five, and all five can start something now that Fix Merge Issues has
- * landed: which of them the picker offers is a list of its own all the same,
- * and what a stage adds is a row on that list and a start path behind it —
- * never a variant. A wire that carried only what could be started would be one
- * to widen every time one more could.
- *
- * See ADR-0020.
- */
-export type Process = "Develop" | "Investigate" | "Review" | "Tinker" | "FixMergeIssues";
-
-/**
  * What kind of work a drafting Conversation is for.
  *
  * The Process and nothing else, the way [`RepoChoice`] is an id and nothing
- * else: which one it is is the whole of what the picker says.
- *
- * Any of the five may be asked for — the wire carries all of them, and whether
- * the one asked for can be started yet is the server's list to keep rather than
- * something the shape of this refuses. See [`ProcessPicked::NotLanded`].
+ * else: which one it is is the whole of what the picker says. Any Process may
+ * be asked for, and whether the one asked for is offered here is the server's
+ * list to keep rather than something the shape of this refuses — see
+ * [`ProcessPicked::NotOffered`].
  */
-export type ProcessChoice = { process: Process, };
+export type ProcessChoice = { process: ProvidedProcess, };
+
+/**
+ * One Process a plugin loaded here provides, as the picker draws it and as
+ * a Conversation on it is worded: read off the manifest rather than kept in
+ * the viewer (ADR-0030, *Process*).
+ */
+export type ProcessEntry = { plugin: string, id: string, 
+/**
+ * What the picker's row says, and the Configuration under a frozen Brief.
+ */
+name: string, 
+/**
+ * The sentence under its name in the picker's dropped rows.
+ */
+description: string, 
+/**
+ * Whether the picker offers it. A disabled plugin's Process is still
+ * listed while Conversations on it run to the end, so that they are
+ * worded; it is not offered to a new one.
+ */
+offered: boolean, 
+/**
+ * Each state it declares, in order, with the word the card draws.
+ */
+states: Array<DeclaredStateEntry>, 
+/**
+ * Each role it declares, in the order its manifest writes them: the order
+ * the **Agent** control draws their pickers in, and how many of them says
+ * which shape that control takes — one role a flat dropdown, more a panel
+ * (ADR-0020, *A Conversation has a Process*; Set 1765, Q26).
+ */
+roles: Array<RoleEntry>, 
+/**
+ * Whether it is pointed at work that is already somewhere else, and so
+ * draws the **Target** field in the Repo panel: its manifest's `target`
+ * (Set 1765, Q29). What a Start waits on reads the same fact — see
+ * `processes::takes_a_target` on the server.
+ */
+target: boolean, 
+/**
+ * And whether its wrap-up is narrowed to what GitHub refuses a merge
+ * for: its `wrapping` state turns the Wrap-up's `review` and `comments`
+ * off, so nothing reads the branch and nothing said on the pull request
+ * is answered.
+ *
+ * What the Steer form says wrapping up will do, under Verkstead's own
+ * **Wrapping** row — which is the row this is for, so it is read by that
+ * state's id and `false` for a Process that declares no such state.
+ */
+narrowed: boolean, 
+/**
+ * And whether a Brief that is one pull request URL and nothing else fills
+ * the Process with this one: **Fix merge issues**, which is the server's
+ * own rule rather than anything the manifest says (CONTEXT, *Target*).
+ *
+ * Sent so that the composer can draw the fill before the save lands and
+ * keep no word of its own for which Process that is — see
+ * `filled_from_a_pull_request` in `crates/server/src/conversations.rs`,
+ * which is where the rule lives.
+ */
+filled_from_a_pull_request: boolean, };
 
 /**
  * What became of picking one.
  */
-export type ProcessPicked = "Picked" | "NoSuchConversation" | "NotDrafting" | "NotLanded";
+export type ProcessPicked = "Picked" | "NoSuchConversation" | "NotDrafting" | "NotOffered";
 
 /**
- * The account a Profile names, in the shape the agent type running it keeps
- * one.
+ * The account a Profile names: which harness runs it, and each of the paths
+ * that harness declares an account to be made of, under its key.
  *
- * Flat on the wire — `{"agent_type": "Claude", "claude_dir": "…",
- * "config_file": "…"}` — so the type is a field the viewer can read and narrow
- * on rather than a name it has to unwrap the account out of. Which is what the
- * form draws its fields off: a shape per type, and adding a backend adds a
- * variant here and the fields beside it.
+ * **One shape for every harness**, the form drawing a field per path the
+ * harness list declares — see [`HarnessPath`] — rather than a shape per type:
+ * Claude Code's pair is two declared paths, `claude_dir` and `config_file`,
+ * and every built-in after it one, `home`.
  *
  * One shape for both directions. A Profile as the viewer receives it carries
  * the resolved paths the server recorded and a Profile as the human has just
  * written it carries what they typed, but they are the same fields either way,
  * and two types for one shape would be two opinions about what an account is.
  */
-export type ProfileAccount = { "agent_type": "Claude", claude_dir: string, config_file: string, } | { "agent_type": "Codex", home: string, } | { "agent_type": "Grok", home: string, } | { "agent_type": "OpenCode", home: string, } | { "agent_type": "Agy", home: string, };
+export type ProfileAccount = { 
+/**
+ * Which harness runs it.
+ */
+agent_type: AgentType, 
+/**
+ * Each path under the key its harness declares it by. Optional per key
+ * to the viewer, which reads them by the keys a harness declares and may
+ * hold an account of a harness that declares others.
+ */
+paths: { [key in string]?: string }, };
 
 /**
  * Which Profile and model a Conversation is pairing for one of its roles.
@@ -5195,10 +5755,10 @@ bound: ProfileAccount | null, };
 /**
  * A Profile as the human has just written it, for saving or for rewriting.
  *
- * The account says which type it is, because the fields beside it are that
- * type's. The form picks one from the types whose stage has landed — a type
- * that cannot launch the real binary yet would be a lie in a picker — so a
- * type this knows about may still be one nothing arrives as.
+ * The account says which harness it is, because the paths beside it are the
+ * ones that harness declares. The form picks one from the harnesses the server
+ * lists, and a harness it has not got is refused as
+ * [`ProfileSaved::NoSuchHarness`].
  */
 export type ProfileEdit = { 
 /**
@@ -5207,7 +5767,8 @@ export type ProfileEdit = {
  */
 name: string | null, 
 /**
- * The absolute paths this Profile's account is, in its type's shape.
+ * The absolute paths this Profile's account is, under the keys its
+ * harness declares.
  */
 account: ProfileAccount, 
 /**
@@ -5314,7 +5875,7 @@ devices: Array<ProfileDevice>, };
  * is a courtesy, and every request reaching the endpoint is decided there
  * whether or not a form was involved.
  */
-export type ProfileSaved = "Saved" | "NoSuchProfile" | "Modelless" | "NameTaken" | "DefaultTaken" | "DirNotAbsolute" | "DirMissing" | "NotADirectory" | "ConfigNotAbsolute" | "ConfigMissing" | "NotAFile" | "HomeNotAbsolute" | "HomeMissing" | "HomeNotADirectory";
+export type ProfileSaved = "Saved" | "NoSuchProfile" | "Modelless" | "NameTaken" | "DefaultTaken" | "DirNotAbsolute" | "DirMissing" | "NotADirectory" | "ConfigNotAbsolute" | "ConfigMissing" | "NotAFile" | "HomeNotAbsolute" | "HomeMissing" | "HomeNotADirectory" | { "PathNotAbsolute": string } | { "PathMissing": string } | { "PathNotADirectory": string } | { "PathNotAFile": string } | "NoSuchHarness" | { "MemberBehind": string };
 
 /**
  * Why a press that would have started a session was refused over a Profile:
@@ -5358,7 +5919,13 @@ rationale_html: string,
  * agent wrote them. Empty where it wants none, and the chooser then draws
  * nothing for them.
  */
-wants: Array<WantView>, };
+wants: Array<WantView>, 
+/**
+ * The Directions the chooser draws, in the design's order — all three
+ * unless the interview offered fewer, and one alone drawn as accepting
+ * the proposal or not rather than as a choice.
+ */
+offers: Array<Direction>, };
 
 /**
  * The agent's prose, rendered.
@@ -5369,6 +5936,20 @@ export type Prose = {
  * reconciles rows by, so a fold opened on one survives a re-read.
  */
 id: number, html: string, };
+
+/**
+ * Which Process: the uuid of the plugin providing it and the id its manifest
+ * gives the Process (Set 1877, Q6).
+ *
+ * **One shape for every Process** (ADR-0030, *Process*): the five Verkstead
+ * ships are bundled plugins of their own, so a wire that named them apart
+ * would be naming a difference there is not. What each of them is *called*,
+ * and what each of its states is called, is read off [`ProcessEntry`] —
+ * which the server sends for every Process it holds.
+ *
+ * See ADR-0020 and ADR-0030.
+ */
+export type ProvidedProcess = { plugin: string, id: string, };
 
 /**
  * One check GitHub is running against a pull request, as the details pane
@@ -5677,6 +6258,15 @@ export type Registration = { path: string,
 author?: string, };
 
 /**
+ * What one role's memory prefills its picker with.
+ */
+export type RememberedRole = { 
+/**
+ * The role's name, as its Process declares it.
+ */
+role: string, picked: PickedView, };
+
+/**
  * Whether the human is done with the banner that points at this section.
  *
  * The banner stands on a Conversation page above the Timeline, at every
@@ -5809,22 +6399,40 @@ author_unpicked: boolean,
  */
 github: string | null, 
 /**
- * And the URL of that `origin` remote itself, as git spelled it, where the
- * repository has one.
+ * What its `origin` remote is: the URL git spells for it, and the Forge
+ * that remote's host matches — or `None` where the remote was not read,
+ * which is the rows nothing draws a pull request beside.
  *
- * **Only a registration's answer says it**, the way `github` is only the
- * list's: everywhere else a Repo is drawn it is `None`, a create's answer
- * and a clone's among them. It is there for the one press that registers on
- * one machine and clones on another — **Open repo** on an Annex's draft,
- * told the repository is on the Keeper (ADR-0024, *Open repo asks where the
- * repository is*). The clone is made from this, and it is read off the
- * repository the registration has just been over rather than asked for a
- * second time.
+ * **One `git remote get-url` answers both.** The list of Repos reads the
+ * remote as a row is drawn and a registration's answer carries what the
+ * registration has just been over, so the URL and the Forge are the one
+ * reading rather than two. A create's answer and a clone's say `None`,
+ * there being no remote on a repository just made.
+ */
+forge: RepoForge | null, };
+
+/**
+ * What a Repo's `origin` remote is: the URL, and the Forge its host matches
+ * (ADR-0030, *Forge*).
+ */
+export type RepoForge = { 
+/**
+ * The URL of the `origin` remote, as git spelled it, where the repository
+ * has one.
+ *
+ * **What the one press that registers on one machine and clones on
+ * another clones from** — **Open repo** on an Annex's draft, told the
+ * repository is on the Keeper (ADR-0024, *Open repo asks where the
+ * repository is*).
  *
  * `None` is a repository with no origin, which is one there is nothing to
  * clone from: refused on the card, with a sentence saying what to do.
  */
-origin: string | null, };
+origin: string | null, 
+/**
+ * Which Forge answers for that remote's host.
+ */
+on: ForgeMatch, };
 
 /**
  * What a Repo was last grilled with, as a Conversation started on it would
@@ -5848,20 +6456,15 @@ origin: string | null, };
  */
 export type RepoPairingsView = { 
 /**
- * A Pairing, or nothing: the grilling role has no row that runs no session,
- * so a skip some Repo remembers from before *No grilling* retired is read
- * as nothing remembered and never handed over as a choice.
+ * One entry per role anything is remembered for, by the name the role is
+ * declared under — whichever roles those are, a Process's roles being its
+ * own (ADR-0030, *Process*).
+ *
+ * Each is a Pairing, the row that runs no session, or nothing — so an
+ * entry says which of the three rather than whether anything is
+ * remembered. A role with no entry is nothing remembered.
  */
-grilling: PairingView | null, 
-/**
- * And the other role with no such row.
- */
-implementation: PairingView | null, 
-/**
- * The one whose memory can hold it, so this says which of three rather than
- * whether anything is remembered.
- */
-review: PickedView, };
+roles: Array<RememberedRole>, };
 
 /**
  * What became of taking one off the registry.
@@ -5950,6 +6553,14 @@ roadmaps: Array<AbandonedRoadmap>, };
  * Refused while work that is neither Done nor Closed has the Repo in it, the
  * rule unregistering follows and for the reason ADR-0025 gives: a branch half
  * committed as one Author would carry on as another.
+ *
+ * One variant carries a whole Repo and the other three carry little or
+ * nothing, which is what the size lint is about — the row's `origin` and the
+ * Forge its remote is on are what make it big. Left as it is for
+ * [`crate::PickedView`]'s reason: these are made one at a time on the way to
+ * being serialized, none of them is held in a collection, and a `Box` in a
+ * view type would be a pointer written into the shape the viewer is generated
+ * from.
  */
 export type Repointed = { "Repointed": RepoEntry } | "NoSuchRepo" | "NoSuchAuthor" | { "InUse": { on: Array<string>, beside: Array<string>, } };
 
@@ -6124,8 +6735,76 @@ diagrams: boolean, };
  * `null` is the row that runs no session: a picker that offers one offers it
  * beside the Pairings, so the one press that picks either sends the same body
  * — see [`PickedView`].
+ *
+ * **Nothing else is read.** A body carrying a Pairing's own fields at the top
+ * level — the shape the three retired per-role presses took — would read as
+ * `pairing` missing, which is `null`, which is the row that runs no session:
+ * a pick silently turned into picking the role away. Refused instead, so a
+ * caller sending the old shape is told.
  */
 export type RoleChoice = { pairing: ProfileChoice | null, };
+
+/**
+ * One role a Process declares, as its manifest declares it.
+ */
+export type RoleEntry = { 
+/**
+ * What its Pairing is stored and picked by.
+ */
+role: string, 
+/**
+ * What its picker is labelled inside the panel.
+ */
+label: string, 
+/**
+ * Whether it is the role the Done signal, memos and previews assume.
+ */
+building: boolean, 
+/**
+ * And whether its picker offers the row that runs no session at all: *No
+ * review*, and whatever a plugin's own role calls it. A role without it is
+ * answered with a Pairing or the press waits.
+ */
+away: boolean, };
+
+/**
+ * One of a Conversation's roles and what it will run under: the role as its
+ * Process declares it, and the pick beside it.
+ */
+export type RolePairingView = { 
+/**
+ * What a pick is posted under and what the record stores it by.
+ */
+role: string, 
+/**
+ * What its picker is labelled inside the panel.
+ */
+label: string, 
+/**
+ * Whether it is the role the Done signal, memos and previews assume.
+ */
+building: boolean, 
+/**
+ * And whether its picker offers the row that runs no session at all: *No
+ * review*, and whatever a plugin's own role calls it. A role without it is
+ * answered with a Pairing or the press waits.
+ */
+away: boolean, picked: PickedView, };
+
+/**
+ * The role a press is waiting on a Pairing for: its name, as its Process
+ * declares it, and the label its picker is drawn under.
+ *
+ * Both, because the two are for two different things: the label is what the
+ * sentence says, and the name is what the page looks the picker's own rows up
+ * by.
+ */
+export type RoleWanted = { role: string, label: string, 
+/**
+ * And whether its picker offers the row that runs no session, which the
+ * sentence names where it does: *or No review*.
+ */
+away: boolean, };
 
 /**
  * Which device a sidebar row belongs to, as the row itself says it.
@@ -6271,11 +6950,6 @@ cancelling: boolean, };
  * which it is waiting on.
  */
 export type Running = { sessions: number, terminals: number, };
-
-/**
- * Which of the two happened to a language whose entry would not load.
- */
-export type RunningOn = "BuiltIn" | "Nothing";
 
 /**
  * One session's Screen: the grid its Capture leaves on a terminal.
@@ -6604,6 +7278,11 @@ additions: Array<AdditionView>,
  */
 servers: Array<string>, 
 /**
+ * And the Skill Packs it has already, by name, for the same reason. Empty
+ * out of [`set_view`], for [`SetView::by_verkstead`]'s reason.
+ */
+packs: Array<string>, 
+/**
  * And the rest of what those menus offer: Repos to work alongside,
  * read-only Companions to open up, and devices to permit.
  */
@@ -6632,21 +7311,11 @@ lock_line: string | null, };
  */
 export type SettingsEdit = { git_author: Author, 
 /**
- * What is to become of the token of the Author `git_author` is about —
- * the one it names, or the one a `null` uuid makes.
+ * What is to become of the tokens of the Author `git_author` is about —
+ * the one it names, or the one a `null` uuid makes — one per Forge the
+ * save is about, and empty where it is about none.
  */
-github_token: TokenEdit, 
-/**
- * The languages as the page has just left them, as values rather than as
- * an action: there is nothing secret about a switch or a size, so a save
- * says where each of them is to stand and the server writes it down.
- *
- * One entry per language the page was given, carrying the two keys it
- * draws and no others — see [`LanguageEdit`]. The rest of a descriptor is
- * an installer's and is never sent, so a save from this page cannot take a
- * language off the machine.
- */
-languages: Array<LanguageEdit>, 
+tokens: Array<ForgeTokenEdit>, 
 /**
  * And what the Cleanup is to do after an archiving, as values for that
  * reason again: two switches and two durations, and a save says where each
@@ -6761,10 +7430,11 @@ export type SettingsSaved = {
  */
 settings: SettingsView, 
 /**
- * What GitHub made of the token that was just saved, or `null` where the
- * save was not about a token.
+ * What each Forge made of the token that was just set for it — empty
+ * where the save was not about a token. A token short of the scopes its
+ * Forge declares is not written: its entry says so.
  */
-verified: Verified | null, 
+verified: Array<ForgeVerified>, 
 /**
  * The rules that would not be written down, or empty where the save
  * landed — which is every save that did not send any.
@@ -6790,18 +7460,6 @@ refused: Array<RuleRefused>,
  */
 refused_servers: Array<ServerRefused>, 
 /**
- * And the store sizes that would not be written down, or empty where the
- * save landed. A refusal here is the whole request refused, like the two
- * lists above: neither file is touched.
- *
- * Only a size that was *changed* is refused. One a hand-edit wrote into
- * `config.yaml` that is not a size goes back as it was on a save about
- * something else, so a tick is never turned down over a field the human
- * did not touch — see `LanguageView::size_unread`, which is how the page
- * says that one.
- */
-refused_sizes: Array<SizeRefused>, 
-/**
  * And what came of speaking to each declaration that *was* written down,
  * in the order they were declared — empty on every save that said nothing
  * about them, and on one that was turned down, nothing having been written
@@ -6820,10 +7478,16 @@ tried: Array<ServerTried>, };
  */
 export type SettingsView = { git_author: Author, 
 /**
- * What can be said about that Author's token, or `null` where it holds
- * none — which is what a Verkstead nobody has told anything looks like.
+ * What can be said about each of that Author's tokens, one per Forge it
+ * holds one for — empty where it holds none, which is what a Verkstead
+ * nobody has told anything looks like.
  */
-github_token: TokenSaved | null, 
+tokens: Array<ForgeToken>, 
+/**
+ * And the Forges a token is asked for under each Author: every enabled
+ * one, in the order the Plugins section lists them (ADR-0030, *Forge*).
+ */
+forges: Array<TokenForge>, 
 /**
  * And every Author, in the order `config.yaml` lists them — empty on a
  * Verkstead nobody has told anything. The first of them is `git_author`
@@ -6966,7 +7630,7 @@ export type ShareCommented = { "Commented": { share: ShareView, on: Array<Commen
  * each is named rather than folded into one refusal. Two of the three are about
  * the token on the settings page, and the page is where they are answered.
  */
-export type SharePublished = { "Published": { share: ShareView, } } | "NoToken" | "NoGistScope" | { "Refused": { why: string, } };
+export type SharePublished = { "Published": { share: ShareView, } } | "NoToken" | "NoGistScope" | { "Refused": { why: string, } } | { "NoForge": { host: string | null, } } | { "NoPublish": { forge: string, } };
 
 /**
  * One published share, as the workbench draws it: the link, the gist behind it,
@@ -7087,7 +7751,15 @@ commits: Array<SharedCommit>,
  * reader is owed the date of the thing in their hands, and sharing again
  * makes another one rather than freshening this.
  */
-exported_at: string, };
+exported_at: string, 
+/**
+ * Every harness the server that took it could run, for the names and the
+ * marks the record draws its runs under.
+ *
+ * Carried for the reason the sheets are: the workbench reads the list off
+ * its server, and a share has none to read it off.
+ */
+harnesses: Array<HarnessEntry>, };
 
 /**
  * And putting that switch where the human has just put it.
@@ -7163,30 +7835,13 @@ export type Shown = { "Painted": Screen } | { "Printed": string };
 export type Size = { columns: number, rows: number, };
 
 /**
- * One store size a save was turned down over.
- *
- * By the language's name rather than by position: there is one size per
- * language and one field per size, so the name is the field.
- */
-export type SizeRefused = { 
-/**
- * The language whose size it is, as `config.yaml` keys it.
- */
-language: string, 
-/**
- * Why, as a clause following the word that was sent — see
- * `crate::languages::bytes` on the server.
- */
-why: string, };
-
-/**
  * And where a prefill came from.
  *
  * Four values rather than a variable name carried as a string: the wording
  * around each of them is the viewer's, the way the install commands are, and
  * which environment variable answered is part of what there is to say.
  */
-export type Source = "GitConfig" | "GhToken" | "GithubToken" | "HostGh";
+export type Source = "GitConfig" | "GhToken" | "GithubToken";
 
 /**
  * One stage's brief as the pane draws it: the entry it belongs to, and the
@@ -7397,6 +8052,13 @@ base_ref: string | null,
 branch: string, };
 
 /**
+ * The brief a steer into a state takes, as its manifest's steer mark says
+ * (Set 1877, Q5): each a set of fields Verkstead knows how to draw, and the
+ * field of [`SteerSubmission`] it is carried in.
+ */
+export type SteerBrief = "Round" | "Instruction" | "FollowUp" | "Question" | "None";
+
+/**
  * What cancelling a pending steer came to.
  *
  * Cancel is a press now rather than a modal being dismissed: it takes the
@@ -7427,7 +8089,7 @@ export type SteerCancelled = "Cancelled" | "NoSuchConversation";
  * yet — or where it is already as open as a companion gets.
  *
  * A vocabulary of its own rather than more variants of the grill start's, for
- * the reason [`SteerTarget`] is not [`crate::Lifecycle`]: what a grilling can
+ * the reason [`SteerTarget`] is not a state word: what a grilling can
  * be refused for and what a steer can be refused for are different lists, and
  * one list would say each press can be refused for things it never could.
  */
@@ -7451,9 +8113,10 @@ export type SteerEvent = { id: number,
  */
 at: string, 
 /**
- * The state the human moved it into.
+ * The state the human moved it into, by the word the record holds — which
+ * is what the card's word is read off its Process by.
  */
-target: Lifecycle, 
+target: string, 
 /**
  * The instruction they steered it with, rendered and sanitized on the way
  * out as every piece of markdown on this wire is — and `None` for every
@@ -7502,6 +8165,10 @@ export type SteerForm = {
  * the Timeline's item reads *Steer* for.
  */
 target: SteerTarget | null, 
+/**
+ * And the declared state's id, where the picker is on one.
+ */
+state: string | null, 
 /**
  * The new round's Brief, for a steer into Grilling.
  */
@@ -7622,6 +8289,40 @@ added: Array<SteerAdditionView>,
 upgraded: Array<SteerUpgradeView>, };
 
 /**
+ * One row of the Steer form: somewhere the Conversation can be steered into.
+ */
+export type SteerRow = { 
+/**
+ * What a submit names it by.
+ */
+target: SteerTarget, 
+/**
+ * The declared state's id, where [`Self::target`] is
+ * [`SteerTarget::Declared`].
+ */
+state: string | null, 
+/**
+ * What the row reads: the state's word, as its manifest writes it.
+ */
+word: string, 
+/**
+ * What the form draws under it, and the field a submit carries it in.
+ */
+brief: SteerBrief, 
+/**
+ * Whether the state returns to where it was steered from once its
+ * Activity ends.
+ */
+detour: boolean, 
+/**
+ * The role whose Pairing the row's one picker settles: the first of the
+ * roles the target state declares, by its name — or nothing where nothing
+ * runs there. A state declaring more takes this pick for the first and
+ * fills the rest where they have none.
+ */
+role: string | null, };
+
+/**
  * What became of saving one.
  *
  * Both refusals are permanent, which is what the pane does with them: a field
@@ -7641,6 +8342,12 @@ export type SteerSubmission = {
  * Which state to move it into.
  */
 target: SteerTarget, 
+/**
+ * The declared state's id, where [`Self::target`] is
+ * [`SteerTarget::Declared`]. What the human writes under it is carried in
+ * the field its brief kind draws — see [`SteerBrief`].
+ */
+state: string | null, 
 /**
  * Whether to end the session that is running where it stands.
  *
@@ -7813,7 +8520,7 @@ discarding: Array<number>, };
  * at any stage, but there is no wrapping up and no following up of work nobody
  * can see.
  */
-export type SteerTarget = "Grilling" | "Implementing" | "Wrapping" | "FollowUp" | "Investigating" | "Done";
+export type SteerTarget = "Grilling" | "Implementing" | "Wrapping" | "FollowUp" | "Investigating" | "Done" | "Declared" | "Close";
 
 /**
  * And one companion the steer opened up, which carries the one field an
@@ -7831,7 +8538,8 @@ branch: string, };
  */
 export type StepsView = { 
 /**
- * A sandbox, `git`, and at least one of the five harnesses.
+ * A sandbox, `git`, and at least one harness: a built-in, or one an
+ * enabled Agent plugin declares.
  */
 dependencies: boolean, 
 /**
@@ -7857,7 +8565,7 @@ export type StoreView = { name: string, eviction: Eviction, };
 /**
  * What became of the human's Response.
  */
-export type Submitted = "Accepted" | "AlreadyAnswered" | "NoSuchSet" | "Locked" | { "Rejected": Array<string> } | { "ServerGone": string } | { "RepoGone": string } | { "Companion": { repo: string, why: SteerCompanionRefusal, } };
+export type Submitted = "Accepted" | "AlreadyAnswered" | "NoSuchSet" | "Locked" | { "Rejected": Array<string> } | { "ServerGone": string } | { "PackGone": string } | { "RepoGone": string } | { "Companion": { repo: string, why: SteerCompanionRefusal, } };
 
 /**
  * What became of a device asking to be notified.
@@ -7894,7 +8602,7 @@ export type Subscription = { endpoint: string, p256dh: string, auth: string, };
  * named a pull request — and what that field holds is read at the press. So this
  * list begins with what the field said and what GitHub made of it.
  */
-export type TakenUp = "TakenUp" | "NoSuchConversation" | "NotDrafting" | "NotHoldingOne" | "NoTarget" | { "AnotherRepository": { 
+export type TakenUp = "TakenUp" | "NoSuchConversation" | "NotDrafting" | "NotHoldingOne" | "ProcessNotOffered" | "NoTarget" | { "AnotherRepository": { 
 /**
  * The `owner/repo` the URL said, as it was written.
  */
@@ -7937,7 +8645,7 @@ at: string,
 /**
  * What git said, as it said it.
  */
-said: string, } } | "NoImplementationProfile" | "NoReviewProfile" | { "ProfileBroken": ProfileTrouble } | "NoGitAuthor" | { "RepoAuthorGone": { repo: string, } } | { "RepoAuthorUnpicked": { repo: string, } } | { "RepoAuthorTokenAwaited": { repo: string, } } | { "OtherAuthor": OtherAuthor } | "FetchFailed" | "NoHeadBranch" | "BranchAhead" | { "WouldMove": { 
+said: string, } } | { "NoPairing": RoleWanted } | { "ProfileBroken": ProfileTrouble } | "NoGitAuthor" | { "RepoAuthorGone": { repo: string, } } | { "RepoAuthorUnpicked": { repo: string, } } | { "RepoAuthorTokenAwaited": { repo: string, } } | { "OtherAuthor": OtherAuthor } | "FetchFailed" | "NoHeadBranch" | "BranchAhead" | { "WouldMove": { 
 /**
  * The local branch that would be moved on to origin's copy of it.
  */
@@ -8212,6 +8920,24 @@ export type TimelineEvent = { "Brief": BriefEvent } | { "Moved": MovedEvent } | 
 export type TokenEdit = "Keep" | { "Set": { token: string, } } | "Clear";
 
 /**
+ * A Forge a token is asked for: an enabled plugin providing one.
+ */
+export type TokenForge = { 
+/**
+ * The plugin's uuid, which a token is kept under.
+ */
+uuid: string, 
+/**
+ * Its name, which the field is labelled with.
+ */
+name: string, 
+/**
+ * And the scopes its manifest says a token needs, which a token is
+ * verified against — empty where it declares none.
+ */
+scopes: Array<string>, };
+
+/**
  * Everything about the Author's token that is not the token.
  */
 export type TokenSaved = { 
@@ -8306,7 +9032,13 @@ whole: boolean,
  * after it. Opaque to whoever holds it: it is the server's own bookmark,
  * and the shape of it is [`Cursor`]'s business alone.
  */
-cursor: string, };
+cursor: string, 
+/**
+ * Why the record couldn't be read, where a plugin harness's component
+ * failed to read it — see [`Entry::Unreadable`]. Screen copy. `None` for
+ * every other Transcript, and for this part of one where it is a piece.
+ */
+unreadable: string | null, };
 
 /**
  * Which copy of a transferred Conversation is the live one: the device holding
@@ -8403,39 +9135,6 @@ export type Unread = {
 id: number, line: string, };
 
 /**
- * What became of a language whose entry in `config.yaml` could not be read.
- *
- * **Both halves are drawn**, because they are two different things to do. The
- * reason is what there is to fix — and where a variable is what was refused it
- * names the variable, that being the whole of the fix. What it is running on
- * meanwhile is whether anything is broken right now: a language that fell back
- * to the descriptor Verkstead ships is one whose cache is working exactly as it
- * did before the entry was written, and a language with nothing to fall back to
- * is off until somebody goes and looks.
- *
- * And while it is here the page draws that language's controls disabled. The
- * two keys they write go into the entry this reports on, and an entry nothing
- * could read is one nothing can be written into: a box that sprang back the
- * moment it was ticked would be a worse answer than a box that says why it
- * cannot be.
- */
-export type UnreadEntry = { 
-/**
- * Why, as a clause the page puts the words *its entry in `config.yaml`* in
- * front of — `sets PATH, which the Sandbox sets itself. Take that name out
- * of the entry`, or `could not be read: …` in the reader's own words.
- *
- * The server's sentence rather than a code the page turns into one: what
- * goes wrong in a file somebody hand-wrote is open-ended, and a viewer
- * holding the vocabulary would be a release that could not add a reason.
- */
-why: string, 
-/**
- * And what the language is running on meanwhile.
- */
-running_on: RunningOn, };
-
-/**
  * A stored Set this build cannot deserialize, as the browser receives it: the
  * stored body, and what reading it came to.
  *
@@ -8522,26 +9221,7 @@ export type UpdateNotice = "Current" | { "Available": { version: string, } };
  * one: the token is written down, and this says what happened when it was
  * tried.
  */
-export type Verified = { "Account": { login: string, 
-/**
- * The scopes Verkstead needs that GitHub says this token has not been
- * given — empty on one that can do everything asked of it.
- *
- * `gist` is the whole of the list, and it is a list because the answer
- * is *what to go and tick*: publishing a share writes a secret gist,
- * which is Verkstead's own write to GitHub rather than a session's, and
- * a token issued for reading repositories does not carry it. The
- * scopes a *session* needs are not checked here — a session
- * authenticates as this token too, but what it does with it is the
- * repository's review process rather than anything this server asks
- * for.
- *
- * Empty as well where GitHub said nothing about scopes at all, which is
- * what a fine-grained token comes back as: it has permissions rather
- * than scopes, and reporting the absence of a header as a missing scope
- * would be sending the human to re-issue a token that works.
- */
-missing: Array<string>, } } | { "Refused": { why: string, } };
+export type Verified = { "Account": { login: string, } } | { "Short": { login: string, missing: Array<string>, } } | { "Refused": { why: string, } };
 
 /**
  * One way a Set fails the question grammar.

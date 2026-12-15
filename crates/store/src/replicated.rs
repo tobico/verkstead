@@ -10,7 +10,8 @@
 //! kind        the kind it is, "authors" and so on
 //! uuid        the record's, the same on every device
 //! updated_at  the stamp of the last write, in milliseconds since the epoch
-//! deleted_at  the deletion stamp, or nothing — a removal is final
+//! deleted_at  the deletion stamp, or nothing — a removal is final, unless
+//!             the kind says otherwise
 //! written_by  the Device Id that wrote it last, which breaks a tie
 //! body        the kind's own fields, as JSON
 //! ```
@@ -21,9 +22,10 @@
 //!
 //! **Two rules, each one function.** [`arriving_wins`] is the merge: per
 //! record, the newest stamp wins with the writer's Device Id breaking a tie,
-//! and a record carrying a deletion stamp is never overwritten by an edit.
-//! [`stamped`] is how a write here is stamped: past what it was made on top
-//! of, whatever this device's clock says.
+//! and a record carrying a deletion stamp is never overwritten by an edit —
+//! except in a kind that [`Kind::REVIVES`], where the newest write wins either
+//! way. [`stamped`] is how a write here is stamped: past what it was made on
+//! top of, whatever this device's clock says.
 //!
 //! **Removed records are kept**, never pruned: a deletion stamp is what tells a
 //! device that was off when the removal happened that its edit is to stay
@@ -85,6 +87,27 @@ pub trait Kind {
     /// Compared to tell a write that changes nothing from one that does: a
     /// save of every section of a page rewrites nothing it did not change.
     type Fields: Serialize + DeserializeOwned + PartialEq + Clone;
+
+    /// Whether a removed record of this kind comes back when it is written
+    /// again, rather than staying removed for good. For a kind whose uuid is
+    /// not made here but brought in from outside, so the same uuid is meant
+    /// to be made again after a removal. The Plugins are one: their uuid is
+    /// the author's. A later write here makes the record again, and the merge
+    /// keeps the newest write whether or not it is a removal — see
+    /// [`newest_wins`].
+    const REVIVES: bool = false;
+
+    /// What two devices' taken-up records of one uuid come to together, where
+    /// both are stamped at the epoch — see [`take_up_as_the_oldest`] — and the
+    /// kind would rather keep something of each than let the Device Id pick
+    /// one: `winner` is the one the Device Id picks, and `loser` the other.
+    ///
+    /// Nothing, which is every kind but one, leaves the pick standing. What is
+    /// made instead has to come out the same whichever device makes it and
+    /// however often, so that every device ends up holding one record.
+    fn taken_up_together(_winner: &Self::Fields, _loser: &Self::Fields) -> Option<Self::Fields> {
+        None
+    }
 }
 
 /// One record of a kind, as this device holds it — and as it crosses to a
@@ -151,6 +174,14 @@ pub fn arriving_wins(held: Stamp<'_>, arriving: Stamp<'_>) -> bool {
         (None, Some(_)) => true,
         _ => arriving.newer_than(&held),
     }
+}
+
+/// **The merge rule of a kind that [`Kind::REVIVES`]**: the newest write wins,
+/// a removal being a write like any other, and the writing device's id breaks
+/// a tie. So a record made again after its removal wins over that removal, and
+/// a removal made after an edit wins over that edit.
+pub fn newest_wins(held: Stamp<'_>, arriving: Stamp<'_>) -> bool {
+    arriving.newer_than(&held)
 }
 
 /// **The stamping rule**: what a write made here at `now` is stamped with, on
@@ -261,7 +292,8 @@ pub enum Written {
     /// a write that changes nothing is no news to anybody.
     Unchanged,
 
-    /// The record has been removed, which is final: nothing was written.
+    /// The record has been removed, which is final in a kind that doesn't
+    /// [`Kind::REVIVES`]: nothing was written.
     Removed,
 
     /// There is no such record, and the write was one that edits rather than
@@ -271,7 +303,8 @@ pub enum Written {
 
 /// Write `fields` as the record of kind `K` under `uuid`, made here by
 /// `device`: a new record where there is none, and an edit of the one held
-/// where there is.
+/// where there is. A removed one comes back only in a kind that
+/// [`Kind::REVIVES`], and stays removed otherwise.
 pub async fn write<K: Kind>(
     pool: &SqlitePool,
     device: &str,
@@ -323,8 +356,12 @@ pub(crate) async fn written_on<K: Kind>(
 
     match &held {
         None if !making => return Ok(Written::Absent),
-        Some(held) if held.removed() => return Ok(Written::Removed),
-        Some(held) if held.fields == *fields => return Ok(Written::Unchanged),
+        Some(held) if held.removed() && !(making && K::REVIVES) => {
+            return Ok(Written::Removed);
+        }
+        Some(held) if !held.removed() && held.fields == *fields => {
+            return Ok(Written::Unchanged);
+        }
         _ => {}
     }
 
@@ -336,6 +373,7 @@ pub(crate) async fn written_on<K: Kind>(
          VALUES (?, ?, ?, NULL, ?, ?)
          ON CONFLICT (kind, uuid) DO UPDATE SET
              updated_at = excluded.updated_at,
+             deleted_at = NULL,
              written_by = excluded.written_by,
              body = excluded.body",
     )
@@ -406,7 +444,8 @@ pub(crate) async fn removed_on<K: Kind>(
 }
 
 /// Merge what a member served of kind `K` into what this device holds, by
-/// [`arriving_wins`] record by record, in one transaction — and say whether
+/// [`arriving_wins`] record by record — [`newest_wins`] in a kind that
+/// [`Kind::REVIVES`] — in one transaction — and say whether
 /// anything here moved.
 ///
 /// **Idempotent**: the same records merged twice move nothing the second time,
@@ -429,39 +468,66 @@ pub async fn merge<K: Kind>(pool: &SqlitePool, arriving: &[Record<K::Fields>]) -
     Ok(moved)
 }
 
-/// One record arriving, merged by [`arriving_wins`] inside `tx` — and whether
+/// One record arriving, merged by its kind's rule inside `tx` — and whether
 /// it moved anything here.
 async fn merged<K: Kind>(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     record: &Record<K::Fields>,
 ) -> Result<bool> {
-    let held: Option<(i64, Option<i64>, String)> = sqlx::query_as(
-        "SELECT updated_at, deleted_at, written_by FROM replicated
-         WHERE kind = ? AND uuid = ?",
-    )
-    .bind(K::NAME)
-    .bind(&record.uuid)
-    .fetch_optional(&mut **tx)
-    .await
-    .with_context(|| format!("reading the {} record {}", K::NAME, record.uuid))?;
+    let held: Option<Record<K::Fields>> = record_on::<K>(tx, &record.uuid).await?;
 
-    let wins = held
-        .as_ref()
-        .is_none_or(|(updated_at, deleted_at, written_by)| {
-            arriving_wins(
-                Stamp {
-                    updated_at: *updated_at,
-                    deleted_at: *deleted_at,
-                    written_by,
-                },
-                record.stamp(),
-            )
-        });
+    // Two take-ups of one record, which the kind may put together rather than
+    // pick between — see [`Kind::taken_up_together`].
+    if let Some(held) = &held
+        && let Some(together) = together::<K>(held, record)
+    {
+        if together == *held {
+            return Ok(false);
+        }
+        return written_down::<K>(tx, &together).await;
+    }
+
+    let wins = held.as_ref().is_none_or(|held| match K::REVIVES {
+        true => newest_wins(held.stamp(), record.stamp()),
+        false => arriving_wins(held.stamp(), record.stamp()),
+    });
 
     if !wins {
         return Ok(false);
     }
 
+    written_down::<K>(tx, record).await
+}
+
+/// What `held` and `arriving` come to together where both are live records
+/// stamped at the epoch and the kind puts two such together — the one the
+/// Device Id picks carrying its stamp.
+fn together<K: Kind>(
+    held: &Record<K::Fields>,
+    arriving: &Record<K::Fields>,
+) -> Option<Record<K::Fields>> {
+    let taken_up = |record: &Record<K::Fields>| record.updated_at == 0 && !record.removed();
+    if !taken_up(held) || !taken_up(arriving) {
+        return None;
+    }
+
+    let (winner, loser) = match arriving.stamp().newer_than(&held.stamp()) {
+        true => (arriving, held),
+        false => (held, arriving),
+    };
+
+    K::taken_up_together(&winner.fields, &loser.fields).map(|fields| Record {
+        fields,
+        ..winner.clone()
+    })
+}
+
+/// `record` written down as it stands, stamps and all, over whatever is held
+/// under its uuid.
+async fn written_down<K: Kind>(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    record: &Record<K::Fields>,
+) -> Result<bool> {
     let body = serde_json::to_string(&record.fields)
         .with_context(|| format!("writing down the {} record {}", K::NAME, record.uuid))?;
 
@@ -489,12 +555,19 @@ async fn merged<K: Kind>(
 
 /// Whether kind `K` has been taken up already — see [`take_up`].
 pub async fn taken_up<K: Kind>(pool: &SqlitePool) -> Result<bool> {
+    taken_up_as(pool, K::NAME).await
+}
+
+/// Whether what is said as `what` has been taken up already: a kind by its
+/// name, or one part of a kind taken up apart from the rest of it — see
+/// [`take_up_as_the_oldest_as`].
+pub async fn taken_up_as(pool: &SqlitePool, what: &str) -> Result<bool> {
     let row: Option<(String,)> =
         sqlx::query_as("SELECT kind FROM replicated_taken_up WHERE kind = ?")
-            .bind(K::NAME)
+            .bind(what)
             .fetch_optional(pool)
             .await
-            .with_context(|| format!("reading whether the {} have been taken up", K::NAME))?;
+            .with_context(|| format!("reading whether the {what} have been taken up"))?;
 
     Ok(row.is_some())
 }
@@ -564,6 +637,19 @@ pub async fn take_up_as_the_oldest<K: Kind>(
     device: &str,
     kept: &[(String, K::Fields)],
 ) -> Result<()> {
+    take_up_as_the_oldest_as::<K>(pool, device, K::NAME, kept).await
+}
+
+/// And the same for one part of a kind, said as `what` rather than by the
+/// kind's name: records of a kind that was records from the start, which take
+/// up something that was kept elsewhere — a built-in Plugin's switch, out of
+/// each device's `config.yaml`.
+pub async fn take_up_as_the_oldest_as<K: Kind>(
+    pool: &SqlitePool,
+    device: &str,
+    what: &str,
+    kept: &[(String, K::Fields)],
+) -> Result<()> {
     let mut tx = super::writing(pool, "taking records up").await?;
 
     for (uuid, fields) in kept {
@@ -581,14 +667,14 @@ pub async fn take_up_as_the_oldest<K: Kind>(
     }
 
     sqlx::query("INSERT INTO replicated_taken_up (kind) VALUES (?) ON CONFLICT (kind) DO NOTHING")
-        .bind(K::NAME)
+        .bind(what)
         .execute(&mut *tx)
         .await
-        .with_context(|| format!("saying the {} have been taken up", K::NAME))?;
+        .with_context(|| format!("saying the {what} have been taken up"))?;
 
     tx.commit()
         .await
-        .with_context(|| format!("taking up the {}", K::NAME))
+        .with_context(|| format!("taking up the {what}"))
 }
 
 #[cfg(test)]

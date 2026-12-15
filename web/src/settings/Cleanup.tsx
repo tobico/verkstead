@@ -75,7 +75,6 @@ import {
   heldAuthor,
   heldCeiling,
   heldCleanup,
-  heldLanguages,
   heldPaths,
 } from "./held";
 import styles from "./Cleanup.module.css";
@@ -216,11 +215,7 @@ export function CleanupPane(props: {
         // Untouched. This form has no business with the credentials, and a
         // blank token field read as *clear this* is exactly what `Keep` is
         // here to stop.
-        github_token: "Keep",
-        // And the languages as they stand, which is the section above this one:
-        // a save says what the file holds afterwards, so a list left out would
-        // be a list emptied — see [`heldLanguages`].
-        ...heldLanguages(told()),
+        tokens: [],
         cleanup: edit,
         // And how much Verkstead runs at once — see [`heldAtOnce`].
         at_once: heldAtOnce(told()),

@@ -1205,35 +1205,21 @@ testers.runNixOSTest {
         left out of a save is a section emptied, so every part of it the caller
         is not changing goes back exactly as it was read a moment before. A
         value nobody typed goes back empty rather than as the default it is
-        being shown as — which is what leaves the build cache's size the default
-        the sandbox probe reads further down — and the installation's own binds
-        are filtered out, being the unit's word rather than anything this file
-        holds. The Author goes back as read too: a `null` uuid, on a machine
-        with no Author yet, is the save that makes the first.
+        being shown as, and the installation's own binds are filtered out, being
+        the unit's word rather than anything this file holds. The languages are
+        not in it at all: a language's switch and size are its Language plugin's,
+        saved on the Plugins page, so this save leaves the build cache's size the
+        default the sandbox probe reads further down. The Author goes back as
+        read too: a `null` uuid, on a machine with no Author yet, is the save
+        that makes the first.
         """
         stood = settings()
 
-        def sized(language):
-            """A language's size as a save says it: what somebody typed, and the
-            empty string for the default being shown. Every language's, whether
-            the pane draws a field for it or not — a save that sent only the
-            sizes it drew would empty the rest."""
-            if language["size_configured"]:
-                return language["size"]
-
-            return ""
-
         sending = {
             "git_author": stood["git_author"],
-            "github_token": "Keep",
-            "languages": [
-                {
-                    "name": language["name"],
-                    "enabled": language["enabled"],
-                    "size": sized(language),
-                }
-                for language in stood["languages"]
-            ],
+            # A token is a Forge's now, so what says *touch none of them* is
+            # naming none rather than a word standing in for the one there was.
+            "tokens": [],
             "cleanup": {
                 which: {
                     "enabled": step["enabled"],
@@ -1561,18 +1547,21 @@ testers.runNixOSTest {
         # Profile and picked again with it, and the two have to agree.
         model = "claude-opus-5"
 
-        # The account goes in the shape its own agent type keeps one, with the
-        # type beside it: a Claude Profile is the pair bound over `~/.claude`
-        # and `~/.claude.json`, where every other type this knows about is one
-        # home. Flat on the wire, which is what `ProfileAccount` is.
+        # The account goes as every harness's does, its paths under the keys
+        # the harness declares them by, with the type beside them: Claude's
+        # are the pair bound over `~/.claude` and `~/.claude.json`, where
+        # every other built-in declares one home. That is what
+        # `ProfileAccount` is.
         saved = post(
             "/api/ui/profiles",
             {
                 "name": "vm",
                 "account": {
                     "agent_type": "Claude",
-                    "claude_dir": "${account}/.claude",
-                    "config_file": "${account}/.claude.json",
+                    "paths": {
+                        "claude_dir": "${account}/.claude",
+                        "config_file": "${account}/.claude.json",
+                    },
                 },
                 "models": [model],
             },
@@ -1627,21 +1616,20 @@ testers.runNixOSTest {
             f"the file was answered {uploaded}"
         )
 
-        # The one role that can be picked away — the review — is chosen inside a
-        # wrapper naming the Pairing, because the absence of one there is the
-        # picker's own "no review" row rather than a choice nobody has made yet.
-        # The other two have no such row: something has to build the work, and
-        # every Develop Conversation is grilled.
-        pairing = {"profile_id": profile_id, "model": model}
-        for which, choice in [
-            ("grilling-pairing", pairing),
-            ("implementation-pairing", pairing),
-            ("review-pairing", {"pairing": pairing}),
-        ]:
+        # Each role is chosen on the one route, keyed by the role's own name,
+        # and every pick is made inside a wrapper naming the Pairing: the body
+        # is a RoleChoice, whose missing `pairing` is the picker's row that runs
+        # no session at all — the review's "no review" — rather than a choice
+        # nobody has made yet. Which roles there are is the Process's manifest's
+        # to say (ADR-0030, *Process*), and these three are Develop's.
+        pairing = {"pairing": {"profile_id": profile_id, "model": model}}
+        for role in ["grilling", "implementation", "review"]:
             chosen = post(
-                f"/api/ui/conversations/{conversation}/{which}", choice
+                f"/api/ui/conversations/{conversation}/pairings/{role}", pairing
             )
-            assert chosen == '"Chosen"', f"the {which} was answered {chosen}"
+            assert chosen == '"Chosen"', (
+                f"the {role} pairing was answered {chosen}"
+            )
 
         grilling = post(f"/api/ui/conversations/{conversation}/grill", {})
         assert grilling == '"Started"', f"grilling was answered {grilling}"
@@ -1793,8 +1781,8 @@ testers.runNixOSTest {
         )
         assert reported["sccache-size"] == "30G", (
             f"the default nobody has typed over — the one save this test makes "
-            f"sends the size back empty, which is what a value nobody chose "
-            f"means: {reported['sccache-size']!r}"
+            f"is the settings page's, which says nothing of a language's size: "
+            f"{reported['sccache-size']!r}"
         )
 
         # And the operations the hardening is what would forbid: a UTS namespace
@@ -2024,14 +2012,19 @@ testers.runNixOSTest {
             conversation = started["Started"]["id"]
 
             chosen = post(
-                f"/api/ui/conversations/{conversation}/implementation-pairing",
-                {"profile_id": profile_id, "model": model},
+                f"/api/ui/conversations/{conversation}/pairings/implementation",
+                {"pairing": {"profile_id": profile_id, "model": model}},
             )
             assert chosen == '"Chosen"', f"the Pairing was answered {chosen}"
 
             picked = post(
                 f"/api/ui/conversations/{conversation}/process",
-                {"process": "Investigate"},
+                {
+                    "process": {
+                        "plugin": "53f22a43-806b-4019-8798-c014fa9a0239",
+                        "id": "investigate",
+                    }
+                },
             )
             assert picked == '"Picked"', f"the Process was answered {picked}"
 

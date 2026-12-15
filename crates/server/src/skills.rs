@@ -2,8 +2,9 @@
 //!
 //! A session's behaviour should be the product's rather than whatever happens
 //! to be installed on the machine it runs on. So Verkstead carries its own
-//! skills, embedded in the binary as the viewer is (ADR-0004), writes them out
-//! under the Data Directory at startup, and every sandbox reaches that
+//! skills, embedded in the binary as the viewer is (ADR-0004) — the built-in
+//! plugin [`built_in::VERKSTEAD`], whose one Skill Pack they are — writes them
+//! out under the Data Directory at startup, and every sandbox reaches that
 //! directory read-only — at [`INSIDE`] where a bind can make that path, and
 //! where they were really written where none can. Nothing beside the
 //! executable has to be there, and nothing of the host's is reachable for a
@@ -35,23 +36,19 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
 use anyhow::{Context, Result};
-use rust_embed::Embed;
 use verkstead_render::AppControl;
 
+use verkstead_schema::Direction;
+
+use crate::forges::Capability;
 use crate::handoffs;
 use crate::platform::Platform;
+use crate::plugins::built_in;
+use crate::plugins::manifest::{Files, Pack};
 use crate::store;
-
-/// The skills as they are written in this repository, one directory per skill.
-///
-/// Compiled in for a release build and read off disk for a debug one, exactly
-/// as the viewer is and for the same reason: editing a skill is then visible to
-/// a running `cargo run -p verkstead-cli -- serve` without a recompile.
-#[derive(Embed)]
-#[folder = "$CARGO_MANIFEST_DIR/skills"]
-struct Bundled;
 
 /// Where the skills are mounted inside a sandbox, on the platform whose
 /// sandbox mounts anything.
@@ -81,43 +78,52 @@ const DIRECTORY: &str = "skills";
 /// Relative to the directory the skills are in, because that directory is not
 /// one thing: what a session is told to read is [`Skills::named`], which is
 /// this under whichever of the two [`Skills::inside`] turned out to be.
-const GRILLING: &str = "grilling/SKILL.md";
+const GRILLING: &str = "verkstead/grilling/SKILL.md";
 
 /// The implementation skill's, the same way.
-const IMPLEMENTING: &str = "implementing/SKILL.md";
+const IMPLEMENTING: &str = "verkstead/implementing/SKILL.md";
 
 /// And the staging skill's — Verkstead's fork of to-roadmap, which is what the
 /// roadmap direction runs instead of building anything itself.
-const STAGING: &str = "staging/SKILL.md";
+const STAGING: &str = "verkstead/staging/SKILL.md";
 
 /// And the fork of next-stage, which the one session a roadmap stage starts
 /// with runs inside: the session that re-grounds the stage's brief and writes
-/// the backlog the runner then works.
-const NEXT_STAGE: &str = "next-stage/SKILL.md";
+/// the backlog the **Backlog runner** then works. Its prompt is the
+/// component's to write; what is read here is the skill's own text.
+#[cfg(test)]
+const NEXT_STAGE: &str = "verkstead/next-stage/SKILL.md";
 
-/// And the fork of next-task, which every session the runner launches is put
-/// inside — the task sessions and the finish one alike, because which of them it
-/// is, is read off `.tasks/` rather than told.
-const NEXT_TASK: &str = "next-task/SKILL.md";
+/// And the fork of next-task, which every session of a backlog is put inside —
+/// the task sessions and the finish one alike, because which of them it is, is
+/// read off `.tasks/` rather than told. Its prompt is the **Backlog runner**'s
+/// to write, as [`NEXT_STAGE`]'s is.
+#[cfg(test)]
+const NEXT_TASK: &str = "verkstead/next-task/SKILL.md";
 
 /// And the submitting skill's, which the one session launched over a finish
 /// that left no pull request runs inside: the work is built and committed, and
 /// the pull request it should have gone for review on is the one thing missing.
-const SUBMITTING: &str = "submitting/SKILL.md";
+const SUBMITTING: &str = "verkstead/submitting/SKILL.md";
 
 /// And the addressing skill's, which every fix session of a wrap-up runs
-/// inside — whichever of the three kinds of feedback dispatched it.
-const ADDRESSING: &str = "addressing/SKILL.md";
+/// inside — whichever of the three kinds of feedback dispatched it. The Wrap-up
+/// component writes that prompt itself, so only the tests here still name it.
+#[cfg(test)]
+const ADDRESSING: &str = "verkstead/addressing/SKILL.md";
 
 /// And the reviewing skill's, which the one session a wrap-up starts with runs
 /// inside: the fresh context that reads the branch none of the sessions that
 /// wrote it ever saw.
-const REVIEWING: &str = "reviewing/SKILL.md";
+const REVIEWING: &str = "verkstead/reviewing/SKILL.md";
 
 /// And the responding skill's, which a batch of comments left on the pull
 /// request after the review is answered inside: the review's propose-then-fix
 /// shape again, about what somebody has just said rather than about the branch.
-const RESPONDING: &str = "responding/SKILL.md";
+/// The Wrap-up component writes that prompt itself, so only the tests here
+/// still name it.
+#[cfg(test)]
+const RESPONDING: &str = "verkstead/responding/SKILL.md";
 
 /// And the instruction skill's, which the session a steer into Implementing
 /// writes its way into runs inside.
@@ -125,8 +131,8 @@ const RESPONDING: &str = "responding/SKILL.md";
 /// The one session a human sets going by hand, and it is the pipeline's own:
 /// what follows it is whatever the branch then holds, rather than a
 /// Conversation left standing beside the work its session did — see
-/// [`crate::runner::instructed`].
-const INSTRUCTION: &str = "instruction/SKILL.md";
+/// [`crate::activities::one_session::instructed`].
+const INSTRUCTION: &str = "verkstead/instruction/SKILL.md";
 
 /// And the following-up skill's, which the session a steer into Follow-up
 /// launches runs inside.
@@ -135,7 +141,12 @@ const INSTRUCTION: &str = "instruction/SKILL.md";
 /// and then rounds of ordinary Question Sets go back and forth until they have
 /// nothing else. What ends one is the system's business rather than the
 /// session's, so the skill says nothing about it.
-const FOLLOWING_UP: &str = "following-up/SKILL.md";
+///
+/// Named here for the tests alone: the **Follow-up rounds** Activity writes
+/// its session's prompt itself, naming the skill by the path its start facts
+/// carry.
+#[cfg(test)]
+const FOLLOWING_UP: &str = "verkstead/following-up/SKILL.md";
 
 /// And the investigating skill's, which the one session an **Investigate**
 /// Conversation runs — and the one a steer into Investigating starts — runs
@@ -148,7 +159,7 @@ const FOLLOWING_UP: &str = "following-up/SKILL.md";
 /// them; the instruction is the whole of what keeps commits off the branch, and
 /// one that lands anyway breaks nothing — the branch is the Conversation's and
 /// goes nowhere.
-const INVESTIGATING: &str = "investigating/SKILL.md";
+const INVESTIGATING: &str = "verkstead/investigating/SKILL.md";
 
 /// The bundled skills, installed on the host, ready for a sandbox to bind.
 #[derive(Debug, Clone)]
@@ -158,6 +169,34 @@ pub struct Skills {
     /// And where a session reads them, which is `path` itself wherever nothing
     /// can be mounted anywhere else — see [`Skills::inside`].
     inside: PathBuf,
+
+    /// The packs the built-in plugins ship, which every session is given —
+    /// `verkstead`, today.
+    shipped: Vec<String>,
+
+    /// And the installed plugins' packs that loaded on this device, as the
+    /// last load wrote them out — see [`Skills::holding`]. Shared by every
+    /// clone, so what a launch reads is what the plugins came to last.
+    loaded: Arc<RwLock<Vec<LoadedPack>>>,
+
+    /// Whether the installed plugins have loaded once since the start, which
+    /// is when `loaded` first says what this device has — see
+    /// [`Skills::settled`].
+    settled: Arc<tokio::sync::watch::Sender<bool>>,
+}
+
+/// One installed plugin's Skill Pack, written out under the skills directory
+/// and attachable to a Conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedPack {
+    /// Its name, which is its directory: `<skills>/<name>/`.
+    pub name: String,
+
+    /// The plugin providing it, by its manifest's name.
+    pub plugin: String,
+
+    /// Its skills, by name, in the order the pack lists them.
+    pub skills: Vec<String>,
 }
 
 impl Skills {
@@ -214,24 +253,22 @@ impl Skills {
             }
         }
 
+        // Read through the manifest reader an installed plugin's pack is, so
+        // the skills Verkstead ships are held to the same frontmatter.
+        let shipped = built_in::verkstead();
+        let manifest = shipped
+            .manifest(platform)
+            .map_err(|refusal| anyhow::anyhow!("the skills this binary ships: {refusal}"))?;
+
         let mut installed = 0;
-
-        for name in Bundled::iter() {
-            let file = Bundled::get(&name)
-                .expect("a name the embedding just handed out is one it answers to");
-
-            let written = path.join(name.as_ref());
-
-            if let Some(parent) = written.parent() {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("making {}", parent.display()))?;
-            }
-
-            std::fs::write(&written, said_at(&file.data, &inside, handoffs))
-                .with_context(|| format!("installing the skill {}", written.display()))?;
-
-            installed += 1;
+        for pack in &manifest.packs {
+            installed += written(shipped.files(), pack, &path, &inside, handoffs)?;
         }
+        let shipped = manifest
+            .packs
+            .iter()
+            .map(|pack| pack.name.clone())
+            .collect();
 
         if installed == 0 {
             anyhow::bail!(
@@ -240,9 +277,15 @@ impl Skills {
             );
         }
 
-        tracing::debug!(path = %path.display(), files = installed, "the bundled skills are installed");
+        tracing::debug!(path = %path.display(), files = installed, "the skills Verkstead ships are installed");
 
-        Ok(Skills { path, inside })
+        Ok(Skills {
+            path,
+            inside,
+            shipped,
+            loaded: Arc::default(),
+            settled: Arc::new(tokio::sync::watch::Sender::new(false)),
+        })
     }
 
     /// Where they landed, which is what a sandbox reaches for.
@@ -270,6 +313,194 @@ impl Skills {
             .display()
             .to_string()
     }
+
+    /// Hold `packs` as what the installed plugins came to on this device,
+    /// once they are written out — see [`placed`]. What every launch after it
+    /// mounts and lists, and what the Attach menu offers.
+    pub fn holding(&self, packs: Vec<LoadedPack>) {
+        *self
+            .loaded
+            .write()
+            .expect("nothing panics holding the loaded packs") = packs;
+        self.settle();
+    }
+
+    /// Say the installed plugins' first load is over, whether or not it held
+    /// anything: one that failed has nothing more to say, and a launch waiting
+    /// on it would wait for good.
+    pub fn settle(&self) {
+        self.settled.send_replace(true);
+    }
+
+    /// Once the installed plugins have loaded since the start — at once, ever
+    /// after the first. Until then nothing is held, so a launch reading the
+    /// packs in that window would leave every attached one out of its session
+    /// for the whole of its life, and say nothing (the start loads the plugins
+    /// without waiting, a wasm component taking a moment to compile).
+    pub(crate) async fn settled(&self) {
+        let mut settled = self.settled.subscribe();
+        // The sender is held here, so the wait cannot end for want of one.
+        let _ = settled.wait_for(|settled| *settled).await;
+    }
+
+    /// The installed plugins' packs loaded here.
+    pub(crate) fn loaded(&self) -> Vec<LoadedPack> {
+        self.loaded
+            .read()
+            .expect("nothing panics holding the loaded packs")
+            .clone()
+    }
+
+    /// Those of `attached` that are loaded here, in the order they were
+    /// attached in: a name disabled, removed or never loaded on this device is
+    /// left out, being neither mounted nor listed (Q7).
+    pub(crate) fn among(&self, attached: &[String]) -> Vec<LoadedPack> {
+        let loaded = self.loaded();
+        attached
+            .iter()
+            .filter_map(|name| loaded.iter().find(|pack| pack.name == *name).cloned())
+            .collect()
+    }
+
+    /// Every pack a session given `attached` reaches: the shipped ones and
+    /// those, each as the directory it was written to and the one a session
+    /// reads it at.
+    ///
+    /// A directory per pack rather than the whole of the skills directory, so a
+    /// session has the packs its Conversation attached and none of the others
+    /// written out beside them.
+    pub(crate) fn bound(&self, attached: &[String]) -> Vec<(PathBuf, PathBuf)> {
+        self.shipped
+            .iter()
+            .chain(attached)
+            .map(|pack| {
+                (
+                    self.path.join(pack),
+                    crate::sandbox::under(&self.inside, pack),
+                )
+            })
+            .collect()
+    }
+}
+
+/// One installed plugin's Skill Pack, and where its plugin's files are.
+pub(crate) struct Placing<'a> {
+    pub(crate) files: Files<'a>,
+    pub(crate) pack: &'a Pack,
+}
+
+/// The installed plugins' Skill Packs written out beside the ones Verkstead
+/// ships, under `data_dir`: each of `packs` replaced whole, and every pack
+/// directory that is neither one of them nor a built-in's taken away — a
+/// disabled, removed or troubled plugin's pack is not there.
+///
+/// Through the same [`said_at`] the built-in pack is, so a pack's skill naming
+/// another's path names where it really is. Run each time the installed
+/// plugins load; what [`Skills::installed`] wrote at the start is untouched.
+pub(crate) fn placed(platform: Platform, data_dir: &Path, packs: &[Placing<'_>]) -> Result<()> {
+    let path = data_dir.join(DIRECTORY);
+    let inside = crate::sandbox::under(
+        &crate::sandbox::own_directory(platform, data_dir),
+        DIRECTORY,
+    );
+    let handoffs = handoffs::said(platform);
+
+    let shipped: Vec<String> = built_in::BUILT_INS
+        .iter()
+        .filter_map(|shipped| shipped.manifest(platform).ok())
+        .flat_map(|manifest| manifest.packs)
+        .map(|pack| pack.name)
+        .collect();
+
+    if let Ok(entries) = std::fs::read_dir(&path) {
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let wanted = packs.iter().any(|placing| placing.pack.name == name);
+            if shipped.contains(&name) || wanted {
+                continue;
+            }
+            std::fs::remove_dir_all(entry.path())
+                .with_context(|| format!("taking away the pack at {}", entry.path().display()))?;
+        }
+    }
+
+    // Each pack rewritten in place rather than deleted and made again: a
+    // running session is bound the pack's directory itself, so one made anew
+    // would leave its bind on the deleted one, empty — and on Windows take
+    // the grant on it away. What the pack no longer has is all that goes.
+    for placing in packs {
+        let pack = path.join(&placing.pack.name);
+        let kept = placing
+            .files
+            .within(&placing.pack.directory)
+            .unwrap_or_default();
+        pruned(&pack, Path::new(""), &kept)?;
+        written(placing.files, placing.pack, &path, &inside, handoffs)?;
+    }
+
+    Ok(())
+}
+
+/// Everything under `dir` that is not one of `kept` nor a directory holding
+/// one, taken away — `at` being `dir`'s place in the pack, and every path in
+/// `kept` relative to the pack. Nothing there at all is nothing to take.
+fn pruned(dir: &Path, at: &Path, kept: &[PathBuf]) -> Result<()> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let inside = at.join(entry.file_name());
+        let directory = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        let gone = if directory {
+            !kept
+                .iter()
+                .any(|file| file.starts_with(&inside) && *file != inside)
+        } else {
+            !kept.contains(&inside)
+        };
+
+        if !gone {
+            if directory {
+                pruned(&entry.path(), &inside, kept)?;
+            }
+            continue;
+        }
+
+        if directory {
+            std::fs::remove_dir_all(entry.path())
+        } else {
+            std::fs::remove_file(entry.path())
+        }
+        .with_context(|| format!("taking {} out of its pack", entry.path().display()))?;
+    }
+    Ok(())
+}
+
+/// Every file of `pack` written under `path`, in a directory of the pack's
+/// name, saying where the directories it names are; how many.
+fn written(
+    files: Files<'_>,
+    pack: &Pack,
+    path: &Path,
+    inside: &Path,
+    handoffs: &str,
+) -> Result<usize> {
+    let within = files.within(&pack.directory).unwrap_or_default();
+    for file in &within {
+        let data = files
+            .read(&pack.directory.join(file))
+            .with_context(|| format!("reading the skill file {}", file.display()))?;
+        let written = path.join(&pack.name).join(file);
+
+        if let Some(parent) = written.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("making {}", parent.display()))?;
+        }
+
+        std::fs::write(&written, said_at(&data, inside, handoffs))
+            .with_context(|| format!("installing the skill {}", written.display()))?;
+    }
+    Ok(within.len())
 }
 
 /// A skill's own text, saying where the two directories it names really are.
@@ -366,6 +597,37 @@ pub(crate) fn grilling_again(skills: &Skills, brief: &str, settled: &str) -> Str
     )
 }
 
+/// A grilling's prompt, told which Directions its interview offers where that
+/// is fewer than all three — what a Process declares (Set 1765, Q27). Under
+/// everything else, because it is the narrowest thing said: it changes the
+/// proposal and nothing before it.
+///
+/// All three adds nothing, so every grilling a Process does not narrow is
+/// started on exactly the words it always was.
+pub(crate) fn offering(prompt: String, offers: &[Direction]) -> String {
+    if offers.len() >= Direction::ALL.len() {
+        return prompt;
+    }
+
+    let said = match offers {
+        [only] => format!(
+            "This work is built one way only, `{}`: recommend it in your proposal, \
+             and I accept it or send it back rather than choosing.",
+            only.word()
+        ),
+        offers => format!(
+            "This work may only be built as {}: recommend one of those in your proposal, \
+             since the chooser offers me no other.",
+            Direction::listed(offers)
+        ),
+    };
+
+    format!(
+        "{}\n\n# How the work may be built\n\n{said}\n",
+        prompt.trim_end()
+    )
+}
+
 /// What an inline implementation session is started on: the two documents it is
 /// building from, under the line that sends the agent into the implementation
 /// skill.
@@ -410,74 +672,6 @@ pub(crate) fn staging(skills: &Skills, brief: &str) -> String {
     )
 }
 
-/// What a stage's first session is started on: the stage brief, under the line
-/// that sends the agent into the fork of next-stage — and the one sentence only
-/// this kind of session gets, about where its branch came from.
-///
-/// One document rather than two, alone among these. A stage has no grilling of
-/// its own and so no handoff: what a grilling would have settled was settled by
-/// the grilling that wrote the roadmap, and the stage brief is what it settled.
-/// It arrives as the Conversation's Brief, so it is primed exactly as every
-/// other session is primed with one — see [`on_the_documents`].
-///
-/// `cut_from` is the branch this stage's was cut from, and `None` where it came
-/// off the default branch. Said because it is the one thing about the stage the
-/// session cannot read out of the repository: a branch says what it is
-/// descended from, not what somebody meant by it.
-///
-/// **The base rather than what it will be stacked on.** Those stopped being one
-/// fact when the join moved to the finish: a stage is cut from the highest
-/// settled branch of its roadmap's chain and joins that chain later, on top of
-/// whatever is there by then — see [`crate::joins`]. A planning session told
-/// *stacks on* would be told something its own finish contradicts, and would go
-/// and register a stack the join is about to rebuild.
-pub(crate) fn next_stage(skills: &Skills, brief: &str, cut_from: Option<&str>) -> String {
-    let skill = skills.named(NEXT_STAGE);
-
-    let prompt = on_the_documents(
-        &format!("Read {skill} and plan the roadmap stage described below, the way it says."),
-        brief,
-        None,
-    );
-
-    let branch = match cut_from {
-        Some(base) => format!(
-            "This stage's branch was cut from `{base}`, the highest settled branch of its \
-             roadmap's chain, which is not merged yet. Where it goes in that chain is settled \
-             at this stage's finish rather than now, so there is nothing to stack here.",
-        ),
-        None => "This stage's branch came off the repository's default branch, there being \
-                 nothing unmerged left to stand on."
-            .to_owned(),
-    };
-
-    format!("{prompt}\n# Where this stage's branch came from\n\n{branch}\n")
-}
-
-/// What each session of a backlog is started on: the same two documents again,
-/// under the line that sends the agent into the fork of next-task.
-///
-/// Which task is not said. The fork reads `.tasks/` and takes the lowest number
-/// left, which is what the runner reads too — Verkstead decides the step in
-/// order to know what to watch for, not to hand it over.
-///
-/// The documents rather than the task file alone, because a slice of the work is
-/// still the work: the task file says where this session stops, and the two
-/// documents say what it is a slice of. A session that had only the first would
-/// be building to a description written for somebody who had read the other two.
-pub(crate) fn next_task(skills: &Skills, brief: &str, handoff: Option<&str>) -> String {
-    let skill = skills.named(NEXT_TASK);
-
-    on_the_documents(
-        &format!(
-            "Read {skill} and work the next task of the backlog for the work described \
-             below, the way it says."
-        ),
-        brief,
-        handoff,
-    )
-}
-
 /// What the session sent after a finish that opened nothing is started on: the
 /// same two documents again, under the line that sends the agent into the
 /// submitting skill.
@@ -495,8 +689,7 @@ pub(crate) fn next_task(skills: &Skills, brief: &str, handoff: Option<&str>) -> 
 /// base in its own history and needs nothing said, and this one was taken up off
 /// a base that is the picker's choice and nothing else.
 ///
-/// `None` says nothing at all rather than saying the default branch, for the
-/// reason [`next_stage`] says which of its two cases a stage is: what the
+/// `None` says nothing at all rather than saying the default branch: what the
 /// repository's finish sequence does about a base is the repository's, and a
 /// sentence naming one would be Verkstead overruling it.
 pub(crate) fn submitting(
@@ -520,8 +713,9 @@ pub(crate) fn submitting(
         Some(base) => format!(
             "{prompt}\n# The branch to open it against\n\nOpen the pull request against \
              `{base}`, which is the branch this work is meant to merge into — \
-             `gh pr create --base {base} …`. Not the repository's default branch, unless \
-             `{base}` is it.\n",
+             `verkstead pull-request open --base {base} …`. Not the repository's default \
+             branch, unless `{base}` is it, and not the base named anywhere else in this \
+             prompt.\n",
         ),
         None => prompt,
     }
@@ -542,10 +736,10 @@ pub(crate) fn submitting(
 /// than one: each of them named with its number, the repository it was opened
 /// in, its URL and the worktree to read it in. One review reads the whole of the
 /// work and the whole of it may be several branches, so the session is told where
-/// each of them is — it starts in the Conversation's own worktree and both `git`
-/// and `gh` read their repository from wherever they are run, so a `gh pr diff`
-/// left where the session landed would read one repository's half of the work
-/// twice and the other's never.
+/// each of them is — it starts in the Conversation's own worktree and `git`
+/// reads its repository from wherever it is run, so a diff read where the
+/// session landed would read one repository's half of the work twice and the
+/// other's never.
 ///
 /// A Conversation whose work touched nothing else carries none of it and is told
 /// what it is told today. There is nothing there to say: the branch this worktree
@@ -597,86 +791,6 @@ pub(crate) fn reviewing(
     }
 }
 
-/// What a batch session is started on: the comments it is about, under the two
-/// documents and the line that sends the agent into the responding skill.
-///
-/// The same three pieces the review gets, in the same order and for the same
-/// reasons — the documents say what the work is, and what was said goes last
-/// because it is the newest and least general thing. What differs is which
-/// comments and how many: the review is given everything standing on every one
-/// of the pull requests when it starts, and this is given one batch of what was
-/// said on one of them after it.
-///
-/// Which pull request that is, and which worktree to answer it in, are in `said`
-/// rather than said here: a Conversation ends on one per repository it was worked
-/// in, and a session sent at a companion's would otherwise read the diff of the
-/// repository it started in — see [`crate::comments::feedback`].
-///
-/// `said` is never empty here, unlike the review's. A batch session exists
-/// because something was said, so there is no version of this prompt with
-/// nothing under the heading.
-pub(crate) fn responding(
-    skills: &Skills,
-    brief: &str,
-    handoff: Option<&str>,
-    said: &str,
-) -> String {
-    let skill = skills.named(RESPONDING);
-
-    let prompt = on_the_documents(
-        &format!(
-            "Read {skill} and answer what has just been said on the pull request named \
-             at the end of this prompt, the way it says. The work described below is what it \
-             was meant to be."
-        ),
-        brief,
-        handoff,
-    );
-
-    format!(
-        "{prompt}\n# What has just been said on the pull request\n\n{}\n",
-        said.trim()
-    )
-}
-
-/// What a fix session is started on: the feedback to address, under the two
-/// documents the work was built from and the line that sends the agent into the
-/// addressing skill.
-///
-/// One function for all three callers — a failed check, and the fixes either
-/// proposal was answered with where the session that proposed them never landed
-/// them — because they are one job: somebody has said that work already pushed
-/// is not right yet, and what differs is the feedback rather than anything about
-/// how to take it. Three prompts saying the same thing in three places is three
-/// things to keep true.
-///
-/// The feedback goes *last*, under the documents rather than over them, for the
-/// reason everything written under them goes there: it is the newest thing said
-/// and the least general. The documents say what the work is; this says what is
-/// wrong with it.
-pub(crate) fn addressing(
-    skills: &Skills,
-    brief: &str,
-    handoff: Option<&str>,
-    feedback: &str,
-) -> String {
-    let skill = skills.named(ADDRESSING);
-
-    let prompt = on_the_documents(
-        &format!(
-            "Read {skill} and address the feedback at the end of this prompt, the way it \
-             says."
-        ),
-        brief,
-        handoff,
-    );
-
-    format!(
-        "{prompt}\n# The feedback to address\n\n{}\n",
-        feedback.trim()
-    )
-}
-
 /// What an instruction session is started on: the documents the work is written
 /// down in, and under them the instruction the human steered it with.
 ///
@@ -711,73 +825,30 @@ pub(crate) fn instruction(
     )
 }
 
-/// What a follow-up session is started on: the documents the work is written
-/// down in, and under them the brief the human steered it into Follow-up with.
+/// What a session a plugin's Process launches is started on: the opening
+/// line its state's options write, or one sending it into `skill` where they
+/// write none, over the Brief and what the grilling settled (ADR-0030,
+/// *Process*).
 ///
-/// The instruction session's shape, and for the same reason — this is a session
-/// the human set going by hand, so it is told what the work is and then told
-/// what they want taken up about it. What differs is that the brief opens a
-/// conversation rather than naming one job: the session answers it, does what it
-/// asks, and goes on asking until they are done.
-///
-/// The brief goes *last*, under the documents rather than over them, for the
-/// reason everything written under them goes there: it is the newest thing said
-/// and the least general. The documents say what the work is; this says what
-/// they want to follow up about it now.
-///
-/// **Except where the follow-up is being picked up again**, which is what
-/// `settled` carries: the rounds it has already been through, under the brief
-/// they were about. A follow-up that lost its session lost the conversation it
-/// was having — see [`crate::follow_ups`] — so the relaunch is a fresh session
-/// on the same brief, and what the digest adds is the one part of that
-/// conversation the Timeline kept. Every follow-up a steer starts hands in
-/// nothing here: a heading over an empty digest would tell the session that
-/// something had already been said.
-///
-/// **And an empty `brief` is a session with no documents at all**, which is the
-/// one a **Tinker** start opens: nothing has been built, so what the work is and
-/// what is being followed up on are the same words — and they are said once,
-/// under the heading that says act on them, rather than twice under two headings
-/// that would have the session reading the second as news.
-///
-/// **Which is also the one whose branch is on no pull request**, and that is
-/// what the opening line has to be true about. A steered follow-up is about work
-/// that has been submitted, so it is sent to follow the pull request up; a
-/// Tinker's branch was cut a moment ago and has none, so its session is sent to
-/// the branch it is standing on and promised nothing that is not there. What to
-/// do with either is the skill's, which asks the branch rather than assuming.
-pub(crate) fn following_up(
+/// The documents are Verkstead's to put under it, as they are under every
+/// prompt here: a manifest says what the session is for, and what the work
+/// is comes from the Conversation.
+pub(crate) fn declared(
     skills: &Skills,
+    skill: &str,
+    opening: Option<&str>,
     brief: &str,
     handoff: Option<&str>,
-    follow_up: &str,
-    settled: &str,
 ) -> String {
-    let skill = skills.named(FOLLOWING_UP);
-
-    let prompt = match brief.trim().is_empty() {
-        true => alone(&format!(
-            "Read {skill} and follow up on the work on this branch, the way it says."
-        )),
-        false => on_the_documents(
-            &format!("Read {skill} and follow up on this branch's pull request, the way it says."),
-            brief,
-            handoff,
+    let opening = match opening {
+        Some(opening) => opening.trim().to_owned(),
+        None => format!(
+            "Read {} and do what it says.",
+            skills.named(&format!("{skill}/SKILL.md"))
         ),
     };
 
-    let prompt = format!(
-        "{prompt}\n# What I want to follow up on\n\n{}\n",
-        follow_up.trim()
-    );
-
-    let settled = settled.trim();
-
-    if settled.is_empty() {
-        return prompt;
-    }
-
-    format!("{prompt}\n# What you have already asked, and what I said\n\n{settled}\n")
+    on_the_documents(&opening, brief, handoff)
 }
 
 /// What an investigating session is started on: the question to find out about,
@@ -1072,8 +1143,9 @@ pub(crate) fn alongside(prompt: &str, branch: &str, companions: &[store::Compani
 /// `stage` is the label the roadmap's own line gives it — `02`, with the
 /// roadmap's zero-padding kept. `None` is the **foot** of the chain, which is
 /// the branch the stage was cut from rather than a stage of the roadmap: the
-/// Conversation that wrote the roadmap, while its pull request is unmerged. See
-/// [`joining`].
+/// Conversation that wrote the roadmap, while its pull request is unmerged.
+/// What the **Backlog runner** is handed by the *join chain* host function and
+/// writes into its finish's prompt — see [`crate::joins::let_in`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Link {
     /// Which stage of the roadmap this branch is, or `None` for the branch at
@@ -1082,93 +1154,6 @@ pub(crate) struct Link {
 
     /// The branch, as Verkstead's own record names it.
     pub(crate) branch: String,
-}
-
-/// The same prompt again, with the chain this stage joins listed under it —
-/// bottom to top — and the one instruction the chain is told for: the rebase
-/// comes before the push.
-///
-/// **Only the finish of a stage carries this.** A roadmap is one chain of
-/// branches in the order its stages finish, and a stage joins it at its finish:
-/// the branch is rebased onto the top of the chain, and only then pushed, opened
-/// and wrapped up. So the session that runs the finish is the one session that
-/// has to know what the chain is, and the session that runs a task is told
-/// nothing — the two are one skill and two steps, and the runner is what tells
-/// them apart.
-///
-/// **The chain is Verkstead's to say and the rebase is the session's to do.**
-/// The server recorded which stages joined and in what order, and no agent could
-/// work that out from a branch; `gh stack` is a session's to run and never the
-/// server's, and how a branch joins a stack is the target repository's
-/// `docs/agents/git-workflow.md`. So this says what the chain is and that the
-/// rebase comes first, and hands the how to the block.
-///
-/// **And where the repository records no stacking mechanism the rebase still
-/// happens.** It is Verkstead's rather than the block's: the work is built on
-/// the branch below it and a pull request opened anywhere else would be read
-/// against the wrong base. What the unrecorded case opens is an ordinary pull
-/// request carrying the stage below it until that one merges, which is the
-/// sentence already written where a stage's base is decided — see
-/// [`crate::continuing::Stands`].
-///
-/// **A stage cut from what is still the top rebases nothing**, which is every
-/// stage of every roadmap run in order: the top of the chain is what the branch
-/// was cut from, and the rebase finds it there and moves no commit. The section
-/// is written the same way either way — a session told the chain only when it
-/// had moved would have to be told that too.
-///
-/// A stage with nothing under it is the prompt unchanged: an empty heading would
-/// tell a session there was a chain to join.
-///
-/// **And the chain is the Conversation's own repository's.** A companion
-/// repository a stage commits in has a chain of its own shape and nothing joins
-/// it: its branch is left where [`crate::continuing::beside`] cut it, which is
-/// the companion of whatever this stage's own branch was cut from. That is the
-/// same branch as the top of the chain while a roadmap runs its stages one at a
-/// time, so nothing was out of place while every roadmap ran that way — and a
-/// declaring roadmap does not, so a stage that rebases onto a top above its base
-/// leaves its companion's branch behind. **Known and not yet done**, and it
-/// costs nothing until a roadmap both declares and has a companion its stages
-/// commit in. See CONTEXT's **Chain**, where the deferral is written down.
-pub(crate) fn joining(prompt: &str, chain: &[Link]) -> String {
-    let Some((top, under)) = chain.split_last() else {
-        return prompt.to_owned();
-    };
-
-    let listed: Vec<String> = chain
-        .iter()
-        .map(|link| match &link.stage {
-            Some(stage) => format!("- `{}` — stage {stage}.", link.branch),
-            None => format!(
-                "- `{}` — the branch this stage was cut from, which the chain starts at.",
-                link.branch
-            ),
-        })
-        .collect();
-
-    let top = &top.branch;
-
-    let bottom = match under.is_empty() {
-        true => "one branch".to_owned(),
-        false => format!("{} branches, bottom to top", chain.len()),
-    };
-
-    format!(
-        "{}\n\n# The chain this stage joins\n\nThis stage's roadmap is one chain of branches, in \
-         the order its stages finished, and this branch joins it at this finish. The chain is \
-         {bottom}:\n\n{listed}\n\nSo **rebase this branch onto `{top}` before anything is \
-         pushed**, and open the pull request against `{top}`. Do the rebase the way this \
-         repository's own `docs/agents/git-workflow.md` says a stage joins a chain, where it says \
-         anything; where it records no stacking mechanism, rebase onto `{top}` all the same and \
-         open an ordinary pull request against it, which carries the stage below this one until \
-         that one merges.\n\nA branch already sitting on top of `{top}` is a rebase that moves \
-         nothing, which is the ordinary case rather than a sign anything is wrong. Rebase **once**, \
-         before the pull request exists: nothing in the chain below moves because this stage \
-         joined above it — no branch of it is rebased, and no pull request of it changes base — \
-         and this branch is never force-pushed once its own pull request is open.\n",
-        prompt.trim_end(),
-        listed = listed.join("\n"),
-    )
 }
 
 /// The same prompt again, with the files the human attached to the Conversation
@@ -1287,46 +1272,70 @@ pub(crate) fn served(prompt: &str, servers: &[String], agent: store::AgentType) 
         return prompt.to_owned();
     }
 
-    let naming = tools_named(agent);
+    let naming = tools_named(agent)
+        .map(|naming| format!(" Their tools are named `{naming}`."))
+        .unwrap_or_default();
 
     let listed: Vec<String> = servers.iter().map(|name| format!("- `{name}`")).collect();
 
     format!(
         "{}\n\n# MCP servers\n\nThis session was launched with the MCP servers the human \
-         attached to this Conversation. Their tools are named `{naming}`.\n\n{}\n",
+         attached to this Conversation.{naming}\n\n{}\n",
         prompt.trim_end(),
         listed.join("\n"),
     )
 }
 
-/// What a harness puts in front of an MCP server's tool names.
+/// The same prompt again, with the Skill Packs the Conversation attached
+/// listed under it — each pack, and each of its skills at the path of its
+/// `SKILL.md` — so a session finds them by reading rather than by exploring the
+/// mount.
 ///
-/// Each read off a real run against a server that recorded what it was asked,
-/// rather than off anybody's documentation — the harness's own version in
-/// brackets:
-///
-/// - Claude Code (2.1.268) and Codex (0.155.1) both name a tool
-///   `mcp__<server>__<tool>`. Codex reaches it through a namespace of that
-///   first half rather than a flat name, which comes to the same thing from
-///   inside the session.
-/// - Grok Build (1.0.34) drops the prefix: `<server>__<tool>`, which is the
-///   name its `use_tool` takes.
-/// - OpenCode (2.3.0) joins the two with one underscore: `<server>_<tool>`,
-///   which is also what 1.18.31 did. On 2.x that holds only because the entry
-///   written for the server turns Code Mode off — see
-///   [`crate::sandbox::root`]'s `CODEMODE`, which is what was measured.
-/// - The Antigravity CLI (1.4.12) names no tool after its server at all: every
-///   server's tools are reached through one tool of agy's own,
-///   `call_mcp_tool`, which takes the two names as its `ServerName` and
-///   `ToolName` arguments. agy files each tool's schema under
-///   `antigravity-cli/mcp/<server>/<tool>.json` for the model to read first.
-pub(crate) fn tools_named(agent: store::AgentType) -> &'static str {
-    match agent {
-        store::AgentType::Claude | store::AgentType::Codex => "mcp__<server>__<tool>",
-        store::AgentType::Grok => "<server>__<tool>",
-        store::AgentType::OpenCode => "<server>_<tool>",
-        store::AgentType::Agy => r#"call_mcp_tool(ServerName: "<server>", ToolName: "<tool>")"#,
+/// [`served`]'s listing for its reasons: on every session prompt, appended
+/// where every session is launched, and neutral. `packs` is what the chips came
+/// to at this launch — the ones loaded on this device, in the order they were
+/// attached — so one gone since is not listed any more than it is mounted. The
+/// built-in `verkstead` is never among them: every session has it, and the
+/// prompt it was started on names the skill it runs. None, no heading.
+pub(crate) fn packed(prompt: &str, packs: &[LoadedPack], skills: &Skills) -> String {
+    if packs.is_empty() {
+        return prompt.to_owned();
     }
+
+    let listed: Vec<String> = packs
+        .iter()
+        .map(|pack| {
+            let each: String = pack
+                .skills
+                .iter()
+                .map(|skill| {
+                    format!(
+                        "\n  - `{}/{skill}`: `{}`",
+                        pack.name,
+                        skills.named(&format!("{}/{skill}/SKILL.md", pack.name)),
+                    )
+                })
+                .collect();
+            format!("- `{}`{each}", pack.name)
+        })
+        .collect();
+
+    format!(
+        "{}\n\n# Skill packs\n\nThe human attached these Skill Packs to this Conversation. \
+         Each skill is a `SKILL.md`, at the path beside its name, in a directory this session \
+         can read and not write.\n\n{}\n",
+        prompt.trim_end(),
+        listed.join("\n"),
+    )
+}
+
+/// What a harness puts in front of an MCP server's tool names — see
+/// [`crate::harness::Harness::tools_named`], where each harness's is and what
+/// it was read off.
+/// `None` for a harness this server has not got, whose sessions it never
+/// launches.
+pub(crate) fn tools_named(agent: store::AgentType) -> Option<&'static str> {
+    crate::harness::of(agent).map(|harness| harness.tools_named())
 }
 
 /// What an origin is called where its files are listed under it.
@@ -1429,6 +1438,103 @@ pub(crate) fn naming(prompt: &str, naming: bool) -> String {
          checkout, and the name is left as it is by leaving it alone.\n",
         prompt.trim_end(),
     )
+}
+
+/// The same prompt again, with the Forge the Repo is on named under it: what it
+/// calls a pull request, the one verb that opens one, whether this branch is on
+/// one already, the base the work goes into, and whether a chain of them can be
+/// stacked there (ADR-0030, *Forge*).
+///
+/// **The skills name no forge's own tool**, so this is where a session learns
+/// what it used to ask one. Every one of them says to open a pull request with
+/// `verkstead pull-request open`, and the server opens it through whichever
+/// Forge the remote names — so what is left for the prompt to say is the four
+/// things a skill cannot: the word this forge uses for one, whether the branch
+/// has one already, the branch a diff of this work is read against now that
+/// nothing asks a forge's tool for one, and whether the `gh stack` lines in a
+/// finish sequence apply at all. A Forge without `stacks` leaves a chain to the
+/// rebases the join already does, every pull request opened against the branch
+/// below as a chain has always been git's.
+///
+/// `base` is the branch this work goes into — the Conversation's own base, read
+/// the way everything else reads that column — which is both what
+/// `verkstead pull-request open` opens against and what a reading session holds
+/// the branch against. `opened` is the pull request recorded on the
+/// Conversation's own Repo, where there is one: a session told the record is a
+/// session that neither looks one up nor opens a second.
+///
+/// **And a Repo on no forge is told so**, rather than left to find out by
+/// running the verb: there is nowhere to open a pull request, and
+/// `verkstead done` takes the signal without one — see [`crate::done`].
+///
+/// Applied at the launch point, under whatever the Activity built, so that
+/// every session is told whether or not its own prompt builder thought to.
+pub(crate) fn forged(
+    prompt: &str,
+    forge: &crate::forges::Matched,
+    base: &str,
+    opened: Option<&store::PullRequest>,
+) -> String {
+    let said = match forge {
+        crate::forges::Matched::On(forge) => {
+            let (name, noun) = (&forge.name, &forge.noun);
+
+            let standing = match opened {
+                Some(opened) => format!(
+                    "This branch is **already on** {noun} #{}, at {}, so there is none to \
+                     open: push to it and leave the merging to the human.",
+                    opened.number, opened.url
+                ),
+                None => format!(
+                    "This branch is on **no {noun} yet**. Where the skill this session was \
+                     sent to says to open one, `verkstead pull-request open` is what opens \
+                     it — a draft through {name} as this repo's Author, so nothing here \
+                     runs a forge's own tool, and the branch has to be pushed first."
+                ),
+            };
+
+            let stacks = match forge.has(Capability::Stacks) {
+                true => format!(
+                    "{name} **stacks {noun}s**, so a chain of branches may be submitted as a \
+                     stack where this repository's own review process says how."
+                ),
+                false => format!(
+                    "{name} does **not** stack {noun}s. A chain of branches is a chain of \
+                     ordinary {noun}s, each opened against the branch below it, so nothing \
+                     here submits a stack or asks about one — whatever this repository's own \
+                     review process says about stacking."
+                ),
+            };
+
+            format!(
+                "# The forge this repo is on\n\nThis repo's pull requests live on {name}, \
+                 which calls one a **{noun}** — the word to use for it wherever this work \
+                 is written about.\n\n{standing}\n\nThis branch's work goes into `{base}`, \
+                 which is what a {noun} of it is opened against unless `--base` says \
+                 otherwise — and what a diff of this branch is read against: \
+                 `git fetch origin` and then `git diff {base}...HEAD`.\n\n{stacks}\n",
+            )
+        }
+        crate::forges::Matched::Unmatched { host } => {
+            let why = match host {
+                Some(host) => format!(
+                    "This repo's remote is on {host}, and no forge Verkstead has enabled \
+                     answers for that host. "
+                ),
+                None => "Verkstead has no forge enabled. ".to_owned(),
+            };
+
+            format!(
+                "# This repo is on no forge\n\n{why}There is nowhere to open a pull \
+                 request, so commit and push the work the way this repository's own \
+                 process says and leave it there: `verkstead done` takes the signal with \
+                 no pull request on the branch.\n\nThis branch's work goes into `{base}`, \
+                 so `git diff {base}...HEAD` is what this branch holds.\n",
+            )
+        }
+    };
+
+    format!("{}\n\n{said}", prompt.trim_end())
 }
 
 /// The same prompt again, with the devices of the cluster named under it, and
@@ -1866,9 +1972,45 @@ mod tests {
     /// The one mount path no prompt here names. Nothing launches a session into
     /// the breakdown: the grilling session reads on into it, in the grilling
     /// skill's own words, so what this is for is holding that promise to a test.
-    const BREAKING_DOWN: &str = "breaking-down/SKILL.md";
+    const BREAKING_DOWN: &str = "verkstead/breaking-down/SKILL.md";
 
     use super::*;
+
+    /// The skills this binary ships, each by its name `verkstead/<skill>/…`,
+    /// read out of the built-in pack the way [`Skills::installed`] reads them.
+    struct Bundled;
+
+    impl Bundled {
+        fn iter() -> impl Iterator<Item = String> {
+            let shipped = built_in::verkstead();
+            let manifest = shipped.manifest(Platform::HERE).expect("the pack reads");
+            manifest
+                .packs
+                .into_iter()
+                .flat_map(move |pack| {
+                    let files = shipped.files().within(&pack.directory).unwrap_or_default();
+                    files.into_iter().map(move |file| {
+                        Path::new(&pack.name)
+                            .join(file)
+                            .iter()
+                            .map(|component| component.to_string_lossy().into_owned())
+                            .collect::<Vec<_>>()
+                            .join("/")
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+        }
+
+        fn get(name: &str) -> Option<Vec<u8>> {
+            let shipped = built_in::verkstead();
+            let manifest = shipped.manifest(Platform::HERE).expect("the pack reads");
+            manifest.packs.iter().find_map(|pack| {
+                let file = Path::new(name).strip_prefix(&pack.name).ok()?;
+                shipped.files().read(&pack.directory.join(file))
+            })
+        }
+    }
 
     /// The skills as a session finds them where a bind makes the path, which is
     /// what a test about a *prompt* is about: what these hold to is the
@@ -1882,6 +2024,9 @@ mod tests {
         Skills {
             path: PathBuf::from(INSIDE),
             inside: PathBuf::from(INSIDE),
+            shipped: vec![crate::plugins::manifest::RESERVED.to_owned()],
+            loaded: Arc::default(),
+            settled: Arc::new(tokio::sync::watch::Sender::new(false)),
         }
     }
 
@@ -1894,7 +2039,7 @@ mod tests {
     fn skill(name: &str) -> String {
         let file = Bundled::get(name).unwrap_or_else(|| panic!("{name} is one of the skills"));
 
-        String::from_utf8(file.data.to_vec()).expect("a skill is markdown")
+        String::from_utf8(file).expect("a skill is markdown")
     }
 
     /// The same, as one long line: the skills are wrapped at eighty columns, so
@@ -1946,7 +2091,7 @@ mod tests {
     /// said.
     #[test]
     fn a_skill_at_the_mount_is_installed_word_for_word() {
-        let said = b"Read /verkstead/skills/staging/SKILL.md, then write \
+        let said = b"Read /verkstead/skills/verkstead/staging/SKILL.md, then write \
                      /tmp/verkstead/handoff.md.\n";
 
         assert_eq!(
@@ -1968,8 +2113,8 @@ mod tests {
         let inside = Path::new("/Users/you/Library/Application Support/Verkstead/skills");
 
         let said = said_at(
-            b"Read /verkstead/skills/staging/SKILL.md, then \
-              /verkstead/skills/breaking-down/SKILL.md, and write \
+            b"Read /verkstead/skills/verkstead/staging/SKILL.md, then \
+              /verkstead/skills/verkstead/breaking-down/SKILL.md, and write \
               /tmp/verkstead/handoff.md.\n",
             inside,
             handoffs::SAID_INSIDE_HOME,
@@ -1977,8 +2122,8 @@ mod tests {
 
         assert_eq!(
             String::from_utf8(said.into_owned()).unwrap(),
-            "Read /Users/you/Library/Application Support/Verkstead/skills/staging/SKILL.md, \
-             then /Users/you/Library/Application Support/Verkstead/skills/breaking-down/SKILL.md, \
+            "Read /Users/you/Library/Application Support/Verkstead/skills/verkstead/staging/SKILL.md, \
+             then /Users/you/Library/Application Support/Verkstead/skills/verkstead/breaking-down/SKILL.md, \
              and write $HOME/verkstead/handoff.md.\n",
             "a session told to read or write a path has to be told one it can open",
         );
@@ -2030,7 +2175,7 @@ mod tests {
     fn every_skill_this_binary_ships_has_a_path_a_session_reaches_it_by() {
         for name in Bundled::iter() {
             assert!(
-                NAMED.contains(&name.as_ref()),
+                NAMED.contains(&name.as_str()),
                 "{name} is shipped and nothing names it, so no session can be \
                  sent into it and nothing holds its path to the mount"
             );
@@ -2087,7 +2232,7 @@ mod tests {
     /// human's own text rather than anywhere Verkstead says how to ask.
     #[test]
     fn the_grilling_skill_says_how_to_reach_the_human() {
-        let grilling = skill("grilling/SKILL.md");
+        let grilling = skill("verkstead/grilling/SKILL.md");
 
         assert!(
             grilling.contains("verkstead guide"),
@@ -2110,7 +2255,7 @@ mod tests {
     /// until the human closed it.
     #[test]
     fn the_grilling_skill_says_how_a_grilling_ends() {
-        let grilling = skill("grilling/SKILL.md");
+        let grilling = skill("verkstead/grilling/SKILL.md");
 
         assert!(
             grilling.contains("proposal:"),
@@ -2141,7 +2286,7 @@ mod tests {
     /// the skill saying so.
     #[test]
     fn the_grilling_skill_says_a_pick_is_argued_with_by_proposing_again() {
-        let grilling = skill("grilling/SKILL.md");
+        let grilling = skill("verkstead/grilling/SKILL.md");
 
         let (_, after) = grilling
             .split_once("### After they pick")
@@ -2179,7 +2324,7 @@ mod tests {
     /// reads on into.
     #[test]
     fn the_grilling_skill_says_to_break_the_work_down_where_a_task_list_is_picked() {
-        let grilling = skill("grilling/SKILL.md");
+        let grilling = skill("verkstead/grilling/SKILL.md");
 
         assert!(
             grilling.contains(&at(BREAKING_DOWN)),
@@ -2187,7 +2332,7 @@ mod tests {
              {grilling}"
         );
         assert!(
-            flowed("grilling/SKILL.md").contains("Do not start task 01"),
+            flowed("verkstead/grilling/SKILL.md").contains("Do not start task 01"),
             "the backlog is where this session stops: the tasks are the runner's, \
              a fresh session each: {grilling}"
         );
@@ -2199,7 +2344,7 @@ mod tests {
     /// artifact to the pull request, where the breakdown's stops at the commit.
     #[test]
     fn the_grilling_skill_says_to_stage_the_work_where_a_roadmap_is_picked() {
-        let grilling = skill("grilling/SKILL.md");
+        let grilling = skill("verkstead/grilling/SKILL.md");
 
         assert!(
             grilling.contains(&at(STAGING)),
@@ -2244,7 +2389,7 @@ mod tests {
     /// answered.
     #[test]
     fn the_grilling_skill_says_where_the_handoff_is_written() {
-        let grilling = skill("grilling/SKILL.md");
+        let grilling = skill("verkstead/grilling/SKILL.md");
 
         assert!(
             grilling.contains(crate::handoffs::HANDOFF_INSIDE),
@@ -2275,7 +2420,7 @@ mod tests {
     /// record of the plan that nothing downstream reads.
     #[test]
     fn the_grilling_skill_writes_no_handoff_on_the_picks_that_commit_one() {
-        let grilling = skill("grilling/SKILL.md");
+        let grilling = skill("verkstead/grilling/SKILL.md");
 
         let (_, tails) = grilling
             .split_once("### When they pick a task list")
@@ -2304,18 +2449,18 @@ mod tests {
     #[test]
     fn the_skills_ended_on_the_done_signal_say_to_give_it() {
         for name in [
-            "next-task/SKILL.md",
-            "next-stage/SKILL.md",
-            "breaking-down/SKILL.md",
-            "staging/SKILL.md",
-            "implementing/SKILL.md",
-            "instruction/SKILL.md",
-            "addressing/SKILL.md",
-            "reviewing/SKILL.md",
-            "responding/SKILL.md",
-            "submitting/SKILL.md",
-            "following-up/SKILL.md",
-            "investigating/SKILL.md",
+            "verkstead/next-task/SKILL.md",
+            "verkstead/next-stage/SKILL.md",
+            "verkstead/breaking-down/SKILL.md",
+            "verkstead/staging/SKILL.md",
+            "verkstead/implementing/SKILL.md",
+            "verkstead/instruction/SKILL.md",
+            "verkstead/addressing/SKILL.md",
+            "verkstead/reviewing/SKILL.md",
+            "verkstead/responding/SKILL.md",
+            "verkstead/submitting/SKILL.md",
+            "verkstead/following-up/SKILL.md",
+            "verkstead/investigating/SKILL.md",
         ] {
             let skill = skill(name);
 
@@ -2329,7 +2474,7 @@ mod tests {
             );
         }
 
-        let grilling = skill("grilling/SKILL.md");
+        let grilling = skill("verkstead/grilling/SKILL.md");
         let (_, picked) = grilling
             .split_once("### After they pick")
             .expect("the grilling skill carries what follows a pick");
@@ -2443,10 +2588,10 @@ mod tests {
     #[test]
     fn the_skills_ended_on_a_pull_request_open_it_before_they_signal() {
         for name in [
-            "next-task/SKILL.md",
-            "implementing/SKILL.md",
-            "staging/SKILL.md",
-            "submitting/SKILL.md",
+            "verkstead/next-task/SKILL.md",
+            "verkstead/implementing/SKILL.md",
+            "verkstead/staging/SKILL.md",
+            "verkstead/submitting/SKILL.md",
         ] {
             let skill = flowed(name);
 
@@ -2476,14 +2621,14 @@ mod tests {
     #[test]
     fn the_skills_that_list_companions_say_their_pull_requests_are_asked_for_at_the_signal() {
         for name in [
-            "next-task/SKILL.md",
-            "implementing/SKILL.md",
-            "staging/SKILL.md",
+            "verkstead/next-task/SKILL.md",
+            "verkstead/implementing/SKILL.md",
+            "verkstead/staging/SKILL.md",
         ] {
             let skill = flowed(name);
 
             assert!(
-                skill.contains("asks GitHub about each of them when you run `verkstead done`"),
+                skill.contains("asks the forge about each of them when you run `verkstead done`"),
                 "{name} has to say the companions are asked about at the signal: {skill}"
             );
             assert!(
@@ -2497,7 +2642,7 @@ mod tests {
     /// and feedback consolidates when the branch is reviewed as a whole.
     #[test]
     fn the_implementation_skill_says_to_commit_without_asking() {
-        let implementing = skill("implementing/SKILL.md");
+        let implementing = skill("verkstead/implementing/SKILL.md");
 
         assert!(
             implementing.contains("Commit"),
@@ -2519,7 +2664,7 @@ mod tests {
     /// run with nowhere to go.
     #[test]
     fn the_implementation_skill_opens_the_pull_request_itself() {
-        let implementing = skill("implementing/SKILL.md");
+        let implementing = skill("verkstead/implementing/SKILL.md");
 
         assert!(
             implementing.contains("docs/agents/git-workflow.md")
@@ -2532,8 +2677,13 @@ mod tests {
             "a stacked branch is submitted as a stack: {implementing}"
         );
         assert!(
-            implementing.contains("gh pr create --draft"),
+            implementing.contains("verkstead pull-request open --title"),
             "and an unstacked one opens a draft PR of its own: {implementing}"
+        );
+        assert!(
+            implementing.contains("on offer only where this prompt says the forge stacks"),
+            "and the stacked shape is guarded by the capability the prompt declares, \
+             a forge without it having no stack to submit: {implementing}"
         );
         assert!(
             !implementing.contains("Do not push"),
@@ -2556,7 +2706,7 @@ mod tests {
     /// finish the run.
     #[test]
     fn the_implementation_skill_says_what_a_second_session_does() {
-        let implementing = skill("implementing/SKILL.md");
+        let implementing = skill("verkstead/implementing/SKILL.md");
 
         assert!(
             implementing.contains("Nothing to build is not nothing to do"),
@@ -2570,7 +2720,7 @@ mod tests {
     /// the branch and owns none of it.
     #[test]
     fn the_breakdown_skill_says_what_a_task_list_is_made_of() {
-        let breaking_down = skill("breaking-down/SKILL.md");
+        let breaking_down = skill("verkstead/breaking-down/SKILL.md");
 
         for named in [".tasks/", "TODO.md", "NN-<slug>.md"] {
             assert!(
@@ -2590,7 +2740,7 @@ mod tests {
     /// chosen, and the plan commit is not something to ask permission for.
     #[test]
     fn the_breakdown_skill_drops_what_verkstead_already_supplies() {
-        let breaking_down = skill("breaking-down/SKILL.md");
+        let breaking_down = skill("verkstead/breaking-down/SKILL.md");
 
         assert!(
             breaking_down.contains("The branch is\nalready made"),
@@ -2614,7 +2764,7 @@ mod tests {
     /// second way in would be describing a session nobody starts.
     #[test]
     fn the_breakdown_skill_is_read_by_the_grilling_session_carrying_on() {
-        let breaking_down = skill("breaking-down/SKILL.md");
+        let breaking_down = skill("verkstead/breaking-down/SKILL.md");
 
         assert!(
             breaking_down.contains("reading on"),
@@ -2632,7 +2782,7 @@ mod tests {
     /// the only way anything does.
     #[test]
     fn the_breakdown_skill_puts_its_quiz_through_the_cli() {
-        let breaking_down = skill("breaking-down/SKILL.md");
+        let breaking_down = skill("verkstead/breaking-down/SKILL.md");
 
         assert!(
             breaking_down.contains("verkstead guide") && breaking_down.contains("verkstead ask"),
@@ -2650,7 +2800,7 @@ mod tests {
     /// reads it back off the branch and owns none of it.
     #[test]
     fn the_staging_skill_says_what_a_roadmap_is_made_of() {
-        let staging = skill("staging/SKILL.md");
+        let staging = skill("verkstead/staging/SKILL.md");
 
         for named in ["docs/roadmaps/", "ROADMAP.md", "NN-<slug>.md"] {
             assert!(
@@ -2672,7 +2822,7 @@ mod tests {
     /// they already write.
     #[test]
     fn the_staging_skill_writes_the_formats_the_stage_readers_expect() {
-        let staging = skill("staging/SKILL.md");
+        let staging = skill("verkstead/staging/SKILL.md");
 
         assert!(
             staging.contains("## Stages") && staging.contains("- [ ] 01: <title> — [brief]("),
@@ -2836,7 +2986,7 @@ mod tests {
     /// Conversations of their own rather than work to start here.
     #[test]
     fn the_staging_skill_drops_what_verkstead_already_supplies() {
-        let staging = skill("staging/SKILL.md");
+        let staging = skill("verkstead/staging/SKILL.md");
 
         assert!(
             staging.contains("The branch is\nalready made"),
@@ -2862,7 +3012,7 @@ mod tests {
     /// review like any other work. How is the target repository's own business.
     #[test]
     fn the_staging_skill_opens_the_pull_request_the_repositorys_own_way() {
-        let staging = skill("staging/SKILL.md");
+        let staging = skill("verkstead/staging/SKILL.md");
 
         assert!(
             staging.contains("docs/agents/git-workflow.md") && staging.contains("Finish sequence"),
@@ -2873,8 +3023,13 @@ mod tests {
             "a stacked branch is submitted as a stack: {staging}"
         );
         assert!(
-            staging.contains("gh pr create --draft"),
+            staging.contains("verkstead pull-request open --title"),
             "and an unstacked one opens a draft PR of its own: {staging}"
+        );
+        assert!(
+            staging.contains("on offer only where this prompt says the forge stacks"),
+            "and the stacked shape is guarded by the capability the prompt declares, \
+             a forge without it having no stack to submit: {staging}"
         );
     }
 
@@ -2884,7 +3039,7 @@ mod tests {
     /// to say both.
     #[test]
     fn the_staging_skill_works_from_both_ways_in() {
-        let staging = skill("staging/SKILL.md");
+        let staging = skill("verkstead/staging/SKILL.md");
 
         assert!(
             staging.contains("the grilling session, reading on"),
@@ -2906,7 +3061,7 @@ mod tests {
     /// only way anything does.
     #[test]
     fn the_staging_skill_puts_its_stage_list_through_the_cli() {
-        let staging = skill("staging/SKILL.md");
+        let staging = skill("verkstead/staging/SKILL.md");
 
         assert!(
             staging.contains("verkstead guide") && staging.contains("verkstead ask"),
@@ -2948,7 +3103,7 @@ mod tests {
     /// moved under it since. Re-grounding it is the whole of what this fork adds.
     #[test]
     fn the_next_stage_fork_re_grounds_the_brief_against_the_code() {
-        let next_stage = skill("next-stage/SKILL.md");
+        let next_stage = skill("verkstead/next-stage/SKILL.md");
 
         assert!(
             next_stage.contains("Re-verify at start")
@@ -2966,7 +3121,7 @@ mod tests {
     /// stops it — and stops it naturally, being an ask somebody is idling on.
     #[test]
     fn the_next_stage_fork_puts_its_breakdown_to_the_human() {
-        let next_stage = skill("next-stage/SKILL.md");
+        let next_stage = skill("verkstead/next-stage/SKILL.md");
 
         assert!(
             next_stage.contains("verkstead guide") && next_stage.contains("verkstead ask"),
@@ -2984,7 +3139,7 @@ mod tests {
     /// says this backlog is a stage's.
     #[test]
     fn the_next_stage_fork_writes_the_backlog_the_runner_works() {
-        let next_stage = skill("next-stage/SKILL.md");
+        let next_stage = skill("verkstead/next-stage/SKILL.md");
 
         for named in [".tasks/", "TODO.md", "NN-<slug>.md", "Roadmap stage:"] {
             assert!(
@@ -3014,7 +3169,7 @@ mod tests {
     /// first and the boxes behind it.
     #[test]
     fn the_next_stage_fork_annotates_its_own_line_and_no_other() {
-        let next_stage = skill("next-stage/SKILL.md");
+        let next_stage = skill("verkstead/next-stage/SKILL.md");
 
         assert!(
             next_stage.contains("ROADMAP.md"),
@@ -3098,7 +3253,7 @@ mod tests {
     /// about to move this branch off.
     #[test]
     fn the_next_stage_fork_leaves_the_stack_to_the_finish() {
-        let next_stage = skill("next-stage/SKILL.md");
+        let next_stage = skill("verkstead/next-stage/SKILL.md");
 
         assert!(
             next_stage.contains("cut from") && next_stage.contains("not registered now"),
@@ -3119,70 +3274,13 @@ mod tests {
         );
     }
 
-    /// A stage session is put inside the fork the same way every other session
-    /// is — and primed with one document rather than two, there being no
-    /// grilling of its own to have written a handoff.
-    #[test]
-    fn a_stage_session_is_started_on_its_brief_inside_the_fork() {
-        let prompt = next_stage(
-            &mounted(),
-            "# 05. Roadmap direction\n\nThe third Direction.\n",
-            None,
-        );
-
-        assert!(
-            prompt.contains(&at(NEXT_STAGE)),
-            "the fork is named by the path it is mounted at: {prompt:?}"
-        );
-        assert!(
-            prompt.contains("The third Direction."),
-            "and the stage brief is what it is primed with: {prompt:?}"
-        );
-        assert!(
-            !prompt.contains("What the grilling settled"),
-            "nothing is said about a document a stage never had: {prompt:?}"
-        );
-        assert!(
-            !prompt.contains(&at(BREAKING_DOWN)) && !prompt.contains(&at(NEXT_TASK)),
-            "and nothing sends this session to break down a feature or work a task: \
-             {prompt:?}"
-        );
-    }
-
-    /// Where the branch came from is the one thing about a stage the session
-    /// cannot read out of the repository, so it is the one thing it is told.
-    ///
-    /// The **base** rather than what the stage will be stacked on: the join is
-    /// at the finish, so a planning session promised a place in the chain would
-    /// be promised something its own finish decides.
-    #[test]
-    fn a_stage_session_is_told_what_its_branch_was_cut_from() {
-        let cut = next_stage(&mounted(), "# 05. Roadmap direction\n", Some("wrap-up"));
-
-        assert!(
-            cut.contains("cut from `wrap-up`"),
-            "the branch it came off is named: {cut:?}"
-        );
-        assert!(
-            !cut.contains("stacks on"),
-            "and not as a place in the chain, which the finish settles: {cut:?}"
-        );
-
-        let alone = next_stage(&mounted(), "# 05. Roadmap direction\n", None);
-
-        assert!(
-            alone.contains("default branch") && !alone.contains("stacks on"),
-            "and a stage off the default branch is told that plainly: {alone:?}"
-        );
-    }
-
     /// One task per session is the whole reason there is a session per task, and
     /// the fork has to say so: nothing else will. The done-signal the runner
     /// watches is the entry ticked and committed, so the box and the commit are
     /// the two things it cannot leave out.
     #[test]
     fn the_next_task_fork_works_one_task_and_commits_it() {
-        let next_task = skill("next-task/SKILL.md");
+        let next_task = skill("verkstead/next-task/SKILL.md");
 
         for named in [".tasks/", "TODO.md", "NN-<slug>.md"] {
             assert!(
@@ -3218,7 +3316,7 @@ mod tests {
     /// so the finish is the one place any of them is taken away.
     #[test]
     fn the_next_task_fork_finishes_the_feature_by_taking_the_backlog_away() {
-        let next_task = skill("next-task/SKILL.md");
+        let next_task = skill("verkstead/next-task/SKILL.md");
 
         assert!(
             next_task.contains("git rm -r .tasks/"),
@@ -3237,7 +3335,7 @@ mod tests {
     /// flight.
     #[test]
     fn the_next_task_fork_ticks_the_roadmap_stage_it_finished() {
-        let next_task = skill("next-task/SKILL.md");
+        let next_task = skill("verkstead/next-task/SKILL.md");
 
         assert!(
             next_task.contains("Roadmap stage:"),
@@ -3315,7 +3413,7 @@ mod tests {
     /// naming both shapes, because which one applies is a fact about the branch.
     #[test]
     fn the_next_task_fork_opens_the_pull_request_the_repositorys_own_way() {
-        let next_task = skill("next-task/SKILL.md");
+        let next_task = skill("verkstead/next-task/SKILL.md");
 
         assert!(
             next_task.contains("docs/agents/git-workflow.md")
@@ -3327,8 +3425,13 @@ mod tests {
             "a stacked branch is submitted as a stack: {next_task}"
         );
         assert!(
-            next_task.contains("gh pr create --draft"),
+            next_task.contains("verkstead pull-request open --title"),
             "and an unstacked one opens a draft PR of its own: {next_task}"
+        );
+        assert!(
+            next_task.contains("on offer only where this prompt says the forge stacks"),
+            "and the stacked shape is guarded by the capability the prompt declares, \
+             a forge without it having no stack to submit: {next_task}"
         );
         assert!(
             !next_task.contains("Do not push"),
@@ -3353,7 +3456,7 @@ mod tests {
     /// decides which sequence runs.
     #[test]
     fn a_stage_handed_a_chain_is_a_stacked_branch_whatever_this_worktree_says() {
-        let next_task = flowed("next-task/SKILL.md");
+        let next_task = flowed("verkstead/next-task/SKILL.md");
 
         assert!(
             next_task.contains(
@@ -3383,7 +3486,7 @@ mod tests {
     /// checks, and has thrown away work somebody did without saying so.
     #[test]
     fn a_conflict_on_the_way_into_the_chain_is_the_joining_sessions_to_resolve() {
-        let next_task = flowed("next-task/SKILL.md");
+        let next_task = flowed("verkstead/next-task/SKILL.md");
 
         let said = "**A conflict is two changes to reconcile**, and resolving it means keeping \
                     both. Taking one side's hunk wholesale — `--ours`, `--theirs`, or the same \
@@ -3394,7 +3497,7 @@ mod tests {
             "resolving is the job, in the words the resolution skill says it in: {next_task}"
         );
         assert!(
-            flowed("addressing/SKILL.md").contains(said),
+            flowed("verkstead/addressing/SKILL.md").contains(said),
             "which is the sentence a session sent at a stack is already told, word for word",
         );
         assert!(
@@ -3408,7 +3511,7 @@ mod tests {
     /// — and only then is anything pushed.
     #[test]
     fn a_resolved_join_runs_the_checks_again_before_anything_is_pushed() {
-        let next_task = flowed("next-task/SKILL.md");
+        let next_task = flowed("verkstead/next-task/SKILL.md");
 
         let again = "**Then run the repository's checks again, before anything is pushed.**";
         let built = "a rebase that compiles is not a rebase that reconciled anything";
@@ -3434,7 +3537,7 @@ mod tests {
     /// is.
     #[test]
     fn nothing_below_a_joining_branch_is_touched_while_its_conflict_is_resolved() {
-        let next_task = flowed("next-task/SKILL.md");
+        let next_task = flowed("verkstead/next-task/SKILL.md");
 
         let neither = "no branch below it is rebased, none of them is pushed, and no pull \
                        request of one changes base";
@@ -3455,7 +3558,7 @@ mod tests {
     /// nothing said.
     #[test]
     fn a_conflict_it_cannot_judge_goes_to_the_human_as_one_set() {
-        let next_task = flowed("next-task/SKILL.md");
+        let next_task = flowed("verkstead/next-task/SKILL.md");
 
         let one_set = "one Question Set through the ordinary ask — see *When you need the human* \
                        below — saying what conflicted, what each side was doing, and the options \
@@ -3487,7 +3590,7 @@ mod tests {
     /// end with nothing to commit already do with the one line they owe.
     #[test]
     fn the_join_says_it_met_a_conflict_whichever_way_it_went() {
-        let next_task = flowed("next-task/SKILL.md");
+        let next_task = flowed("verkstead/next-task/SKILL.md");
 
         let either = "**And say the join met a conflict, whichever way it went.** As the last \
                       thing you print";
@@ -3516,9 +3619,12 @@ mod tests {
     /// would be three things to keep true.
     #[test]
     fn the_finish_skills_carry_every_companion_they_committed_in_to_its_own_pull_request() {
-        let block = companion_block("next-task/SKILL.md");
+        let block = companion_block("verkstead/next-task/SKILL.md");
 
-        for named in ["implementing/SKILL.md", "staging/SKILL.md"] {
+        for named in [
+            "verkstead/implementing/SKILL.md",
+            "verkstead/staging/SKILL.md",
+        ] {
             assert_eq!(
                 companion_block(named),
                 block,
@@ -3555,7 +3661,7 @@ mod tests {
     /// would put a second run on a branch the human is about to read as finished.
     #[test]
     fn the_submitting_skill_says_the_work_is_already_built() {
-        let submitting = skill("submitting/SKILL.md");
+        let submitting = skill("verkstead/submitting/SKILL.md");
 
         assert!(
             submitting.contains("already built and committed"),
@@ -3581,7 +3687,7 @@ mod tests {
     /// session got there.
     #[test]
     fn the_submitting_skill_opens_the_pull_request_the_repositorys_own_way() {
-        let submitting = skill("submitting/SKILL.md");
+        let submitting = skill("verkstead/submitting/SKILL.md");
 
         assert!(
             submitting.contains("docs/agents/git-workflow.md")
@@ -3594,8 +3700,13 @@ mod tests {
             "a stacked branch is submitted as a stack: {submitting}"
         );
         assert!(
-            submitting.contains("gh pr create --draft"),
+            submitting.contains("verkstead pull-request open --title"),
             "and an unstacked one opens a draft PR of its own: {submitting}"
+        );
+        assert!(
+            submitting.contains("on offer only where this prompt says the forge stacks"),
+            "and the stacked shape is guarded by the capability the prompt declares, \
+             a forge without it having no stack to submit: {submitting}"
         );
         assert!(
             submitting.contains("Nothing waits on approval"),
@@ -3667,7 +3778,7 @@ mod tests {
     /// context, or to be asked whether to land the feature.
     #[test]
     fn the_next_task_fork_drops_the_gates_verkstead_supplies() {
-        let next_task = skill("next-task/SKILL.md");
+        let next_task = skill("verkstead/next-task/SKILL.md");
 
         assert!(
             !next_task.contains("/clear") && !next_task.contains("/next-task"),
@@ -3690,7 +3801,7 @@ mod tests {
     /// true.
     #[test]
     fn the_addressing_skill_is_written_for_all_five_kinds_of_feedback() {
-        let addressing = skill("addressing/SKILL.md");
+        let addressing = skill("verkstead/addressing/SKILL.md");
 
         for named in [
             "check that failed",
@@ -3718,7 +3829,7 @@ mod tests {
     /// `gh stack sync` and then tries to undo what it did.
     #[test]
     fn the_addressing_skill_says_a_stack_is_every_branch_of_it() {
-        let addressing = skill("addressing/SKILL.md");
+        let addressing = skill("verkstead/addressing/SKILL.md");
 
         assert!(
             addressing.contains("gh stack sync"),
@@ -3746,7 +3857,7 @@ mod tests {
     /// and a summary written for it would be a summary of somebody else's diff.
     #[test]
     fn the_addressing_skill_says_a_conflict_is_two_changes_to_reconcile() {
-        let addressing = skill("addressing/SKILL.md");
+        let addressing = skill("verkstead/addressing/SKILL.md");
 
         assert!(
             addressing.contains("two changes to reconcile"),
@@ -3774,7 +3885,7 @@ mod tests {
     /// push or rewrite a branch nobody asked it to.
     #[test]
     fn the_addressing_skill_leaves_merge_or_rebase_to_the_feedback() {
-        let addressing = skill("addressing/SKILL.md");
+        let addressing = skill("verkstead/addressing/SKILL.md");
 
         assert!(
             addressing.contains("The feedback\n  names which of the two"),
@@ -3797,7 +3908,7 @@ mod tests {
     /// fix that stays local is one nothing re-runs and nobody sees.
     #[test]
     fn the_addressing_skill_says_to_commit_and_push_without_asking() {
-        let addressing = skill("addressing/SKILL.md");
+        let addressing = skill("verkstead/addressing/SKILL.md");
 
         assert!(
             addressing.contains("git commit") && addressing.contains("git push"),
@@ -3809,7 +3920,7 @@ mod tests {
             "and there is no gate in front of either, as there is in front of none: {addressing}"
         );
         assert!(
-            !addressing.contains("gh pr create"),
+            !addressing.contains("verkstead pull-request open"),
             "the pull request already exists, and a second one would be a fix nobody \
              asked for: {addressing}"
         );
@@ -3830,7 +3941,7 @@ mod tests {
     /// exactly the branch it was sent to.
     #[test]
     fn the_addressing_skill_sends_the_session_to_the_worktree_the_feedback_names() {
-        let addressing = skill("addressing/SKILL.md");
+        let addressing = skill("verkstead/addressing/SKILL.md");
 
         assert!(
             addressing.contains("worktree the feedback named")
@@ -3854,7 +3965,7 @@ mod tests {
     /// fix reviewable against the thing that was asked for.
     #[test]
     fn the_addressing_skill_keeps_the_fix_to_the_feedback() {
-        let addressing = skill("addressing/SKILL.md");
+        let addressing = skill("verkstead/addressing/SKILL.md");
 
         assert!(
             addressing.contains("Keep to the feedback"),
@@ -3925,39 +4036,12 @@ mod tests {
         );
     }
 
-    /// A fix session is put inside the skill the same way every other is, and
-    /// primed with the documents *and* the feedback — which is the one thing
-    /// only this kind of session is told.
-    #[test]
-    fn a_fix_session_is_started_on_the_documents_with_the_feedback_last() {
-        let prompt = addressing(
-            &mounted(),
-            "# Rate limiting\n\nThe API has none.\n",
-            Some("# What we settled\n\nIn-process counter.\n"),
-            "The Rust check is failing.",
-        );
-
-        assert!(
-            prompt.contains(&at(ADDRESSING)),
-            "the skill is named by the path it is mounted at: {prompt:?}"
-        );
-        assert!(
-            prompt.contains("The API has none.") && prompt.contains("In-process counter."),
-            "both documents go in whole: {prompt:?}"
-        );
-        assert!(
-            prompt.find("In-process counter.") < prompt.find("The Rust check is failing."),
-            "and the feedback comes last: it is the newest thing said and the least \
-             general — {prompt:?}"
-        );
-    }
-
     /// What the reviewing skill has to be, now that the session it runs is the
     /// whole of a wrap-up: it reads the branch, it proposes, and it lands what
     /// was agreed to.
     #[test]
     fn the_reviewing_skill_proposes_and_then_fixes() {
-        let reviewing = skill("reviewing/SKILL.md");
+        let reviewing = skill("verkstead/reviewing/SKILL.md");
 
         assert!(
             reviewing.contains("You propose, and then you fix what was agreed to"),
@@ -3970,7 +4054,7 @@ mod tests {
              replaced — {reviewing}"
         );
         assert!(
-            reviewing.contains("gh pr diff"),
+            reviewing.contains("git diff <the branch that pull request goes into>...HEAD"),
             "what it reads is the pull request the work is on: {reviewing}"
         );
     }
@@ -3979,7 +4063,7 @@ mod tests {
     /// between — with leaving it alone always among them.
     #[test]
     fn the_reviewing_skill_says_how_a_finding_becomes_work() {
-        let reviewing = skill("reviewing/SKILL.md");
+        let reviewing = skill("verkstead/reviewing/SKILL.md");
 
         assert!(
             reviewing.contains("Each credible way to fix it is an Option of its own"),
@@ -4019,7 +4103,7 @@ mod tests {
     /// and what the session then writes for it is a backlog rather than a fix.
     #[test]
     fn the_reviewing_skill_offers_a_split_only_where_the_work_is_too_big() {
-        let reviewing = skill("reviewing/SKILL.md");
+        let reviewing = skill("verkstead/reviewing/SKILL.md");
 
         assert!(
             reviewing.contains("Split it out as its own work"),
@@ -4050,7 +4134,7 @@ mod tests {
     /// on the ask, and what it does with them is what the human wrote.
     #[test]
     fn the_reviewing_skill_waits_for_the_answers_and_acts_on_what_they_said() {
-        let reviewing = skill("reviewing/SKILL.md");
+        let reviewing = skill("verkstead/reviewing/SKILL.md");
 
         assert!(
             reviewing.contains("The answers are yours to wait for"),
@@ -4077,7 +4161,7 @@ mod tests {
     /// other source of a decision.
     #[test]
     fn the_reviewing_skill_says_what_to_do_having_found_nothing() {
-        let reviewing = skill("reviewing/SKILL.md");
+        let reviewing = skill("verkstead/reviewing/SKILL.md");
 
         assert!(
             reviewing.contains("Ask nothing"),
@@ -4100,7 +4184,7 @@ mod tests {
     /// before the human has answered.
     #[test]
     fn the_reviewing_skill_folds_the_pull_requests_comments_into_its_one_set() {
-        let reviewing = skill("reviewing/SKILL.md");
+        let reviewing = skill("verkstead/reviewing/SKILL.md");
 
         assert!(
             reviewing.contains("What has been said on the pull request"),
@@ -4123,19 +4207,21 @@ mod tests {
     /// session deals with it itself, before its push.
     #[test]
     fn the_reviewing_skill_folds_a_red_check_into_the_woken_session() {
-        let reviewing = skill("reviewing/SKILL.md");
+        let reviewing = skill("verkstead/reviewing/SKILL.md");
 
         assert!(
-            reviewing.contains("gh pr checks"),
-            "the woken session reads the pull request's own check state: {reviewing}"
+            reviewing.contains("run the\nrepository's own tests over each worktree"),
+            "the woken session sees for itself that the branch still passes, nothing \
+             here asking a forge how its checks are getting on: {reviewing}"
         );
         assert!(
-            reviewing.contains("ask each pull request how its checks are getting on"),
-            "each of them, asked where that one lives — a suite asked about from \
-             the wrong worktree is somebody else's: {reviewing}"
+            reviewing.contains("that is the\nwrap-up's own watcher"),
+            "what the forge says about its checks being the watcher's after the push, \
+             with its own goes at a red one: {reviewing}"
         );
         assert!(
-            reviewing.find("gh pr checks") < reviewing.find("git push"),
+            reviewing.find("run the\nrepository's own tests over each worktree")
+                < reviewing.find("git push"),
             "and fixes what is failing before it pushes, so the push is what puts \
              the fix back in front of the checks — {reviewing}"
         );
@@ -4162,7 +4248,7 @@ mod tests {
     /// repository's half of the work twice and the companion's never.
     #[test]
     fn the_reviewing_skill_reads_every_pull_request_where_it_lives() {
-        let reviewing = skill("reviewing/SKILL.md");
+        let reviewing = skill("verkstead/reviewing/SKILL.md");
 
         assert!(
             reviewing.contains("The pull requests this work is on"),
@@ -4201,7 +4287,7 @@ mod tests {
     /// work nothing would ever start.
     #[test]
     fn the_reviewing_skill_puts_one_set_across_the_repositories() {
-        let reviewing = skill("reviewing/SKILL.md");
+        let reviewing = skill("verkstead/reviewing/SKILL.md");
 
         assert!(
             reviewing.contains("One Set for the whole of the work"),
@@ -4330,7 +4416,7 @@ mod tests {
     /// comments, which is the whole of what stops one being acted on ungated.
     #[test]
     fn the_responding_skill_proposes_before_it_changes_anything() {
-        let responding = skill("responding/SKILL.md");
+        let responding = skill("verkstead/responding/SKILL.md");
 
         assert!(
             responding.contains("You propose, and then you fix what was agreed to"),
@@ -4358,7 +4444,7 @@ mod tests {
     /// as an Option — with leaving it alone always among them.
     #[test]
     fn the_responding_skill_says_how_a_comment_becomes_work() {
-        let responding = skill("responding/SKILL.md");
+        let responding = skill("verkstead/responding/SKILL.md");
 
         assert!(
             responding.contains("Each credible way to do it is an Option of its own"),
@@ -4400,7 +4486,7 @@ mod tests {
     /// shows.
     #[test]
     fn the_responding_skill_says_what_to_do_with_a_batch_that_asks_for_nothing() {
-        let responding = skill("responding/SKILL.md");
+        let responding = skill("verkstead/responding/SKILL.md");
 
         assert!(
             responding.contains("Ask nothing"),
@@ -4411,42 +4497,6 @@ mod tests {
             responding.contains("last thing you print"),
             "and what was said is answered where the Timeline will show it: \
              {responding}"
-        );
-    }
-
-    /// A batch session is put inside the skill the same way every other is, and
-    /// primed with the two documents *and* the comments it is about.
-    #[test]
-    fn a_batch_session_is_started_on_the_documents_with_the_comments_last() {
-        let prompt = responding(
-            &mounted(),
-            "# Rate limiting\n\nThe API has none.\n",
-            Some("# What we settled\n\nIn-process counter.\n"),
-            "**tobico** said on `src/window.rs` line 12:\n\nThis is the wrong way round.",
-        );
-
-        assert!(
-            prompt.contains(&at(RESPONDING)),
-            "the skill is named by the path it is mounted at: {prompt:?}"
-        );
-        assert!(
-            prompt.contains("The API has none.") && prompt.contains("In-process counter."),
-            "both documents go in whole: {prompt:?}"
-        );
-        assert!(
-            prompt.contains("This is the wrong way round.")
-                && prompt.contains("`src/window.rs` line 12"),
-            "and so does what was said, with where it was said: {prompt:?}"
-        );
-        assert!(
-            prompt.find("In-process counter.") < prompt.find("This is the wrong way round."),
-            "under the documents: they say what the work is and this says what \
-             somebody has just said about it — {prompt:?}"
-        );
-        assert!(
-            !prompt.contains(&at(ADDRESSING)) && !prompt.contains(&at(REVIEWING)),
-            "and no other skill is named: a batch is neither a fix nor a review — \
-             {prompt:?}"
         );
     }
 
@@ -4496,7 +4546,7 @@ mod tests {
     /// thing.
     #[test]
     fn the_instruction_skill_hands_what_follows_to_the_pipeline() {
-        let instruction = skill("instruction/SKILL.md");
+        let instruction = skill("verkstead/instruction/SKILL.md");
 
         assert!(
             instruction.contains("The pipeline carries on after you"),
@@ -4508,7 +4558,7 @@ mod tests {
              {instruction}"
         );
         assert!(
-            !instruction.contains("gh pr create"),
+            !instruction.contains("verkstead pull-request open"),
             "and it does not carry the branch anywhere itself: {instruction}"
         );
     }
@@ -4522,7 +4572,7 @@ mod tests {
     /// uncommitted is one that stops the Conversation.
     #[test]
     fn the_instruction_skill_says_to_commit_and_then_stop() {
-        let instruction = skill("instruction/SKILL.md");
+        let instruction = skill("verkstead/instruction/SKILL.md");
 
         assert!(
             instruction.contains("git commit"),
@@ -4585,7 +4635,7 @@ mod tests {
     /// not responding's propose-everything-first.
     #[test]
     fn the_following_up_skill_acts_on_the_brief_rather_than_proposing_it_back() {
-        let following_up = skill("following-up/SKILL.md");
+        let following_up = skill("verkstead/following-up/SKILL.md");
 
         assert!(
             following_up.contains("The brief is written to this session"),
@@ -4607,7 +4657,7 @@ mod tests {
     /// it so that each round reaches their phone.
     #[test]
     fn the_following_up_skill_runs_rounds_of_ordinary_question_sets() {
-        let following_up = skill("following-up/SKILL.md");
+        let following_up = skill("verkstead/following-up/SKILL.md");
 
         assert!(
             following_up.contains("verkstead guide") && following_up.contains("verkstead ask"),
@@ -4636,7 +4686,7 @@ mod tests {
     /// what has been done and its checks run while the human composes.
     #[test]
     fn the_following_up_skill_pushes_each_round_before_it_asks() {
-        let following_up = skill("following-up/SKILL.md");
+        let following_up = skill("verkstead/following-up/SKILL.md");
 
         assert!(
             following_up.contains("git push"),
@@ -4648,7 +4698,7 @@ mod tests {
             "and it goes before the Set rather than after the answers: {following_up}"
         );
         assert!(
-            !following_up.contains("gh pr create"),
+            !following_up.contains("verkstead pull-request open"),
             "and this session opens no pull request, whether or not there is one: \
              {following_up}"
         );
@@ -4660,8 +4710,8 @@ mod tests {
     /// does instead.
     #[test]
     fn the_following_up_skill_says_what_to_do_on_a_branch_with_no_pull_request() {
-        let following_up = skill("following-up/SKILL.md");
-        let flowed = flowed("following-up/SKILL.md");
+        let following_up = skill("verkstead/following-up/SKILL.md");
+        let flowed = flowed("verkstead/following-up/SKILL.md");
 
         assert!(
             !following_up.contains("already has a pull request open"),
@@ -4669,11 +4719,12 @@ mod tests {
              work: {following_up}"
         );
         assert!(
-            following_up.contains("gh pr view"),
-            "which one it is is asked rather than assumed: {following_up}"
+            flowed.contains("is in this prompt** rather than something to look up"),
+            "which one it is is on the prompt rather than asked of a forge: \
+             {following_up}"
         );
         assert!(
-            flowed.contains("the branch itself is what to read"),
+            flowed.contains("The branch itself is what holds the work either way"),
             "so a round with no pull request reads the branch rather than a diff \
              that is not there: {following_up}"
         );
@@ -4699,15 +4750,16 @@ mod tests {
     /// round — never the mark itself, nor a mechanism of its own.
     #[test]
     fn the_following_up_skill_says_nothing_about_how_a_follow_up_ends() {
-        let following_up = skill("following-up/SKILL.md");
+        let following_up = skill("verkstead/following-up/SKILL.md");
 
         assert!(
-            flowed("following-up/SKILL.md").contains("nothing to do and nothing to ask")
-                && flowed("following-up/SKILL.md").contains("run `verkstead done`"),
+            flowed("verkstead/following-up/SKILL.md").contains("nothing to do and nothing to ask")
+                && flowed("verkstead/following-up/SKILL.md").contains("run `verkstead done`"),
             "it gives the signal when it has nothing left to do or ask: {following_up}"
         );
         assert!(
-            flowed("following-up/SKILL.md").contains("put the next round to them as a Set"),
+            flowed("verkstead/following-up/SKILL.md")
+                .contains("put the next round to them as a Set"),
             "and a refusal is the human not having finished, so it goes round again: \
              {following_up}"
         );
@@ -4724,109 +4776,14 @@ mod tests {
         );
     }
 
-    /// A follow-up session is put inside the skill by its prompt, primed with the
-    /// two documents, and told last what the human wants followed up.
-    #[test]
-    fn a_follow_up_session_is_started_on_the_documents_and_the_brief() {
-        let prompt = following_up(
-            &mounted(),
-            "# Rate limiting\n\nThe API has none.\n",
-            Some("# What we settled\n\nIn-process counter.\n"),
-            "Why is the window a minute? And add a header saying when it resets.\n",
-            "",
-        );
-
-        assert!(
-            prompt.contains(&at(FOLLOWING_UP)),
-            "the skill is named by the path it is mounted at: {prompt:?}"
-        );
-        assert!(
-            !prompt.contains(&at(INSTRUCTION)) && !prompt.contains(&at(RESPONDING)),
-            "and no other skill is named: a follow-up is neither a one-shot \
-             instruction nor a batch of comments — {prompt:?}"
-        );
-        assert!(
-            prompt.contains("The API has none.") && prompt.contains("In-process counter."),
-            "both documents go in whole, this being a session on the same work as \
-             every other: {prompt:?}"
-        );
-        assert!(
-            prompt.ends_with(
-                "# What I want to follow up on\n\nWhy is the window a minute? And add a \
-                 header saying when it resets.\n"
-            ),
-            "and the follow-up brief is the last thing said, under them: {prompt:?}"
-        );
-        assert!(
-            prompt.contains("follow up on this branch's pull request"),
-            "and the work is on one, so that is what it is sent to follow up: \
-             {prompt:?}"
-        );
-    }
-
-    /// And the one a **Tinker** start opens says the Brief once, under the
-    /// heading that says act on it.
-    ///
-    /// Nothing has been built, so there are no documents to be told the work in:
-    /// a session handed the same words twice under two headings would read the
-    /// second as something new the human had said about the first.
-    #[test]
-    fn a_tinkers_session_is_primed_with_the_brief_as_what_to_follow_up_on() {
-        let prompt = following_up(
-            &mounted(),
-            "",
-            None,
-            "# Rate limiting\n\nThe API has none.\n",
-            "",
-        );
-
-        assert!(
-            prompt.contains(&at(FOLLOWING_UP)),
-            "it is the follow-up's own session, in the follow-up's own skill: \
-             {prompt:?}"
-        );
-        assert!(
-            !prompt.contains("# The Brief this started from"),
-            "and there are no documents over it: {prompt:?}"
-        );
-        assert!(
-            !prompt.contains("# What the grilling settled"),
-            "nor a handoff, a Tinker never having been grilled: {prompt:?}"
-        );
-        assert_eq!(
-            prompt.matches("The API has none.").count(),
-            1,
-            "the Brief is said once, and it is said here: {prompt:?}"
-        );
-        assert!(
-            prompt.ends_with(
-                "# What I want to follow up on\n\n# Rate limiting\n\nThe API has none.\n"
-            ),
-            "under the heading that says act on it: {prompt:?}"
-        );
-        assert!(
-            prompt.contains("Nothing else in this session tells you how to reach me."),
-            "with the one thing every session is told beside the skill: {prompt:?}"
-        );
-        assert!(
-            !prompt.contains("pull request"),
-            "and nothing promising a pull request the branch does not have: \
-             {prompt:?}"
-        );
-        assert!(
-            prompt.contains("follow up on the work on this branch"),
-            "what it is sent to is the branch it is standing on: {prompt:?}"
-        );
-    }
-
     /// The investigating skill is the follow-up's shape with the commit
     /// obligation inverted: nothing is committed, nothing is pushed, and no
     /// pull request is opened — which is the one thing about this session that
     /// differs from every other Verkstead runs.
     #[test]
     fn the_investigating_skill_forbids_commits_pushes_and_pull_requests() {
-        let investigating = skill("investigating/SKILL.md");
-        let flowed = flowed("investigating/SKILL.md");
+        let investigating = skill("verkstead/investigating/SKILL.md");
+        let flowed = flowed("verkstead/investigating/SKILL.md");
 
         assert!(
             flowed.contains("Nothing you do here is committed"),
@@ -4836,7 +4793,7 @@ mod tests {
             flowed.contains("No commits, no pushes and no pull request"),
             "and said again where a session would be about to: {investigating}"
         );
-        for written in ["git commit", "git push", "gh pr create"] {
+        for written in ["git commit", "git push", "verkstead pull-request open"] {
             assert!(
                 investigating.contains(written),
                 "{written} is named as the thing not to run: {investigating}"
@@ -4858,7 +4815,7 @@ mod tests {
     /// way to an answer the way a review is.
     #[test]
     fn the_investigating_skill_writes_and_runs_whatever_answers_the_question() {
-        let flowed = flowed("investigating/SKILL.md");
+        let flowed = flowed("verkstead/investigating/SKILL.md");
 
         assert!(
             flowed.contains("Write the probe") && flowed.contains("Run it"),
@@ -4880,8 +4837,8 @@ mod tests {
     /// Verkstead's rather than the session's, exactly as a follow-up's is.
     #[test]
     fn the_investigating_skill_runs_rounds_of_ordinary_question_sets() {
-        let investigating = skill("investigating/SKILL.md");
-        let flowed = flowed("investigating/SKILL.md");
+        let investigating = skill("verkstead/investigating/SKILL.md");
+        let flowed = flowed("verkstead/investigating/SKILL.md");
 
         assert!(
             investigating.contains("verkstead guide") && investigating.contains("verkstead ask"),
@@ -5000,83 +4957,6 @@ mod tests {
         );
     }
 
-    /// And the naming instruction goes on it as it goes on every first session:
-    /// a Tinker is cut on a name Verkstead invented, exactly as a grilling is.
-    #[test]
-    fn a_tinkers_session_is_told_to_name_the_branch() {
-        let prompt = naming(
-            &following_up(
-                &mounted(),
-                "",
-                None,
-                "# Rate limiting\n\nThe API has none.\n",
-                "",
-            ),
-            true,
-        );
-
-        assert!(
-            prompt.contains("# This branch has no name yet"),
-            "the branch is still carrying the name nobody read: {prompt:?}"
-        );
-        assert!(
-            prompt.contains("`git branch -m <name>`") && prompt.contains("kebab-case"),
-            "said as the command and the shape, as it is everywhere: {prompt:?}"
-        );
-    }
-
-    /// And a follow-up picked up again is the same session over: the same skill
-    /// and the same brief, with the rounds it has already been through under
-    /// them, so that it does not open by asking what was answered an hour ago.
-    #[test]
-    fn a_relaunched_follow_up_is_told_what_it_has_already_asked() {
-        let prompt = following_up(
-            &mounted(),
-            "# Rate limiting\n\nThe API has none.\n",
-            None,
-            "Why is the window a minute?\n",
-            "## About the window\n\n**Q9** Is a minute right?\n\nYes\n",
-        );
-
-        assert!(
-            prompt.contains("# What I want to follow up on\n\nWhy is the window a minute?"),
-            "the brief it was opened with is what it is still about: {prompt:?}"
-        );
-        assert!(
-            prompt.ends_with(
-                "# What you have already asked, and what I said\n\n## About the window\n\n\
-                 **Q9** Is a minute right?\n\nYes\n"
-            ),
-            "and the rounds already answered come last, under it: {prompt:?}"
-        );
-    }
-
-    /// A Conversation steered into Follow-up may have Deferred Answers nothing
-    /// has been told about yet, and they fold in here as they do everywhere.
-    #[test]
-    fn deferred_answers_fold_into_a_following_up_prompt() {
-        let prompt = folded(
-            &following_up(
-                &mounted(),
-                "# Rate limiting\n\nThe API has none.\n",
-                None,
-                "Add a header saying when the window resets.\n",
-                "",
-            ),
-            "## The wording\n\n**Q9** Which status?\n\n429 Too Many Requests\n",
-        );
-
-        assert!(
-            prompt.contains("# What I want to follow up on"),
-            "the brief the follow-up was steered with is still there: {prompt:?}"
-        );
-        assert!(
-            prompt.ends_with("**Q9** Which status?\n\n429 Too Many Requests\n"),
-            "and what the human has since decided comes last, as in every other \
-             prompt: {prompt:?}"
-        );
-    }
-
     /// A grilling started again is the same grilling — the same skill and the
     /// same Brief — with the log of what has already been settled under it, so
     /// that it does not open by asking what the human answered yesterday.
@@ -5125,7 +5005,7 @@ mod tests {
     #[test]
     fn deferred_answers_are_folded_under_the_documents() {
         let prompt = folded(
-            &next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
+            &implementing(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
             "## The wording\n\n**Q9** Which status?\n\n429 Too Many Requests\n",
         );
 
@@ -5143,7 +5023,7 @@ mod tests {
     /// would tell one that something had been decided.
     #[test]
     fn a_session_with_nothing_to_fold_is_started_on_the_prompt_as_it_stands() {
-        let prompt = next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None);
+        let prompt = implementing(&mounted(), "# Rate limiting\n\nThe API has none.\n", None);
 
         assert_eq!(folded(&prompt, "  \n"), prompt);
     }
@@ -5190,7 +5070,7 @@ mod tests {
         };
 
         let prompt = left(
-            &next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
+            &implementing(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
             &[
                 memo(
                     42,
@@ -5259,7 +5139,7 @@ mod tests {
     /// No Memos standing is the prompt unchanged — no heading at all.
     #[test]
     fn no_standing_memos_leave_the_prompt_unchanged() {
-        let prompt = next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None);
+        let prompt = implementing(&mounted(), "# Rate limiting\n\nThe API has none.\n", None);
 
         assert_eq!(left(&prompt, &[], true), prompt);
     }
@@ -5307,7 +5187,7 @@ mod tests {
     #[test]
     fn a_building_prompt_lists_the_standing_previews_and_names_the_shell() {
         let prompt = previewed(
-            &next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
+            &implementing(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
             &[
                 preview("Build and test", "cargo build && cargo run -- serve"),
                 preview("Serve the docs", "mdbook serve docs"),
@@ -5427,7 +5307,7 @@ mod tests {
     #[test]
     fn every_companion_is_named_with_its_path_its_branch_and_its_write_status() {
         let prompt = alongside(
-            &next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
+            &implementing(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
             "rate-limiting",
             &[
                 companion(
@@ -5532,6 +5412,147 @@ mod tests {
             naming(&built, false),
             built,
             "a heading over nothing would tell a session the name was in question",
+        );
+    }
+
+    /// A Forge the suite declares, with the capabilities it is handed.
+    fn forge(name: &str, noun: &str, capabilities: &[Capability]) -> crate::forges::Matched {
+        crate::forges::Matched::On(crate::forges::Enabled {
+            uuid: "018f2bd6-0000-7000-8000-000000000001".to_owned(),
+            name: name.to_owned(),
+            hosts: vec!["example.com".to_owned()],
+            noun: noun.to_owned(),
+            capabilities: capabilities.to_vec(),
+        })
+    }
+
+    /// What every session is told about the Forge its Repo is on: the forge by
+    /// name, the word it uses for a pull request, the one verb that opens one,
+    /// the base its work goes into, and that this forge stacks them.
+    ///
+    /// The skills name no forge's own tool, so this section is where the two
+    /// things they cannot say are said. A Forge calling one a *merge request*
+    /// is read as that word throughout.
+    #[test]
+    fn a_session_is_told_which_forge_its_repo_is_on_and_in_which_word() {
+        let prompt = forged(
+            &implementing(&mounted(), "# Rate limiting\n", None),
+            &forge("GitLab", "merge request", &Capability::ALL),
+            "main",
+            None,
+        );
+
+        assert!(
+            prompt.contains("# The forge this repo is on"),
+            "a heading of its own, under whatever built the prompt: {prompt:?}"
+        );
+        assert!(
+            prompt.contains("live on GitLab") && prompt.contains("**merge request**"),
+            "the forge by name, and the word it uses: {prompt:?}"
+        );
+        assert!(
+            !prompt.contains("pull request #"),
+            "and nothing calling one a pull request where the forge says otherwise: \
+             {prompt:?}"
+        );
+        assert!(
+            prompt.contains("verkstead pull-request open"),
+            "the one verb that opens one, whatever the forge calls it: {prompt:?}"
+        );
+        assert!(
+            prompt.contains("goes into `main`") && prompt.contains("git diff main...HEAD"),
+            "the branch its work goes into, which is what it is opened against and \
+             what a diff of it is read against: {prompt:?}"
+        );
+        assert!(
+            prompt.contains("**stacks merge requests**"),
+            "and that this forge stacks them, which is what the `gh stack` lines in a \
+             finish sequence are guarded by: {prompt:?}"
+        );
+    }
+
+    /// A Forge without `stacks` is said as one: a chain of branches is a chain
+    /// of ordinary pull requests there, so nothing submits a stack whatever the
+    /// repository's own file records.
+    #[test]
+    fn a_session_on_a_forge_that_does_not_stack_is_told_not_to_submit_one() {
+        let prompt = forged(
+            &implementing(&mounted(), "# Rate limiting\n", None),
+            &forge("Gitea", "pull request", &[Capability::Checks]),
+            "main",
+            None,
+        );
+
+        assert!(
+            prompt.contains("does **not** stack pull requests"),
+            "said as what it has not got: {prompt:?}"
+        );
+        assert!(
+            prompt.contains("each opened against the branch below it"),
+            "and a chain is left to the ordinary pull requests the rebases already \
+             make: {prompt:?}"
+        );
+        assert!(
+            prompt.contains("nothing \n             here submits a stack")
+                || prompt.contains("nothing here submits a stack"),
+            "so no stack is submitted and none asked about: {prompt:?}"
+        );
+    }
+
+    /// And the pull request the branch is on already, where the record holds
+    /// one: a session told it neither looks one up nor opens a second.
+    #[test]
+    fn a_session_whose_branch_is_on_a_pull_request_already_is_told_which() {
+        let prompt = forged(
+            &implementing(&mounted(), "# Rate limiting\n", None),
+            &forge("GitHub", "pull request", &Capability::ALL),
+            "main",
+            Some(&store::PullRequest {
+                number: 41,
+                title: "Rate limiting".to_owned(),
+                url: "https://github.com/tobico/verkstead/pull/41".to_owned(),
+                head: Some("rate-limiting".to_owned()),
+                base: Some("main".to_owned()),
+                repo: None,
+            }),
+        );
+
+        assert!(
+            prompt.contains("already on** pull request #41")
+                && prompt.contains("https://github.com/tobico/verkstead/pull/41"),
+            "the record is on the prompt, by number and where it is: {prompt:?}"
+        );
+        assert!(
+            !prompt.contains("no pull request yet"),
+            "and nothing telling the session to open one: {prompt:?}"
+        );
+    }
+
+    /// And a Repo on no forge is told so, rather than left to find out by
+    /// running the verb: there is nowhere to open one, and the signal is taken
+    /// without one.
+    #[test]
+    fn a_session_in_a_repo_on_no_forge_is_told_there_is_nowhere_to_open_one() {
+        let prompt = forged(
+            &implementing(&mounted(), "# Rate limiting\n", None),
+            &crate::forges::Matched::Unmatched {
+                host: Some("git.example.invalid".to_owned()),
+            },
+            "main",
+            None,
+        );
+
+        assert!(
+            prompt.contains("# This repo is on no forge") && prompt.contains("git.example.invalid"),
+            "the heading says so and names the host nobody answers for: {prompt:?}"
+        );
+        assert!(
+            prompt.contains("`verkstead done` takes the signal with no pull request"),
+            "and the signal is taken without one: {prompt:?}"
+        );
+        assert!(
+            !prompt.contains("verkstead pull-request open"),
+            "nothing sends it after a verb there is nobody to answer: {prompt:?}"
         );
     }
 
@@ -5759,7 +5780,7 @@ mod tests {
     /// configured.
     #[test]
     fn a_conversation_with_no_companions_is_started_on_the_prompt_as_it_stands() {
-        let prompt = next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None);
+        let prompt = implementing(&mounted(), "# Rate limiting\n\nThe API has none.\n", None);
 
         assert_eq!(alongside(&prompt, "rate-limiting", &[]), prompt);
     }
@@ -5790,7 +5811,7 @@ mod tests {
     #[test]
     fn every_attached_file_is_named_at_the_path_a_session_opens_it_at() {
         let prompt = attached(
-            &next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
+            &implementing(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
             &[
                 attachment("wireframe.png", 1_240_000),
                 attachment("rates.csv", 4_096),
@@ -6016,7 +6037,7 @@ mod tests {
     /// session that something had been handed over.
     #[test]
     fn a_conversation_with_nothing_attached_is_started_on_the_prompt_as_it_stands() {
-        let prompt = next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None);
+        let prompt = implementing(&mounted(), "# Rate limiting\n\nThe API has none.\n", None);
 
         assert_eq!(attached(&prompt, &[], &[], &attachments_inside()), prompt);
     }
@@ -6027,9 +6048,9 @@ mod tests {
     #[test]
     fn every_attached_server_is_named_with_how_its_tools_are_named() {
         let prompt = served(
-            &next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
+            &implementing(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
             &["docs".to_owned(), "tickets".to_owned()],
-            store::AgentType::Claude,
+            store::AgentType::CLAUDE,
         );
 
         assert!(
@@ -6060,7 +6081,7 @@ mod tests {
             grilling(&mounted(), "# Rate limiting\n"),
             reviewing(&mounted(), "# Rate limiting\n", None, None, None),
         ] {
-            let prompt = served(&built, &["docs".to_owned()], store::AgentType::Claude);
+            let prompt = served(&built, &["docs".to_owned()], store::AgentType::CLAUDE);
 
             assert!(
                 prompt.contains("- `docs`"),
@@ -6074,13 +6095,13 @@ mod tests {
     /// something had been configured.
     #[test]
     fn a_conversation_with_no_servers_is_started_on_the_prompt_as_it_stands() {
-        let prompt = next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None);
+        let prompt = implementing(&mounted(), "# Rate limiting\n\nThe API has none.\n", None);
 
         for agent in [
-            store::AgentType::Claude,
-            store::AgentType::Codex,
-            store::AgentType::Grok,
-            store::AgentType::OpenCode,
+            store::AgentType::CLAUDE,
+            store::AgentType::CODEX,
+            store::AgentType::GROK,
+            store::AgentType::OPENCODE,
         ] {
             assert_eq!(served(&prompt, &[], agent), prompt);
         }
@@ -6091,13 +6112,13 @@ mod tests {
     /// this that is not the same everywhere.
     #[test]
     fn each_harness_is_told_the_naming_its_own_tools_come_out_under() {
-        let prompt = next_task(&mounted(), "# Rate limiting\n", None);
+        let prompt = implementing(&mounted(), "# Rate limiting\n", None);
 
         for (agent, naming) in [
-            (store::AgentType::Claude, "`mcp__<server>__<tool>`"),
-            (store::AgentType::Codex, "`mcp__<server>__<tool>`"),
-            (store::AgentType::Grok, "`<server>__<tool>`"),
-            (store::AgentType::OpenCode, "`<server>_<tool>`"),
+            (store::AgentType::CLAUDE, "`mcp__<server>__<tool>`"),
+            (store::AgentType::CODEX, "`mcp__<server>__<tool>`"),
+            (store::AgentType::GROK, "`<server>__<tool>`"),
+            (store::AgentType::OPENCODE, "`<server>_<tool>`"),
         ] {
             let said = served(&prompt, &["docs".to_owned()], agent);
 
@@ -6118,14 +6139,14 @@ mod tests {
     /// shorter.
     #[test]
     fn the_shorter_naming_is_not_the_longer_one_read_loosely() {
-        let prompt = served("", &["docs".to_owned()], store::AgentType::Grok);
+        let prompt = served("", &["docs".to_owned()], store::AgentType::GROK);
 
         assert!(
             !prompt.contains("mcp__"),
             "grok's tools carry no `mcp__` in front of them: {prompt:?}"
         );
 
-        let prompt = served("", &["docs".to_owned()], store::AgentType::OpenCode);
+        let prompt = served("", &["docs".to_owned()], store::AgentType::OPENCODE);
 
         assert!(
             !prompt.contains("__"),
@@ -6138,12 +6159,76 @@ mod tests {
     /// use for it, and the Brief is what says what that is.
     #[test]
     fn the_servers_listing_tells_a_session_nothing_about_what_to_do_with_them() {
-        let prompt = served("", &["docs".to_owned()], store::AgentType::Claude);
+        let prompt = served("", &["docs".to_owned()], store::AgentType::CLAUDE);
 
         for instructed in ["you should", "use it", "make sure", "read the", "call it"] {
             assert!(
                 !prompt.to_lowercase().contains(instructed),
                 "the listing is neutral, and {instructed:?} is not: {prompt:?}"
+            );
+        }
+    }
+
+    /// A launch reading the packs waits for the installed plugins' first
+    /// load, and is let through once it has held them — or once it is over
+    /// with nothing held, a load that failed being over all the same.
+    #[tokio::test]
+    async fn the_packs_are_read_once_the_first_load_is_over() {
+        let skills = mounted();
+
+        let waiting = tokio::spawn({
+            let skills = skills.clone();
+            async move { skills.settled().await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished(), "nothing has loaded yet");
+
+        skills.holding(Vec::new());
+        tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+            .await
+            .expect("held, the wait is over")
+            .unwrap();
+
+        let failed = mounted();
+        failed.settle();
+        tokio::time::timeout(std::time::Duration::from_secs(5), failed.settled())
+            .await
+            .expect("a load over without holding anything is over too");
+    }
+
+    /// The Skill Packs a Conversation attached are listed under a heading of
+    /// their own, each skill at the path of its `SKILL.md` — and none attached
+    /// is the prompt as it stands, as the servers' is.
+    #[test]
+    fn the_packs_are_listed_with_each_skills_path_and_none_is_no_heading() {
+        let prompt = implementing(&mounted(), "# Rate limiting\n", None);
+
+        assert_eq!(packed(&prompt, &[], &mounted()), prompt);
+
+        let said = packed(
+            &prompt,
+            &[LoadedPack {
+                name: "rust-review".to_owned(),
+                plugin: "Rust review".to_owned(),
+                skills: vec!["reviewing".to_owned(), "linting".to_owned()],
+            }],
+            &mounted(),
+        );
+
+        assert!(said.starts_with(prompt.trim_end()), "{said:?}");
+        assert!(said.contains("\n\n# Skill packs\n\n"), "{said:?}");
+        assert!(
+            said.contains(
+                "- `rust-review`\n  \
+                 - `rust-review/reviewing`: `/verkstead/skills/rust-review/reviewing/SKILL.md`\n  \
+                 - `rust-review/linting`: `/verkstead/skills/rust-review/linting/SKILL.md`"
+            ),
+            "{said:?}"
+        );
+        for instructed in ["you should", "use it", "make sure", "read the"] {
+            assert!(
+                !said.to_lowercase().contains(instructed),
+                "the listing is neutral, and {instructed:?} is not: {said:?}"
             );
         }
     }
@@ -6167,15 +6252,15 @@ mod tests {
     /// seven things to keep true and the human reads them as one convention.
     #[test]
     fn every_skill_that_commits_work_asks_for_the_commits_summary() {
-        let block = summary_block("next-task/SKILL.md");
+        let block = summary_block("verkstead/next-task/SKILL.md");
 
         for name in [
-            "implementing/SKILL.md",
-            "instruction/SKILL.md",
-            "addressing/SKILL.md",
-            "reviewing/SKILL.md",
-            "responding/SKILL.md",
-            "following-up/SKILL.md",
+            "verkstead/implementing/SKILL.md",
+            "verkstead/instruction/SKILL.md",
+            "verkstead/addressing/SKILL.md",
+            "verkstead/reviewing/SKILL.md",
+            "verkstead/responding/SKILL.md",
+            "verkstead/following-up/SKILL.md",
         ] {
             assert_eq!(
                 summary_block(name),
@@ -6190,7 +6275,7 @@ mod tests {
     /// the prose.
     #[test]
     fn the_summary_block_says_which_commits_and_what_goes_in_one() {
-        let block = summary_block("next-task/SKILL.md");
+        let block = summary_block("verkstead/next-task/SKILL.md");
 
         assert!(
             block.contains("delivers work") && block.contains("as its message body"),
@@ -6320,9 +6405,9 @@ mod tests {
     #[test]
     fn the_bookkeeping_skills_ask_for_no_summary() {
         for name in [
-            "breaking-down/SKILL.md",
-            "staging/SKILL.md",
-            "next-stage/SKILL.md",
+            "verkstead/breaking-down/SKILL.md",
+            "verkstead/staging/SKILL.md",
+            "verkstead/next-stage/SKILL.md",
         ] {
             let text = skill(name);
 
@@ -6337,7 +6422,7 @@ mod tests {
     /// for the same reason: taking the list away delivers nothing.
     #[test]
     fn the_next_task_forks_finish_commit_stays_subject_only() {
-        let next_task = skill("next-task/SKILL.md");
+        let next_task = skill("verkstead/next-task/SKILL.md");
 
         assert!(
             next_task.contains(r#"git commit -m "chore: finish <feature-name>""#),
@@ -6361,8 +6446,8 @@ mod tests {
 
         assert_eq!(skills.path(), state.path().join("skills"));
         assert_eq!(
-            std::fs::read_to_string(skills.path().join("grilling/SKILL.md")).unwrap(),
-            skill("grilling/SKILL.md"),
+            std::fs::read_to_string(skills.path().join("verkstead/grilling/SKILL.md")).unwrap(),
+            skill("verkstead/grilling/SKILL.md"),
             "what is installed is what the binary carries"
         );
     }
@@ -6372,10 +6457,12 @@ mod tests {
     #[test]
     fn what_an_earlier_install_left_behind_does_not_survive() {
         let state = tempfile::tempdir().unwrap();
-        let stale = state.path().join("skills/withdrawn");
+        let stale = state.path().join("skills/verkstead/withdrawn");
+        let stray = state.path().join("skills/stray.md");
 
         std::fs::create_dir_all(&stale).unwrap();
         std::fs::write(stale.join("SKILL.md"), "# gone\n").unwrap();
+        std::fs::write(&stray, "# gone\n").unwrap();
 
         Skills::installed(Platform::HERE, state.path()).expect("this binary carries skills");
 
@@ -6383,6 +6470,39 @@ mod tests {
             !stale.exists(),
             "a withdrawn skill is still installed: {}",
             stale.display()
+        );
+        assert!(
+            !stray.exists(),
+            "and so is a file nothing installed: {}",
+            stray.display()
+        );
+    }
+
+    /// The skills are one pack, and the directory holds a directory per pack:
+    /// a skill is where its `<pack>/<skill>` name says, and not where it was
+    /// before it had a pack.
+    #[test]
+    fn the_bundled_skills_are_installed_as_the_verkstead_pack() {
+        let state = tempfile::tempdir().unwrap();
+        let skills =
+            Skills::installed(Platform::HERE, state.path()).expect("this binary carries skills");
+
+        let packs: Vec<_> = std::fs::read_dir(skills.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+
+        assert_eq!(packs, ["verkstead"], "one directory per pack");
+        assert!(skills.path().join("verkstead/grilling/SKILL.md").is_file());
+        assert!(
+            !skills.path().join("grilling").exists(),
+            "a skill named without its pack is not there"
+        );
+        assert_eq!(
+            skills.named(GRILLING),
+            crate::sandbox::under(skills.inside(), "verkstead/grilling/SKILL.md")
+                .display()
+                .to_string(),
         );
     }
 
@@ -6434,192 +6554,6 @@ mod tests {
         assert!(
             !note.to_lowercase().contains("attach"),
             "nothing is said about attachments: {note:?}",
-        );
-    }
-
-    /// One branch of a chain, as the runner reads it off the record.
-    fn link(stage: Option<&str>, branch: &str) -> Link {
-        Link {
-            stage: stage.map(str::to_owned),
-            branch: branch.to_owned(),
-        }
-    }
-
-    /// The finish of a stage is told what the chain is, bottom to top, and the
-    /// one thing the chain is told for: the rebase comes before the push.
-    ///
-    /// The chain is the server's to say — it recorded which stages joined and in
-    /// what order, and no agent could read that off a branch — and the rebase is
-    /// the session's to do, `gh stack` being a session's to run and never the
-    /// server's.
-    #[test]
-    fn the_finish_of_a_stage_is_told_the_chain_it_joins_bottom_to_top() {
-        let prompt = joining(
-            &next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None),
-            &[
-                link(None, "rate-limiting"),
-                link(Some("01"), "roadmaps/rate-limiting/01-the-counter"),
-                link(Some("02"), "roadmaps/rate-limiting/02-the-window"),
-            ],
-        );
-
-        assert!(
-            prompt.contains("# The Brief this started from"),
-            "the work is still what the session is being told about: {prompt:?}"
-        );
-
-        let chain = prompt
-            .split_once("# The chain this stage joins")
-            .expect("the chain is a section of its own")
-            .1;
-
-        let counter = chain
-            .find("`roadmaps/rate-limiting/01-the-counter`")
-            .expect("the stage below is named");
-        let window = chain
-            .find("`roadmaps/rate-limiting/02-the-window`")
-            .expect("and so is the one above it");
-
-        assert!(
-            chain.find("`rate-limiting`").expect("and the foot") < counter && counter < window,
-            "bottom to top, which is the order it is rebased through: {chain:?}"
-        );
-        assert!(
-            chain.contains("stage 01") && chain.contains("stage 02"),
-            "each named as the stage of the roadmap it is: {chain:?}"
-        );
-        assert!(
-            chain.contains("cut from"),
-            "and the foot as the branch this one came off: {chain:?}"
-        );
-    }
-
-    /// The rebase comes before the push, it is onto the top of the chain, and
-    /// the pull request opens against the same branch.
-    ///
-    /// Which is the whole instruction. How it is done is the target
-    /// repository's own block, and where that records no stacking mechanism the
-    /// rebase happens all the same — it is Verkstead's rather than the block's.
-    #[test]
-    fn the_finish_is_told_the_rebase_comes_before_the_push() {
-        let prompt = joining(
-            &next_task(&mounted(), "# Rate limiting\n", None),
-            &[link(Some("01"), "roadmaps/rate-limiting/01-the-counter")],
-        );
-
-        assert!(
-            prompt.contains(
-                "**rebase this branch onto `roadmaps/rate-limiting/01-the-counter` before \
-                 anything is pushed**"
-            ),
-            "the rebase is before the push, and onto the top: {prompt:?}"
-        );
-        assert!(
-            prompt
-                .contains("open the pull request against `roadmaps/rate-limiting/01-the-counter`"),
-            "and the stage below it in the chain is what it opens against: {prompt:?}"
-        );
-        assert!(
-            prompt.contains("docs/agents/git-workflow.md"),
-            "how it is done is the target repository's own: {prompt:?}"
-        );
-        assert!(
-            prompt.contains("records no stacking mechanism"),
-            "and one that records nothing gets the rebase anyway: {prompt:?}"
-        );
-        assert!(
-            prompt.contains("never force-pushed once its own pull request is open"),
-            "rebased once, before anybody is reading one: {prompt:?}"
-        );
-        assert!(
-            prompt.contains("is a rebase that moves nothing"),
-            "and a branch already on the top is the ordinary case: {prompt:?}"
-        );
-    }
-
-    /// A task session carries none of it, and neither does the finish of
-    /// anything that joins no chain.
-    ///
-    /// The one thing the finish of a stage is told that a task session is not.
-    /// A heading over an empty chain would tell a session there was one to join.
-    #[test]
-    fn a_session_with_no_chain_to_join_is_started_on_the_prompt_as_it_stands() {
-        let prompt = next_task(&mounted(), "# Rate limiting\n\nThe API has none.\n", None);
-
-        assert_eq!(joining(&prompt, &[]), prompt);
-    }
-
-    /// **The note a cut-off session comes back to says that it stopped and not
-    /// who stopped it**, which is the same rule as saying nothing about why.
-    ///
-    /// Verkstead ended some of them — a sign-out, a Force stop, an account out
-    /// of window, a stall — and ended neither of the two this occasion is most
-    /// for: a harness that crashed or exited badly mid-turn, and a restart, a
-    /// kill or a shutdown that took the process with it. Nothing here knows
-    /// which, so the sentence claims neither.
-    #[test]
-    fn the_cut_off_note_says_the_session_stopped_and_not_who_stopped_it() {
-        let note = cut_off(None, &[]);
-
-        assert!(
-            note.contains("The session that was running here stopped part way through its step"),
-            "the stop is the whole of what it says happened: {note:?}",
-        );
-        assert!(
-            !note.contains("Verkstead stopped"),
-            "and nobody is named as having stopped it, a crash and a kill being \
-             nobody's act: {note:?}",
-        );
-        assert!(
-            !note.contains("Question Set") && !note.contains("verkstead answers"),
-            "and a session that was idling on nothing is told nothing about \
-             Sets: {note:?}",
-        );
-        assert!(
-            !note.contains("memory"),
-            "and a cut-off that was not a memory kill says nothing about one: {note:?}",
-        );
-    }
-
-    /// **And the one cut-off that is told why is the memory kill**, with the
-    /// ceiling it passed in the figure the device's own documents use (ADR-0032,
-    /// amending ADR-0030).
-    ///
-    /// The sentence sits beside the one above rather than instead of it: nothing
-    /// about the work changed, so the agent still needs to know it is the
-    /// session it was — and it needs to know that the thing it is mid-turn in is
-    /// what killed it, or it runs the same thing again.
-    #[test]
-    fn a_memory_kill_is_the_one_cut_off_whose_note_says_why() {
-        let note = cut_off(Some(8 * 1024 * 1024 * 1024), &[]);
-
-        assert!(
-            note.contains("The session that was running here stopped part way through its step"),
-            "it is still the cut-off's own note: {note:?}",
-        );
-        assert!(
-            note.contains("passed this device's memory ceiling of 8 GB"),
-            "with the ceiling named in the figure everything written about it \
-             uses: {note:?}",
-        );
-        assert!(
-            note.contains("rather than again as it was."),
-            "and what to do about it, which is the whole reason this one is \
-             told: {note:?}",
-        );
-    }
-
-    /// And the Sets it was idling on are named under the ids it asked them
-    /// under, with the line that fetches the Answers the dead wait was holding.
-    #[test]
-    fn the_cut_off_note_names_the_sets_it_was_idling_on_once_each() {
-        let note = cut_off(None, &[7, 9]);
-
-        assert!(
-            note.contains("Set 7 is still open: `verkstead answers 7`")
-                && note.contains("Set 9 is still open: `verkstead answers 9`"),
-            "each under the one id it has, nothing having moved and so nothing \
-             having been renumbered: {note:?}",
         );
     }
 }

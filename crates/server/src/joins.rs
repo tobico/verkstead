@@ -41,7 +41,7 @@
 //!
 //! **Waiting to join is a condition of Implementing rather than a state**,
 //! drawn the way *Waiting on checks* is drawn for a wrap-up: a line on the
-//! Timeline, a label on the Conversation, nothing on the Lifecycle and no push
+//! Timeline, a label on the Conversation, nothing on the state word and no push
 //! to the devices. There is nothing for the human to do about it — the stage
 //! below is being got on with — so it is a label rather than a phone lighting
 //! up.
@@ -356,34 +356,34 @@ async fn held_away(state: &AppState, conversation_id: i64) -> Option<Vec<skills:
 
         let answered = ask_home(state, &away, adopting).await;
 
-        if let Ok(join) = &answered {
-            if join.ahead.is_empty() {
-                let chain: Vec<store::Joined> = join
-                    .chain
-                    .iter()
-                    .map(|link| store::Joined {
-                        conversation_id: link.conversation,
-                        stage: link.stage.clone(),
-                        branch: link.branch.clone(),
-                    })
-                    .collect();
+        if let Ok(join) = &answered
+            && join.ahead.is_empty()
+        {
+            let chain: Vec<store::Joined> = join
+                .chain
+                .iter()
+                .map(|link| store::Joined {
+                    conversation_id: link.conversation,
+                    stage: link.stage.clone(),
+                    branch: link.branch.clone(),
+                })
+                .collect();
 
-                let named = chain
-                    .iter()
-                    .map(|link| link.branch.clone())
-                    .chain(join.foot.clone())
-                    .collect();
+            let named = chain
+                .iter()
+                .map(|link| link.branch.clone())
+                .chain(join.foot.clone())
+                .collect();
 
-                // Home answers the chain without the stage's own link in it — see
-                // [`asked`] — so nothing here is this stage's: home's ids are not
-                // this device's, and an heir's are not the birth key's.
-                return Some(below(
-                    away.born.id,
-                    &chain,
-                    join.foot.as_deref(),
-                    &landed(state, &of, named).await,
-                ));
-            }
+            // Home answers the chain without the stage's own link in it — see
+            // [`asked`] — so nothing here is this stage's: home's ids are not
+            // this device's, and an heir's are not the birth key's.
+            return Some(below(
+                away.born.id,
+                &chain,
+                join.foot.as_deref(),
+                &landed(state, &of, named).await,
+            ));
         }
 
         if crate::stopping::stopped(state, conversation_id).await {
@@ -583,8 +583,9 @@ pub(crate) async fn asked(state: &AppState, tombstone: i64) -> StageJoin {
 /// goes on top of, bottom to top, with the branch it joins above last.
 ///
 /// Asked the moment [`hold`] lets the stage in, and handed to the finish session
-/// as a section of its prompt — see [`crate::skills::joining`], where the words
-/// are. The chain is Verkstead's to say because Verkstead recorded it: which
+/// as a section of its prompt — the **Backlog runner** component's `joining`,
+/// which it is handed to through the *join chain* host function, is where the
+/// words are. The chain is Verkstead's to say because Verkstead recorded it: which
 /// stages joined and in what order is a fact about a pipeline rather than
 /// anything a branch could be read for. What is done with it is the session's:
 /// `gh stack` is a session's to run and never the server's.
@@ -759,16 +760,17 @@ fn below(
         });
     }
 
-    if let Some(stands_on) = stands_on {
-        if !landed.contains(stands_on) && !links.iter().any(|link| link.branch == stands_on) {
-            links.insert(
-                0,
-                skills::Link {
-                    stage: None,
-                    branch: stands_on.to_owned(),
-                },
-            );
-        }
+    if let Some(stands_on) = stands_on
+        && !landed.contains(stands_on)
+        && !links.iter().any(|link| link.branch == stands_on)
+    {
+        links.insert(
+            0,
+            skills::Link {
+                stage: None,
+                branch: stands_on.to_owned(),
+            },
+        );
     }
 
     links
