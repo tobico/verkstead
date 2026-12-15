@@ -890,27 +890,19 @@ function Cluster(props: {
   /// pane, where the box is kept. An Annex of another device's draws no link.
   components?: () => void;
 }): JSX.Element {
-  /// Every tab there is, in the order the strip draws them: this device, then
-  /// the members as the reading gives them, then the joins waiting to be
-  /// answered.
-  const tabs = (): Tab[] => [
-    { id: props.of.this.device, name: props.of.this.name, of: props.of.this },
-    ...props.of.members.map((member) => ({
-      id: member.identity.device,
-      name: member.identity.name,
-      of: member.identity,
-    })),
-    ...props.of.pending.map((join) => ({ id: join.request, name: join.name })),
-  ];
+  /// Whether the strip holds a tab under this id at all: this device, one of
+  /// the members, or one of the joins waiting to be answered.
+  const held = (id: string): boolean =>
+    props.of.this.device === id ||
+    props.of.members.some((member) => member.identity.device === id) ||
+    props.of.pending.some((join) => join.request === id);
 
-  /// And which of them is showing: the tab the path names, where the strip
-  /// holds one under that id, and this device's otherwise.
+  /// And which tab is showing: the one the path names, where the strip holds
+  /// one under that id, and this device's otherwise.
   const showing = (): string => {
     const want = props.showing;
 
-    return want !== null && tabs().some((tab) => tab.id === want)
-      ? want
-      : props.of.this.device;
+    return want !== null && held(want) ? want : props.of.this.device;
   };
 
   /// The member whose tab is showing, or `undefined` where it is this
@@ -922,6 +914,42 @@ function Cluster(props: {
   const waiting = (): PendingJoin | undefined =>
     props.of.pending.find((join) => join.request === showing());
 
+  /// One tab, drawn the same whichever of the reading's lists it came off —
+  /// see [`Tab`].
+  ///
+  /// **The strip draws its three lists rather than one list built here**, and
+  /// that is the whole of why this is a tab of its own rather than the body of
+  /// a single `For`. [`For`] keys by object reference, so a list made fresh on
+  /// every read is an array of objects it has never seen: every button on the
+  /// strip is torn down and built again whenever anything about the cluster
+  /// moves — a member linked or unlinked, a rename landing, a join arriving or
+  /// answered — and the focus ring goes to the page body with them, in the
+  /// middle of somebody tabbing along the strip. Drawn over what the reading
+  /// holds, a device whose entry came back the same keeps its button.
+  ///
+  /// It is the care the body under the strip is already given, where the
+  /// `Match`es are keyed against the merged reading for the same reason, and
+  /// what the Code pane's own strip does.
+  const Turn = (tab: Tab): JSX.Element => (
+    <button
+      type="button"
+      class={styles.tab}
+      aria-pressed={showing() === tab.id}
+      onClick={() => props.show(tab.id)}
+    >
+      {/* The mark, which is the half of the label that tells a Windows
+          machine from the WSL answering to the same hostname — and the
+          glass on a join, which is the one thing such a tab has to
+          say. */}
+      <Icon
+        of={tab.of === undefined ? faHourglassHalf : osIcon(tab.of.os)}
+        label={tab.of === undefined ? "waiting" : tab.of.os}
+        class={styles.tabMark}
+      />
+      <span class={styles.tabName}>{tab.name}</span>
+    </button>
+  );
+
   return (
     <>
       <div
@@ -929,26 +957,30 @@ function Cluster(props: {
         role="group"
         aria-label="The devices of this cluster"
       >
-        <For each={tabs()}>
-          {(tab: Tab) => (
-            <button
-              type="button"
-              class={styles.tab}
-              aria-pressed={showing() === tab.id}
-              onClick={() => props.show(tab.id)}
-            >
-              {/* The mark, which is the half of the label that tells a Windows
-                  machine from the WSL answering to the same hostname — and the
-                  glass on a join, which is the one thing such a tab has to
-                  say. */}
-              <Icon
-                of={tab.of === undefined ? faHourglassHalf : osIcon(tab.of.os)}
-                label={tab.of === undefined ? "waiting" : tab.of.os}
-                class={styles.tabMark}
-              />
-              <span class={styles.tabName}>{tab.name}</span>
-            </button>
+        {/* This device's own, which is the one tab the strip always has: the
+            shape is the same drawn for a cluster of one as for a cluster of
+            six. */}
+        <Turn
+          id={props.of.this.device}
+          name={props.of.this.name}
+          of={props.of.this}
+        />
+
+        {/* Then the members, in the order the reading gives them. */}
+        <For each={props.of.members}>
+          {(member: LinkedDevice) => (
+            <Turn
+              id={member.identity.device}
+              name={member.identity.name}
+              of={member.identity}
+            />
           )}
+        </For>
+
+        {/* And then the joins waiting to be answered, after every device
+            there is agreement with. */}
+        <For each={props.of.pending}>
+          {(join: PendingJoin) => <Turn id={join.request} name={join.name} />}
         </For>
 
         {/* And the ghost at the end of it, which is not a device: the strip is
@@ -1043,8 +1075,8 @@ function Cluster(props: {
   );
 }
 
-/// One tab of the strip: a device of this cluster, or a join waiting to be
-/// answered.
+/// What [`Turn`] is told to draw: one tab of the strip, which is a device of
+/// this cluster or a join waiting to be answered.
 ///
 /// The two are one kind of thing on the strip because they are one kind of
 /// thing to turn to — a name under a mark, with a body under it — and what

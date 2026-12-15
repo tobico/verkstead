@@ -1435,6 +1435,91 @@ one on the LAN",
     ).toBe("Linux workbench");
   });
 
+  /// A device joining leaves the tabs already on the strip standing, and the
+  /// focus ring with them.
+  ///
+  /// **Which is a thing about the drawing rather than about the reading**, and
+  /// the one thing a test of a tab strip has to say: the strip draws the
+  /// reading's own lists, so a device whose entry came back the same keeps its
+  /// button. Drawn instead over a list built fresh on every read, every button
+  /// would be torn down and built again whenever anything about the cluster
+  /// moved — and whoever was tabbing along the strip, or reading a fingerprint
+  /// off the tab beside the one they are on, would be put back at the top of
+  /// the page for it.
+  ///
+  /// It is what the body under the strip is keyed for, one level down, and
+  /// this is the same care one level up. Measured as the nodes themselves,
+  /// because the nodes are the whole of what is in question: a tab found again
+  /// by its label says nothing about whether it is the same tab.
+  it("keeps the tabs already drawn when a device joins", async () => {
+    const newcomer: LinkedDevice = {
+      ...LINKED.members[0]!,
+      identity: {
+        ...LINKED.members[0]!.identity,
+        device: "99998888777766665555444433332222",
+        name: "newcomer",
+        addresses: ["100.64.0.44:8423"],
+      },
+    };
+
+    let taken = 0;
+    const answers: DevicesView[] = [
+      LINKED,
+      { ...LINKED, members: [...LINKED.members, newcomer] },
+    ];
+
+    stubbing(
+      whenever("/api/ui/devices", () =>
+        json(answers[Math.min(taken++, answers.length - 1)]!)(),
+      ),
+      theHeard(),
+    );
+    streaming();
+
+    const queries = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(() => (
+      <QueryClientProvider client={queries}>
+        <DevicesPane
+          back={vi.fn()}
+          showing={LINKED.members[0]!.identity.device}
+          show={vi.fn()}
+        />
+      </QueryClientProvider>
+    ));
+
+    const listening = listenForNudges(queries);
+    stream().opens();
+
+    await drawn(3);
+
+    const before = theTabs();
+    const mine = before[1]!;
+
+    mine.focus();
+    expect(document.activeElement, "the tab is the focused thing").toBe(mine);
+
+    stream().nudges({ kind: "devices" } satisfies Nudge);
+
+    await waitFor(() => expect(screen.getByText("newcomer")).toBeTruthy());
+
+    const after = theTabs();
+
+    expect(after.length, "the newcomer's tab is on the strip").toBe(4);
+    expect(
+      before.filter((tab) => after.includes(tab)),
+      "and every tab that was drawn before it is the same node still",
+    ).toEqual(before);
+    expect(
+      document.activeElement,
+      "so the focus ring is where whoever put it there left it",
+    ).toBe(mine);
+
+    listening();
+  });
+
   /// It asks nothing of Tailscale at all, which is what the move out of that
   /// pane settled for good: the list stood on every state of the Remote Access
   /// pane because a device identity is not a tailnet's, and one that vanished
