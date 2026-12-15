@@ -83,6 +83,7 @@ import {
   WORDS,
   deviceOpened,
   openingAt,
+  opensDevice,
   opensPlugin,
   opensProfile,
   pathTo,
@@ -465,8 +466,11 @@ function Details(props: {
         <RemotePane back={props.back} />
       </Match>
       {/* The word and a device's id are one pane: which tab is showing is read
-          off the path inside it, the way this page reads which pane is open off
-          its own. */}
+          off the path, the way this page reads which pane is open off its own,
+          and handed in rather than held beside it — so a link kept to a tab
+          opens that tab, and nothing else has a say in which is showing. A
+          segment naming no device of this cluster is the pane's own question,
+          answered by showing this device's tab and leaving the URL as it was. */}
       <Match
         when={
           props.opening === "devices" || deviceOpened(props.opening) !== null
@@ -474,6 +478,8 @@ function Details(props: {
       >
         <DevicesPane
           back={props.back}
+          showing={deviceOpened(props.opening)}
+          show={(device) => props.select(opensDevice(device))}
           components={() => props.select("components")}
         />
       </Match>

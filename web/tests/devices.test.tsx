@@ -10,9 +10,15 @@
 //!
 //! Two halves mounted apart, because that is what they are: a card in the
 //! middle pane saying how many devices are linked and whether any of them is
-//! behind the release, and the list in the details pane it opens — this device,
-//! the members, what a browse has heard, the box that links one by address, and
-//! the joins waiting to be answered.
+//! behind the release, and in the details pane it opens a strip of tabs over
+//! the one showing — this device, the members, what a browse has heard, the box
+//! that links one by address, and the joins waiting to be answered.
+//!
+//! **A tab apiece rather than a row apiece**, which is what the strip is for:
+//! one tab is showing at a time, so a test about a member turns to its tab
+//! before reading it, and a test about the cluster reads the labels the strip
+//! draws. Which tab is showing is read off the path, the way the settings' own
+//! openings are, so the pane is handed it and hands a press back.
 //!
 //! **It asks nothing of Tailscale.** The list was the third section of the
 //! Remote Access pane and stood on every state of it, because a device identity
@@ -27,7 +33,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
-import type { JSX } from "solid-js";
+import { createSignal, type JSX } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -153,9 +159,33 @@ function mountCard(listed: DevicesView = DEVICES) {
   return mounting(() => <DevicesCard open={false} press={vi.fn()} />);
 }
 
-function mountPane(listed: DevicesView = DEVICES, heard: Heard = []) {
+/// The pane, with which tab is showing held the way the settings page holds it:
+/// read off the path and handed in, and a press on a tab the navigation that
+/// changes it. So a test that presses a tab is a test of the one account of
+/// what is showing rather than of a selection the pane keeps to itself.
+function mountingThePane(
+  showing: string | null = null,
+  components?: () => void,
+) {
+  const [open, setOpen] = createSignal<string | null>(showing);
+
+  return mounting(() => (
+    <DevicesPane
+      back={vi.fn()}
+      showing={open()}
+      show={setOpen}
+      components={components}
+    />
+  ));
+}
+
+function mountPane(
+  listed: DevicesView = DEVICES,
+  heard: Heard = [],
+  showing: string | null = null,
+) {
   theMachine(listed, heard);
-  return mounting(() => <DevicesPane back={vi.fn()} />);
+  return mountingThePane(showing);
 }
 
 /// The card's one line, the whole of it: how many devices are linked and the
@@ -172,12 +202,84 @@ async function theLine(): Promise<string> {
   });
 }
 
+/// The strip of tabs, which every reading of this pane draws — one tab where
+/// nothing is linked, and one apiece after it.
+function theStrip(): HTMLElement {
+  return screen.getByRole("group", { name: "The devices of this cluster" });
+}
+
+/// The tabs on it, in the order it draws them: this device first, then the
+/// members as the reading gives them.
+function theTabs(): HTMLElement[] {
+  return within(theStrip()).getAllByRole("button");
+}
+
+/// What one of them is labelled with, as a screen reader hears it: the word for
+/// the device's operating system, off the mark, and the hostname beside it.
+function labelled(tab: HTMLElement): string {
+  const mark = within(tab).getByRole("img");
+
+  return `${mark.getAttribute("aria-label")} ${tab.textContent}`;
+}
+
+/// And all of them, which is the whole of what the strip says.
+function theLabels(): string[] {
+  return theTabs().map(labelled);
+}
+
+/// Which tab is showing, by that label — `aria-pressed` being the one word that
+/// says which, and more than one pressed being a bug this reads as one.
+function theShowing(): string {
+  const pressed = theTabs().filter(
+    (tab) => tab.getAttribute("aria-pressed") === "true",
+  );
+
+  expect(pressed.map(labelled), "one tab is showing").toHaveLength(1);
+
+  return labelled(pressed[0]!);
+}
+
+/// Turning to the tab at `at`, which is the press somebody makes on the strip:
+/// 0 is this device's and the rest are the members in the order the reading
+/// gives them.
+function turnTo(at: number): HTMLElement {
+  const tab = theTabs()[at];
+
+  expect(tab, `no tab at ${at}`).toBeTruthy();
+  fireEvent.click(tab!);
+
+  return tab!;
+}
+
+/// And the body under the strip: the whole reading of the device whose tab is
+/// showing. A `div` where a pending join is an `li`, the two being drawn in the
+/// one shape.
+function theBody(): HTMLElement {
+  const body = document.querySelector<HTMLElement>(`div.${style.device}`);
+
+  expect(body, "the tab showing has a body").toBeTruthy();
+
+  return body!;
+}
+
+/// Waiting for the reading to arrive, which is the strip being drawn with the
+/// tabs that cluster has.
+async function drawn(tabs: number): Promise<string[]> {
+  return waitFor(() => {
+    const labels = theLabels();
+
+    expect(labels).toHaveLength(tabs);
+    return labels;
+  });
+}
+
 describe("the devices section", () => {
-  /// The mark standing beside a device's name, found by the word it is labelled
-  /// with — which is the OS word itself, so a screen reader hears what the
-  /// drawing says.
+  /// The mark standing beside a device's name in the body of the tab showing,
+  /// found by the word it is labelled with — which is the OS word itself, so a
+  /// screen reader hears what the drawing says. Scoped to the body, the strip
+  /// above carrying a mark of its own for every tab.
   function theMark(os: string): Element {
-    return screen.getByRole("img", { name: os });
+    return within(theBody()).getByRole("img", { name: os });
   }
 
   /// And which icon that mark turned out to be, compared against the shape
@@ -199,71 +301,109 @@ describe("the devices section", () => {
     );
   }
 
-  /// The one row the list holds, whole: the mark, the name, *this device* and
-  /// the addresses a peer could reach it on.
-  it("holds this device, with its mark, its name and its addresses", async () => {
+  /// The one tab the strip holds where nothing is linked, and its body whole:
+  /// the mark, the name, *this device* and the addresses a peer could reach it
+  /// on.
+  ///
+  /// **One shape always**, which is what this says: a Verkstead that has never
+  /// linked anything draws the strip too, because this pane is where linking is
+  /// reached from.
+  it("draws one tab where nothing is linked, holding this device", async () => {
     mountPane();
 
-    await waitFor(() => expect(screen.getByText("workbench")).toBeTruthy());
+    expect(await drawn(1)).toEqual(["Linux workbench"]);
+    expect(theShowing()).toBe("Linux workbench");
 
     expect(theMark("Linux")).toBeTruthy();
-    expect(screen.getByText("this device")).toBeTruthy();
-    expect(screen.getByText("192.168.1.24, 10.0.0.7")).toBeTruthy();
+    expect(theBody().textContent).toContain("workbench");
+    expect(within(theBody()).getByText("this device")).toBeTruthy();
+    expect(
+      within(theBody()).getByText("192.168.1.24, 10.0.0.7"),
+    ).toBeTruthy();
   });
 
   /// And nothing to press on it. There is nothing yet to unlink this device
   /// from, and a device could not be unlinked from itself in any case — *this
-  /// device* is what stands where another row will carry the press.
+  /// device* is what stands where a member's tab will carry the press.
   it("offers no Unlink", async () => {
     mountPane();
 
-    await waitFor(() => expect(screen.getByText("workbench")).toBeTruthy());
+    await drawn(1);
 
     expect(screen.queryByText("Unlink")).toBeNull();
   });
 
-  /// A device linked to this one is a row beside it, drawn the same way: the
-  /// mark for its OS, the name it is shown under, and the addresses a peer
-  /// could reach it on.
-  it("draws a row for every device linked to this one", async () => {
+  /// A device linked to this one is a tab beside it, labelled with the hostname
+  /// and the mark for its OS — this device's first, then the members in the
+  /// order the reading gives them, which is by the name each is shown under.
+  ///
+  /// The two `workbench` tabs are the case the whole of cluster mode was
+  /// written for: a Windows machine and the WSL on it answer to the one
+  /// hostname, and the mark is what tells the two tabs apart.
+  it("draws a tab for every device linked to this one", async () => {
     mountPane(LINKED);
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
-
-    expect(theMark("macOS")).toBeTruthy();
-    expect(
-      screen.getByText("laptop.tailnet-name.ts.net, 100.64.0.2"),
-    ).toBeTruthy();
-
-    // And the third row, which answers to the same hostname this device does:
-    // a Windows machine and the WSL on it share one, and the OS word is what
-    // tells the two apart.
-    expect(theMark("Linux (WSL)")).toBeTruthy();
-    expect(screen.getByText("172.29.0.14")).toBeTruthy();
-
-    expect(
-      screen.getAllByText("workbench").length,
-      "this device and the WSL linked to it both answer to that hostname",
-    ).toBe(2);
+    expect(await drawn(3)).toEqual([
+      "Linux workbench",
+      "macOS laptop",
+      "Linux (WSL) workbench",
+    ]);
   });
 
-  /// Every row says the release its device runs, under the name — this
+  /// And each of them holds that device's whole reading, which is what its row
+  /// held: the mark, the name and every address a peer could reach it on.
+  it("holds each device's addresses on its own tab", async () => {
+    mountPane(LINKED);
+
+    await drawn(3);
+
+    turnTo(1);
+    expect(theShowing()).toBe("macOS laptop");
+    expect(theMark("macOS")).toBeTruthy();
+    expect(theBody().textContent).toContain("laptop");
+    expect(
+      within(theBody()).getByText("laptop.tailnet-name.ts.net, 100.64.0.2"),
+    ).toBeTruthy();
+
+    turnTo(2);
+    expect(theShowing()).toBe("Linux (WSL) workbench");
+    expect(theMark("Linux (WSL)")).toBeTruthy();
+    expect(within(theBody()).getByText("172.29.0.14")).toBeTruthy();
+  });
+
+  /// And one tab is showing at a time, which is what a strip of them is for:
+  /// pressing another turns to it and takes the one before it down.
+  it("shows one tab at a time", async () => {
+    mountPane(LINKED);
+
+    await drawn(3);
+
+    expect(theBody().textContent).toContain("this device");
+
+    turnTo(1);
+    expect(theBody().textContent).not.toContain("this device");
+    expect(
+      screen.queryByText("192.168.1.24, 10.0.0.7"),
+      "this device's addresses go with its tab",
+    ).toBeNull();
+  });
+
+  /// Every tab says the release its device runs, under the name — this
   /// device's own, a member a release behind its own, and a member from before
   /// the release was said nothing at all.
   it("draws the release each device runs under its name", async () => {
     mountPane(LINKED);
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    const here = screen.getByText("this device").closest("li")!;
-    expect(here.textContent).toContain("Verkstead 0.2.2");
+    expect(theBody().textContent).toContain("Verkstead 0.2.2");
 
-    const behind = screen.getByText("laptop").closest("li")!;
-    expect(behind.textContent).toContain("Verkstead 0.2.0");
+    turnTo(1);
+    expect(theBody().textContent).toContain("Verkstead 0.2.0");
 
-    const older = screen.getByText("172.29.0.14").closest("li")!;
+    turnTo(2);
     expect(
-      older.textContent,
+      theBody().textContent,
       "a member that said no release has no version line, rather than a guess",
     ).not.toContain("Verkstead");
   });
@@ -289,25 +429,30 @@ describe("the devices section", () => {
       ],
     });
 
-    await waitFor(() => expect(screen.getByText("desk")).toBeTruthy());
+    await drawn(4);
 
-    const line = (text: string) => screen.getByText(text).closest("p")!;
+    turnTo(1);
+    const behind = within(theBody()).getByText("Verkstead 0.2.0");
+    expect(behind.classList).toContain(style.differs);
+    expect(behind.textContent).toBe("Verkstead 0.2.0");
+    expect(theBody().textContent).not.toContain("update available");
 
-    expect(line("Verkstead 0.2.0").classList).toContain(style.differs);
-    expect(line("Verkstead 0.2.0").textContent).toBe("Verkstead 0.2.0");
-    expect(line("Verkstead 0.2.0").closest("li")!.textContent).not.toContain(
-      "update available",
-    );
+    turnTo(3);
+    expect(
+      within(theBody()).getByText("Verkstead 0.2.2").classList,
+      "a member on this device's own release is drawn plainly",
+    ).not.toContain(style.differs);
 
-    for (const same of screen.getAllByText("Verkstead 0.2.2")) {
-      expect(same.closest("p")!.classList).not.toContain(style.differs);
-    }
+    turnTo(0);
+    expect(
+      within(theBody()).getByText("Verkstead 0.2.2").classList,
+    ).not.toContain(style.differs);
   });
 
-  /// And a row the server finds behind the latest stable release reads
+  /// And a device the server finds behind the latest stable release reads
   /// *update available* where *unreachable* stands — this device's own
-  /// included — and a row it does not, does not.
-  it("tags every row behind the latest release", async () => {
+  /// included — and one it does not, does not.
+  it("tags every device behind the latest release", async () => {
     const [laptop, wsl] = LINKED.members;
     mountPane({
       ...LINKED,
@@ -318,21 +463,19 @@ describe("the devices section", () => {
       ],
     });
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    const tagged = screen
-      .getAllByText("update available")
-      .map((tag) => tag.closest("li")!);
+    const tag = within(theBody()).getByText("update available");
+    expect(tag.classList).toContain(style.newer);
 
-    expect(tagged).toHaveLength(2);
-    expect(tagged).toContain(screen.getByText("this device").closest("li"));
-    expect(tagged).toContain(screen.getByText("laptop").closest("li"));
-    expect(screen.getAllByText("update available")[0]!.classList).toContain(
-      style.newer,
-    );
+    turnTo(1);
+    expect(within(theBody()).getByText("update available")).toBeTruthy();
+
+    turnTo(2);
+    expect(theBody().textContent).not.toContain("update available");
   });
 
-  /// And this device's row says how to update it by hand where its install
+  /// And this device's tab says how to update it by hand where its install
   /// can't update itself, with nothing to press: a NixOS host behind the
   /// release reads the nix line beside *update available*.
   it("says how to update a nix install by hand, with no press", async () => {
@@ -342,44 +485,42 @@ describe("the devices section", () => {
       this_install: "Nix",
     });
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    const row = screen.getByText("this device").closest("li")!;
-
-    expect(row.textContent).toContain("update available");
-    expect(row.textContent).toContain(
+    expect(theBody().textContent).toContain("update available");
+    expect(theBody().textContent).toContain(
       "Installed with nix. Update this device with nix flake update and nixos-rebuild switch.",
     );
-    expect(row.querySelector("button")).toBeNull();
+    expect(theBody().querySelector("button")).toBeNull();
   });
 
   /// A dev checkout and a bare binary each say their own line.
   it("says how to update a checkout and a bare binary", async () => {
     mountPane({ ...LINKED, this_install: "Checkout" });
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    expect(screen.getByText("this device").closest("li")!.textContent).toContain(
+    expect(theBody().textContent).toContain(
       "Built from a checkout. Update this device with git pull and cargo build.",
     );
 
     cleanup();
     mountPane({ ...LINKED, this_install: "Binary" });
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    expect(screen.getByText("this device").closest("li")!.textContent).toContain(
+    expect(theBody().textContent).toContain(
       "Run from a downloaded binary.",
     );
   });
 
   /// And an install that updates itself has no by-hand line, and no member's
-  /// row has one either where the member said nothing of its install.
+  /// tab has one either where the member said nothing of its install.
   it("says nothing by hand for an install that updates itself", async () => {
     for (const install of ["AppImage", "MacApp", "WindowsInstall"] as const) {
       mountPane({ ...LINKED, this_install: install });
 
-      await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+      await drawn(3);
 
       expect(screen.queryByText(/Update this device/)).toBeNull();
 
@@ -387,7 +528,7 @@ describe("the devices section", () => {
     }
   });
 
-  /// A member's row says how to update it by hand where its install can't
+  /// A member's tab says how to update it by hand where its install can't
   /// update itself, naming the member, with no Update beside it — whether or
   /// not a newer release exists.
   it("says how to update a nix member by hand, naming it", async () => {
@@ -404,19 +545,23 @@ describe("the devices section", () => {
       ],
     });
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    const nix = screen.getByText("laptop").closest("li")!;
-    expect(nix.textContent).toContain(
+    turnTo(1);
+    expect(theBody().textContent).toContain(
       "Installed with nix. Update laptop with nix flake update and nixos-rebuild switch.",
     );
-    expect(within(nix).queryByRole("button", { name: "Update" })).toBeNull();
+    expect(
+      within(theBody()).queryByRole("button", { name: "Update" }),
+    ).toBeNull();
 
-    const checkout = screen.getByText("172.29.0.14").closest("li")!;
-    expect(checkout.textContent).toContain(
+    turnTo(2);
+    expect(theBody().textContent).toContain(
       "Built from a checkout. Update workbench with git pull and cargo build.",
     );
-    expect(within(checkout).queryByRole("button", { name: "Update" })).toBeNull();
+    expect(
+      within(theBody()).queryByRole("button", { name: "Update" }),
+    ).toBeNull();
   });
 
   /// A member from before the install kind was said can't be updated from
@@ -429,21 +574,24 @@ describe("the devices section", () => {
       members: [{ ...laptop!, update_available: true }, wsl!],
     });
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    const older = screen.getByText("laptop").closest("li")!;
-    expect(older.textContent).toContain(
+    turnTo(1);
+    expect(theBody().textContent).toContain(
       "laptop is on a release that can't be updated from here. Update it on laptop.",
     );
-    expect(within(older).queryByRole("button", { name: "Update" })).toBeNull();
-
     expect(
-      screen.getByText("172.29.0.14").closest("li")!.textContent,
+      within(theBody()).queryByRole("button", { name: "Update" }),
+    ).toBeNull();
+
+    turnTo(2);
+    expect(
+      theBody().textContent,
       "a member on the release says nothing about updating",
     ).not.toContain("can't be updated");
   });
 
-  /// An Annex's row says it follows its Keeper rather than how to update it,
+  /// An Annex's tab says it follows its Keeper rather than how to update it,
   /// even where it says it was installed with nix and is behind the release.
   it("says an Annex follows its Keeper", async () => {
     const [laptop, annex] = KEEPING.members;
@@ -459,28 +607,31 @@ describe("the devices section", () => {
       ],
     });
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    const row = screen
-      .getByText("Kept on this device's release, so it's updated when this device is.")
-      .closest("li")!;
-
-    expect(row.textContent).not.toContain("Installed with nix");
-    expect(row.textContent).not.toContain("can't be updated from here");
-    expect(within(row).queryByRole("button", { name: "Update" })).toBeNull();
+    turnTo(2);
+    expect(theBody().textContent).toContain(
+      "Kept on this device's release, so it's updated when this device is.",
+    );
+    expect(theBody().textContent).not.toContain("Installed with nix");
+    expect(theBody().textContent).not.toContain("can't be updated from here");
+    expect(
+      within(theBody()).queryByRole("button", { name: "Update" }),
+    ).toBeNull();
 
     cleanup();
     mountPane(BESIDE_AN_ANNEX);
 
-    await waitFor(() =>
-      expect(
-        screen.getByText("Kept on laptop's release, so it's updated when laptop is."),
-      ).toBeTruthy(),
+    await drawn(3);
+    turnTo(2);
+
+    expect(theBody().textContent).toContain(
+      "Kept on laptop's release, so it's updated when laptop is.",
     );
   });
 
   /// An install that updates itself, behind the release, has Update on its
-  /// row; the press asks first, and Update on the card reads *updating…* in
+  /// tab; the press asks first, and Update on the card reads *updating…* in
   /// place of *update available*, taking the button away while it goes.
   it("offers Update on a desktop install behind the release", async () => {
     const behind: DevicesView = {
@@ -497,10 +648,10 @@ describe("the devices section", () => {
         "POST",
       ),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     const press = await screen.findByRole("button", { name: "Update" });
-    expect(press.closest("li")).toBe(screen.getByText("this device").closest("li"));
+    expect(press.closest(`div.${style.device}`)).toBe(theBody());
 
     fireEvent.click(press);
 
@@ -510,8 +661,7 @@ describe("the devices section", () => {
     fireEvent.click(updateOnTheCard());
 
     await waitFor(() => expect(screen.getByText("updating…")).toBeTruthy());
-    const row = screen.getByText("this device").closest("li")!;
-    expect(row.textContent).not.toContain("update available");
+    expect(theBody().textContent).not.toContain("update available");
     expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
     expect(
       fetching.mock.calls.some(
@@ -559,7 +709,7 @@ describe("the devices section", () => {
         "POST",
       ),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     fireEvent.click(await screen.findByRole("button", { name: "Update" }));
 
@@ -580,7 +730,7 @@ describe("the devices section", () => {
       theDevice({ ...LINKED, this_update_available: "0.3.0", this_install: "AppImage" }),
       theHeard(),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     fireEvent.click(await screen.findByRole("button", { name: "Update" }));
     await screen.findByText("Update workbench?");
@@ -591,7 +741,7 @@ describe("the devices section", () => {
     expect(askedFor(fetching, "/api/ui/devices/this/update")).toBe(0);
   });
 
-  /// No Update on an install that is on the release, nor on a member's row.
+  /// No Update on an install that is on the release, nor on a member's tab.
   it("offers no Update on a desktop install that is on the release", async () => {
     mountPane({
       ...LINKED,
@@ -600,12 +750,15 @@ describe("the devices section", () => {
       members: LINKED.members.map((member) => ({ ...member, update_available: true })),
     });
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
+    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+
+    turnTo(1);
     expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
   });
 
-  /// While it goes the row reads how much is down, *restarting…* once the
+  /// While it goes the tab reads how much is down, *restarting…* once the
   /// server stops answering, and the new release once the relaunched one
   /// answers — polled the whole way, with no Nudge to say so.
   it("reads updating, restarting, then the new release", async () => {
@@ -629,7 +782,7 @@ describe("the devices section", () => {
       }),
       theHeard(),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     await waitFor(() => expect(screen.getByText("updating… 42%")).toBeTruthy());
 
@@ -638,6 +791,7 @@ describe("the devices section", () => {
       timeout: 3_000,
     });
     expect(screen.queryByText(/couldn't be read/)).toBeNull();
+    expect(theStrip(), "and the strip is drawn through the restart").toBeTruthy();
 
     now = "back";
     await waitFor(() => expect(screen.getByText("Verkstead 0.3.0")).toBeTruthy(), {
@@ -647,7 +801,7 @@ describe("the devices section", () => {
     expect(screen.queryByText(/updating…/)).toBeNull();
   });
 
-  /// A download that failed leaves *updating…* for the row's trouble line,
+  /// A download that failed leaves *updating…* for the tab's trouble line,
   /// as the server said it, on the version it was on, with Update offered
   /// again — the next release, or the same one tried again.
   it("reads the trouble line once an Update failed", async () => {
@@ -669,7 +823,7 @@ describe("the devices section", () => {
       whenever("/api/ui/devices", () => json(now === "updating" ? going : failed)()),
       theHeard(),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     await waitFor(() => expect(screen.getByText("updating… 60%")).toBeTruthy());
 
@@ -677,14 +831,13 @@ describe("the devices section", () => {
     const line = await screen.findByText(/couldn't be updated: sha512 checksum mismatch/, undefined, {
       timeout: 3_000,
     });
-    const row = screen.getByText("this device").closest("li")!;
-    expect(line.closest("li")).toBe(row);
-    expect(row.textContent).not.toContain("updating…");
-    expect(row.textContent).toContain("update available");
+    expect(line.closest(`div.${style.device}`)).toBe(theBody());
+    expect(theBody().textContent).not.toContain("updating…");
+    expect(theBody().textContent).toContain("update available");
     expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
   });
 
-  /// A desktop member behind the release, answering, as its row is offered
+  /// A desktop member behind the release, answering, as its tab is offered
   /// Update with two sessions running there.
   function aDesktopMember(): DevicesView {
     const [laptop, wsl] = LINKED.members;
@@ -704,7 +857,7 @@ describe("the devices section", () => {
     };
   }
 
-  /// With `laptop`'s row changed by `change`.
+  /// With `laptop`'s reading changed by `change`.
   function withTheLaptop(
     list: DevicesView,
     change: Partial<LinkedDevice>,
@@ -717,11 +870,11 @@ describe("the devices section", () => {
     };
   }
 
-  /// A desktop member behind the release has Update on its own row; the
+  /// A desktop member behind the release has Update on its own tab; the
   /// press asks *Update laptop?* naming the release and both sessions
-  /// running there, and Update on the card tells it — the row then reads
+  /// running there, and Update on the card tells it — the tab then reads
   /// *updating…*, and the percent once the member reports it, polled.
-  it("offers Update on a desktop member's row, asking by its name", async () => {
+  it("offers Update on a desktop member's tab, asking by its name", async () => {
     const behind = aDesktopMember();
     let now: "asked" | "told" | "downloading" = "asked";
     const told = withTheLaptop(behind, { updating: { percent: null } });
@@ -742,10 +895,11 @@ describe("the devices section", () => {
         "POST",
       ),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane(device);
 
     const press = await screen.findByRole("button", { name: "Update" });
-    expect(press.closest("li")).toBe(screen.getByText("laptop").closest("li"));
+    expect(theShowing()).toBe("macOS laptop");
+    expect(press.closest(`div.${style.device}`)).toBe(theBody());
 
     fireEvent.click(press);
 
@@ -758,9 +912,10 @@ describe("the devices section", () => {
     fireEvent.click(updateOnTheCard());
 
     await waitFor(() => expect(screen.getByText("updating…")).toBeTruthy());
-    const row = screen.getByText("laptop").closest("li")!;
-    expect(row.textContent).not.toContain("update available");
-    expect(within(row).queryByRole("button", { name: "Update" })).toBeNull();
+    expect(theBody().textContent).not.toContain("update available");
+    expect(
+      within(theBody()).queryByRole("button", { name: "Update" }),
+    ).toBeNull();
     expect(askedFor(fetching, `/api/ui/devices/members/${device}/update`)).toBe(1);
 
     now = "downloading";
@@ -769,9 +924,9 @@ describe("the devices section", () => {
     });
   });
 
-  /// Gone quiet, the member's row reads *restarting…*, as the server that
+  /// Gone quiet, the member's tab reads *restarting…*, as the server that
   /// pressed says, and then its new release with no state word, polled.
-  it("reads restarting on a member's row, then its new release", async () => {
+  it("reads restarting on a member's tab, then its new release", async () => {
     const behind = aDesktopMember();
     const laptop = behind.members[0]!;
     let now: "restarting" | "back" = "restarting";
@@ -789,21 +944,21 @@ describe("the devices section", () => {
       whenever("/api/ui/devices", () => json(now === "restarting" ? restarting : back)()),
       theHeard(),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane(laptop.identity.device);
 
     const word = await screen.findByText("restarting…");
-    const row = screen.getByText("laptop").closest("li")!;
-    expect(word.closest("li")).toBe(row);
-    expect(row.textContent).not.toContain("updating…");
-    expect(within(row).queryByRole("button", { name: "Update" })).toBeNull();
+    expect(word.closest(`div.${style.device}`)).toBe(theBody());
+    expect(theBody().textContent).not.toContain("updating…");
+    expect(
+      within(theBody()).queryByRole("button", { name: "Update" }),
+    ).toBeNull();
 
     now = "back";
     await waitFor(() => expect(screen.queryByText("restarting…")).toBeNull(), {
       timeout: 3_000,
     });
-    const drawn = screen.getByText("laptop").closest("li")!;
-    expect(drawn.textContent).toContain("0.3.0");
-    expect(drawn.textContent).not.toContain("updating…");
+    expect(theBody().textContent).toContain("0.3.0");
+    expect(theBody().textContent).not.toContain("updating…");
   });
 
   /// And Cancel tells the member nothing.
@@ -814,7 +969,7 @@ describe("the devices section", () => {
       theDevice(behind),
       theHeard(),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane(device);
 
     fireEvent.click(await screen.findByRole("button", { name: "Update" }));
     await screen.findByText("Update laptop?");
@@ -833,14 +988,13 @@ describe("the devices section", () => {
       { update_available: false, update_release: null },
       { updating: { percent: 10 } },
     ] satisfies Partial<LinkedDevice>[]) {
-      mountPane(withTheLaptop(aDesktopMember(), change));
+      const listed = withTheLaptop(aDesktopMember(), change);
+      mountPane(listed, [], listed.members[0]!.identity.device);
 
-      await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+      await drawn(3);
 
       expect(
-        within(screen.getByText("laptop").closest("li")!).queryByRole("button", {
-          name: "Update",
-        }),
+        within(theBody()).queryByRole("button", { name: "Update" }),
         JSON.stringify(change),
       ).toBeNull();
 
@@ -849,26 +1003,28 @@ describe("the devices section", () => {
   });
 
   /// The line a member's Update left — its failure in its own words, or that
-  /// it was unreachable at the press — is drawn on its row, with Update
+  /// it was unreachable at the press — is drawn on its tab, with Update
   /// offered again.
-  it("draws the line a member's Update left on its row", async () => {
+  it("draws the line a member's Update left on its tab", async () => {
     for (const line of [
       "laptop couldn't be updated: sha512 checksum mismatch, expected abc, got def.",
       "laptop couldn't be reached, so it wasn't updated.",
     ]) {
-      mountPane(withTheLaptop(aDesktopMember(), { trouble: line }));
+      const listed = withTheLaptop(aDesktopMember(), { trouble: line });
+      mountPane(listed, [], listed.members[0]!.identity.device);
 
-      const drawn = await screen.findByText(line);
-      const row = screen.getByText("laptop").closest("li")!;
-      expect(drawn.closest("li")).toBe(row);
-      expect(row.textContent).not.toContain("updating…");
-      expect(within(row).getByRole("button", { name: "Update" })).toBeTruthy();
+      const drawnLine = await screen.findByText(line);
+      expect(drawnLine.closest(`div.${style.device}`)).toBe(theBody());
+      expect(theBody().textContent).not.toContain("updating…");
+      expect(
+        within(theBody()).getByRole("button", { name: "Update" }),
+      ).toBeTruthy();
 
       cleanup();
     }
   });
 
-  /// A refused press says why under the list.
+  /// A refused press says why under the strip.
   it("says why a press of Update was refused", async () => {
     const behind: DevicesView = {
       ...LINKED,
@@ -887,7 +1043,7 @@ describe("the devices section", () => {
         "POST",
       ),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     fireEvent.click(await screen.findByRole("button", { name: "Update" }));
     fireEvent.click(await waitFor(updateOnTheCard));
@@ -897,31 +1053,40 @@ describe("the devices section", () => {
     );
   });
 
-  /// And only one of them is this machine, whichever else is on the list.
+  /// And only one of them is this machine, whichever else is in the cluster.
   it("marks this device and no other", async () => {
     mountPane(LINKED);
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    expect(screen.getAllByText("this device").length).toBe(1);
+    expect(within(theBody()).getByText("this device")).toBeTruthy();
+
+    turnTo(1);
+    expect(theBody().textContent).not.toContain("this device");
+
+    turnTo(2);
+    expect(theBody().textContent).not.toContain("this device");
   });
 
-  /// And a press on every member's row and on no other: two members on the
-  /// fixture, two Unlinks, with this device's own row carrying none.
-  it("offers an Unlink on every member's row and on no other", async () => {
+  /// And a press on every member's tab and on no other: two members on the
+  /// fixture, an Unlink apiece, with this device's own tab carrying none.
+  it("offers an Unlink on every member's tab and on no other", async () => {
     mountPane(LINKED);
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    const presses = screen.getAllByText("Unlink");
-
-    expect(presses.length, "one apiece for the two members").toBe(2);
     expect(
-      presses.some((press) =>
-        press.closest("li")?.textContent?.includes("this device"),
-      ),
-      "and none of them on the row that is this machine",
-    ).toBe(false);
+      screen.queryByText("Unlink"),
+      "none on the tab that is this machine",
+    ).toBeNull();
+
+    for (const at of [1, 2]) {
+      turnTo(at);
+      expect(
+        within(theBody()).getByRole("button", { name: "Unlink" }),
+        `the member at ${at}`,
+      ).toBeTruthy();
+    }
   });
 
   /// A member the last dial found nothing at reads *unreachable*, and only that
@@ -929,102 +1094,120 @@ describe("the devices section", () => {
   it("says which member is not answering", async () => {
     mountPane(LINKED);
 
-    const away = await waitFor(() => screen.getByText("unreachable"));
+    await drawn(3);
 
+    turnTo(2);
     expect(
-      away.closest("li")?.textContent,
-      "the word is on the row of the member that is not answering, which is the \
+      theBody().textContent,
+      "the word is on the tab of the member that is not answering, which is the \
 one on the LAN",
     ).toContain("172.29.0.14");
+    expect(within(theBody()).getByText("unreachable")).toBeTruthy();
+
+    turnTo(1);
     expect(
-      screen.getAllByText("unreachable").length,
+      theBody().textContent,
       "and the member that is answering says nothing of the kind",
-    ).toBe(1);
+    ).not.toContain("unreachable");
   });
 
-  /// And it is still the whole row: the mark, the name, the addresses and the
-  /// press, because none of them has stopped being true — a machine that is
-  /// never coming back is most of what an Unlink is for, so the one row
-  /// somebody needs the press on is the one row it must not be missing from.
-  it("leaves everything on an unreachable member's row", async () => {
+  /// And it is still the whole reading: the mark, the name, the addresses and
+  /// the press, because none of them has stopped being true — a machine that is
+  /// never coming back is most of what an Unlink is for, so the one device
+  /// somebody needs the press on is the one it must not be missing from. And
+  /// the body is dimmed whole, which is how the row said it.
+  it("leaves everything on an unreachable member's tab", async () => {
     mountPane(LINKED);
 
-    const away = await waitFor(() => screen.getByText("unreachable"));
+    await drawn(3);
+    turnTo(2);
 
     expect(theMark("Linux (WSL)")).toBeTruthy();
-    expect(screen.getByText("172.29.0.14")).toBeTruthy();
+    expect(within(theBody()).getByText("172.29.0.14")).toBeTruthy();
+    expect(theBody().classList).toContain(style.unreachable);
 
-    const press = away.closest("li")?.querySelector("button");
+    const press = within(theBody()).getByRole("button", { name: "Unlink" });
 
-    expect(press?.textContent, "and the Unlink is drawn on it").toBe("Unlink");
-    expect(press?.disabled, "and works exactly as any other's").toBe(false);
+    expect(
+      (press as HTMLButtonElement).disabled,
+      "and it works exactly as any other's",
+    ).toBe(false);
   });
-
-  /// The row of a device, found by a word only it holds.
-  function theRowOf(text: string): HTMLLIElement {
-    return screen.getByText(text).closest("li")!;
-  }
 
   /// An Annex on its Keeper reads *annex of this device* and offers no Unlink,
   /// and the ordinary member beside it is drawn as it always was.
   it("marks an Annex as this device's on its Keeper, with no Unlink", async () => {
     mountPane(KEEPING);
 
-    const mark = await waitFor(() => screen.getByText("annex of this device"));
-    const annex = mark.closest("li")!;
+    await drawn(3);
 
-    expect(annex.textContent).toContain("workbench");
-    expect(annex.querySelector("button"), "no Unlink on an Annex").toBeNull();
+    turnTo(2);
+    expect(within(theBody()).getByText("annex of this device")).toBeTruthy();
+    expect(theBody().textContent).toContain("workbench");
+    expect(
+      within(theBody()).queryByRole("button", { name: "Unlink" }),
+      "no Unlink on an Annex",
+    ).toBeNull();
 
-    const press = theRowOf("laptop").querySelector("button");
-    expect(press?.textContent, "the ordinary member keeps its Unlink").toBe(
-      "Unlink",
-    );
-    expect(screen.getAllByText("Unlink").length).toBe(1);
-    expect(screen.queryAllByText(/^annex/).length, "and one mark").toBe(1);
+    turnTo(1);
+    expect(
+      within(theBody()).getByRole("button", { name: "Unlink" }),
+      "the ordinary member keeps its Unlink",
+    ).toBeTruthy();
+    expect(theBody().textContent).not.toContain("annex");
   });
 
-  /// On its Keeper the Annex's row is a press, and the press opens the
-  /// Components pane — the settings page's to say, handed in.
-  it("opens the Components pane from the Annex's row on its Keeper", async () => {
+  /// On its Keeper the Annex's tab reaches the Components pane by a link in its
+  /// body — the settings page's to say, handed in. The row was pressed whole;
+  /// a press on a tab is what turns to it, so the way through moved in here.
+  it("reaches the Components pane from the Annex's tab on its Keeper", async () => {
     const components = vi.fn();
     theMachine(KEEPING);
-    mounting(() => <DevicesPane back={vi.fn()} components={components} />);
+    mountingThePane(null, components);
 
-    const mark = await waitFor(() => screen.getByText("annex of this device"));
-    const annex = mark.closest("li")!;
+    await drawn(3);
 
-    expect(annex.getAttribute("role")).toBe("button");
-    fireEvent.click(annex);
+    turnTo(2);
+    const line = within(theBody()).getByText(/This annex is kept in/);
+    expect(line.textContent).toBe("This annex is kept in Components.");
+
+    fireEvent.click(within(theBody()).getByRole("button", { name: "Components" }));
     expect(components).toHaveBeenCalledOnce();
 
-    fireEvent.keyDown(annex, { key: "Enter" });
-    expect(components).toHaveBeenCalledTimes(2);
-
+    turnTo(1);
     expect(
-      theRowOf("laptop").getAttribute("role"),
-      "an ordinary member's row is no press",
+      within(theBody()).queryByRole("button", { name: "Components" }),
+      "an ordinary member's tab reaches nothing",
+    ).toBeNull();
+
+    turnTo(0);
+    expect(
+      within(theBody()).queryByRole("button", { name: "Components" }),
+      "nor does this device's own",
     ).toBeNull();
   });
 
-  /// And on any other device the same row has no press: Components is the
-  /// Keeper's.
-  it("gives the Annex's row no press on another device", async () => {
+  /// And on any other device the same tab carries no such link: Components is
+  /// the Keeper's.
+  it("gives the Annex's tab no Components link on another device", async () => {
     const components = vi.fn();
     theMachine(BESIDE_AN_ANNEX);
-    mounting(() => <DevicesPane back={vi.fn()} components={components} />);
+    mountingThePane(null, components);
 
-    const mark = await waitFor(() => screen.getByText("annex of laptop"));
-    const annex = mark.closest("li")!;
+    await drawn(3);
+    turnTo(2);
 
-    expect(annex.getAttribute("role")).toBeNull();
-    fireEvent.click(annex);
+    expect(within(theBody()).getByText("annex of laptop")).toBeTruthy();
+    expect(
+      within(theBody()).queryByRole("button", { name: "Components" }),
+    ).toBeNull();
+    expect(theBody().textContent).not.toContain("kept in");
     expect(components).not.toHaveBeenCalled();
   });
 
-  /// An Annex whose box would not come up at this start carries why under its
-  /// row, which reads *unreachable* beside it.
-  it("draws why an Annex would not come up under its row", async () => {
+  /// An Annex whose box would not come up at this start carries why on its
+  /// tab, which reads *unreachable* beside it.
+  it("draws why an Annex would not come up on its tab", async () => {
     const why = "The annex didn't answer: its service is failed.";
 
     mountPane({
@@ -1036,17 +1219,19 @@ one on the LAN",
       ),
     });
 
-    const mark = await waitFor(() => screen.getByText("annex of this device"));
-    const annex = mark.closest("li")!;
+    await drawn(3);
 
-    expect(annex.textContent).toContain(why);
-    expect(annex.textContent).toContain("unreachable");
-    expect(theRowOf("laptop").textContent).not.toContain(why);
+    turnTo(2);
+    expect(theBody().textContent).toContain(why);
+    expect(theBody().textContent).toContain("unreachable");
+
+    turnTo(1);
+    expect(theBody().textContent).not.toContain(why);
   });
 
-  /// And one that has never been linked has no row to carry it, so it is said
-  /// under this device's own.
-  it("draws why an Annex never linked would not come up under this device", async () => {
+  /// And one that has never been linked has no tab to carry it, so it is said
+  /// on this device's own.
+  it("draws why an Annex never linked would not come up on this device", async () => {
     const why = "The annex didn't answer: its service is failed.";
 
     mountPane({
@@ -1057,10 +1242,12 @@ one on the LAN",
       annex_trouble: why,
     });
 
-    const here = await waitFor(() => theRowOf("this device"));
+    await drawn(2);
 
-    expect(here.textContent).toContain(why);
-    expect(theRowOf("laptop").textContent).not.toContain(why);
+    expect(theBody().textContent).toContain(why);
+
+    turnTo(1);
+    expect(theBody().textContent).not.toContain(why);
   });
 
   /// And on every other member, the mark names the Keeper by the name the
@@ -1068,45 +1255,61 @@ one on the LAN",
   it("marks an Annex with its Keeper's name on another member", async () => {
     mountPane(BESIDE_AN_ANNEX);
 
-    const mark = await waitFor(() => screen.getByText("annex of laptop"));
+    await drawn(3);
 
-    expect(mark.closest("li")?.querySelector("button")).toBeNull();
+    turnTo(2);
+    expect(within(theBody()).getByText("annex of laptop")).toBeTruthy();
     expect(
-      theRowOf("laptop").querySelector("button")?.textContent,
+      within(theBody()).queryByRole("button", { name: "Unlink" }),
+    ).toBeNull();
+
+    turnTo(1);
+    expect(
+      within(theBody()).getByRole("button", { name: "Unlink" }),
       "the Keeper is an ordinary member here, Unlink and all",
-    ).toBe("Unlink");
+    ).toBeTruthy();
   });
 
-  /// On the Annex itself, its own row says whose it is, and its Keeper's row
+  /// On the Annex itself, its own tab says whose it is, and its Keeper's tab
   /// offers no Unlink — the Annex refuses that press — while an ordinary member
   /// keeps its own.
-  it("marks the Annex's own row and offers no Unlink on its Keeper", async () => {
+  it("marks the Annex's own tab and offers no Unlink on its Keeper", async () => {
     mountPane(KEPT);
 
-    const mark = await waitFor(() => screen.getByText("annex of laptop"));
+    expect(await drawn(3)).toEqual([
+      "Linux workbench",
+      "Windows laptop",
+      "macOS studio",
+    ]);
 
     expect(
-      mark.closest("li")?.textContent,
-      "on this device's own row",
+      theBody().textContent,
+      "on this device's own tab",
     ).toContain("this device");
+    expect(within(theBody()).getByText("annex of laptop")).toBeTruthy();
+
+    turnTo(1);
     expect(
-      theRowOf("laptop").querySelector("button"),
+      within(theBody()).queryByRole("button", { name: "Unlink" }),
       "no Unlink on the Keeper",
     ).toBeNull();
-    expect(theRowOf("studio").querySelector("button")?.textContent).toBe(
-      "Unlink",
-    );
-    expect(screen.getAllByText("Unlink").length).toBe(1);
+
+    turnTo(2);
+    expect(
+      within(theBody()).getByRole("button", { name: "Unlink" }),
+    ).toBeTruthy();
   });
 
   /// The case the whole of cluster mode was written for: a Windows machine and
   /// the WSL on it share a hostname, so the word and the mark are what tell the
-  /// two rows apart — and the mark is the WSL's own, *mainly the penguin* with
+  /// two tabs apart — and the mark is the WSL's own, *mainly the penguin* with
   /// a Windows badge in the corner, rather than the plain Linux one.
   it("draws a WSL with its own mark and Linux (WSL) beside it", async () => {
     mountPane(WSL);
 
-    const mark = await waitFor(() => theMark("Linux (WSL)"));
+    expect(await drawn(1)).toEqual(["Linux (WSL) workbench"]);
+
+    const mark = theMark("Linux (WSL)");
 
     // Tux first, which is what says the box is a Linux, and a second path
     // after him, which is what says which Linux.
@@ -1130,12 +1333,69 @@ one on the LAN",
         this: { ...DEVICES.this, os },
       });
 
-      const mark = await waitFor(() => theMark(os));
+      await drawn(1);
 
-      expect(pathsOf(mark), os).toEqual(drawnAs(icon));
+      expect(pathsOf(theMark(os)), os).toEqual(drawnAs(icon));
 
       unmount();
     }
+  });
+
+  /// **A kept link opens a tab**: the path's child segment is resolved against
+  /// the members and this device, which is where that arithmetic belongs —
+  /// `openings.ts` turns the path into an opening and whether this cluster
+  /// holds a device under that id is a question only the reading can answer.
+  it("opens the tab the path names", async () => {
+    const wsl = LINKED.members[1]!.identity.device;
+    mountPane(LINKED, [], wsl);
+
+    await drawn(3);
+
+    expect(theShowing()).toBe("Linux (WSL) workbench");
+    expect(within(theBody()).getByText("172.29.0.14")).toBeTruthy();
+  });
+
+  /// And a segment naming no device of this cluster opens this device's tab,
+  /// the URL left exactly as it was: a URL is a record of what was picked
+  /// rather than a promise that it is still there, so nothing navigates to
+  /// correct it.
+  it("opens this device's tab where the path names no device", async () => {
+    const show = vi.fn();
+    theMachine(LINKED);
+    mounting(() => (
+      <DevicesPane
+        back={vi.fn()}
+        showing="99887766554433221100ffeeddccbbaa"
+        show={show}
+      />
+    ));
+
+    await drawn(3);
+
+    expect(theShowing()).toBe("Linux workbench");
+    expect(within(theBody()).getByText("this device")).toBeTruthy();
+    expect(show, "and nothing navigates to put the path right").not.toHaveBeenCalled();
+  });
+
+  /// And a press on a tab is the navigation that changes which is showing,
+  /// rather than a selection the pane keeps beside the path: there is one
+  /// account of what is open on this page, which is the URL.
+  it("turns to a tab by saying so rather than by holding it", async () => {
+    const show = vi.fn();
+    theMachine(LINKED);
+    mounting(() => (
+      <DevicesPane back={vi.fn()} showing={null} show={show} />
+    ));
+
+    await drawn(3);
+
+    fireEvent.click(theTabs()[1]!);
+
+    expect(show).toHaveBeenCalledWith(LINKED.members[0]!.identity.device);
+    expect(
+      theShowing(),
+      "and nothing moves until the path says so",
+    ).toBe("Linux workbench");
   });
 
   /// It asks nothing of Tailscale at all, which is what the move out of that
@@ -1146,7 +1406,7 @@ one on the LAN",
   /// this is what says so — the reading it makes, and the one it does not.
   it("asks nothing of Tailscale", async () => {
     const fetching = theMachine();
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     await waitFor(() => expect(screen.getByText("this device")).toBeTruthy());
 
@@ -1161,7 +1421,7 @@ one on the LAN",
   /// nothing of it in either settings file to read.
   it("reads the device rather than the settings", async () => {
     const fetching = theMachine();
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     await waitFor(() => expect(screen.getByText("this device")).toBeTruthy());
 
@@ -1272,9 +1532,10 @@ the shorter road",
       "one apiece for the three devices found; the members carry Unlink instead",
     ).toBe(3);
     expect(
-      screen.getAllByText("Unlink").length,
-      "and the two members' rows are untouched by any of it",
-    ).toBe(2);
+      screen.queryByText("Unlink"),
+      "and the cluster's own tabs are untouched by any of it — this device's \
+is showing, and it carries none",
+    ).toBeNull();
   });
 
   /// Nothing heard yet reads as a browse that has just started rather than as a
@@ -1317,7 +1578,7 @@ the shorter road",
 
     render(() => (
       <QueryClientProvider client={queries}>
-        <DevicesPane back={vi.fn()} />
+        <DevicesPane back={vi.fn()} showing={null} show={vi.fn()} />
       </QueryClientProvider>
     ));
 
@@ -1374,7 +1635,7 @@ and the rows drawn of it are not the browse's to move",
 
     it("keeps saying it is still looking, and asks for nothing else", async () => {
       const fetching = theMachine(DEVICES, HEARD);
-      mounting(() => <DevicesPane back={vi.fn()} />);
+      mountingThePane();
 
       await waitFor(() =>
         expect(askedFor(fetching, "/api/ui/devices/discovered")).toBe(1),
@@ -1415,7 +1676,7 @@ somebody is looking and asks nothing about the membership",
       theHeard(HEARD),
       whenever(ADDING, json(WAITING), "POST"),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
 
@@ -1451,7 +1712,7 @@ addresses is dialled is the server's own",
       theHeard(thenHeard(HEARD, [HEARD[1]!, HEARD[2]!])),
       whenever(ADDING, json(WAITING), "POST"),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
 
@@ -1483,7 +1744,7 @@ addresses is dialled is the server's own",
         "POST",
       ),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
 
@@ -1580,7 +1841,7 @@ describe("adding a device", () => {
       theHeard(),
       whenever("/api/ui/devices/joins", json(WAITING), "POST"),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     await waitFor(() => expect(theAddress()).toBeTruthy());
 
@@ -1614,7 +1875,7 @@ describe("adding a device", () => {
       theHeard(),
       whenever("/api/ui/devices/joins", json(WAITING), "POST"),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     await waitFor(() => expect(theAddress()).toBeTruthy());
 
@@ -1639,7 +1900,7 @@ describe("adding a device", () => {
         "POST",
       ),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     await waitFor(() => expect(theAddress()).toBeTruthy());
 
@@ -1682,12 +1943,12 @@ describe("a join waiting to be confirmed", () => {
   it("draws this device's own fingerprint", async () => {
     mountPane(WAITING);
 
-    const drawn = await waitFor(() =>
+    const shown = await waitFor(() =>
       screen.getByText(WAITING.this.fingerprint),
     );
 
     expect(
-      drawn.closest("li")?.textContent,
+      shown.closest("li")?.textContent,
       "on the row that is waiting rather than on this device's own",
     ).toContain("Waiting for confirmation on laptop.");
   });
@@ -1738,7 +1999,7 @@ describe("a join waiting to be confirmed", () => {
         "POST",
       ),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane();
 
     await waitFor(() =>
       expect(
@@ -1775,15 +2036,15 @@ describe("unlinking a device", () => {
   const LAPTOP = LINKED.members[0]!.identity.device;
 
   /// What the section reads once that one has gone, which is what the press
-  /// answers with — the list the server read again, already a row shorter.
+  /// answers with — the reading the server made again, already a tab shorter.
   const AFTER: DevicesView = {
     ...LINKED,
     members: LINKED.members.slice(1),
   };
 
-  /// The press on a row asks rather than acts, and the card names the device it
-  /// would take away: the list it was pressed in is behind it, so a card
-  /// reading *Unlink this device?* would be asking about whichever row the
+  /// The press on a tab asks rather than acts, and the card names the device it
+  /// would take away: the tab it was pressed on is behind it, so a card
+  /// reading *Unlink this device?* would be asking about whichever tab the
   /// human remembers pressing.
   it("asks before anything goes out, naming the device", async () => {
     const fetching = stubbing(
@@ -1791,11 +2052,11 @@ describe("unlinking a device", () => {
       theHeard(),
       whenever(`/api/ui/devices/members/${LAPTOP}/unlink`, json(AFTER), "POST"),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane(LAPTOP);
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    fireEvent.click(screen.getAllByText("Unlink")[0]!);
+    fireEvent.click(within(theBody()).getByRole("button", { name: "Unlink" }));
 
     await waitFor(() =>
       expect(screen.getByText("Unlink laptop?")).toBeTruthy(),
@@ -1811,11 +2072,11 @@ describe("unlinking a device", () => {
   /// it somebody could be wrong about: it is not this device's own half of a
   /// link being cut.
   it("says that the device leaves the cluster for everybody", async () => {
-    mountPane(LINKED);
+    mountPane(LINKED, [], LAPTOP);
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    fireEvent.click(screen.getAllByText("Unlink")[0]!);
+    fireEvent.click(within(theBody()).getByRole("button", { name: "Unlink" }));
 
     const said = await waitFor(() =>
       screen.getByText(/leaves the cluster for every device/),
@@ -1826,17 +2087,17 @@ describe("unlinking a device", () => {
 
   /// The press on the card is what acts, and the section is redrawn out of its
   /// own answer rather than out of a second request.
-  it("unlinks the device the card named, and redraws the list", async () => {
+  it("unlinks the device the card named, and redraws the cluster", async () => {
     const fetching = stubbing(
       theDevice(LINKED),
       theHeard(),
       whenever(`/api/ui/devices/members/${LAPTOP}/unlink`, json(AFTER), "POST"),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane(LAPTOP);
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    fireEvent.click(screen.getAllByText("Unlink")[0]!);
+    fireEvent.click(within(theBody()).getByRole("button", { name: "Unlink" }));
 
     await waitFor(() =>
       expect(screen.getByText("Unlink laptop?")).toBeTruthy(),
@@ -1846,7 +2107,11 @@ describe("unlinking a device", () => {
       screen.getAllByText("Unlink").find((press) => press.closest("dialog"))!,
     );
 
-    await waitFor(() => expect(screen.queryByText("laptop")).toBeNull());
+    // The tab goes with the membership, and the one that was showing having
+    // gone, this device's is what the path now names no device of.
+    await drawn(2);
+    expect(screen.queryByText("laptop")).toBeNull();
+    expect(theShowing()).toBe("Linux workbench");
 
     expect(askedFor(fetching, `/api/ui/devices/members/${LAPTOP}/unlink`)).toBe(
       1,
@@ -1861,11 +2126,11 @@ describe("unlinking a device", () => {
       theHeard(),
       whenever(`/api/ui/devices/members/${LAPTOP}/unlink`, json(AFTER), "POST"),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane(LAPTOP);
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    fireEvent.click(screen.getAllByText("Unlink")[0]!);
+    fireEvent.click(within(theBody()).getByRole("button", { name: "Unlink" }));
 
     await waitFor(() =>
       expect(screen.getByText("Unlink laptop?")).toBeTruthy(),
@@ -1877,15 +2142,16 @@ describe("unlinking a device", () => {
       expect(screen.queryByText("Unlink laptop?")).toBeNull(),
     );
 
-    expect(screen.getByText("laptop"), "the row is where it was").toBeTruthy();
+    expect(theLabels(), "the tab is where it was").toContain("macOS laptop");
     expect(askedFor(fetching, `/api/ui/devices/members/${LAPTOP}/unlink`)).toBe(
       0,
     );
   });
 
-  /// And after the last member goes, the list is this device's row alone and
-  /// the section reads as it did before anything was linked.
-  it("leaves this device alone on the list once the last member goes", async () => {
+  /// And after the last member goes, the strip is this device's tab alone and
+  /// the section reads as it did before anything was linked — which is the one
+  /// shape this pane ever has.
+  it("leaves this device alone on the strip once the last member goes", async () => {
     const last = LINKED.members[1]!.identity.device;
 
     const fetching = stubbing(
@@ -1893,30 +2159,31 @@ describe("unlinking a device", () => {
       theHeard(),
       whenever(`/api/ui/devices/members/${last}/unlink`, json(DEVICES), "POST"),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane(last);
 
-    await waitFor(() => expect(screen.getByText("unreachable")).toBeTruthy());
+    await drawn(2);
 
-    fireEvent.click(screen.getAllByText("Unlink")[0]!);
+    fireEvent.click(within(theBody()).getByRole("button", { name: "Unlink" }));
     fireEvent.click(
       await waitFor(() =>
         screen.getAllByText("Unlink").find((press) => press.closest("dialog"))!,
       ),
     );
 
-    await waitFor(() => expect(screen.queryByText("unreachable")).toBeNull());
+    expect(await drawn(1)).toEqual(["Linux workbench"]);
+    expect(screen.queryByText("unreachable")).toBeNull();
 
-    expect(screen.getByText("this device")).toBeTruthy();
+    expect(within(theBody()).getByText("this device")).toBeTruthy();
     expect(
       screen.queryByText("Unlink"),
-      "and nothing left to press, which is the list before anything was linked",
+      "and nothing left to press, which is the pane before anything was linked",
     ).toBeNull();
     expect(askedFor(fetching, `/api/ui/devices/members/${last}/unlink`)).toBe(
       1,
     );
   });
 
-  /// A server that could not answer at all is said under the list, in its own
+  /// A server that could not answer at all is said under the strip, in its own
   /// words: what the human can do about a workbench that is down is different
   /// from what they can do about anything else.
   it("says what went wrong where the press could not be made", async () => {
@@ -1932,11 +2199,11 @@ describe("unlinking a device", () => {
         "POST",
       ),
     );
-    mounting(() => <DevicesPane back={vi.fn()} />);
+    mountingThePane(LAPTOP);
 
-    await waitFor(() => expect(screen.getByText("laptop")).toBeTruthy());
+    await drawn(3);
 
-    fireEvent.click(screen.getAllByText("Unlink")[0]!);
+    fireEvent.click(within(theBody()).getByRole("button", { name: "Unlink" }));
     fireEvent.click(
       await waitFor(() =>
         screen.getAllByText("Unlink").find((press) => press.closest("dialog"))!,
@@ -1947,7 +2214,7 @@ describe("unlinking a device", () => {
       expect(screen.getByText(/The device couldn't be unlinked/)).toBeTruthy(),
     );
 
-    expect(screen.getByText("laptop"), "and the row stays drawn").toBeTruthy();
+    expect(theLabels(), "and the tab stays drawn").toContain("macOS laptop");
   });
 });
 
@@ -1955,7 +2222,7 @@ describe("the devices card", () => {
   /// The tag after the count, which is the one thing on this page somebody
   /// would want to be told without opening the pane: a device of this cluster
   /// is behind the latest stable release. The cluster rather than this machine
-  /// — a member two releases back is the row nobody would have gone looking
+  /// — a member two releases back is the tab nobody would have gone looking
   /// for — and nothing at all where every device is current.
   it("says update available where a device of the cluster is behind", async () => {
     for (const [named, listed, said] of [
@@ -1989,10 +2256,10 @@ describe("the devices card", () => {
     }
   });
 
-  /// And the number is the devices linked to this one rather than the rows the
-  /// list holds: this device is a row and is not linked to itself, so a
+  /// And the number is the devices linked to this one rather than the tabs the
+  /// strip holds: this device is a tab and is not linked to itself, so a
   /// Verkstead that has never met another says none.
-  it("counts the devices linked rather than the rows drawn", async () => {
+  it("counts the devices linked rather than the tabs drawn", async () => {
     mountCard();
 
     expect(await theLine()).toMatch(/^no devices linked/);
@@ -2018,17 +2285,17 @@ describe("the devices card", () => {
     expect(await theLine()).toMatch(/^6 devices linked/);
   });
 
-  /// And the number is the rows the list draws rather than a figure answered
-  /// beside them: one membership, one answer about it, so the line cannot come
-  /// to disagree with what the pane is showing.
-  it("counts the rows the list draws", async () => {
+  /// And the number is the members the reading holds rather than a figure
+  /// answered beside them: one membership, one answer about it, so the line
+  /// cannot come to disagree with what the pane is showing.
+  it("counts the members the reading holds", async () => {
     mountCard(LINKED);
 
     expect(await theLine()).toMatch(/^2 devices linked/);
   });
 });
 
-/// Update on the card asking about this device's own, rather than on its row.
+/// Update on the card asking about this device's own, rather than on its tab.
 function updateOnTheCard(): HTMLElement {
   const press = screen
     .getAllByRole("button", { name: "Update" })

@@ -87,6 +87,7 @@ import { rowKey } from "../src/reaching";
 import notices from "../src/notices.module.css";
 import { SET_UP, drawn } from "./bench";
 import theDevices from "./fixtures/devices.json" with { type: "json" };
+import devicesLinked from "./fixtures/devices-linked.json" with { type: "json" };
 import { json, serving, whenever } from "./serving";
 import { stream, streaming } from "./streaming";
 import { listenForNudges } from "../src/nudge";
@@ -138,6 +139,12 @@ const SIDEBAR = conversations as ConversationEntry[];
 /// This Verkstead with nothing linked to it, which is what the Devices card is
 /// drawn off here: what its line says is `devices.test.tsx`'s subject.
 const THE_DEVICES = theDevices as DevicesView;
+
+/// And the same device in a cluster of three, for the one thing this file asks
+/// of the Devices *pane*: that a path naming a device opens that device's tab.
+/// Which tab holds what is `devices.test.tsx`'s subject; what is here is the
+/// seam between the path and the pane.
+const A_CLUSTER = devicesLinked as DevicesView;
 const UNSET = unset as SettingsView;
 const SAVED = saved as SettingsSaved;
 
@@ -1489,7 +1496,7 @@ describe("how a conflict is resolved", () => {
 /// The page the credentials head, on the routes the app really gives it: the
 /// settings pane in the middle, the conversations beside it, and a details pane
 /// for whatever the path names.
-function thePage(at = "/settings") {
+function thePage(at = "/settings", devices: DevicesView = THE_DEVICES) {
   const queries = client();
 
   serving(
@@ -1500,7 +1507,7 @@ function thePage(at = "/settings") {
     // The Devices card is drawn off a read of its own, so the page needs one to
     // draw it at all — what this file asks of it is where it stands, and what
     // it says is `devices.test.tsx`'s.
-    whenever("/api/ui/devices", json(THE_DEVICES)),
+    whenever("/api/ui/devices", json(devices)),
     whenever("/api/ui/conversations", json(SIDEBAR)),
     whenever("/api/ui/conversations/archived", json(HIDING_ARCHIVED)),
     whenever("/api/ui/abandoned-roadmaps", json([])),
@@ -2553,6 +2560,53 @@ describe("the path a details pane stands at", () => {
     expect(container.querySelector(`.${shell.panes}`)!.getAttribute("data-pane")).toBe(
       "details",
     );
+  });
+
+  /// A cold load of a device's tab opens the Devices pane with that tab
+  /// showing: `/settings/devices/<device-id>` is one pane asked about one of
+  /// the things on it, the way `/settings/plugins/<uuid>` is, and which tab is
+  /// showing is read off that path rather than held beside it. This is the seam
+  /// — that the page hands the pane what the path named — and which tab draws
+  /// what is `devices.test.tsx`'s.
+  it("opens the tab the path names on the devices pane", async () => {
+    const member = A_CLUSTER.members[0]!.identity;
+    const { container } = thePage(`/settings/devices/${member.device}`, A_CLUSTER);
+
+    const strip = await drawn(
+      panes(container)[2]!,
+      '[role="group"][aria-label="The devices of this cluster"]',
+    );
+
+    const tabs = [...strip.querySelectorAll("button")];
+
+    expect(tabs).toHaveLength(1 + A_CLUSTER.members.length);
+    expect(
+      tabs.map((tab) => tab.getAttribute("aria-pressed")),
+      "the member's own tab, which is the second: this device's leads",
+    ).toEqual(["false", "true", "false"]);
+    expect(tabs[1]!.textContent).toBe(member.name);
+  });
+
+  /// And a segment naming no device of this cluster opens this device's tab,
+  /// with the URL left exactly as it was: a URL is a record of what was picked
+  /// rather than a promise that it is still there, so nothing navigates to put
+  /// it right.
+  it("opens this device's tab where the path names no device", async () => {
+    const { container, history } = thePage("/settings/devices/nonsense", A_CLUSTER);
+
+    const strip = await drawn(
+      panes(container)[2]!,
+      '[role="group"][aria-label="The devices of this cluster"]',
+    );
+
+    const tabs = [...strip.querySelectorAll("button")];
+
+    expect(
+      tabs.map((tab) => tab.getAttribute("aria-pressed")),
+      "this device's own, which is the first",
+    ).toEqual(["true", "false", "false"]);
+    expect(tabs[0]!.textContent).toBe(A_CLUSTER.this.name);
+    expect(history.get()).toBe("/settings/devices/nonsense");
   });
 
   /// A segment that is no uuid anything is saved under still names a Profile's

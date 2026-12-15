@@ -2,9 +2,9 @@
 
    Two halves in two panes, like every other section of this page: the card says
    how many devices are linked and whether any of them is behind the latest
-   release, and the pane beside it is the list — this device and the members,
-   what a browse has heard, the box that links one by address, and the joins
-   waiting to be answered.
+   release, and the pane beside it is the strip of tabs with the one showing
+   under it — this device and the members, what a browse has heard, the box that
+   links one by address, and the joins waiting to be answered.
 
    What a card *is* is `CardButton.module.css`'s. What is here is only what
    stands on it. */
@@ -41,25 +41,105 @@
   font-size: 0.9rem;
 }
 
-/* The pane's own body, which is the list and everything under it. A section
+/* The pane's own body, which is the strip and everything under it. A section
    rather than a bare div because that is what it was on the pane it came from,
-   and the air over it is what the list used to get from the rule above it. */
+   and the air over it is what the strip used to get from the rule above it. */
 .devices {
   margin-top: 0.85rem;
 }
-/* The rows, one under another with air between them: a cluster is a handful of
-   machines and each row is two lines, so they run together without it. */
+
+/* The strip: a tab per device, this one's first. Scrolls along itself where a
+   cluster has more tabs than the pane is wide, the way the Code pane's strip
+   does, rather than wrapping onto a second line — a strip two lines deep would
+   move the body under it every time a device joined.
+
+   The rule under it is what the tabs stand on, and the tab showing is what
+   breaks it. */
+.strip {
+  display: flex;
+  align-items: stretch;
+  max-width: 100%;
+  margin-bottom: 1rem;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--edge);
+}
+
+/* One tab: the mark for the device's operating system and the hostname beside
+   it. A button that says which it is — `aria-pressed` is the one word that says
+   which is showing, and the drawing below is read off it.
+
+   Quiet until it is the one showing, the way the Code pane's tabs are: a strip
+   where every tab is in the full ink is a strip with nothing said on it. */
+.tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.7rem;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  cursor: pointer;
+
+  /* A long press on a word is how text is selected. A tab is a label to press
+     rather than one to copy out of here, which is what the Code pane's tabs say
+     about the same gesture. */
+  user-select: none;
+}
+
+/* And the one showing, in the full ink with the accent under it: the mark
+   breaks the rule the strip is drawn on, which is what says the tab and the
+   body under it are one thing. */
+.tab[aria-pressed="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+@media (hover: hover) {
+  .tab:not([aria-pressed="true"]):hover {
+    color: var(--ink);
+  }
+}
+
+/* The mark on the tab, a shade quieter than the name beside it: what it says is
+   which operating system this is, which tells a Windows machine from the WSL
+   that answers to the same hostname — worth a glance rather than a read. */
+.tabMark {
+  flex: none;
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+/* And the hostname. Cut off at a measure a name reads in, the strip scrolling
+   for the tabs past the edge: a device answering to a long hostname would
+   otherwise be one tab wide enough to push every other one out. */
+.tabName {
+  max-width: 10rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The joins waiting to be answered, under the tab showing: one under another
+   with air between them, each being two lines. */
 .list {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  margin: 0;
+  margin: 1rem 0 0;
   padding: 0;
   list-style: none;
 }
 
-/* One device: the mark for its operating system, and what it is called with
-   its addresses under it. */
+/* One device's whole reading, which is the body of the tab showing: the mark
+   for its operating system, and what it is called with its addresses under it.
+   The same shape a pending join is drawn in, those two being the same three
+   facts said — so the air over the body is the strip's own margin rather than
+   one here, which would put it between every pair of pending rows too. */
 .device {
   display: flex;
   align-items: flex-start;
@@ -86,8 +166,8 @@
   overflow-wrap: anywhere;
 }
 
-/* *this device*, which is what stands where another device's row will carry an
-   Unlink: quiet, because it is a fact about the row rather than something to
+/* *this device*, which is what stands where another device's tab will carry an
+   Unlink: quiet, because it is a fact about the device rather than something to
    press. */
 .here {
   margin-inline-start: 0.4rem;
@@ -95,7 +175,7 @@
   color: var(--ink-soft);
 }
 
-/* And *unreachable*, which stands in the same place on a member's row and is the
+/* And *unreachable*, which stands in the same place on a member's tab and is the
    same kind of thing said — the last dial found nobody there. Set exactly as the
    word above rather than as a warning: nothing has gone wrong, and a machine
    with its lid shut is not an error to draw in red. */
@@ -105,25 +185,25 @@
   color: var(--ink-soft);
 }
 
-/* And *annex of …*, on an Annex's row: whose it is, which is why it has no
+/* And *annex of …*, on an Annex's tab: whose it is, which is why it has no
    Unlink. The same kind of thing said again — a fact about the row — so it
    sits where the two words above do; what it looks like is `AnnexMark`'s. */
 .annex {
   margin-inline-start: 0.4rem;
 }
 
-/* And the row it is on, dimmed whole. What it says is that a press on this row
-   would find nobody — so the name, the mark and the addresses all go quiet
-   together, rather than the row growing a mark of its own to be read beside
-   them. Not `display: none` and nothing left out: the device is still one of
-   this cluster, and this is the row an Unlink will be pressed on. */
+/* And the body it is on, dimmed whole. What it says is that a press on this
+   device would find nobody — so the name, the mark and the addresses all go
+   quiet together, rather than the body growing a mark of its own to be read
+   beside them. Not `display: none` and nothing left out: the device is still one
+   of this cluster, and this is where an Unlink is pressed. */
 .unreachable {
   opacity: 0.55;
 }
 
-/* And *update available*, on a row behind the latest stable release: where
+/* And *update available*, on a device behind the latest stable release: where
    *unreachable* stands and set as it is, because it is the same kind of thing
-   said — a fact about the row, not an error. */
+   said — a fact about the device, not an error. */
 .newer {
   margin-inline-start: 0.4rem;
   font-size: 0.8rem;
@@ -198,13 +278,13 @@
   }
 }
 
-/* The press that undoes, on every member's row and on no other. Drawn as an
+/* The press that undoes, on every member's tab and on no other. Drawn as an
    outline rather than as a filled one, the way Remove on a Repo is and for its
-   reason: it undoes rather than does — and it sits at the end of the row,
+   reason: it undoes rather than does — and it sits at the end of the first line,
    where the eye is not on its way to anything.
 
-   `flex: none` and the margin above it set it to the first line of the row
-   rather than to the row's height, so a device with three addresses under its
+   `flex: none` and the margin above it set it to the first line of the body
+   rather than to the body's height, so a device with three addresses under its
    name keeps its press beside the name. */
 .unlink {
   flex: none;
@@ -234,9 +314,9 @@
   }
 }
 
-/* Update, on this device's own row where its install updates itself: drawn
+/* Update, on this device's own tab where its install updates itself: drawn
    as the Annex's Components row draws its own, an outline in the accent, at
-   the end of the row where Unlink stands on a member's. */
+   the end of the line where Unlink stands on a member's. */
 .update {
   flex: none;
   margin-top: 0.1rem;
@@ -317,7 +397,7 @@
 }
 
 /* And the devices out there that this one is not in a cluster with, under a word
-   of their own: the rows above are the cluster, and these are what could join it.
+   of their own: the strip above is the cluster, and these are what could join it.
    Set off by the same air the box below it stands in rather than by a rule — one
    section, two lists — see `Devices.tsx`. */
 .found {
@@ -332,8 +412,8 @@
 }
 
 /* Where a device was heard — *LAN*, and both words where both found it — which
-   stands where *this device* stands on the row above and is the same kind of
-   thing said: a fact about the row rather than something to press. */
+   stands where *this device* stands on a device's own body and is the same kind
+   of thing said: a fact about the row rather than something to press. */
 .source {
   font-size: 0.8rem;
   color: var(--ink-soft);
@@ -370,8 +450,8 @@
   }
 }
 
-/* And the box the whole section is here for, set off from the rows above it by
-   the same rule the section itself stands under: it is the one control on this
+/* And the box the whole section is here for, set off from what stands above it
+   by the same rule the section itself stands under: it is the one control on this
    pane that configures rather than reads, and it reads as a form rather than as
    another row. */
 .adding {
@@ -474,18 +554,30 @@
   }
 }
 
-/* And the row that is pressed whole — this device's own Annex's, which opens
-   the Components pane. The surface every pressable card is: a fill under the
-   pointer, and a pointer. */
-.opens {
-  margin: -0.4rem;
-  padding: 0.4rem;
-  border-radius: 0.6rem;
+/* And the way through to where an Annex is kept, on its Keeper's copy of its
+   tab: a line of the body, set as quietly as the version line above it. Its row
+   was pressed whole to open that pane, and a press on a tab is what turns to
+   the tab — so the way through is a link in here instead. */
+.kept {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+/* And the link in it, drawn as the trigger under the lists is: the accent and
+   nothing a button arrives with, so that it reads as the word it is rather than
+   as a press competing with the Unlink across from it. */
+.through {
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  background: none;
+  border: 0;
   cursor: pointer;
 }
 
 @media (hover: hover) {
-  .opens:hover {
-    background: var(--card);
+  .through:hover {
+    text-decoration: underline;
   }
 }

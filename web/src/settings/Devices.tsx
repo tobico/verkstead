@@ -12,10 +12,10 @@
 //! and Remote Access is left with what is about reaching *this* machine.
 //!
 //! **The card says how many devices are linked to this one** — *other*
-//! devices, this one being the row the list already holds, and nought said as
-//! a sentence rather than as a silence. Counted off the rows the reading holds
-//! rather than answered beside them, so the sentence and the list cannot come
-//! to disagree about one membership. And after it *update available*, where
+//! devices, this one being the tab the strip already holds, and nought said as
+//! a sentence rather than as a silence. Counted off the members the reading
+//! holds rather than answered beside them, so the sentence and the strip cannot
+//! come to disagree about one membership. And after it *update available*, where
 //! any device of the cluster is behind the latest stable release: the one
 //! thing on this page somebody would want to be told without opening the pane.
 //!
@@ -25,11 +25,19 @@
 //! hostname, the word for the OS is the platform's own — *Linux (WSL)* where
 //! the kernel says so, which is the one case a hostname cannot tell apart — and
 //! the addresses are read off the machine's interfaces at the moment it
-//! answers. The list holds this device and a row apiece for the devices linked
-//! to it, drawn the same way — what is read off this machine now is what a
-//! member last said of its own.
+//! answers.
 //!
-//! **Every member's row carries an Unlink and this device's row does not**,
+//! **A strip of tabs over a body** — see [`Cluster`]: this device's tab first,
+//! then a tab apiece for the devices linked to it, each labelled with the
+//! hostname and the mark for its OS, and under the strip the whole reading of
+//! the one showing. One shape always, the strip being drawn as one tab where
+//! nothing is linked, because linking is reached from this pane on a device
+//! that has never linked. Which tab is showing is read off the path, the way
+//! the settings' own openings are, and the tab is where stage 02 of this
+//! roadmap puts each device's own configuration. What is read off this machine
+//! now is what a member last said of its own.
+//!
+//! **Every member's tab carries an Unlink and this device's tab does not**,
 //! there being nothing to unlink this machine from itself. It is the second of
 //! the two departures this pane makes from *nothing is confirmed twice* — Add
 //! is the first — and it departs for the reason Remove on a Repo does: it
@@ -38,21 +46,23 @@
 //! but take the device out of the cluster for everybody, which is what the
 //! card says in the sentence under the name.
 //!
-//! **Save an Annex's row, which reads *annex of* its Keeper and has none**
+//! **Save an Annex's tab, which reads *annex of* its Keeper and has none**
 //! (ADR-0024) — *annex of this device* on the Keeper itself — and its Keeper's
-//! row on the Annex, which has none either: the membership is the Keeper's,
-//! and the server refuses the press on both.
+//! tab on the Annex, which has none either: the membership is the Keeper's,
+//! and the server refuses the press on both. An Annex's tab is where its
+//! Keeper reaches **Components**, by a link in the body: the row was pressed
+//! whole to open that pane, and a press on a tab is what turns to the tab.
 //!
-//! **A member the last dial could not reach is the same row, dimmed, reading
-//! *unreachable*.** It is not taken off the list and nothing about it is left
-//! out: a machine with its lid shut is still one of this cluster, and what the
-//! row says is that a press on it would find nobody there. Which is this
-//! device's own finding rather than anything the far end said, so it arrives
-//! beside the identity rather than in it — and its Unlink is drawn and works
-//! exactly as a live row's, the machine that is never coming back being most of
-//! what the press is for.
+//! **A member the last dial could not reach is the same tab, its body dimmed,
+//! reading *unreachable*.** It is not taken off the strip and nothing about it
+//! is left out: a machine with its lid shut is still one of this cluster, and
+//! what the body says is that a press on it would find nobody there. Which is
+//! this device's own finding rather than anything the far end said, so it
+//! arrives beside the identity rather than in it — and its Unlink is drawn and
+//! works exactly as a live one's, the machine that is never coming back being
+//! most of what the press is for.
 //!
-//! **And under those rows, the devices nobody has typed an address for** — see
+//! **And under the strip, the devices nobody has typed an address for** — see
 //! [`Discovered`], which is the list a browse of the LAN and a probe of this
 //! machine's tailnet fill between them. A row there is what another Verkstead
 //! said about itself, over mDNS or when it was asked: its name, the mark for its
@@ -73,7 +83,7 @@
 //!
 //! Members are not in it, nor is this device, nor is a device a press has already
 //! been made on — the server leaves all three out, so a device moves from that
-//! list to these rows rather than being drawn in both.
+//! list to the strip rather than being drawn in both.
 //!
 //! **And a press on one of those rows is a Join with nothing typed.** It names
 //! the device rather than one of its addresses: the row holds every place this
@@ -213,13 +223,13 @@ function useDiscovered() {
 
 /// How many devices are linked to this one, as a sentence.
 ///
-/// The line the card carries — *other* devices, because this device is the row
-/// the list already holds and nothing is linked to itself. Nought is a sentence
+/// The line the card carries — *other* devices, because this device is the tab
+/// the strip already holds and nothing is linked to itself. Nought is a sentence
 /// rather than a silence: a workbench that says nothing about devices reads as
 /// one that has not heard of them.
 ///
-/// Counted off the rows the list draws rather than answered beside them, so the
-/// sentence and the list cannot come to disagree about one membership.
+/// Counted off the members the reading holds rather than answered beside them,
+/// so the sentence and the strip cannot come to disagree about one membership.
 function linked(count: number): string {
   if (count === 0) return "no devices linked";
 
@@ -231,7 +241,7 @@ function linked(count: number): string {
 ///
 /// This device and the members together, because the card is about the cluster
 /// rather than about the machine the page came from: a member two releases back
-/// is the thing somebody wants to be told, and it is the row they would never
+/// is the thing somebody wants to be told, and it is the tab they would never
 /// have gone looking for. The verdict is the server's own, out of the Update
 /// Notice's check, so nothing is tagged with that check off.
 function behind(list: DevicesView): boolean {
@@ -280,13 +290,20 @@ export function DevicesCard(props: {
   );
 }
 
-/// And the pane the card opens: the list, the Discovered rows under it, the box
-/// that links one by address, and the joins waiting to be answered.
+/// And the pane the card opens: the strip of tabs with the one showing under
+/// it, the Discovered rows below that, the box that links one by address, and
+/// the joins waiting to be answered.
 export function DevicesPane(props: {
   /// The way back to the settings, which is the pane this one was entered from.
   back: () => void;
-  /// And the way to the Components pane, which a press on this device's own
-  /// Annex's row opens — the settings page's to say, where it has one.
+  /// Which device's tab the path names, or `null` where it names none — read
+  /// off the URL by the settings page and handed in, so that which tab is
+  /// showing has one account rather than two (see `openings.ts`).
+  showing: string | null;
+  /// And turning to a tab, which is a navigation to where that tab stands.
+  show: (device: string) => void;
+  /// And the way to the Components pane, which the link on this device's own
+  /// Annex's tab opens — the settings page's to say, where it has one.
   components?: () => void;
 }): JSX.Element {
   return (
@@ -295,7 +312,11 @@ export function DevicesPane(props: {
         <PaneHead back={{ to: "Settings", go: props.back }} title="Devices" />
       </PaneSticky>
 
-      <Devices components={props.components} />
+      <Devices
+        showing={props.showing}
+        show={props.show}
+        components={props.components}
+      />
     </>
   );
 }
@@ -312,40 +333,45 @@ export function DevicesPane(props: {
 /// The name is the hostname the machine answers to and the mark beside it is
 /// the word for its OS — a WSL wears a mark of its own and reads *Linux (WSL)*,
 /// which is what tells it from the Windows it shares a hostname with, and the
-/// case a cluster of two rows is drawn for. *This device* is what
+/// case a cluster of two tabs is drawn for. *This device* is what
 /// marks which of them is this machine, and it is what stands where a member's
-/// row carries its **Unlink**: there is nothing to unlink this machine from
+/// tab carries its **Unlink**: there is nothing to unlink this machine from
 /// itself.
 ///
 /// A member the last dial found nothing at is dimmed and reads *unreachable*,
-/// which is the one other way a member's row is drawn — and its Unlink works
+/// which is the one other way a member's tab is drawn — and its Unlink works
 /// exactly as any other's, a machine that is never coming back being most of
 /// what the press is for.
 ///
-/// **And under the rows, the one thing on this pane that is configured rather
+/// **And under the strip, the one thing on this pane that is configured rather
 /// than read**: Add, against an address somebody types. Everything else here is
 /// the machine read again — which is what makes the box worth marking out, and
-/// why it stands below the list rather than among it.
+/// why it stands below the cluster rather than among it.
 ///
-/// **The asking is this component's**, rather than each row's, for the reason
+/// **The asking is this component's**, rather than each tab's, for the reason
 /// the Repos pane keeps it above its list: the card names the device it is
-/// about, and one card over a list is one thing on the page at a time. The
+/// about, and one card over a pane is one thing on the page at a time. The
 /// device a press asked about is held here and given to it.
 function Devices(props: {
-  /// What a press on this device's own Annex's row does — see [`List`].
+  /// Which device's tab the path names, or `null` where it names none — see
+  /// [`Cluster`], which is what resolves it against what is linked.
+  showing: string | null;
+  /// And turning to a tab.
+  show: (device: string) => void;
+  /// What the link on this device's own Annex's tab does — see [`Cluster`].
   components?: () => void;
 }): JSX.Element {
   const devices = useDevices();
 
   // The device a press on Unlink asked about, while the card asking is up — or
-  // `null` while none is. The whole row rather than its id: the card names it,
-  // and the press is made from the card rather than from the row.
+  // `null` while none is. The whole identity rather than its id: the card names
+  // it, and the press is made from the card rather than from the tab.
   const [asking, setAsking] = createSignal<DeviceIdentity | null>(null);
 
   const queries = useQueryClient();
 
   // And the press itself, which answers with the section read again — so the
-  // row goes out of this answer rather than out of a second request, the way
+  // tab goes out of this answer rather than out of a second request, the way
   // Add and Cancel below are answered.
   const drop = useMutation(() => ({
     mutationFn: (device: string) => unlinkDevice(device),
@@ -365,7 +391,7 @@ function Devices(props: {
   const update = useThisUpdate(devices);
 
   // The member a press on Update asked about, while the card asking is up —
-  // or `null` while none is. Its id rather than its row, so the card names
+  // or `null` while none is. Its id rather than its reading, so the card names
   // the sessions running there as the section read again says them.
   const [updatingAsked, setUpdatingAsked] = createSignal<string | null>(null);
 
@@ -376,7 +402,7 @@ function Devices(props: {
     );
 
   // And the press itself, answered with the section read again: *updating…*
-  // from that answer, or the line saying why not on the member's row.
+  // from that answer, or the line saying why not on the member's tab.
   const tell = useMutation(() => ({
     mutationFn: (device: string) => updateMember(device),
     onSuccess: (reading: DevicesView) =>
@@ -406,7 +432,7 @@ function Devices(props: {
           <Empty>Reading the devices…</Empty>
         </Match>
         {/* A read failing while this device's own Update is going is the
-            server going away to be relaunched, which the row says rather than
+            server going away to be relaunched, which the tab says rather than
             the failure: *restarting…* until the new one answers. */}
         <Match
           when={
@@ -416,8 +442,10 @@ function Devices(props: {
           }
         >
           {(here) => (
-            <List
+            <Cluster
               of={here()}
+              showing={props.showing}
+              show={props.show}
               restarting
               unlink={setAsking}
               unlinking={drop.isPending}
@@ -432,8 +460,10 @@ function Devices(props: {
         </Match>
         <Match when={devices.data}>
           {(here) => (
-            <List
+            <Cluster
               of={here()}
+              showing={props.showing}
+              show={props.show}
               update={update.ask}
               updating={update.press.isPending}
               updateMember={askUpdate}
@@ -464,9 +494,9 @@ function Devices(props: {
         </ErrorLine>
       </Show>
 
-      {/* And what is out there rather than in the cluster, between the rows and
-          the box: a press here needs nothing typed, and the box below is what is
-          left for the devices a browse cannot reach. */}
+      {/* And what is out there rather than in the cluster, between the strip
+          and the box: a press here needs nothing typed, and the box below is
+          what is left for the devices a browse cannot reach. */}
       <Discovered />
 
       <Add />
@@ -505,11 +535,11 @@ function Devices(props: {
 }
 
 /// This device's own Update, as both places that offer it press it: its
-/// Devices row, and the Update Notice's banner (ADR-0027, *A device updates
+/// Devices tab, and the Update Notice's banner (ADR-0027, *A device updates
 /// itself*). One press each, and the same card in front of either — the one
 /// asking *Update wolf?* with the release and the sessions running here.
 ///
-/// The press answers with the Devices section read again, so the row reads
+/// The press answers with the Devices section read again, so the tab reads
 /// *updating…* from that answer and is then polled through the restart — see
 /// [`useDevices`]. `card` is drawn wherever the press is offered; it is up
 /// only between a press and the answer to it.
@@ -565,8 +595,8 @@ export function useThisUpdate(devices: ReturnType<typeof useDevices>) {
 }
 
 /// **Update all**, as the Update Notice's banner presses it: every member
-/// whose row offers Update, told at once, and this device last where its own
-/// row offers it (ADR-0027, *Members first, this device last*). The server
+/// whose tab offers Update, told at once, and this device last where its own
+/// tab offers it (ADR-0027, *Members first, this device last*). The server
 /// runs it to its end, so the page that pressed can close.
 ///
 /// Offered where it would update a member — with none, it would be this
@@ -674,15 +704,15 @@ function updateWhy(
   return `${onto}, and ${sessions} will be stopped and resumed.`;
 }
 
-/// What a press on the Devices list is answered with before anything has
+/// What a press on a device's tab is answered with before anything has
 /// happened: the question naming the act and the device, one sentence of what
 /// it does, and the two ways out. Unlink asks it, and Update on this device's
-/// own row.
+/// own tab.
 ///
-/// The device is named on the card because the list it was pressed in is behind
+/// The device is named on the card because the tab it was pressed on is behind
 /// it — the shape the Repos pane's confirm takes, for its reason: a card reading
-/// *Unlink this device?* over a list of them would be asking about whichever row
-/// the human remembers pressing.
+/// *Unlink this device?* over a strip of them would be asking about whichever
+/// tab the human remembers pressing.
 ///
 /// And the sentence under the name is what makes each press different from
 /// every other in the app: an Unlink is not this device's own half of a link
@@ -719,8 +749,8 @@ function Confirm(props: {
       <p class={styles.confirmingWhy}>{props.why}</p>
       <div class={styles.confirmingOut}>
         {/* Both classes, as every confirm pair in the app carries them: the
-            global one is the paint, and the module's is what the row stands the
-            filled press out of. */}
+            global one is the paint, and the module's is what the card stands
+            the filled press out of. */}
         <button
           type="button"
           class={`${styles.secondary!} secondary`}
@@ -736,124 +766,207 @@ function Confirm(props: {
   );
 }
 
-/// The list: this device first, then a row apiece for the devices linked to it,
-/// and last the joins this one has asked for and not been answered on.
+/// The cluster: a strip holding a tab per device, and under it the tab that is
+/// showing — this device's first, then a tab apiece for the devices linked to
+/// it, and last the joins this one has asked for and not been answered on.
 ///
-/// This device leads rather than being sorted among them — it is the row
-/// somebody opening this pane is looking for, and it is the only one read off
-/// the machine the page is served from. The members follow in the order the
-/// reading gives them, which is by the name each is shown under.
+/// **This device's tab leads** rather than being sorted among them — it is the
+/// tab somebody opening this pane is looking for, and the only one read off the
+/// machine the page is served from. The members follow in the order the reading
+/// gives them, which is by the name each is shown under. Each tab is labelled
+/// with the hostname and the mark for its OS, the mark being what tells a
+/// Windows machine from the WSL that answers to the same hostname.
 ///
-/// The pending rows come last, under the box that made them: they are not
-/// devices — nothing has been agreed — so they sit below the cluster rather than
-/// inside it, where the eye goes after pressing Add.
+/// **Tabs are buttons that say which they are**, carrying `aria-pressed` — the
+/// way the Code pane's tab strip and the Output pane's Transcript/Screen switch
+/// are written, rather than an ARIA tablist. They are all always there,
+/// `aria-pressed` is the one word that says which is showing, and what each one
+/// does is show something that is already read.
 ///
-/// **This device's row is the one without an Unlink**, which is why the press is
-/// given to the members alone rather than to [`Row`] for every row to decide:
-/// there is nothing to unlink this machine from itself, and a row that has no
-/// press is a row that is handed none.
+/// **One shape always**: the strip is drawn where nothing is linked too, as one
+/// tab. A flat list that grew tabs at the second device was turned down as two
+/// shapes for one thing — and linking is reached from this pane on a device that
+/// has never linked.
 ///
-/// **And an Annex's row has none either, nor its Keeper's on the Annex**
+/// **Which tab is showing is read off the path**, the way the settings' own
+/// openings are: the child segment is resolved against the members and this
+/// device here, and one naming no device of this cluster shows this device's
+/// with the URL left exactly as it was — a URL is a record of what was picked
+/// rather than a promise that it is still there.
+///
+/// **This device's tab is the one without an Unlink**, which is why the press is
+/// given to the members alone rather than to [`Reading`] for every tab to
+/// decide: there is nothing to unlink this machine from itself, and a tab that
+/// has no press is a tab that is handed none.
+///
+/// **And an Annex's tab has none either, nor its Keeper's on the Annex**
 /// (ADR-0024, *The Keeper's Join*): the membership is the Keeper's, and the
-/// server refuses the press on both. An Annex's row says whose it is instead —
+/// server refuses the press on both. An Annex's tab says whose it is instead —
 /// see [`keeperOf`].
-function List(props: {
+///
+/// The pending joins stay under the strip rather than on a tab of their own —
+/// they are not devices, nothing having been agreed — and they move behind the
+/// **+** with the rest of the linking.
+function Cluster(props: {
   of: DevicesView;
+  /// Which device's tab the path names, or `null` where it names none.
+  showing: string | null;
+  /// And turning to a tab, which is the whole of what pressing one does.
+  show: (device: string) => void;
   /// Whether this device's server has stopped answering mid-Update, which its
-  /// row reads as *restarting…* — see [`Devices`].
+  /// tab reads as *restarting…* — see [`Devices`].
   restarting?: boolean;
-  /// What Update on this device's own row does, where it is drawn.
+  /// What Update on this device's own tab does, where it is drawn.
   update?: () => void;
   /// And whether that press is going through.
   updating?: boolean;
-  /// What Update on a member's row asks about, where a row offers one —
+  /// What Update on a member's tab asks about, where a tab offers one —
   /// see [`offeredMemberUpdate`].
   updateMember?: (member: LinkedDevice) => void;
   /// And whether a member's is going through, which greys the presses on
-  /// the members' rows while it is.
+  /// the members' tabs while it is.
   telling?: boolean;
-  /// What a press on a member's row asks about, which is the whole of what a
-  /// row does with one: the card above this list is what acts.
+  /// What a press on a member's tab asks about, which is the whole of what a
+  /// tab does with one: the card above this pane is what acts.
   unlink: (device: DeviceIdentity) => void;
-  /// And whether one is going through, which greys every press on the list
-  /// while it is: the list is about to be read again and a second press would
-  /// be about the list before it.
+  /// And whether one is going through, which greys every press on the cluster
+  /// while it is: the reading is about to be made again and a second press
+  /// would be about the reading before it.
   unlinking: boolean;
-  /// What a press on this device's own Annex's row does: open the Components
-  /// pane, where the box is kept. An Annex of another device's has none.
+  /// What the link on this device's own Annex's tab does: open the Components
+  /// pane, where the box is kept. An Annex of another device's draws no link.
   components?: () => void;
 }): JSX.Element {
-  return (
-    <ul class={styles.list}>
-      <Row
-        of={props.of.this}
-        here
-        differs={false}
-        newer={props.of.this_update_available !== null}
-        install={props.of.this_install}
-        progress={progress(props.of, props.restarting ?? false)}
-        update={
-          offeredUpdate(props.of) && !props.restarting
-            ? props.update
-            : undefined
-        }
-        unlinking={props.updating}
-        failed={props.of.this_update_trouble}
-        trouble={props.of.annex_trouble}
-        keeper={keeperOf(props.of, props.of.this)}
-      />
+  /// Every tab there is, in the order the strip draws them: this device, then
+  /// the members as the reading gives them.
+  const tabs = (): DeviceIdentity[] => [
+    props.of.this,
+    ...props.of.members.map((member) => member.identity),
+  ];
 
-      <For each={props.of.members}>
-        {(member: LinkedDevice) => (
-          <Row
-            of={member.identity}
-            unreachable={!member.reachable}
-            differs={differs(props.of, member.identity)}
-            newer={member.update_available}
-            install={
-              member.identity.kept_by === null
-                ? (member.identity.install ?? undefined)
-                : undefined
-            }
-            who={member.identity.name}
-            note={memberNote(props.of, member)}
-            progress={memberProgress(member)}
+  /// And which of them is showing: the device the path names, where this
+  /// cluster holds one under that id, and this device's otherwise.
+  const showing = (): string => {
+    const want = props.showing;
+
+    return want !== null && tabs().some((tab) => tab.device === want)
+      ? want
+      : props.of.this.device;
+  };
+
+  /// The member whose tab is showing, or `undefined` where it is this
+  /// device's own.
+  const member = (): LinkedDevice | undefined =>
+    props.of.members.find((one) => one.identity.device === showing());
+
+  return (
+    <>
+      <div
+        class={styles.strip}
+        role="group"
+        aria-label="The devices of this cluster"
+      >
+        <For each={tabs()}>
+          {(tab: DeviceIdentity) => (
+            <button
+              type="button"
+              class={styles.tab}
+              aria-pressed={showing() === tab.device}
+              onClick={() => props.show(tab.device)}
+            >
+              {/* The mark, which is the half of the label that tells a Windows
+                  machine from the WSL answering to the same hostname. */}
+              <Icon of={osIcon(tab.os)} label={tab.os} class={styles.tabMark} />
+              <span class={styles.tabName}>{tab.name}</span>
+            </button>
+          )}
+        </For>
+      </div>
+
+      {/* Keyed on the member, the way the list it replaces keyed its rows: the
+          reading is merged by device id, so a device whose reading did not
+          change is the same object and the body under the strip is left
+          standing. */}
+      <Show
+        when={member()}
+        keyed
+        fallback={
+          <Reading
+            of={props.of.this}
+            here
+            differs={false}
+            newer={props.of.this_update_available !== null}
+            install={props.of.this_install}
+            progress={progress(props.of, props.restarting ?? false)}
             update={
-              props.updateMember && offeredMemberUpdate(member)
-                ? () => props.updateMember?.(member)
+              offeredUpdate(props.of) && !props.restarting
+                ? props.update
                 : undefined
             }
-            trouble={member.trouble}
-            keeper={keeperOf(props.of, member.identity)}
-            open={
-              member.identity.kept_by === props.of.this.device
+            unlinking={props.updating}
+            failed={props.of.this_update_trouble}
+            trouble={props.of.annex_trouble}
+            keeper={keeperOf(props.of, props.of.this)}
+          />
+        }
+      >
+        {(one: LinkedDevice) => (
+          <Reading
+            of={one.identity}
+            unreachable={!one.reachable}
+            differs={differs(props.of, one.identity)}
+            newer={one.update_available}
+            install={
+              one.identity.kept_by === null
+                ? (one.identity.install ?? undefined)
+                : undefined
+            }
+            who={one.identity.name}
+            note={memberNote(props.of, one)}
+            progress={memberProgress(one)}
+            update={
+              props.updateMember && offeredMemberUpdate(one)
+                ? () => props.updateMember?.(one)
+                : undefined
+            }
+            trouble={one.trouble}
+            keeper={keeperOf(props.of, one.identity)}
+            components={
+              one.identity.kept_by === props.of.this.device
                 ? props.components
                 : undefined
             }
             unlink={
-              unlinkable(props.of, member.identity)
-                ? () => props.unlink(member.identity)
+              unlinkable(props.of, one.identity)
+                ? () => props.unlink(one.identity)
                 : undefined
             }
             unlinking={props.unlinking || props.telling}
           />
         )}
-      </For>
+      </Show>
 
-      <For each={props.of.pending}>
-        {(join: PendingJoin) => (
-          // This device's own fingerprint rather than the far end's, and that is
-          // the whole point of it: the modal on the other machine draws the same
-          // string, and the two are there for one person reading a phone and
-          // another reading a screen to compare by eye.
-          <Waiting on={join} fingerprint={props.of.this.fingerprint} />
-        )}
-      </For>
-    </ul>
+      {/* And the joins waiting to be answered, under the tab showing. Drawn
+          only where there are any: an empty list is air under the body rather
+          than a list of nothing. */}
+      <Show when={props.of.pending.length > 0}>
+        <ul class={styles.list}>
+          <For each={props.of.pending}>
+            {(join: PendingJoin) => (
+              // This device's own fingerprint rather than the far end's, and
+              // that is the whole point of it: the modal on the other machine
+              // draws the same string, and the two are there for one person
+              // reading a phone and another reading a screen to compare by eye.
+              <Waiting on={join} fingerprint={props.of.this.fingerprint} />
+            )}
+          </For>
+        </ul>
+      </Show>
+    </>
   );
 }
 
-/// The line a member's row says about updating it where it can't say how by
+/// The line a member's tab says about updating it where it can't say how by
 /// hand: an Annex follows its Keeper, which re-pins it to its own release at
 /// every start, and a member from before the install kind was said can't be
 /// updated from here — said only once a newer release exists for it.
@@ -874,7 +987,7 @@ function memberNote(list: DevicesView, member: LinkedDevice): string | null {
   return null;
 }
 
-/// Whether a member's row is offered an Unlink: not an Annex's, and not
+/// Whether a member's tab is offered an Unlink: not an Annex's, and not
 /// the Keeper's on its own Annex.
 function unlinkable(list: DevicesView, of: DeviceIdentity): boolean {
   return of.kept_by === null && of.device !== list.this.kept_by;
@@ -884,7 +997,7 @@ function unlinkable(list: DevicesView, of: DeviceIdentity): boolean {
 /// server's `InstallKind::updates_itself`.
 const UPDATES_ITSELF: InstallKind[] = ["AppImage", "MacApp", "WindowsInstall"];
 
-/// Whether this device's own row is offered Update: an install that updates
+/// Whether this device's own tab is offered Update: an install that updates
 /// itself, behind the latest stable release, and no Update already going.
 function offeredUpdate(list: DevicesView): boolean {
   return (
@@ -894,7 +1007,7 @@ function offeredUpdate(list: DevicesView): boolean {
   );
 }
 
-/// Whether a member's row is offered Update, as this device's own is (see
+/// Whether a member's tab is offered Update, as this device's own is (see
 /// [`offeredUpdate`]): an install that updates itself, behind the latest
 /// stable release, answering, and no Update already going. Never an Annex's,
 /// which follows its Keeper.
@@ -911,7 +1024,7 @@ function offeredMemberUpdate(member: LinkedDevice): boolean {
   );
 }
 
-/// The word a member's row reads while an Update pressed here goes:
+/// The word a member's tab reads while an Update pressed here goes:
 /// *updating…*, with how much is down once its app has said, and
 /// *restarting…* once it has gone quiet — which this device's server says,
 /// being still up. `null` while none is going.
@@ -924,7 +1037,7 @@ function memberProgress(member: LinkedDevice): string | null {
   return percent === null ? "updating…" : `updating… ${percent}%`;
 }
 
-/// The word this device's row reads while its Update goes (ADR-0027):
+/// The word this device's tab reads while its Update goes (ADR-0027):
 /// *updating…* from the press, with how much is down once the app has said,
 /// and *restarting…* once its server has stopped answering — the viewer's
 /// word, the server that would say it being the one that has gone. `null`
@@ -950,54 +1063,62 @@ function differs(list: DevicesView, of: DeviceIdentity): boolean {
   );
 }
 
-/// One row: the OS mark, the name, the release it runs, and every address a
-/// peer could reach that device on — with *this device* beside the name on the
-/// one that is this machine.
+/// One tab's body: the OS mark, the name, the release it runs, and every
+/// address a peer could reach that device on — with *this device* beside the
+/// name on the one that is this machine.
 ///
-/// One component for both because they are one thing drawn: what the pane shows
-/// of a device is the same three facts whether it is this one or another, and
-/// the answer behind them is the same shape either way. What differs is only
+/// One component for every tab because they are one thing drawn: what the pane
+/// shows of a device is the same three facts whether it is this one or another,
+/// and the answer behind them is the same shape either way. What differs is only
 /// where it was read — this machine now, or the far end at the last exchange.
+///
+/// **Everything the row it replaces held**, the mark and the name among it: the
+/// strip above carries a mark of its own so that two machines of one hostname
+/// are told apart on the strip, and the body is the whole reading of the device
+/// whichever way somebody got to it.
 ///
 /// The addresses are drawn only where there are any. A device on neither a
 /// tailnet nor a network answers with none, which is an answer rather than a
 /// failure — it still has a name and a mark, and an empty line under them would
 /// say something went wrong.
 ///
-/// *unreachable* stands where *this device* stands on the row above, and dims
-/// the whole of the row with it: the two are the same kind of thing said, a fact
-/// about the row rather than something to press. Everything about the device
-/// stays drawn — the mark, the name and the addresses — because none of it has
-/// stopped being true, and the row is where the Unlink is pressed.
+/// *unreachable* stands where *this device* stands on the tab above, and dims
+/// the whole of the body with it: the two are the same kind of thing said, a
+/// fact about the device rather than something to press. Everything about the
+/// device stays drawn — the mark, the name and the addresses — because none of
+/// it has stopped being true, and this is where the Unlink is pressed.
 ///
 /// **And the Unlink is drawn wherever one was given**, which is every member's
-/// row but an Annex's and its Keeper's on the Annex: this device's row has
-/// none, there being nothing to unlink this machine from itself. A dimmed row's press is drawn exactly as a live
-/// one's and works exactly as one — the machine that is never coming back is
-/// most of what an Unlink is for, and a press that greyed itself out on the one
-/// row somebody needs it on would be the feature refusing its own case.
+/// tab but an Annex's and its Keeper's on the Annex: this device's tab has
+/// none, there being nothing to unlink this machine from itself. A dimmed tab's
+/// press is drawn exactly as a live one's and works exactly as one — the
+/// machine that is never coming back is most of what an Unlink is for, and a
+/// press that greyed itself out on the one device somebody needs it on would be
+/// the feature refusing its own case.
 ///
 /// **The release is drawn in a colour of its own where it differs from this
 /// device's**, with no word beside it: the number is what says it, and the
 /// colour is what makes the eye find it (ADR-0027, *Seeing versions*). And a
-/// row behind the latest stable release reads *update available* where
+/// device behind the latest stable release reads *update available* where
 /// *unreachable* stands, set as that word is — the server's verdict, out of
-/// the Update Notice's own check, so a row is never tagged with the check off.
+/// the Update Notice's own check, so a tab is never tagged with the check off.
 ///
-/// **And every row says how to update it by hand** where its install can't
+/// **And every tab says how to update it by hand** where its install can't
 /// update itself, a member's naming the member — and an Annex's says it
 /// follows its Keeper instead, and a member too old to say its install says it
 /// can't be updated from here once a newer release exists: see [`memberNote`].
 ///
-/// **And this device's own row carries Update** where its install updates
+/// **And this device's own tab carries Update** where its install updates
 /// itself and a newer stable release exists (ADR-0027, *A device updates
 /// itself*): *updating…* then stands where *update available* did, and
 /// *restarting…* once the server has gone — see [`progress`].
 ///
-/// **And this device's own Annex's row is pressed whole**, opening the
-/// Components pane where the box is kept. On any other device the same row has
-/// no press: Components is the Keeper's.
-function Row(props: {
+/// **And this device's own Annex's tab reaches the Components pane by a link in
+/// here.** Its row was pressed whole to open that pane; a press on a tab is
+/// what turns to the tab, so the way through is a line of the body with
+/// **Components** as a link in it. On any other device the same tab draws no
+/// such line: Components is the Keeper's.
+function Reading(props: {
   of: DeviceIdentity;
   here?: boolean;
   unreachable?: boolean;
@@ -1008,54 +1129,42 @@ function Row(props: {
   /// And what it was installed as: an install that can't update itself says
   /// how to update it by hand — see [`ByHand`].
   install?: InstallKind;
-  /// And what that line calls the device: *this device* on its own row, and
+  /// And what that line calls the device: *this device* on its own tab, and
   /// a member's name on the member's.
   who?: string;
   /// And a member's line about updating it where there is no by-hand line to
   /// draw — see [`memberNote`].
   note?: string | null;
   /// And the word for its Update while one is going, on this device's own
-  /// row — see [`progress`]. Drawn where *update available* stands, in place
+  /// tab — see [`progress`]. Drawn where *update available* stands, in place
   /// of it.
   progress?: string | null;
-  /// And what Update does, where this row is offered one.
+  /// And what Update does, where this tab is offered one.
   update?: () => void;
   /// And why this device's last Update didn't take it onto the release, on
-  /// this device's own row — drawn under the addresses as the server said it.
+  /// this device's own tab — drawn under the addresses as the server said it.
   /// No rollback (ADR-0027): the line stands until a press or a higher
   /// release.
   failed?: string | null;
-  /// And why its box would not come up, on a Keeper's row for its own Annex
+  /// And why its box would not come up, on a Keeper's tab for its own Annex
   /// that would not — drawn under the addresses, as the server said it. On
-  /// the Keeper's own row where the Annex has no row yet to carry it.
+  /// the Keeper's own tab where the Annex has no tab yet to carry it.
   trouble?: string | null;
   /// Whose Annex this is, where it is one — see [`keeperOf`].
   keeper?: string | null;
-  /// What pressing the row itself does, where it opens something: this
-  /// device's own Annex's row opens the Components pane.
-  open?: () => void;
-  /// What a press asks about, where this row has one to press.
+  /// What the **Components** link in this body opens, where there is one to
+  /// draw: this device's own Annex's tab carries the line, and no other tab
+  /// does.
+  components?: () => void;
+  /// What a press asks about, where this tab has one to press.
   unlink?: () => void;
   /// And whether one is already going through.
   unlinking?: boolean;
 }): JSX.Element {
   return (
-    <li
+    <div
       class={styles.device}
-      classList={{
-        [styles.unreachable!]: props.unreachable,
-        [styles.opens!]: props.open !== undefined,
-      }}
-      role={props.open ? "button" : undefined}
-      tabindex={props.open ? 0 : undefined}
-      onClick={() => props.open?.()}
-      onKeyDown={(event) => {
-        // What a button would have done for nothing: Enter and Space press it.
-        if (props.open && (event.key === "Enter" || event.key === " ")) {
-          event.preventDefault();
-          props.open();
-        }
-      }}
+      classList={{ [styles.unreachable!]: props.unreachable }}
     >
       <Icon of={osIcon(props.of.os)} label={props.of.os} class={styles.os} />
 
@@ -1123,6 +1232,23 @@ function Row(props: {
         <Show when={props.trouble}>
           {(trouble) => <p class={styles.trouble}>{trouble()}</p>}
         </Show>
+
+        {/* And the way through to where this Annex is kept, on its Keeper's
+            copy of its tab and nowhere else. A line of the body rather than a
+            press on the tab, a press on a tab being what turns to it. */}
+        <Show when={props.components !== undefined}>
+          <p class={styles.kept}>
+            This annex is kept in{" "}
+            <button
+              type="button"
+              class={styles.through}
+              onClick={() => props.components?.()}
+            >
+              Components
+            </button>
+            .
+          </p>
+        </Show>
       </div>
 
       <Show when={props.update} keyed>
@@ -1150,16 +1276,16 @@ function Row(props: {
           </button>
         )}
       </Show>
-    </li>
+    </div>
   );
 }
 
 /// How to update an install that can't update itself, under its addresses —
 /// and nothing for the three that can (ADR-0027, *A device updates itself*).
-/// The same line on a member's row as on this device's, naming the member.
+/// The same line on a member's tab as on this device's, naming the member.
 ///
 /// **Drawn whether or not *update available* is**, because it says what this
-/// install is as much as what to do: the row of an up-to-date NixOS host is
+/// install is as much as what to do: the tab of an up-to-date NixOS host is
 /// where somebody finds out how the next release will reach it. Nothing is
 /// ever attempted on these, so there is no press beside the line.
 function ByHand(props: { install: InstallKind; who: string }): JSX.Element {
@@ -1211,7 +1337,8 @@ function ByHand(props: { install: InstallKind; who: string }): JSX.Element {
 ///
 /// **Members are not here**, nor is this device, nor is one a press has already
 /// been made on — the server leaves all three out, so a device that has just been
-/// pressed moves from this list to the rows above rather than being drawn twice.
+/// pressed moves from this list to the strip above rather than being drawn
+/// twice.
 ///
 /// **The press is this component's rather than each row's**, for the reason the
 /// asking above the cluster's list is that component's: one thing on the page at
@@ -1291,7 +1418,7 @@ function Discovered(): JSX.Element {
 /// One device heard of: the mark for its OS, the name, where it was found, and
 /// the press that links it.
 ///
-/// Drawn as the rows above it are, because it is the same three facts said — a
+/// Drawn as a device's own body is, because it is the same three facts said — a
 /// name, a mark and the addresses under them. What is different is the word
 /// beside the name, which stands where *this device* and *unreachable* stand on
 /// those: where this device was heard, which is a fact about the row rather than
@@ -1363,8 +1490,8 @@ function where(device: DiscoveredDevice): string {
 /// **A row that is not a device.** It wears no OS mark and lists no addresses,
 /// because nothing has been agreed: what is known is that somebody typed an
 /// address, something answered, and a human over there has been asked. The
-/// glass stands where an OS mark stands on the rows above — the one thing this
-/// row has to say is that it is waiting.
+/// glass stands where an OS mark stands on a device's own body — the one thing
+/// this row has to say is that it is waiting.
 ///
 /// **The fingerprint is this device's own.** The modal on the far end draws the
 /// same string, and the pair exists to be read aloud between two people at two

@@ -25,6 +25,6 @@ Roadmap stage: [01: The Devices section](docs/roadmaps/devices-section/01-the-de
 ## Tasks
 
 - [x] 01: The section, holding the list as it is — [details](01-the-section-holding-the-list.md)
-- [ ] 02: The rows become tabs — [details](02-the-rows-become-tabs.md)
+- [x] 02: The rows become tabs — [details](02-the-rows-become-tabs.md)
 - [ ] 03: Linking behind the +, and a pending join as a tab — [details](03-linking-behind-the-plus.md)
 - [ ] 04: The terms — [details](04-the-terms.md)
