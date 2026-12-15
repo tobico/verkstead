@@ -14,9 +14,11 @@ registry of that machine's paths, Components is its install wizard, and a
 Plugin's pane draws its own disk. The decisions and their why are in
 [ADR-0033](../../adr/0033-a-setting-is-the-clusters-or-the-devices.md), which
 amends ADR-0020 and ADR-0024 and extends ADR-0028; CONTEXT.md carries a pointer
-on each of the terms it changes — **Devices**, **Remote Access**, **Sandbox
-Configuration** and **Memory Ceiling** — and the stage that makes each true
-rewrites the term.
+on each of the six terms it changes — **Devices**, **Remote Access**, **Sandbox
+Configuration**, **Memory Ceiling**, **Resolution strategy** and **Place on the
+server** — and the stage that makes each true rewrites the term.
+`docs/design/verkstead.md` has a sentence of its own to rewrite, where it says
+the Memory Ceiling is part of the settings page's Sandbox section.
 
 Each stage is one feature: one branch, one review unit. Task chunkings inside
 the briefs are provisional — re-grounded against the codebase when the stage

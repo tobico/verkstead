@@ -5611,6 +5611,14 @@ being no settle left to read it off — says on its Timeline which Stages won't
 start by themselves now and that *Continue a roadmap* starts them: the waiting it
 said a moment ago is no longer true. See ADR-0021, *What
 starts, and how many*.
+**Becoming part of the device's tab**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): how
+many is asked on that device's tab of the **Devices** section, beside its
+**Memory Ceiling**, both numbers with it — *how much of this machine does
+Verkstead help itself to* being the one question they answer — and still each
+device's own figure. An **Annex**'s tab draws them as its **Keeper**'s, which
+is what is copied into the box at every boot. The `devices-section` roadmap
+lands it.
 _Avoid_: slot, seat, quota, capacity, concurrency limit, the roadmap's place
 (that is the other limit, counted off the record rather than off what runs)
 
@@ -6507,6 +6515,13 @@ whole of the answer about any of them. A Repo could once be given one of its
 own, from its own settings pane; an override no settings page draws would be a
 Repo rebasing with nowhere to read why, so the file is where this is asked and
 the only place, and the **Git** section of the settings is where it is picked.
+**Becoming the cluster's, out of the file**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): a
+**Replicated record** under ADR-0028's rules, the `conflict_resolution:` key
+taken up once and dropped the way the Instructions' was, so a save on any
+device is what every device's next resolution obeys and an absent record is
+what means merge. The `devices-section` roadmap lands it; what stands above is
+the setting as it is.
 _Avoid_: merge strategy, conflict policy, force push setting
 
 **Rescue**:

@@ -76,11 +76,14 @@ no longer disagree.
      the take-up stays dropped.
    - A cluster's Annex obeys a save made on its Keeper, and one made on any
      other device of the cluster.
-6. **Docs** — CONTEXT.md checked for sentences that say these are a device's,
-   the **Annex** and **Keeper** terms rewritten where they list what a Keeper
-   copies in, and ADR-0024's *The Annex has no settings of its own* rewritten
-   to what is left of it (the Cleanup and at-once section notes in
-   `settings.rs` module docs too).
+6. **Docs** — the **Resolution strategy** term rewritten in CONTEXT.md,
+   replacing its *Becoming* pointer: it says the strategy lives in
+   `config.yaml` and that an absent key means merge, and after this stage an
+   absent *record* is what does. CONTEXT.md checked besides for sentences that
+   say these are a device's, the **Annex** and **Keeper** terms rewritten where
+   they list what a Keeper copies in, and ADR-0024's *The Annex has no settings
+   of its own* rewritten to what is left of it (the Cleanup and at-once section
+   notes in `settings.rs` module docs too).
 
 ## Re-verify at start
 

@@ -52,10 +52,12 @@ left holding the side-by-side switch alone.
 - **An unreachable member offers nothing to edit**: the tab draws the identity
   the membership last held and a line saying the device cannot be reached, the
   way a relayed page already fails (502 from the Relay, no retry).
-- This stage rewrites the **Sandbox Configuration** and **Memory Ceiling**
-  terms in CONTEXT.md, replacing the *Becoming* pointers, and the other places
-  that say "the settings page's Sandbox section" — the Smart App Control
-  reading among them.
+- This stage rewrites the **Sandbox Configuration**, **Memory Ceiling** and
+  **Place on the server** terms in CONTEXT.md, replacing the *Becoming*
+  pointers, and the other places that say "the settings page's Sandbox
+  section" — the Smart App Control reading among them, and
+  `docs/design/verkstead.md`, which says in so many words that the key is "the
+  **Memory Ceiling** part of the settings page's Sandbox section".
 
 ## Proposed tasks (provisional)
 
@@ -77,9 +79,11 @@ left holding the side-by-side switch alone.
 4. **The asleep member and the edges** — the unreachable tab's line, relayed
    refusals surfaced on the tab rather than retried, and the viewer suite
    covering a member tab read, a member save, and an unreachable member.
-5. **Docs** — **Sandbox Configuration** and **Memory Ceiling** rewritten in
-   CONTEXT.md; the wizard's and the priming's "Sandbox section" wording
-   checked.
+5. **Docs** — **Sandbox Configuration**, **Memory Ceiling** and **Place on the
+   server** rewritten in CONTEXT.md; the sentence in
+   `docs/design/verkstead.md` that puts the Memory Ceiling in the settings
+   page's Sandbox section rewritten with them; the wizard's and the priming's
+   "Sandbox section" wording checked.
 
 ## Re-verify at start
 
