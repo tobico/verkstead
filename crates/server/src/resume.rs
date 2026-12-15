@@ -949,6 +949,21 @@ enum MidTurn {
 /// resumes. The driver that hands a kill on has already asked whether the step
 /// landed: see [`crate::runner`], which hands it to [`crate::memory_kills`] only
 /// over a step that did not.
+///
+/// **And the one kill this reading gets wrong is the one that landed its step
+/// on the way out.** A session that got its commit in and was killed as it
+/// exited leaves a clean Worktree, a backlog with the next box still open, and
+/// a ceiling on its newest ending row — which is what the paragraph above
+/// reads as part way through. The driver never does that to itself, asking
+/// whether the step landed before it hands a kill on and moving to the next
+/// step over one that did, so what it takes is the server going down in the
+/// window between that kill and the next step's launch. The agent is then
+/// resumed and told to carry on with a step it has already committed while the
+/// driver waits for the next one's landing, and the run stops saying the
+/// session did not finish it — a press away rather than anything lost. Telling
+/// the two apart wants a fact nothing writes down: whether the killed session's
+/// step had landed, which is a column on the ending row rather than a question
+/// to ask here.
 async fn mid_turn(
     state: &AppState,
     conversation_id: i64,
