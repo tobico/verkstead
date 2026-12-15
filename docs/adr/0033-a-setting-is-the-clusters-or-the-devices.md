@@ -88,9 +88,9 @@ turned down.
   invariant the section buys: a fact about one machine lives on that machine's
   tab, and every setting about the work holds everywhere, whichever device it
   was set from. What stands outside it is named in the last decision below
-  rather than left to be discovered. So the Git
-  pane's conflict resolution, share on Done and ignored comments, and the
-  Cleanup pane's trim and delete, become **Replicated records** under
+  rather than left to be discovered. So the Git pane's conflict resolution,
+  share on Done and ignored comments, and the Cleanup pane's trim and delete,
+  become **Replicated records** under
   ADR-0028's rules — each device's `config.yaml` value taken up once the way
   the Instructions were, stamped older than any edit, the Device Id breaking
   ties. Keeping them device-local was turned down: nothing about a merge
@@ -161,6 +161,7 @@ section stays a section of its own: it is an install wizard, not a reading of
 a linked device. An Annex is still its Keeper's to make, boot and pin, still
 holds no Authors, Instructions or MCP servers of its own, and its Repos, its
 Members and its binds are still its own (ADR-0024) — what changes is that four
-of its work settings arrive as records rather than as a file written over it.
+of its work settings and the side-by-side switch arrive as records rather than
+as a file written over it.
 And a Verkstead in no cluster behaves as it did, one tab standing where its one
 device's sections stood.

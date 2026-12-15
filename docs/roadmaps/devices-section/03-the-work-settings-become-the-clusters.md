@@ -70,8 +70,8 @@ no longer disagree.
    values only when their own form changed, the Instructions pattern; viewer
    suite covering a stale page not writing back.
 5. **The Annex stops being copied to** — `Config::working_as` narrowed to the
-   at-once numbers, and the Annex reading the five off its records as it reads
-   the Instructions.
+   at-once numbers, and the Annex reading the four work settings and the
+   side-by-side switch off its records as it reads the Instructions.
    - A boot copies the numbers and nothing else, and a key already dropped by
      the take-up stays dropped.
    - A cluster's Annex obeys a save made on its Keeper, and one made on any
