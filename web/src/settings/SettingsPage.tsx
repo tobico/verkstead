@@ -9,6 +9,7 @@
 //! folded together they are sections of one pane, read down in the order a
 //! fresh install needs them: everything git is told first, because without the
 //! token and the author nothing a session does with a Repo can be pushed, then
+//! the devices this workbench is one of, then
 //! what a session's sandbox holds, then the one text every
 //! session is given, then the MCP servers a Conversation may attach, then how
 //! much of the machine Verkstead helps itself to, then what becomes of a
@@ -67,6 +68,7 @@ import { pathOf } from "../workbench/openings";
 import { AtOnceCard, AtOncePane } from "./AtOnce";
 import { CleanupCard, CleanupPane } from "./Cleanup";
 import { ComponentsCard, ComponentsPane, useComponents } from "./Components";
+import { DevicesCard, DevicesPane } from "./Devices";
 import { PluginSettingsPane } from "./PluginSettings";
 import { PluginsCard, PluginsPane } from "./Plugins";
 import { DesktopCard, DesktopPane } from "./Desktop";
@@ -79,6 +81,7 @@ import { bridge } from "./bridge";
 import {
   SETTINGS,
   WORDS,
+  deviceOpened,
   openingAt,
   opensPlugin,
   opensProfile,
@@ -124,6 +127,10 @@ export function panes(): JSX.Element {
       <Route path="/profiles/:profile" />
       {/* And a Plugin's settings pane, under the Plugins pane's word. */}
       <Route path="/plugins/:plugin" />
+      {/* And one device's tab of the Devices pane, under that pane's word for
+          the same reason: it is the same pane, asked about one of the things
+          on it. */}
+      <Route path="/devices/:device" />
     </>
   );
 }
@@ -280,7 +287,20 @@ function Settings(props: {
           open={props.opening === "git"}
           press={() => props.select("git")}
         />
-        {/* Under the git section and above the lists: what a session runs
+        {/* And the devices this workbench is one of, which is the third thing
+            read down this page: what Verkstead *is* before anything of what it
+            was told — one machine, or one of a cluster — and where linking
+            another is reached from. A section of its own rather than the third
+            section of Remote Access (ADR-0033), because the list has grown and
+            each device's own configuration is coming to its tab. See
+            `Devices.tsx`. */}
+        <DevicesCard
+          open={
+            props.opening === "devices" || deviceOpened(props.opening) !== null
+          }
+          press={() => props.select("devices")}
+        />
+        {/* Under it and above the lists: what a session runs
             inside beyond its own worktree — the build caches it is handed and the
             paths bound into its sandbox (see `Sandbox.tsx`). The other thing
             Verkstead itself was told rather than anything a Conversation is
@@ -442,7 +462,17 @@ function Details(props: {
         <CleanupPane back={props.back} />
       </Match>
       <Match when={props.opening === "remote"}>
-        <RemotePane
+        <RemotePane back={props.back} />
+      </Match>
+      {/* The word and a device's id are one pane: which tab is showing is read
+          off the path inside it, the way this page reads which pane is open off
+          its own. */}
+      <Match
+        when={
+          props.opening === "devices" || deviceOpened(props.opening) !== null
+        }
+      >
+        <DevicesPane
           back={props.back}
           components={() => props.select("components")}
         />

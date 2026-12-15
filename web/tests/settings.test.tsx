@@ -51,6 +51,7 @@ import type {
   ConflictResolution,
   ForgeToken,
   ConversationEntry,
+  DevicesView,
   Nudge,
   ProfileEntry,
   RepoEntry,
@@ -68,6 +69,7 @@ import { GitCard, GitPane } from "../src/settings/Git";
 import styles from "../src/settings/Git.module.css";
 import scopes from "../src/settings/scopes.module.css";
 import line from "../src/settings/SettingsCard.module.css";
+import devicesCard from "../src/settings/Devices.module.css";
 import instructions from "../src/settings/Instructions.module.css";
 import sandbox from "../src/settings/Sandbox.module.css";
 import {
@@ -84,6 +86,7 @@ import head from "../src/workbench/PaneHead.module.css";
 import { rowKey } from "../src/reaching";
 import notices from "../src/notices.module.css";
 import { SET_UP, drawn } from "./bench";
+import theDevices from "./fixtures/devices.json" with { type: "json" };
 import { json, serving, whenever } from "./serving";
 import { stream, streaming } from "./streaming";
 import { listenForNudges } from "../src/nudge";
@@ -132,6 +135,9 @@ const PROFILES = profiles as ProfileEntry[];
 const REPOS = repos as RepoEntry[];
 const FIRST_REPO = REPOS[0]!;
 const SIDEBAR = conversations as ConversationEntry[];
+/// This Verkstead with nothing linked to it, which is what the Devices card is
+/// drawn off here: what its line says is `devices.test.tsx`'s subject.
+const THE_DEVICES = theDevices as DevicesView;
 const UNSET = unset as SettingsView;
 const SAVED = saved as SettingsSaved;
 
@@ -1491,6 +1497,10 @@ function thePage(at = "/settings") {
     whenever("/api/ui/profiles", json(PROFILES)),
     whenever("/api/ui/repos", json(REPOS)),
     whenever("/api/ui/update", json("Current")),
+    // The Devices card is drawn off a read of its own, so the page needs one to
+    // draw it at all — what this file asks of it is where it stands, and what
+    // it says is `devices.test.tsx`'s.
+    whenever("/api/ui/devices", json(THE_DEVICES)),
     whenever("/api/ui/conversations", json(SIDEBAR)),
     whenever("/api/ui/conversations/archived", json(HIDING_ARCHIVED)),
     whenever("/api/ui/abandoned-roadmaps", json([])),
@@ -2148,22 +2158,35 @@ describe("the settings page", () => {
     ).toHaveLength(PROFILES.length);
   });
 
-  /// And the Sandbox straight under the Git section, where the Language
+  /// And the Sandbox under the Git section, where the Language
   /// support stood: the build caches and the binds are what a session runs
   /// inside beyond its own worktree, the other thing Verkstead itself was told
   /// rather than anything a Conversation is settled against. The Sandbox binds
   /// card that stood last, under the Repos, went into it, so there is one card
   /// for the two and nothing of them below the lists.
+  ///
+  /// **With the Devices card between them**, which is the slot the Sandbox
+  /// stood in: what Verkstead *is* — one machine, or one of a cluster — reads
+  /// before anything of what it was told (ADR-0033).
   it("draws the sandbox under the git section and above the repos", async () => {
     const { container } = thePage();
 
     const settings = panes(container)[1]!;
 
     const git = await drawn(settings, `.${styles.gitCard}`);
+    const devices = await drawn(settings, `.${devicesCard.devicesCard}`);
     const card = await drawn(settings, `.${sandbox.sandboxCard}`);
     const told = await drawn(settings, `.${instructions.instructionsCard}`);
     const repos = await drawn(settings, `.${repoList.reposCard}`);
 
+    expect(
+      git.compareDocumentPosition(devices) & Node.DOCUMENT_POSITION_FOLLOWING,
+      "the devices read third, straight under the git section",
+    ).toBeTruthy();
+    expect(
+      devices.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
+      "and the sandbox under them",
+    ).toBeTruthy();
     expect(
       git.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
