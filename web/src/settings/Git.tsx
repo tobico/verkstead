@@ -192,10 +192,15 @@ const TITLE = "Git";
 /// catch-up read on reconnect could never reach. There is no list in it for the
 /// key to match by — what the merge does here is leave the fields that did not
 /// change alone, and whatever is drawn from them with them.
+///
+/// **This device's own, whichever tab of the Devices section is open**: who a
+/// session commits as is the cluster's and has no device in it, so the call and
+/// the key are what they have always been — see `useSettings` in
+/// `PathEditor.tsx`, which is the read a device's tab makes of that device.
 function useGit() {
   return useReading(() => ({
     queryKey: ["settings"],
-    queryFn: loadSettings,
+    queryFn: () => loadSettings(null),
     freshness: { reconcile: "id" },
   }));
 }

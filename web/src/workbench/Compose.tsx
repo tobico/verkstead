@@ -315,7 +315,7 @@ function Compose(props: {
   // same reading the Attach menu's rows make, so the two agree.
   const settings = useReading(() => ({
     queryKey: ["settings"],
-    queryFn: loadSettings,
+    queryFn: () => loadSettings(null),
     enabled: servers().length > 0,
     freshness: { reconcile: "id" } as const,
   }));

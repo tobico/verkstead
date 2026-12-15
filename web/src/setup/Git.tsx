@@ -117,7 +117,7 @@ export function Git(): JSX.Element {
   // key, so the save's answer lands in one cache rather than two.
   const settings = useReading(() => ({
     queryKey: ["settings"],
-    queryFn: loadSettings,
+    queryFn: () => loadSettings(null),
     freshness: { reconcile: "id" },
   }));
 

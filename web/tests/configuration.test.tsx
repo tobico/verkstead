@@ -1,0 +1,438 @@
+//! What one device is configured as, on that device's tab of the **Devices**
+//! section — and which device the tab asked.
+//!
+//! **The first relayed settings read the viewer makes** (ADR-0033). A sandbox's
+//! binds, a Memory Ceiling and whether Smart App Control is on are each true of
+//! one machine, so a tab draws its own device's answer: this device's off this
+//! machine, a member's asked of that member over the hop under its Device Id.
+//! Which is what is asked here first — that two tabs opened in turn never show
+//! one reading twice, and that what went on the wire names the device whose tab
+//! it was.
+//!
+//! **And the two ways there is nothing to draw.** A member the last dial found
+//! nothing at is asked nothing at all: the tab says why, and the whole point is
+//! that no read goes out — a page spinning on a sleeping laptop is what the
+//! line exists instead of. A member that answered and refused is the other, and
+//! that one is said: the hop's own wording on the tab, asked once, because a
+//! relayed refusal is a verdict rather than a bad moment (see `retrying` in
+//! `src/api/client.ts`).
+//!
+//! The rest of the settings page is untouched beside it. The credentials,
+//! Cleanup, Scheduling and the Instructions are the cluster's work settings and
+//! have no device in them, so they go on reading this machine's however many
+//! tabs have been opened — which is asked here too, over the root Sandbox
+//! section drawn beside a member's tab.
+//!
+//! Both reads are fixtures the server's own tests wrote, so what a tab is fed
+//! here is the shape the endpoint really answers with — a member answering the
+//! very same shapes, the far end being this same viewer's namespace served over
+//! the Peer Listener.
+
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@solidjs/testing-library";
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
+import { createSignal, type JSX } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { retrying } from "../src/api/client";
+import type {
+  AppControl,
+  DevicesView,
+  LinkedDevice,
+  SettingsView,
+} from "../src/api/types";
+import notice from "../src/notices.module.css";
+import configuration from "../src/settings/Configuration.module.css";
+import { DevicesPane } from "../src/settings/Devices";
+import languages from "../src/settings/Languages.module.css";
+import { SandboxCard } from "../src/settings/Sandbox";
+import sandbox from "../src/settings/Sandbox.module.css";
+import card from "../src/settings/SettingsCard.module.css";
+import { askedFor, json, serving, whenever, type Answer } from "./serving";
+import devicesLinked from "./fixtures/devices-linked.json" with { type: "json" };
+import told from "./fixtures/settings.json" with { type: "json" };
+
+/// This device in a cluster of three: a Mac on a tailnet that answered the last
+/// dial, and a WSL that did not. Which is the pair every test here needs — one
+/// member to read over the hop, and one to read nothing of.
+const LINKED = devicesLinked as DevicesView;
+
+/// The member that is answering, and the one that is not.
+const LAPTOP = LINKED.members[0]!.identity;
+const ASLEEP = LINKED.members[1]!.identity;
+
+/// Where each of the three is asked for its settings: this device at the path
+/// it has always been asked at, and a member under its Device Id.
+///
+/// Written out rather than composed the way the client composes them, because
+/// the hop's path is exactly what is being asked about: a test that built the
+/// string the same way would pass on a client that built it wrong.
+const HERE = "/api/ui/settings";
+const THERE = `/api/ui/members/${LAPTOP.device}/settings`;
+const SLEEPING = `/api/ui/members/${ASLEEP.device}/settings`;
+
+/// Where each tab stands on the strip: this device's first, then the members in
+/// the order the reading gives them.
+///
+/// A tab is turned to by its place rather than by its hostname, because two
+/// devices of this cluster answer to *workbench* — which is the case the marks
+/// on the strip exist for, and so the one case a test must not resolve by the
+/// name either.
+const LAPTOP_TAB = 1;
+const ASLEEP_TAB = 2;
+
+/// What this machine is configured as, as the endpoint answers it.
+const TOLD = told as SettingsView;
+
+/// The same with an sccache the server did find, which no fixture carries: the
+/// routers they are written from run no sessions, so every one of them has
+/// compiles that nothing caches.
+function compiling(standing: SettingsView): SettingsView {
+  return {
+    ...standing,
+    languages: standing.languages.map((language) => ({
+      ...language,
+      compiling: language.compiling ? "Cached" : null,
+    })),
+  };
+}
+
+/// And with the machine's code-integrity state on it, which no fixture carries
+/// either: the routers that write them are a Linux's, and the setting is
+/// Windows' own.
+function guarded(
+  standing: SettingsView,
+  app_control: AppControl | null,
+): SettingsView {
+  return { ...standing, app_control };
+}
+
+/// And with every bind resolving, which is the ordinary machine: the fixture's
+/// own name directories that are not on whatever wrote it.
+function seen(standing: SettingsView): SettingsView {
+  return {
+    ...standing,
+    paths: {
+      binds: standing.paths.binds.map((entry) => ({
+        ...entry,
+        resolution: "Resolves" as const,
+      })),
+    },
+  };
+}
+
+/// A machine with nothing to say about any of them: an sccache found, every
+/// bind resolving, and no Smart App Control. What this device answers with in
+/// every test below, so that anything drawn under a tab came off the device
+/// whose tab it is.
+const QUIET = seen(compiling(guarded(TOLD, null)));
+
+/// And what the member answers with: Smart App Control enforcing, and no
+/// sccache where the server can see one — both of the things a tab reads, and
+/// neither of them this device's.
+const MEMBERS = guarded(TOLD, "Enforcing");
+
+/// The reading with the member that answers made a Windows box, which is what a
+/// machine with Smart App Control on is. The mark on its tab is drawn off this
+/// word, and a Mac reading *Smart App Control is enforcing* would be a fixture
+/// saying something no machine says.
+const WINDOWS: DevicesView = {
+  ...LINKED,
+  members: LINKED.members.map(
+    (member: LinkedDevice, which): LinkedDevice =>
+      which === 0
+        ? { ...member, identity: { ...member.identity, os: "Windows" } }
+        : member,
+  ),
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/// A server answering the membership and whatever settings a test says, each
+/// held for the path it belongs to: there is no order between the two reads a
+/// tab makes, and a test about one of them should not have to say when the
+/// other went out.
+function theMachine(list: DevicesView, ...answers: Array<Answer>) {
+  return serving(
+    whenever("/api/ui/devices", json(list)),
+    whenever("/api/ui/devices/discovered", json([])),
+    whenever(HERE, json(QUIET)),
+    ...answers,
+  );
+}
+
+/// The pane under the app's own retry rule rather than with retrying off,
+/// because that rule is half of what is asked here: a relayed refusal is made
+/// once rather than four times, and a client told never to retry would pass
+/// whatever the rule said.
+function mounting(what: () => JSX.Element) {
+  const queries = new QueryClient({
+    defaultOptions: {
+      queries: { retry: retrying },
+      mutations: { retry: false },
+    },
+  });
+
+  return render(() => (
+    <QueryClientProvider client={queries}>{what()}</QueryClientProvider>
+  ));
+}
+
+/// The pane, with which tab is showing held the way the settings page holds it:
+/// read off the path and handed in, a press on a tab being the navigation that
+/// changes it.
+function mountPane(showing: string | null = null) {
+  const [open, setOpen] = createSignal<string | null>(showing);
+
+  return mounting(() => (
+    <DevicesPane back={vi.fn()} showing={open()} show={setOpen} />
+  ));
+}
+
+/// The tabs on the strip, in the order it draws them — the ghost **+** at the
+/// end left out, as it is on the page: it turns to nothing and so carries no
+/// `aria-pressed`.
+function theTabs(): HTMLElement[] {
+  return within(
+    screen.getByRole("group", { name: "The devices of this cluster" }),
+  )
+    .getAllByRole("button")
+    .filter((press) => press.hasAttribute("aria-pressed"));
+}
+
+/// Turning to the tab standing at `which`, which is the whole of what a press
+/// on one does.
+async function turnTo(which: number): Promise<void> {
+  const tab = await waitFor(() => {
+    const tabs = theTabs();
+    expect(tabs).toHaveLength(LINKED.members.length + 1);
+    return tabs[which]!;
+  });
+
+  fireEvent.click(tab);
+}
+
+/// The Smart App Control line on the tab showing, or `null` where none is
+/// drawn.
+function appControl(container: ParentNode): string | null {
+  return (
+    container.querySelector<HTMLElement>(`.${configuration.appControl}`)
+      ?.textContent ?? null
+  );
+}
+
+/// And the build caches' own line, which is the other thing a tab reads off the
+/// settings today: compiles that nothing caches, where that is what the device
+/// said.
+function uncached(container: ParentNode): string | null {
+  return (
+    container.querySelector<HTMLElement>(`.${languages.warning}`)?.textContent ??
+    null
+  );
+}
+
+/// And the note that part draws whatever the device said, which is what a tab
+/// with nothing to warn about has on it: a quiet tab and an unread one look
+/// alike until something of the read is on the screen.
+function note(container: ParentNode): string | null {
+  return (
+    container.querySelector<HTMLElement>(`.${notice.note}`)?.textContent ?? null
+  );
+}
+
+/// And the line that stands where a configuration would, on the tab of a member
+/// the last dial found nothing at.
+function unreachable(container: ParentNode): string | null {
+  return (
+    container.querySelector<HTMLElement>(`.${configuration.unreachable}`)
+      ?.textContent ?? null
+  );
+}
+
+/// And what a part says where the read did not come back, which is where the
+/// hop's own refusal is drawn.
+function refused(container: ParentNode): string | null {
+  return (
+    container.querySelector<HTMLElement>(`.${notice.error}`)?.textContent ?? null
+  );
+}
+
+describe("a member's tab", () => {
+  /// The whole of what this stage is for: the configuration under a member's
+  /// name is that member's, fetched over the hop under its Device Id. Smart App
+  /// Control stays said where it was said — a reading of one Windows box, read
+  /// long after the wizard said it, which is exactly what a tab reached from a
+  /// phone is for.
+  it("draws what that member said, read over the hop", async () => {
+    const fetching = theMachine(WINDOWS, whenever(THERE, json(MEMBERS)));
+    const { container } = mountPane(LAPTOP.device);
+
+    await waitFor(() =>
+      expect(appControl(container)).toContain(
+        "Smart App Control is enforcing on this machine.",
+      ),
+    );
+    expect(uncached(container)).toContain("The server can't see an sccache");
+
+    // Under that device's id, which is the whole of the hop: the far end sees
+    // the path the browser would have written locally.
+    expect(askedFor(fetching, THERE)).toBeGreaterThan(0);
+  });
+
+  /// And this device's own tab reads this machine, at the path it has always
+  /// been read at — so a cluster of three has not made the local page a relayed
+  /// one.
+  it("leaves this device's own tab reading this machine", async () => {
+    const fetching = theMachine(LINKED, whenever(THERE, json(MEMBERS)));
+    const { container } = mountPane();
+
+    await waitFor(() =>
+      expect(note(container)).toContain("A language's build cache"),
+    );
+
+    expect(appControl(container)).toBeNull();
+    expect(uncached(container)).toBeNull();
+    expect(askedFor(fetching, HERE)).toBeGreaterThan(0);
+    expect(askedFor(fetching, THERE), "no member is asked").toBe(0);
+  });
+
+  /// And two tabs opened in turn each draw their own, which is what keying the
+  /// read by device buys: one entry for two devices would have drawn whichever
+  /// answered first under both names.
+  it("shows each device its own reading, tab after tab", async () => {
+    theMachine(WINDOWS, whenever(THERE, json(MEMBERS)));
+    const { container } = mountPane(LAPTOP.device);
+
+    await waitFor(() =>
+      expect(appControl(container)).toContain("Smart App Control is enforcing"),
+    );
+
+    await turnTo(ASLEEP_TAB);
+    await waitFor(() => expect(unreachable(container)).not.toBeNull());
+    expect(
+      appControl(container),
+      "the member's line goes with its tab",
+    ).toBeNull();
+
+    // And back, to the reading that was already in hand: a tab left and come
+    // back to is the device's own answer again rather than the other's.
+    await turnTo(LAPTOP_TAB);
+    await waitFor(() =>
+      expect(appControl(container)).toContain("Smart App Control is enforcing"),
+    );
+  });
+
+  /// And a device whose reading says nothing about Smart App Control draws no
+  /// line at all, which is every Mac, every Linux box and every Windows box the
+  /// setting is off on. What is absent is absent rather than blank — the rest
+  /// of the tab is the whole configuration all the same.
+  it("draws no Smart App Control line where the reading has none", async () => {
+    theMachine(LINKED, whenever(THERE, json(guarded(TOLD, null))));
+    const { container } = mountPane(LAPTOP.device);
+
+    await waitFor(() =>
+      expect(uncached(container)).toContain("The server can't see an sccache"),
+    );
+    expect(appControl(container)).toBeNull();
+  });
+
+  /// And what the rest of the page reads is untouched: the root Sandbox section
+  /// beside a member's tab still says this machine's, the two keys being two
+  /// entries of the cache.
+  it("leaves the rest of the page reading this device's", async () => {
+    theMachine(WINDOWS, whenever(THERE, json(MEMBERS)));
+    const { container } = mounting(() => (
+      <>
+        <SandboxCard open={false} press={vi.fn()} />
+        <DevicesPane back={vi.fn()} showing={LAPTOP.device} show={vi.fn()} />
+      </>
+    ));
+
+    // The member's warnings on the tab…
+    await waitFor(() =>
+      expect(appControl(container)).toContain("Smart App Control is enforcing"),
+    );
+
+    // …and this machine's own on the card, which has none of them: an sccache
+    // found and nothing said about Smart App Control, so the line is the count
+    // of binds in the quiet colour.
+    const status = await waitFor(() => {
+      const said = container.querySelector<HTMLElement>(
+        `.${sandbox.sandboxCard} .${card.status}`,
+      );
+      expect(said?.textContent).toBe("2 binds");
+      return said!;
+    });
+    expect(status.classList).not.toContain(card.warn);
+  });
+});
+
+describe("a member that is not answering", () => {
+  /// Nothing is asked of a machine with its lid shut. The reading above the
+  /// line keeps everything it knew of the device — the name, the mark, the
+  /// addresses, the Unlink — and the line says the one thing it cannot: why
+  /// there is no configuration under it.
+  it("says why there is nothing, and asks it nothing", async () => {
+    const fetching = theMachine(LINKED);
+    const { container } = mountPane(ASLEEP.device);
+
+    await waitFor(() =>
+      expect(unreachable(container)).toBe(
+        "workbench can't be reached. Its configuration is read from the " +
+          "device itself, so there's nothing to show here until it answers.",
+      ),
+    );
+
+    expect(appControl(container)).toBeNull();
+    expect(note(container), "nothing of the configuration is drawn").toBeNull();
+    expect(
+      askedFor(fetching, SLEEPING),
+      "a sleeping laptop is not something the page sits spinning on",
+    ).toBe(0);
+  });
+
+  /// And a member that answered and refused is the other case, which is said
+  /// rather than hidden: the hop's own wording, on the tab it was asked about.
+  ///
+  /// **Asked once.** A call put to a member walks every address that device
+  /// advertised at two seconds apiece, so three more goes at a machine that is
+  /// switched off is half a minute of blank page to arrive at the sentence the
+  /// first refusal already carried — see `retrying`, which is the rule this
+  /// pane is mounted under.
+  it("says the hop's refusal on the tab, and does not ask again", async () => {
+    const why = `device ${LAPTOP.device} answered at none of the addresses it advertised`;
+    const fetching = theMachine(
+      LINKED,
+      whenever(THERE, json({ error: why }, 502)),
+    );
+    const { container } = mountPane(LAPTOP.device);
+
+    await waitFor(() =>
+      expect(refused(container)).toBe(`The settings couldn't be read. ${why}`),
+    );
+
+    expect(askedFor(fetching, THERE)).toBe(1);
+  });
+
+  /// And an id the hop would not dial at all is the same kind of answer: a
+  /// Device Id this machine cannot put anywhere is not one that might answer
+  /// next time.
+  it("reports an id the hop would not dial either", async () => {
+    const fetching = theMachine(
+      LINKED,
+      whenever(THERE, json({ error: "this device knows no device" }, 404)),
+    );
+    const { container } = mountPane(LAPTOP.device);
+
+    await waitFor(() => expect(refused(container)).toContain("knows no device"));
+
+    expect(askedFor(fetching, THERE)).toBe(1);
+  });
+});

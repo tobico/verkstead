@@ -2528,8 +2528,17 @@ export function finishOnboarding(): Promise<OnboardingView> {
 ///
 /// The token itself is not among it and cannot be asked for — what comes back is
 /// its last four characters and when it was saved. See [`saveSettings`].
-export function loadSettings(): Promise<SettingsView> {
-  return get<SettingsView>("/api/ui/settings");
+///
+/// **Of whichever device is asked**, which is what a device's tab in the
+/// Devices section reads its own configuration off (ADR-0033): the binds, the
+/// Memory Ceiling and whether Smart App Control is on are each a fact about one
+/// machine, so a member's tab asks that member over the hop rather than
+/// answering with this device's. Everything else in the payload is the
+/// cluster's work settings, which every device answers alike — so the page
+/// outside a tab goes on asking this one, `null` being what a page that never
+/// said is.
+export function loadSettings(device: Device): Promise<SettingsView> {
+  return get<SettingsView>(on(device, "/api/ui/settings"));
 }
 
 /// Write both settings files back, which the page does in one press.

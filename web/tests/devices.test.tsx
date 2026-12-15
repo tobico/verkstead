@@ -54,6 +54,7 @@ import type {
   DiscoveredDevice,
   LinkedDevice,
   Nudge,
+  SettingsView,
 } from "../src/api/types";
 import { listenForNudges } from "../src/nudge";
 import { DevicesCard, DevicesPane } from "../src/settings/Devices";
@@ -66,7 +67,15 @@ import devicesKeeping from "./fixtures/devices-keeping.json" with { type: "json"
 import devicesLinked from "./fixtures/devices-linked.json" with { type: "json" };
 import devicesWaiting from "./fixtures/devices-waiting.json" with { type: "json" };
 import devicesWsl from "./fixtures/devices-wsl.json" with { type: "json" };
-import { askedFor, json, whenever, serving as stubbing } from "./serving";
+import told from "./fixtures/settings.json" with { type: "json" };
+import {
+  askedFor,
+  hangs,
+  json,
+  serving,
+  whenever,
+  type Answer,
+} from "./serving";
 import { stream, streaming } from "./streaming";
 
 /// What this Verkstead is: one device, on a Linux, with nothing linked to it —
@@ -108,6 +117,38 @@ const KEPT = devicesKept as DevicesView;
 /// One each way and one found both, because those are the three things the word
 /// beside a name can say.
 const HEARD = devicesDiscovered as DiscoveredDevice[];
+
+/// And what every device of this cluster is configured as, which the body under
+/// the strip draws (ADR-0033): this machine on its own tab, and a member's
+/// asked of that member under its Device Id.
+///
+/// Seeded under whatever a test says rather than written into each mount below,
+/// because no test in this file is about that body — see
+/// `configuration.test.tsx`, which is. A mount without it would have the
+/// configuration fall through to the positional answers meant for something
+/// else, and a test about a cluster would be failing over a read of a sandbox.
+///
+/// Every member of every fixture here, there being no saying which of them a
+/// test mounts, and the one reading for all of them: what is drawn off it is
+/// another file's subject, and a test that is about it answers with a
+/// `whenever` of its own, which wins.
+const CONFIGURED: Array<Answer> = [
+  whenever("/api/ui/settings", json(told as SettingsView)),
+  ...[DEVICES, WSL, LINKED, WAITING, KEEPING, BESIDE_AN_ANNEX, KEPT]
+    .flatMap((list) => list.members)
+    .map((member) =>
+      whenever(
+        `/api/ui/members/${member.identity.device}/settings`,
+        json(told as SettingsView),
+      ),
+    ),
+];
+
+/// A server answering whatever a test says, with the configuration above under
+/// it.
+function stubbing(...answers: Array<Answer>) {
+  return serving(...CONFIGURED, ...answers);
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -1538,21 +1579,32 @@ one on the LAN",
     ).toEqual([]);
   });
 
-  /// And it reads its own answer rather than anything of the settings query
-  /// the rest of the page shares: a device is not configured, so there is
-  /// nothing of it in either settings file to read.
+  /// And what it says a device *is* comes out of its own answer rather than out
+  /// of the settings query the rest of the page shares: a device is not
+  /// configured, so there is nothing of its identity in either settings file to
+  /// read.
+  ///
+  /// **Which is asked of a settings read that never answers.** A tab does draw
+  /// that device's configuration under the identity now (ADR-0033) — see
+  /// `configuration.test.tsx`, which is what that body is asked about — so the
+  /// claim is no longer that no such read goes out. It is that the name, the
+  /// mark and the addresses do not wait on one, which a read left hanging is
+  /// what proves.
   it("reads the device rather than the settings", async () => {
-    const fetching = theMachine();
+    const fetching = stubbing(
+      theDevice(),
+      theHeard(),
+      whenever("/api/ui/settings", hangs()),
+    );
     mountingThePane();
 
     await waitFor(() => expect(screen.getByText("this device")).toBeTruthy());
 
     expect(askedFor(fetching, "/api/ui/devices")).toBeGreaterThan(0);
     expect(
-      fetching.mock.calls.filter(([path]) =>
-        String(path).startsWith("/api/ui/settings"),
-      ),
-    ).toEqual([]);
+      within(theStrip()).getByText(DEVICES.this.name),
+      "the strip's label is the reading's too",
+    ).toBeTruthy();
   });
 });
 

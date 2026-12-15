@@ -963,7 +963,7 @@ export function ServerRows(props: {
 }): JSX.Element {
   const settings = useReading(() => ({
     queryKey: ["settings"],
-    queryFn: loadSettings,
+    queryFn: () => loadSettings(null),
     freshness: { reconcile: "id" } as const,
   }));
 

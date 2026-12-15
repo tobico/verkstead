@@ -17,31 +17,26 @@
 //! The card and the part read the one query, which is the one the credentials
 //! above them read: one payload holds both files, and a read apiece would be
 //! two opinions about what is saved.
+//!
+//! **And it is drawn on a device's tab too** (ADR-0033), whether sccache is
+//! there to be handed to a session being a fact about one machine's disk. That
+//! is the whole of what this part had to learn: the shared read is of whichever
+//! device the page around it is about — see `useSettings` in `PathEditor.tsx` —
+//! so the part asks the machine whose tab it is on without being told which
+//! that is. A copy of that read lived here and keyed this device's own, which
+//! on a member's tab would have drawn this machine's answer under that
+//! machine's name.
 
 import { Match, Show, Switch as Choose, type JSX } from "solid-js";
 
-import { loadSettings } from "../api/client";
 import type { LanguageView, SettingsView } from "../api/types";
-import { useReading } from "../freshness";
 import { Empty, ErrorLine, Note } from "../notices";
 import styles from "./Languages.module.css";
+import { useSettings } from "./PathEditor";
 
 /// What the section is called, wherever it names itself: the card's heading and
 /// the pane's head.
 const TITLE = "Build Caches";
-
-/// The settings as they stand, read once for the two panes that draw them.
-///
-/// The same read the credentials are drawn from, by the same key: one payload
-/// holds both files, and two queries over it would be two opinions about what is
-/// saved.
-function useSettings() {
-  return useReading(() => ({
-    queryKey: ["settings"],
-    queryFn: loadSettings,
-    freshness: { reconcile: "id" },
-  }));
-}
 
 /// What is said where a session's compiling is not cached, which the server has
 /// already decided.

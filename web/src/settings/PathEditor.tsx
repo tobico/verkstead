@@ -46,6 +46,7 @@ import type {
 } from "../api/types";
 import { useReading } from "../freshness";
 import { Empty } from "../notices";
+import { keyOf, useDevice } from "../reaching";
 import {
   heldAtOnce,
   heldAuthor,
@@ -58,10 +59,22 @@ import styles from "./PathEditor.module.css";
 /// The settings as they stand, read once for every pane that draws them — the
 /// same read, by the same key, that every other section of the settings page
 /// makes.
+///
+/// **Of whichever device the page around it is about** (ADR-0033). A device's
+/// tab in the Devices section draws that device's own configuration, so the
+/// read is addressed and keyed by the device the tab says it is — see
+/// `reaching.ts`, which is the one account of that the viewer has. Nothing is
+/// threaded through the parts: a part reads which device it is on from the page
+/// it is drawn on, the way the path field's browse already does.
+///
+/// `null` is this device, which is what every section outside a tab gets, so
+/// the key and the call are what they have always been there.
 export function useSettings() {
+  const device = useDevice();
+
   return useReading(() => ({
-    queryKey: ["settings"],
-    queryFn: loadSettings,
+    queryKey: keyOf(device(), "settings"),
+    queryFn: () => loadSettings(device()),
     freshness: { reconcile: "id" },
   }));
 }
