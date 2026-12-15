@@ -2,7 +2,10 @@
 
 Amends [ADR-0020](0020-cluster-mode.md), under which the Devices list grew
 inside the Remote Access pane rather than as a settings section of its own —
-a choice CONTEXT.md recorded under **Devices** and this reverses — and extends
+a choice CONTEXT.md recorded under **Devices** and this reverses — amends
+[ADR-0024](0024-the-annex.md), whose *The Annex has no settings of its own*
+rests on the settings page having "no device select, so nothing in the UI
+reaches an Annex's", which is the thing built here — and extends
 [ADR-0028](0028-records-are-the-clusters.md), whose facility was *shaped so
 another table can follow*: three more record kinds follow it here. The Peer
 Listener, the Member Gate, the Relay, the membership and the join flow all
@@ -20,10 +23,13 @@ also carries the Tailscale reading, the serve checkbox, the login QR and the
 workbench key. The Sandbox section configured only this device: the binds and
 the Memory Ceiling are that device's `config.yaml` keys, and the pane never
 read another member's, so changing a laptop's binds meant opening that
-laptop's workbench. And five work settings were device-local with nothing
-making them so on purpose: the Git pane's conflict resolution, share on Done
-and ignored comments, the Cleanup pane's trim and delete, and the at-once
-numbers — set on one device, they surprised on every other.
+laptop's workbench. And five work settings were device-local without anything
+having chosen that: the Git pane's conflict resolution, share on Done and
+ignored comments, the Cleanup pane's trim and delete, and the at-once numbers —
+set on one device, they surprised on every other. ADR-0024 had already called
+that list *about the work rather than the machine* and had a Keeper copy it
+into its Annex at every boot, which is as far as a device select nobody had
+built could take it.
 
 Meanwhile the transport for all of it already existed. Any `/api/ui/` call can
 be sent to a member under `/api/ui/members/<device>/…`, and the settings
@@ -95,6 +101,21 @@ turned down.
   explanation. Replicating the numbers, and moving the switch with them, were
   each turned down.
 
+- **An Annex's work settings stop being copied in.** ADR-0024 has a Keeper
+  write them into its Annex's `config.yaml` at every boot — Cleanup, the whole
+  at-once block, the conflict resolution, share on Done and the ignored
+  comments — *because* the settings page had no device select and nothing in
+  the UI reached an Annex's. The tabs are that device select. Cleanup, the
+  conflict resolution, share on Done, the ignored comments and the side-by-side
+  switch become Replicated records here, which an Annex holds as it already
+  holds the Instructions and the MCP servers, so the copy-in is left with the
+  at-once numbers alone — the one thing a Keeper and its Annex genuinely share,
+  being two devices on one machine's hardware. An Annex's tab draws those
+  numbers as its Keeper's and offers no editing of them, the way its row offers
+  no Unlink and its release follows the Keeper's pinning. Leaving the copy-in
+  whole was turned down: the take-up ignores a key written back by hand, so the
+  Annex's file would have disagreed with its own records at every boot.
+
 - **The invariant is scoped to the server's settings.** The Desktop section is
   the app's own, read over the preload bridge of the machine the page is on,
   and stays as it is. Remote Access is a reading of this machine, and
@@ -111,5 +132,9 @@ already open. The binds and the Memory Ceiling stay device-local keys in
 Notice banner, not in the list, and is untouched. The Desktop section, the
 serve, the QR link and the workbench key stay where they are. The Components
 section stays a section of its own: it is an install wizard, not a reading of
-a linked device. And a Verkstead in no cluster behaves as it did, one tab
-standing where its one device's sections stood.
+a linked device. An Annex is still its Keeper's to make, boot and pin, still
+holds no Authors, Instructions or MCP servers of its own, and its Repos, its
+Members and its binds are still its own (ADR-0024) — what changes is that four
+of its work settings arrive as records rather than as a file written over it.
+And a Verkstead in no cluster behaves as it did, one tab standing where its one
+device's sections stood.

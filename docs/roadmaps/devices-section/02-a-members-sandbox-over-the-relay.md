@@ -36,6 +36,15 @@ left holding the side-by-side switch alone.
   they join the tab. The side-by-side switch is work policy and stays behind
   in the Scheduling section, one switch and its explanation (it replicates in
   stage 03, which is independent of this one).
+- **An Annex's tab draws the at-once numbers as its Keeper's**
+  ([ADR-0033](../../adr/0033-a-setting-is-the-clusters-or-the-devices.md),
+  amending ADR-0024): a Keeper writes the at-once block into its Annex's
+  `config.yaml` at every boot, the pair being two devices on one machine's
+  hardware, so the numbers are drawn on that tab with a line saying they follow
+  the Keeper and are not edited there — an edit made there would be written
+  over at the next boot. Everything else on an Annex's tab is its own: its
+  binds, and its Memory Ceiling, which a Keeper's generated flake may already
+  have set to suit the box's RAM.
 - **A save is built from that device's own read.** The settings save posts the
   whole edit, each section rebuilding the rest from the last read; for a
   member's tab the held values must come from that member's view, never this
@@ -63,6 +72,8 @@ left holding the side-by-side switch alone.
 3. **The at-once numbers onto the tab, Scheduling slimmed** — the numbers
    drawn and saved per device beside the ceiling; the Scheduling section keeps
    the side-by-side switch alone.
+   - An Annex's tab draws them as its Keeper's, with no editing and a line
+     saying they follow the Keeper.
 4. **The asleep member and the edges** — the unreachable tab's line, relayed
    refusals surfaced on the tab rather than retried, and the viewer suite
    covering a member tab read, a member save, and an unreachable member.
@@ -84,6 +95,12 @@ left holding the side-by-side switch alone.
   400/404/502 as `RefusedError.relayed` with no retry.
 - Assumes member settings Nudges still re-announce under the device id
   (`keyOf(device, "settings")` in `web/src/nudge.ts`).
+- Assumes a Keeper still copies the at-once block into its Annex's
+  `config.yaml` at every boot — `Config::working_as` in
+  `crates/server/src/settings.rs`, called from `InTheBox::working_as` in
+  `crates/server/src/annex/booting.rs`. Stage 03 narrows that copy to the
+  numbers alone; whichever stage lands first, the numbers on an Annex's tab
+  are read-only either way.
 - Assumes the Smart App Control reading and the sccache warning still arrive
   on the settings view (`app_control`, cache warnings) rather than a separate
   endpoint.

@@ -34,6 +34,17 @@ no longer disagree.
   the at-once numbers are facts about a machine (stage 02); Desktop is the
   app's own; Remote Access reads this machine. The invariant this stage
   completes is scoped to the server's work settings.
+- **The Keeper's copy-in loses what becomes a record.** ADR-0024 has a Keeper
+  write Cleanup, the whole at-once block, the conflict resolution, share on
+  Done and the ignored comments into its Annex's `config.yaml` at every boot,
+  *because* the settings page had no device select. Four of those and the
+  side-by-side switch become records here, so they leave `Config::working_as`
+  in this stage — the way the `instructions:` key left it in the commit that
+  made the Instructions a record, and the `mcp_servers:` key in the one that
+  made the MCP servers records — and the at-once numbers are what it goes on
+  copying. Left in, the take-up would ignore a key the Keeper rewrote at every
+  boot and say so in the log, and the Annex's file would disagree with its own
+  records for good.
 - **At-once numbers are not here.** They move onto the device tab in stage 02;
   this stage takes only the switch out of the Scheduling pair. The two stages
   are independent — whichever lands second leaves the Scheduling section
@@ -55,8 +66,18 @@ no longer disagree.
 4. **The page saves keep** — the Git, Cleanup and Scheduling forms send their
    values only when their own form changed, the Instructions pattern; viewer
    suite covering a stale page not writing back.
-5. **Docs** — CONTEXT.md checked for sentences that say these are a device's
-   (the Cleanup and at-once section notes in `settings.rs` module docs too).
+5. **The Annex stops being copied to** — `Config::working_as` narrowed to the
+   at-once numbers, and the Annex reading the five off its records as it reads
+   the Instructions.
+   - A boot copies the numbers and nothing else, and a key already dropped by
+     the take-up stays dropped.
+   - A cluster's Annex obeys a save made on its Keeper, and one made on any
+     other device of the cluster.
+6. **Docs** — CONTEXT.md checked for sentences that say these are a device's,
+   the **Annex** and **Keeper** terms rewritten where they list what a Keeper
+   copies in, and ADR-0024's *The Annex has no settings of its own* rewritten
+   to what is left of it (the Cleanup and at-once section notes in
+   `settings.rs` module docs too).
 
 ## Re-verify at start
 
@@ -70,5 +91,10 @@ no longer disagree.
 - Assumes the settings POST still carries *keep* shapes for replicated
   sections and the panes rebuild the rest from the last read
   (`web/src/settings/held.ts`).
+- Assumes a Keeper still copies the five into its Annex at every boot —
+  `Config::working_as` in `crates/server/src/settings.rs`, called from
+  `InTheBox::working_as` in `crates/server/src/annex/booting.rs` — and that an
+  Annex still takes nothing up (`replicating/instructions.rs` is the
+  precedent for both halves).
 - If stage 02 has not landed, the at-once numbers are still beside the switch:
   take only the switch, and leave the numbers device-local where they are.
