@@ -210,6 +210,16 @@ impl Signals {
     /// Replaces whatever the Conversation had written down: one Worktree holds
     /// one session, and the driver seeing it out now is the one that knows what
     /// it was sent for.
+    ///
+    /// **And a signal already given is carried over**, where what is being
+    /// replaced is this very session's entry — one driver taking a session over
+    /// from another's watch, which is what [`crate::lending::Lent::wait`] does
+    /// when an Activity stops polling and settles down to see its session out.
+    /// Having signalled is a fact about the session rather than about whoever
+    /// was holding the entry when it did: an agent told *accepted* never says it
+    /// again, so an entry that started afresh would be a session waiting for a
+    /// second signal nothing will ever send — left running for ever, holding the
+    /// Worktree, and spoken to by the rescue for having finished.
     pub(crate) fn expecting(
         &self,
         conversation_id: i64,
@@ -219,9 +229,18 @@ impl Signals {
         building: Option<Building>,
     ) -> Expecting {
         let token = self.issued.fetch_add(1, Ordering::Relaxed);
-        let (given, receiver) = watch::channel(false);
+        let mut register = self.register();
 
-        self.register().insert(
+        // The entry it stands in for, and only where that entry is the same
+        // session's: a driver written down for the session that is running now
+        // has nothing to learn from what the one before it signalled.
+        let signalled = register
+            .get(&conversation_id)
+            .is_some_and(|expected| expected.event_id == event_id && *expected.given.borrow());
+
+        let (given, receiver) = watch::channel(signalled);
+
+        register.insert(
             conversation_id,
             Expected {
                 token,
@@ -232,6 +251,8 @@ impl Signals {
                 given,
             },
         );
+
+        drop(register);
 
         Expecting {
             signals: self.clone(),
@@ -938,5 +959,42 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(1), signal.arrived())
             .await
             .expect("the signal arrives once given");
+    }
+
+    /// And goes on being given to the driver that takes the session over.
+    ///
+    /// An agent runs `verkstead done` once: told *accepted*, it says no more.
+    /// So a driver that writes itself down over the entry the signal was taken
+    /// against has to be handed it, or it would see out a session that has
+    /// already finished by waiting for a second signal nothing will send.
+    #[test]
+    fn a_signal_given_is_carried_onto_the_entry_that_takes_the_session_over() {
+        let signals = Signals::new();
+
+        let watching = entry(&signals, 1);
+        signals.register().get(&7).unwrap().given.send_replace(true);
+
+        let taking_over = entry(&signals, 1);
+        drop(watching);
+
+        assert!(
+            taking_over.signal().given(),
+            "the session had said it was done, and the entry says so still",
+        );
+    }
+
+    /// And never onto the next session's: what the one before it signalled says
+    /// nothing about the one running now.
+    #[test]
+    fn a_signal_given_is_not_carried_onto_another_sessions_entry() {
+        let signals = Signals::new();
+
+        let first = entry(&signals, 1);
+        signals.register().get(&7).unwrap().given.send_replace(true);
+
+        let second = entry(&signals, 2);
+        drop(first);
+
+        assert!(!second.signal().given());
     }
 }
