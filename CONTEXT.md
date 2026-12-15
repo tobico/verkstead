@@ -1017,6 +1017,14 @@ it lands there is nothing there to read. So a Stage whose branch has written no
 backlog was part way through its planning, whatever stopped the session running
 it. Its landing is the plan commit and nothing else, and the session it carries
 on is often the one that put its breakdown to the human and idled on the Answers.
+**And a Memory Kill is the one ending that reading reads wrong** (ADR-0032):
+what takes a session over its ceiling is a build or a test suite run to find
+something out, so the kill lands before a line of the step is written and leaves
+nothing standing for the reading to find. So a kill named on the newest session's
+ending row reads *part way through* wherever there is a backlog to have been in
+the middle of, whatever the Worktree holds. Read as between steps it started the
+step over in a session never told about the ceiling, which ran the same thing and
+went the same way: the loop ADR-0032's own sentence is there to answer.
 A **follow-up**'s is how its session
 ended, a round being a conversation with nothing of it on the branch to read: a
 session taken away while it was running and one that fell over where it stood

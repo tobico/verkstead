@@ -178,8 +178,21 @@ they are recorded, marked and pushed exactly as they were. And nothing about the
 occasions a Conversation is already carried on — an arrival, an answer that
 widened a sandbox, *Keep it here*, and an ordinary session cut off part way
 through — each of which keeps its own row, its own note of one sentence, and its
-own clause on the **Timeline**. The one sentence above is the whole of what this
-adds to the fourth of them.
+own clause on the **Timeline**.
+
+**Except that it adds a second thing to the fourth of them, which this section
+said it did not** (*refined 2026-12-15, after four sessions of a stage were
+killed measuring a test suite's coverage and each was replaced by a fresh one
+that measured it again*). The sentence naming the ceiling was to be the whole of
+it, and the sentence was never sent: what a run reads *part way through* off is
+what the session left standing in its **Worktree**, a kill lands while the
+session is still finding something out, so it leaves nothing standing and every
+such kill read as a session that had finished its step. No carry-on was written,
+so there was nothing for the note to go on. A session the kernel killed for its
+memory is therefore read as part way through whatever the **Worktree** holds,
+which is the second place this amends
+[ADR-0030](0030-a-cut-off-session-is-carried-on.md) and is written up in the
+bullet of it that it amends.
 
 Nothing on a Mac or on Windows, where a session is bounded by neither of these
 and a runaway there is the incident as it stands. Said outright because it is a

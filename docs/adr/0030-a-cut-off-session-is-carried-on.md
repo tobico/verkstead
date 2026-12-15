@@ -61,7 +61,16 @@ named is what was turned down.
   said *between steps* over every planning cut off. So a Stage whose branch has
   written no backlog reads *part way through* — its landing is the plan commit
   and nothing else — by the same reading that decides the launch is the
-  planning. A **follow-up**'s and
+  planning. **And except a session the kernel killed for its memory**
+  (*refined 2026-12-15, after four sessions of a stage were killed measuring a
+  test suite's coverage and each was replaced by a fresh one that measured it
+  again*): a kill lands while the session is still finding something out, so
+  there is nothing standing in the Worktree for the backlog's reading to see and
+  every one of them read as a step that had finished. So a kill named on the
+  newest session's ending row reads *part way through* wherever there is a
+  backlog to have been in the middle of, whatever the Worktree holds — see
+  [ADR-0032](0032-a-session-has-a-memory-ceiling.md), whose own sentence naming
+  the ceiling is what that carry-on then sends. A **follow-up**'s and
   an **investigation**'s are how the session ended, a round of either being a
   conversation with nothing of it on the branch: a session taken away while it
   was running and one that fell over where it stood were each mid-sentence, and
