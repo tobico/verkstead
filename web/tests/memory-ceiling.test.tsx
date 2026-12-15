@@ -1,5 +1,5 @@
-//! The Memory Ceiling part of the settings page's Sandbox pane: the figure
-//! drawn, the figure saved, and what it refuses.
+//! The Memory Ceiling part of a device's tab in the Devices section: the figure
+//! drawn, the figure saved, which device it is saved to, and what it refuses.
 //!
 //! The ceiling is the **device's** own number rather than the cluster's — what
 //! a session may take is a fact about the machine it is taken from (ADR-0032) —
@@ -22,10 +22,19 @@
 //! - **The platform.** A Mac and a Windows box bound what a session reaches and
 //!   not what it takes, and the server says so with `memory_ceiling: null`:
 //!   there is then no part at all.
+//! - **And which device all of that is about** (ADR-0033). The part is drawn on
+//!   a device's tab, and on a member's tab it reads and writes *that* member
+//!   over the hop: the figure goes to the member's own endpoint, the rest of
+//!   the file rides along as the member's reading holds it rather than as this
+//!   machine's, the answer replaces the member's reading and no other device's,
+//!   and a hop that refuses is said under the field.
 //!
 //! The read is a fixture the server's own tests wrote, so the shape drawn from
 //! is the shape the endpoint really answers with: `settings.json` carries a
-//! ceiling somebody typed and `settings-unset.json` carries none.
+//! ceiling somebody typed and `settings-unset.json` carries none. Which is what
+//! the two devices below are told apart by — a member answering the very same
+//! shapes, the far end being this same viewer's namespace served over the Peer
+//! Listener.
 
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
@@ -33,6 +42,7 @@ import type { JSX } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SettingsSaved, SettingsView } from "../src/api/types";
+import { Reaching } from "../src/reaching";
 import { MemoryCeiling } from "../src/settings/MemoryCeiling";
 import styles from "../src/settings/MemoryCeiling.module.css";
 import { type Answer, json, serving, whenever } from "./serving";
@@ -44,6 +54,21 @@ const UNSET = unset as SettingsView;
 
 /// What the field is called, which is how everything here finds it.
 const FIELD = "How much one session may take";
+
+/// Where this device's own file is read and written, which is the path the part
+/// has always asked at.
+const HERE = "/api/ui/settings";
+
+/// A member of this cluster, by the Device Id the tab reaching it carries.
+const MEMBER = "b9848802c777ffdd4da2761f540a8e99";
+
+/// And where that member's own file is read and written, which is the whole of
+/// what the hop is.
+///
+/// Written out rather than composed the way the client composes it, because the
+/// path is exactly what is being asked about: a test that built the string the
+/// same way would pass on a client that built it wrong.
+const THERE = `/api/ui/members/${MEMBER}/settings`;
 
 /// The same settings with no ceiling at all, which is what a Mac and a Windows
 /// box answer with: their sandboxes bound what a session reaches and not what it
@@ -80,14 +105,46 @@ function mounting(what: () => JSX.Element) {
   ));
 }
 
-/// The ceiling in the Memory Ceiling part of the Sandbox pane.
+/// The ceiling on this device's own tab, which is the part under no device at
+/// all — `null` being what a page that never said is.
 function mountPart() {
   return mounting(() => <MemoryCeiling />);
 }
 
+/// And the part as a member's tab draws it: the same component, inside the
+/// `Reaching` the tab provides.
+///
+/// Both at once, each in a wrapper of its own, because half of what is asked
+/// below is that the two are two: two readings, two paths and two cache entries,
+/// so a save on one must leave the other where it stood.
+function mountTabs() {
+  return mounting(() => (
+    <>
+      <div data-whose="member">
+        <Reaching.Provider value={() => MEMBER}>
+          <MemoryCeiling />
+        </Reaching.Provider>
+      </div>
+      <div data-whose="here">
+        <MemoryCeiling />
+      </div>
+    </>
+  ));
+}
+
 /// The settings, which is the one read this part makes.
 function theSettings(standing: SettingsView, ...answers: Array<Answer>) {
-  return serving(whenever("/api/ui/settings", json(standing)), ...answers);
+  return serving(whenever(HERE, json(standing)), ...answers);
+}
+
+/// And both devices' readings, each held for the path it belongs to: two tabs
+/// make two reads with no order between them, so neither is positional.
+function theDevices(here: SettingsView, there: SettingsView, ...answers: Array<Answer>) {
+  return serving(
+    whenever(HERE, json(here)),
+    whenever(THERE, json(there)),
+    ...answers,
+  );
 }
 
 /// What a save answers with, which is the settings as they now stand.
@@ -101,20 +158,21 @@ function answering(standing: SettingsView): SettingsSaved {
   };
 }
 
-function sent(fetching: ReturnType<typeof serving>): Record<string, unknown> {
+function sent(
+  fetching: ReturnType<typeof serving>,
+  path = HERE,
+): Record<string, unknown> {
   const written = fetching.mock.calls.find(
-    ([asked, init]) =>
-      String(asked) === "/api/ui/settings" && init?.method === "POST",
+    ([asked, init]) => String(asked) === path && init?.method === "POST",
   );
   expect(written, "expected the part to have saved").toBeTruthy();
   return JSON.parse(String(written![1]?.body)) as Record<string, unknown>;
 }
 
 /// Whether anything was saved at all, which is what a refusal is read by.
-function saved(fetching: ReturnType<typeof serving>): boolean {
+function saved(fetching: ReturnType<typeof serving>, path = HERE): boolean {
   return fetching.mock.calls.some(
-    ([asked, init]) =>
-      String(asked) === "/api/ui/settings" && init?.method === "POST",
+    ([asked, init]) => String(asked) === path && init?.method === "POST",
   );
 }
 
@@ -123,6 +181,30 @@ async function field(): Promise<HTMLInputElement> {
   return (await waitFor(() =>
     screen.getByLabelText(FIELD),
   )) as HTMLInputElement;
+}
+
+/// And one device's field where both are drawn, by whose wrapper it is in:
+/// there are two boxes with the one label on the page, which is the point.
+async function fieldOf(
+  container: ParentNode,
+  whose: "member" | "here",
+): Promise<HTMLInputElement> {
+  return await waitFor(() => {
+    const box = container.querySelector<HTMLInputElement>(
+      `[data-whose="${whose}"] input`,
+    );
+    expect(box, `expected ${whose}'s field to be drawn`).not.toBeNull();
+    return box!;
+  });
+}
+
+/// And the press beside it, which is the one in the same wrapper.
+function pressOf(container: ParentNode, whose: "member" | "here"): HTMLElement {
+  const press = container.querySelector<HTMLElement>(
+    `[data-whose="${whose}"] button`,
+  );
+  expect(press, `expected ${whose}'s press to be drawn`).not.toBeNull();
+  return press!;
 }
 
 describe("the figure drawn", () => {
@@ -309,5 +391,150 @@ describe("what it refuses", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => screen.getByText(/The settings couldn't be saved/));
+  });
+});
+
+describe("on a member's tab", () => {
+  /// The whole of what this stage is for: a figure typed under a member's name
+  /// is written into *that* machine's `config.yaml`, over the hop and under its
+  /// Device Id.
+  ///
+  /// **And the rest of the file is the member's.** One request writes the whole
+  /// of it, so what rides along has to be what that member answered with: the
+  /// member here holds none of this device's binds, resolves conflicts the other
+  /// way and has had nothing typed into its Cleanup or its at-once numbers, so
+  /// a save built from this device's reading would be unmistakable on the wire.
+  it("saves to that member, built from that member's reading", async () => {
+    const fetching = theDevices(
+      TOLD,
+      UNSET,
+      whenever(THERE, json(answering(UNSET)), "POST"),
+    );
+    const { container } = mountTabs();
+
+    fireEvent.input(await fieldOf(container, "member"), {
+      target: { value: "12G" },
+    });
+    fireEvent.click(pressOf(container, "member"));
+
+    await waitFor(() =>
+      expect(sent(fetching, THERE)).toMatchObject({
+        session_memory_ceiling: "12G",
+        // The member's own binds, which are none — this device's two would be
+        // this machine's sandbox written onto that machine's.
+        sandbox_binds: [],
+        // And its own resolution strategy, which is not this device's Rebase.
+        conflict_resolution: "Merge",
+        // And its Cleanup and its at-once numbers as that member holds them,
+        // which is nothing typed into either: a figure echoed from this
+        // device's file would be a choice nobody made over there.
+        cleanup: {
+          trim: { enabled: true, days: "" },
+          delete: { enabled: false, days: "" },
+        },
+        at_once: {
+          roadmap_stages: "",
+          conversations: "",
+          stages_side_by_side: false,
+        },
+        // And the records as actions still, the hop or no hop: the text every
+        // session is given is one record for the whole cluster rather than a
+        // key of anybody's file.
+        instructions: "Keep",
+        ignored_comments: "Keep",
+        mcp_servers: "Keep",
+        tokens: [],
+      }),
+    );
+
+    expect(saved(fetching, HERE), "this device is not written to").toBe(false);
+  });
+
+  /// The answer to a save is that machine's file read back, so it lands on that
+  /// machine's reading: the member's field follows it, and this device's tab is
+  /// left exactly where it stood.
+  it("puts the answer on that device's reading and no other", async () => {
+    const written: SettingsView = {
+      ...UNSET,
+      memory_ceiling: {
+        size: "12G",
+        size_configured: true,
+        default_size: "8 GB",
+        size_unread: false,
+      },
+    };
+    theDevices(TOLD, UNSET, whenever(THERE, json(answering(written)), "POST"));
+    const { container } = mountTabs();
+
+    // This device's own figure, read before the save and unchanged after it.
+    expect((await fieldOf(container, "here")).value).toBe("20G");
+
+    fireEvent.input(await fieldOf(container, "member"), {
+      target: { value: "12G" },
+    });
+    fireEvent.click(pressOf(container, "member"));
+
+    await waitFor(async () =>
+      expect((await fieldOf(container, "member")).value).toBe("12G"),
+    );
+    expect(
+      (await fieldOf(container, "here")).value,
+      "this device's reading is not the member's",
+    ).toBe("20G");
+  });
+
+  /// And a hop that refuses is said under the field that was pressed, in the
+  /// hop's own words: a member that was reachable when the tab was drawn and is
+  /// not when the press lands is the ordinary way this fails.
+  it("says a save the hop refused", async () => {
+    const why = `device ${MEMBER} answered at none of the addresses it advertised`;
+    theDevices(
+      TOLD,
+      UNSET,
+      whenever(THERE, json({ error: why }, 502), "POST"),
+    );
+    const { container } = mountTabs();
+
+    fireEvent.input(await fieldOf(container, "member"), {
+      target: { value: "12G" },
+    });
+    fireEvent.click(pressOf(container, "member"));
+
+    await waitFor(() =>
+      expect(
+        container.querySelector<HTMLElement>(
+          `[data-whose="member"] .${styles.failure}`,
+        )?.textContent,
+      ).toBe(`The settings couldn't be saved. ${why}`),
+    );
+
+    // And the figure stays in the box: nothing was written, so a field put back
+    // on the reading would have taken away what somebody typed.
+    expect((await fieldOf(container, "member")).value).toBe("12G");
+    expect(
+      container.querySelector(`[data-whose="here"] .${styles.failure}`),
+      "a member's refusal is not this device's",
+    ).toBeNull();
+  });
+
+  /// And a member whose platform bounds what a session reaches and not what it
+  /// takes draws no ceiling at all — a Mac's tab and a Windows device's,
+  /// whatever the machine the tab is read from is bounded at.
+  it("draws nothing on the tab of a device with no ceiling", async () => {
+    theDevices(TOLD, unbounded(UNSET));
+    const { container } = mountTabs();
+
+    // This device's is drawn, which is what says the read has landed at all.
+    expect((await fieldOf(container, "here")).value).toBe("20G");
+
+    await waitFor(() =>
+      expect(
+        container.querySelector(`[data-whose="member"] input`),
+        "a Mac and a Windows box bound no session's memory",
+      ).toBeNull(),
+    );
+    expect(
+      container.querySelector(`[data-whose="member"] h3`),
+    ).toBeNull();
   });
 });

@@ -132,6 +132,7 @@ function AddServer(props: {
   const save = useMutation(() => ({
     mutationFn: () =>
       saveSettings(
+        null,
         savingServers(settings.data, {
           Set: {
             servers: [

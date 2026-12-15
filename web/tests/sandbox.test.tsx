@@ -296,12 +296,18 @@ describe("the card", () => {
 });
 
 describe("the pane", () => {
-  /// One head for the section, titled as its card is, and under it the three
+  /// One head for the section, titled as its card is, and under it the two
   /// parts in the order the card's line reads them — each under a heading of
   /// its own, which is how somebody tells where the caches stop and the binds
-  /// begin. The ceiling last, it being the bound beside what the other two say
-  /// rather than one more of them.
-  it("heads the pane Sandbox, over the caches, the binds and the ceiling", async () => {
+  /// begin.
+  ///
+  /// **And no Memory Ceiling**, which was the third of them: what a session may
+  /// take is a fact about one machine, so it is drawn and written on that
+  /// machine's tab of the Devices section now (ADR-0033) and this pane draws
+  /// none of it — see `memory-ceiling.test.tsx`, which is where the part is
+  /// asked about. The read here carries a ceiling all the same, so a pane that
+  /// had kept drawing one would draw it.
+  it("heads the pane Sandbox, over the caches and the binds", async () => {
     theSettings(TOLD);
     const { container } = mountPane();
 
@@ -313,7 +319,11 @@ describe("the pane", () => {
     ).toEqual(["Sandbox"]);
     expect(
       [...container.querySelectorAll("h3")].map((part) => part.textContent),
-    ).toEqual(["Build Caches", "Sandbox Binds", "Memory Ceiling"]);
+    ).toEqual(["Build Caches", "Sandbox Binds"]);
+    expect(
+      screen.queryByLabelText("How much one session may take"),
+      "the ceiling is the tab's now",
+    ).toBeNull();
   });
 
   /// The way back is to the settings, which is the pane this one was entered

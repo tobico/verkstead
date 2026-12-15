@@ -16,6 +16,13 @@
 //! and so is the browse behind the binds' add field, so the read, the save and
 //! the browse all address one device out of one account of which it is.
 //!
+//! **And a save goes back the way the read came**, which is what makes a tab
+//! more than a reading: a figure typed on a member's tab is posted to that
+//! member's own settings endpoint, built out of that member's reading, and the
+//! file it answers with replaces that member's reading alone — see
+//! `MemoryCeiling.tsx`, which is the first part here to be edited rather than
+//! only said.
+//!
 //! **An unreachable member's tab asks it nothing.** Where the membership's last
 //! dial found nothing, [`Unreachable`] stands where this body would, and this
 //! component is never drawn — so no read goes out at all and a sleeping laptop
@@ -30,6 +37,7 @@ import { Show, type JSX } from "solid-js";
 import { APP_CONTROL } from "../appControl";
 import styles from "./Configuration.module.css";
 import { BuildCaches } from "./Languages";
+import { MemoryCeiling } from "./MemoryCeiling";
 import { useSettings } from "./PathEditor";
 
 /// The configuration itself: the standing line where there is one, then the
@@ -70,6 +78,13 @@ export function Configuration(): JSX.Element {
           be handed. A language's own cache is its plugin's, cluster-wide, and
           stays on the Plugins page. */}
       <BuildCaches />
+
+      {/* And how much memory one session on this machine may take before the
+          kernel ends it — the bound beside what a sandbox says a session may
+          reach, written back to this device's own `config.yaml` over the hop.
+          Nothing at all on a Mac's tab or a Windows device's, whose sandboxes
+          bound the first and not the second: see `MemoryCeiling.tsx`. */}
+      <MemoryCeiling />
     </div>
   );
 }

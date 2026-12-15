@@ -144,7 +144,7 @@ export function InstructionsPane(props: {
 
   const save = useMutation(() => ({
     mutationFn: (instructions: string) =>
-      saveSettings({
+      saveSettings(null, {
         // The rest of both files as they stand: the endpoint writes them whole,
         // so a section left out would be a section emptied.
         git_author: heldAuthor(told()),

@@ -509,7 +509,7 @@ export function McpServersPane(props: {
   const save = useMutation(() => ({
     // The one thing this pane is about — see [`edit`] — and everything else as
     // it stands. See [`savingServers`].
-    mutationFn: () => saveSettings(savingServers(told(), edit())),
+    mutationFn: () => saveSettings(null, savingServers(told(), edit())),
     onSuccess: (saved: SettingsSaved) => {
       // A refusal is the whole save refused — nothing was written — so nothing
       // here is spent and nothing is read back: what the human typed stays in

@@ -321,7 +321,7 @@ export function AtOncePane(props: {
   };
 
   const save = useMutation(() => ({
-    mutationFn: (at_once: AtOnceEdit) => saveSettings(beside(at_once)),
+    mutationFn: (at_once: AtOnceEdit) => saveSettings(null, beside(at_once)),
     onSuccess: landed,
   }));
 
@@ -345,7 +345,10 @@ export function AtOncePane(props: {
   /// make is said under the tick that made it.
   const flipping = useMutation(() => ({
     mutationFn: (stages_side_by_side: boolean) =>
-      saveSettings(beside({ ...heldAtOnce(told()), stages_side_by_side })),
+      saveSettings(
+        null,
+        beside({ ...heldAtOnce(told()), stages_side_by_side }),
+      ),
     onSuccess: landed,
   }));
 

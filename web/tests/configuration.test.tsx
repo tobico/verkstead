@@ -126,6 +126,20 @@ function seen(standing: SettingsView): SettingsView {
   };
 }
 
+/// And with a ceiling somebody wrote, which is how one device's figure is told
+/// from another's: the fixture carries the same number on both ends otherwise.
+function bounded(standing: SettingsView, size: string): SettingsView {
+  return {
+    ...standing,
+    memory_ceiling: {
+      size,
+      size_configured: true,
+      default_size: "8 GB",
+      size_unread: false,
+    },
+  };
+}
+
 /// A machine with nothing to say about any of them: an sccache found, every
 /// bind resolving, and no Smart App Control. What this device answers with in
 /// every test below, so that anything drawn under a tab came off the device
@@ -326,6 +340,28 @@ describe("a member's tab", () => {
     await turnTo(LAPTOP_TAB);
     await waitFor(() =>
       expect(appControl(container)).toContain("Smart App Control is enforcing"),
+    );
+  });
+
+  /// And the first part a tab *edits* rather than only says: the Memory
+  /// Ceiling, drawn off the member's own reading. What a session may take is a
+  /// fact about the machine it is taken from (ADR-0032), so the figure under a
+  /// member's name is that member's and this device's is nowhere on the tab —
+  /// what the part does with it is `memory-ceiling.test.tsx`'s.
+  it("draws that member's Memory Ceiling", async () => {
+    theMachine(LINKED, whenever(THERE, json(bounded(MEMBERS, "12G"))));
+    const { container } = mountPane(LAPTOP.device);
+
+    const box = await waitFor(() => {
+      const found = container.querySelector<HTMLInputElement>(
+        "#session-memory-ceiling",
+      );
+      expect(found, "expected the ceiling to be drawn").not.toBeNull();
+      return found!;
+    });
+
+    expect(box.value, "the member's figure rather than this device's").toBe(
+      "12G",
     );
   });
 

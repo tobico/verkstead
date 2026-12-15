@@ -215,7 +215,7 @@ export function Git(): JSX.Element {
   });
 
   const save = useMutation(() => ({
-    mutationFn: (written: SettingsEdit) => saveSettings(written),
+    mutationFn: (written: SettingsEdit) => saveSettings(null, written),
     onSuccess: (answer: SettingsSaved) => {
       // Taken from the answer rather than read again: what a save comes back
       // with *is* a fresh read of the two files, so a second read would learn

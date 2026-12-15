@@ -215,7 +215,7 @@ export function CleanupPane(props: {
     mutationFn: ({ edit }: Asked) => {
       const author = heldAuthor(told());
 
-      return saveSettings({
+      return saveSettings(null, {
         git_author: author,
         // Untouched. This form has no business with the credentials, and a
         // blank token field read as *clear this* is exactly what `Keep` is

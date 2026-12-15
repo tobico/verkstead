@@ -136,7 +136,7 @@ export function useWritingPaths() {
     mutationFn: (lists: { sandbox_binds: string[] }) => {
       const standing = told();
 
-      return saveSettings({
+      return saveSettings(null, {
         // The rest of both files as they stand: the endpoint writes them whole,
         // and a paths editor has no business with any of it.
         git_author: heldAuthor(standing),

@@ -2552,8 +2552,21 @@ export function loadSettings(device: Device): Promise<SettingsView> {
 /// and — where a token was set — what GitHub made of it. A refusal there is part
 /// of the answer rather than a failed save: the token is written down either
 /// way.
-export function saveSettings(edit: SettingsEdit): Promise<SettingsSaved> {
-  return post<SettingsSaved>("/api/ui/settings", edit);
+///
+/// **Written on whichever device is asked**, the way it is read (ADR-0033): a
+/// figure typed on a member's tab of the Devices section is written into *that*
+/// machine's `config.yaml` over the hop. One request writes the whole file, so
+/// an edit sent to a member has to have been built from that member's own
+/// reading — see `held.ts` — and the answer, being that file read back, is that
+/// member's reading and no other device's.
+///
+/// `null` is this device, which is what every form outside a tab sends, so the
+/// call is the call it has always been there.
+export function saveSettings(
+  device: Device,
+  edit: SettingsEdit,
+): Promise<SettingsSaved> {
+  return post<SettingsSaved>(on(device, "/api/ui/settings"), edit);
 }
 
 /// The cluster's one list of Authors, every record the device holds, whichever
