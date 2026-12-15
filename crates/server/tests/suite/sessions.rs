@@ -52482,20 +52482,27 @@ async fn a_memo_is_the_building_roles_session_whichever_role_that_is() {
     );
 }
 
-/// Leave a Memo until the server answers `wanted`, or until the patience runs
+/// Leave a Memo until a session answers `wanted`, or until the patience runs
 /// out — and hand back whatever it last answered.
 ///
 /// A state is entered before the session its Activity launches is running, so a
 /// memo pressed the moment the card changes is refused as *there is no session
 /// running*: the refusal this is waiting for is the one about the role, which
-/// only a session can be refused.
+/// only a session can be refused. Both are a 409, so the status does not tell
+/// them apart, and a wait on the status alone settles for whichever of the two
+/// arrives — which on a machine slow enough to leave that window open is the
+/// one about nobody being here. So this waits for the answer to be a session's
+/// as well as the status asked for.
 async fn until_a_memo(fixture: &Grilling, title: &str, wanted: StatusCode) -> (StatusCode, String) {
     let deadline = Instant::now() + *PATIENCE;
 
     loop {
         let answered = leave_a_memo(fixture, title, "Nothing to raise.\n").await;
+        // Unfolded, because the YAML reply wraps a long line wherever it likes.
+        let said = answered.1.split_whitespace().collect::<Vec<_>>().join(" ");
+        let nobody_here = said.contains("there is no session running");
 
-        if answered.0 == wanted || Instant::now() >= deadline {
+        if (answered.0 == wanted && !nobody_here) || Instant::now() >= deadline {
             return answered;
         }
 
