@@ -8430,7 +8430,7 @@ async fn dismiss_remote_banner(State(state): State<AppState>) -> HttpResponse {
 }
 
 /// `GET /api/ui/devices` — this device and every other in its cluster, which is
-/// the **Devices** section of the Remote access pane (ADR-0020).
+/// the **Devices** section of the settings page (ADR-0020, ADR-0033).
 ///
 /// **The same answer a peer reads, told to the browser instead.** A stranger
 /// asks the identity endpoint on the peer listener; the browser cannot, that
@@ -8673,15 +8673,15 @@ async fn discovered(State(state): State<AppState>) -> HttpResponse {
 /// `POST /api/ui/devices/joins` — **Add**: ask the device at an address to let
 /// this one into its cluster (ADR-0020, *The join*).
 ///
-/// **The one thing on the Remote access pane that is configured rather than
+/// **The one thing in the Devices section that is configured rather than
 /// read**, which is the departure Unlink makes beside it and Remove on a Repo
-/// made before either. Everything else on that pane is the machine read again.
+/// made before either. Everything else in that section is a machine read again.
 ///
-/// A press rather than a save, like the serve switch above and for its reason:
-/// what it changes is not a setting on this machine but the state of another
-/// one — and what it answers with is the section read again, so the pending row
-/// it leaves behind arrives out of this answer rather than out of a second
-/// request.
+/// A press rather than a save, like the serve switch on the Remote access pane
+/// and for its reason: what it changes is not a setting on this machine but the
+/// state of another one — and what it answers with is the section read again,
+/// so the pending join it leaves behind arrives out of this answer rather than
+/// out of a second request.
 ///
 /// **An address that answered nothing is not this server's failure**, so it is
 /// not said as one: a machine that is off, an address nobody is at, a Verkstead
@@ -8869,7 +8869,7 @@ async fn update_all(State(state): State<AppState>) -> HttpResponse {
 /// `POST /api/ui/devices/members/{device}/unlink` — **Unlink**: take a device
 /// out of this cluster, for everybody (ADR-0020, *A cluster is a membership*).
 ///
-/// **The second of the two departures the Remote access pane makes** from
+/// **The second of the two departures the Devices section makes** from
 /// *nothing is confirmed twice, everything is read rather than configured* —
 /// Add above is the first — and it departs for the reason Remove on a Repo
 /// does: it cannot be taken back. The asking is the browser's, over the page,

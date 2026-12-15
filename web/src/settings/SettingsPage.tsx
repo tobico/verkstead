@@ -352,9 +352,10 @@ function Settings(props: {
           open={props.opening === "cleanup"}
           press={() => props.select("cleanup")}
         />
-        {/* And the one section here that is about what this machine is doing
-            rather than about anything Verkstead was told: whether a phone can
-            reach the workbench at all. Under the settings and above the lists,
+        {/* And whether a phone can reach the workbench at all, which is a
+            reading of this machine rather than anything Verkstead was told —
+            as the two sections beside it are. Under the settings and above the
+            lists,
             because it belongs with what is true of the machine rather than with
             what a Conversation is settled against — and because this is where
             the banner on the first grilling sends somebody. */}

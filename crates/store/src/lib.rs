@@ -1184,9 +1184,9 @@ async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     // And the devices this one is linked to, which hang off nothing on this
     // database at all: a cluster is other machines, and what is kept about each
     // is what that machine said about itself — see [`members`]. The member gate
-    // on the peer listener reads it at every call, the Devices section of the
-    // Remote access pane draws a row per member, and a changeover asks it how
-    // many are owed an announcement of a new fingerprint.
+    // on the peer listener reads it at every call, the Devices section draws a
+    // tab per member, and a changeover asks it how many are owed an
+    // announcement of a new fingerprint.
     members::apply_schema(pool).await?;
 
     // And the joins in flight, which are what puts a row in that table: a link

@@ -529,7 +529,7 @@ export function RepoOptions(props: {
 /// is the cluster's membership rather than a reachability probe — the row says a
 /// machine is linked, which is still true of one that did not answer the last
 /// dial, and a call that cannot be made is refused by the Relay in its own
-/// words. Unlinking is the Remote access pane's, where an unreachable row is
+/// words. Unlinking is the Devices pane's, where an unreachable device's tab is
 /// dimmed and says so.
 ///
 /// **A device the membership no longer holds reads as this one**, where what it

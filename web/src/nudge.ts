@@ -434,8 +434,8 @@ function standsFor(device: Device, moved: Nudge): readonly QueryKey[] | null {
     // it down — a device asking is a request that appeared, a press on another
     // workbench is one that is gone, and the ten minutes running out is the
     // same. And the Devices list beside it, because an Allow has just written a
-    // member into it: the section on the Remote access pane is where the device
-    // that was let in shows up, and nothing else would say so.
+    // member into it: the Devices section is where the device that was let in
+    // shows up, and nothing else would say so.
     //
     // And the sidebar, for the reason the kind below names it: a membership that
     // has just gained its first member is every row of that list gaining a

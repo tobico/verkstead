@@ -1629,9 +1629,9 @@ fn nowhere() -> PathBuf {
 ///
 /// A device is invented in a Data Directory and read back out of it at every
 /// start, so a router handed [`nowhere`] to keep anything in has none to draw —
-/// and the Devices section of the Remote access pane is refused there rather
-/// than answered about a device that was never made, the way **Reset key** is
-/// refused on a router standing behind no gate.
+/// and the Devices section is refused there rather than answered about a
+/// device that was never made, the way **Reset key** is refused on a router
+/// standing behind no gate.
 ///
 /// What a suite asking about that section stands up is
 /// [`router_answering_devices`].
@@ -2153,9 +2153,9 @@ pub struct Routers {
 /// And `devices` is what this Verkstead is — the id and the certificate this
 /// Data Directory holds, the machine they are on, and who it is linked to. It
 /// is required here where it is optional inside, because this is the router
-/// with the Remote access pane on it and the Devices section is a third of
-/// that pane: a served workbench that could not say what device it was would
-/// be the one Verkstead where that section is refused.
+/// with the settings page on it and the Devices section is one of its sections:
+/// a served workbench that could not say what device it was would be the one
+/// Verkstead where that section is refused.
 ///
 /// And `nudges` is the stream the pages it serves listen on, made outside
 /// because the peer listener beside this router announces on it too: a join
@@ -2535,8 +2535,8 @@ pub async fn run(config: Config, started_by: StartedBy) -> Result<()> {
 
     // And who this device is linked to, which is the rows that database keeps —
     // see [`peer::Members`]. The peer listener's gate asks it whether a caller
-    // is one, the Devices section of the Remote access pane asks it for a row
-    // apiece, and the identity below asks it the third question.
+    // is one, the Devices section asks it for a tab apiece, and the identity
+    // below asks it the third question.
     //
     // Which is why it is read here rather than beside the listeners it is
     // handed to: a certificate near its expiry is made again at a start, and
@@ -3001,8 +3001,8 @@ pub async fn run(config: Config, started_by: StartedBy) -> Result<()> {
     //
     // One handle rather than one per listener, because the two listeners
     // describe one machine: what a peer reads off the identity endpoint and
-    // what the Devices section of the Remote access pane draws are the same
-    // answer told to two different askers. Told by this Data Directory's own
+    // what the Devices section draws are the same answer told to two different
+    // askers. Told by this Data Directory's own
     // config whether it is an Annex, which is part of what it answers — and,
     // being one, asking its Keeper what to advertise rather than reading its
     // own interfaces (ADR-0024, *advertise as told*). And knowing where its

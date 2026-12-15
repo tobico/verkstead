@@ -127,8 +127,8 @@ pub enum Nudge {
     /// A kind of its own rather than [`Nudge::Joins`], because there is no join
     /// on this device to have moved — the press was on some other machine, and
     /// what arrives here is the announcement that followed it. What it names is
-    /// the Devices section of the Remote access pane, which is where a row
-    /// appears with nothing beside it to explain itself.
+    /// the Devices section, which is where a tab appears on the strip with
+    /// nothing beside it to explain itself.
     Devices,
 
     /// The **Discovered** list moved: a device nobody has typed an address for
