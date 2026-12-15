@@ -780,15 +780,16 @@ pub(crate) fn routes() -> axum::Router<AppState> {
             "/api/ui/remote/banner",
             get(remote_banner).post(dismiss_remote_banner),
         )
-        // And what this machine *is*, which is the third section of that same
-        // pane: this device and how many others are linked to it. A read of its
+        // And what this machine *is*, which is what the Devices section reads:
+        // this device and how many others are linked to it. A read of its
         // own beside the one above for the one above's reason — nothing about a
         // device is configured either, and what it answers changes without
         // anybody having been to this page.
         //
         // Named for devices rather than filed under `remote`, because a device
-        // is what it is about wherever it is drawn: the pane is where the list
-        // happens to live, and everything a cluster relays later stands under
+        // is what it is about wherever it is drawn: it was a section of the
+        // Remote Access pane when this was named and is a section of its own
+        // now (ADR-0033), and everything a cluster relays later stands under
         // this same segment.
         .route("/api/ui/devices", get(devices))
         // And Update on this device's own row, which asks the desktop app to
