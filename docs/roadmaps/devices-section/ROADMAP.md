@@ -33,6 +33,6 @@ before, between or after the other two.
 
 ## Stages
 
-- [ ] 01: The Devices section — [brief](01-the-devices-section.md) — no dependencies *(in progress: `roadmaps/devices-section/01-the-devices-section`)*
+- [x] 01: The Devices section — [brief](01-the-devices-section.md) — no dependencies
 - [ ] 02: A member's sandbox over the relay — [brief](02-a-members-sandbox-over-the-relay.md) — after 01
 - [ ] 03: The work settings become the cluster's — [brief](03-the-work-settings-become-the-clusters.md) — no dependencies
