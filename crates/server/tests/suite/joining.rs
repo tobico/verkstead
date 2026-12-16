@@ -2562,8 +2562,11 @@ async fn a_failed_update_leaves_its_line_on_the_row_and_the_annex_answering() {
     assert!(trouble.starts_with(line), "the row read {trouble:?}");
 }
 
-/// What a Keeper says about the work in its `config.yaml`: every key the
-/// Annex is handed, with the Instructions and the second MCP server as given.
+/// What a Keeper says in its `config.yaml`: the at-once numbers it hands its
+/// Annex, and beside them every key about the work it does not — each of
+/// those a **Replicated record** since ADR-0033, written in by hand here so
+/// the test can say the copy-in leaves the Annex's own standing. The
+/// Instructions and the second MCP server are as given.
 fn keepers_config(instructions: &str, second: &str) -> String {
     format!(
         "authors:\n  - id: work\n    name: Ada Lovelace\n    email: ada@example.com\n\
@@ -2571,7 +2574,7 @@ fn keepers_config(instructions: &str, second: &str) -> String {
          mcp_servers:\n\
          - name: docs\n  url: https://docs.example.com/mcp\n  headers: [Authorization]\n\
          {second}\
-         at_once:\n  conversations: 2\n\
+         at_once:\n  conversations: 2\n  stages_side_by_side: true\n\
          cleanup:\n  delete:\n    enabled: true\n    days: 9\n\
          ignored_comments:\n- author: coderabbitai\n\
          conflict_resolution: rebase\n\
@@ -2580,18 +2583,26 @@ fn keepers_config(instructions: &str, second: &str) -> String {
     )
 }
 
-/// The Annex has no settings of its own: everything in the Keeper's files
-/// about the work is handed in at every start — how much runs at once, the
-/// Cleanup, the comments ignored, how a conflict is resolved and whether the
-/// record is shared on Done. Not its Authors or their tokens, nor the
-/// Instructions or the MCP servers and their header values, which reach the
-/// Annex as records pulled and copies fetched like any member's (ADR-0028):
-/// the Keeper no longer writes an `instructions:` or `mcp_servers:` key in,
-/// nor anything into the Annex's `secrets.yaml`, and the Annex's own old copy
-/// is left for its start to drop. A change on the Keeper reaches the Annex the
-/// next time the two start together, and the Annex's own keys stand.
+/// What a Keeper hands its Annex at every start is the **at-once numbers**,
+/// which say how much of a machine Verkstead helps itself to — and the machine
+/// an Annex runs on is its Keeper's. Nothing else: not its Authors or their
+/// tokens, nor the Instructions or the MCP servers and their header values,
+/// which reach the Annex as records pulled and copies fetched like any
+/// member's (ADR-0028) — and, since ADR-0033, nothing about the *work*
+/// either. The Cleanup, the comments a review ignores, how a conflict is
+/// resolved, whether the record is shared on Done and whether a roadmap's
+/// stages run side by side are Replicated records as well, so the Annex pulls
+/// them as a member of the cluster rather than being handed them at a boot;
+/// that half is
+/// `replicating::an_annex_obeys_a_work_setting_saved_on_its_keeper_and_on_any_other_device`.
+///
+/// So the Keeper writes in no `instructions:` or `mcp_servers:` key, none of
+/// the five, and nothing into the Annex's `secrets.yaml`, and the Annex's own
+/// old copy of any of them is left for its start to drop. A number changed on
+/// the Keeper reaches the Annex the next time the two start together, and the
+/// Annex's own keys stand.
 #[tokio::test]
-async fn a_keepers_start_hands_its_annex_its_settings_about_the_work() {
+async fn a_keepers_start_hands_its_annex_the_at_once_numbers_and_nothing_else() {
     let annex = made_annex().await;
     let keeper = Verkstead::asking().await;
     let boxed = Arc::new(Boxed::of(&annex, KEEPER_AT));
@@ -2637,11 +2648,26 @@ async fn a_keepers_start_hands_its_annex_its_settings_about_the_work() {
         "the Keeper's declarations arrive as pulled records rather than copied"
     );
     assert_eq!(config.at_once().conversations_configured(), Some(2));
-    assert!(config.cleanup().deletes());
-    assert_eq!(config.cleanup().delete_after_configured(), Some(9));
-    assert_eq!(config.ignored_comments()[0].author(), Some("coderabbitai"));
-    assert_eq!(format!("{:?}", config.conflict_resolution()), "Rebase");
-    assert!(config.share_on_done());
+
+    // And nothing about the work, every key of it standing where a file that
+    // says none of them stands: the Keeper's `cleanup:`, `ignored_comments:`,
+    // `conflict_resolution:`, `share_on_done:` and `stages_side_by_side:` are
+    // written in nowhere, records being what the Annex reads them off.
+    assert!(!config.cleanup().deletes(), "the Cleanup is not handed in");
+    assert_eq!(config.cleanup().delete_after_configured(), None);
+    assert!(
+        config.ignored_comments().is_empty(),
+        "nor the comments a review ignores"
+    );
+    assert_eq!(format!("{:?}", config.conflict_resolution()), "Merge");
+    assert!(
+        !config.share_on_done(),
+        "nor whether Done shares the record"
+    );
+    assert!(
+        !config.at_once().stages_side_by_side(),
+        "nor the switch beside the numbers, which the Annex keeps its own"
+    );
     assert_eq!(
         config.sandbox_binds(),
         ["/annexes/own"],
