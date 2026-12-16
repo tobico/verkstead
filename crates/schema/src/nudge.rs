@@ -177,9 +177,11 @@ pub enum Nudge {
     /// merged into the table (ADR-0033).
     ///
     /// The settings that hold for the whole cluster rather than for the
-    /// machine they were set on — how a conflicted pull request is resolved,
-    /// whether Done shares the record to it and the comments a review never
-    /// addresses — each a record of one kind under a uuid of its own.
+    /// machine they were set on — how a conflict is resolved, whether Done
+    /// shares the record to the pull request, the comments a review never
+    /// addresses, what becomes of an archived Conversation, and whether a
+    /// roadmap's stages run side by side — each a record of one kind under a
+    /// uuid of its own.
     ///
     /// **One kind, one Nudge.** What a member does on hearing it is pull the
     /// whole table, so a save that moved two of the settings is this once

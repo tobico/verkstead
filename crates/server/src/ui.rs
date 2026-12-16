@@ -7021,8 +7021,10 @@ async fn save_settings(
         return unavailable("The settings couldn't be saved.");
     }
 
-    // And how a conflict is resolved the same way, which the Git pane's select
-    // writes to its record — see
+    // And the five work settings the same way, whichever of them this save
+    // speaks for: the Git pane's select, its share-on-Done tick and its ignore
+    // rules, the Cleanup pane's two steps and the Scheduling pane's switch each
+    // write to a record of their own — see
     // [`crate::replicating::work_settings::taken_up`].
     if let Err(error) =
         crate::replicating::work_settings::taken_up(&state.pool, &state.settings, &state.device)

@@ -2738,11 +2738,13 @@ pub async fn run(config: Config, started_by: StartedBy) -> Result<()> {
         .await
         .context("taking the Instructions up out of config.yaml into the database")?;
 
-    // And how a conflict is resolved the same way, once: a strategy somebody
-    // picked stamped older than any edit, the merge every form writes on
-    // everybody's behalf and an Annex's never taken up — and the record held
-    // before anything resolves a conflict. See
-    // [`replicating::work_settings::taken_up`].
+    // And the five work settings the same way, once and key by key under a
+    // marker apiece: a value somebody chose stamped older than any edit, a key
+    // holding the default every form writes on everybody's behalf dropped
+    // rather than taken up, and an Annex's dropped for its own reason — and
+    // the records held before anything resolves a conflict, shares a record at
+    // Done, reads a review, trims an archived Conversation or works a
+    // roadmap's stages. See [`replicating::work_settings::taken_up`].
     replicating::work_settings::taken_up(&pool, &settings, device.id())
         .await
         .context("taking the work settings up out of config.yaml into the database")?;
