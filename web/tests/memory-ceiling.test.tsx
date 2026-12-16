@@ -428,13 +428,13 @@ describe("on a member's tab", () => {
         conflict_resolution: "Keep",
         // And its at-once numbers as that member holds them, which is nothing
         // typed into either: a figure echoed from this device's file would be a
-        // choice nobody made over there. The Cleanup is the cluster's rather
-        // than that member's, and left where it is.
+        // choice nobody made over there. The Cleanup and the side-by-side tick
+        // are the cluster's rather than that member's, and left where they are.
         cleanup: "Keep",
         at_once: {
           roadmap_stages: "",
           conversations: "",
-          stages_side_by_side: false,
+          stages_side_by_side: "Keep",
         },
         // And the records as actions still, the hop or no hop: the text every
         // session is given is one record for the whole cluster rather than a

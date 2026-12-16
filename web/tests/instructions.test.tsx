@@ -55,11 +55,12 @@ const REST = {
   // cluster, so only the Cleanup pane's own presses speak for them.
   cleanup: "Keep",
   // And how much Verkstead runs at once, as the strings a form holds, with
-  // the tick they stand under where the read left it — see [`heldAtOnce`].
+  // the tick they stand under left exactly where it is — see [`heldAtOnce`]:
+  // the numbers are this machine's and the tick is the cluster's.
   at_once: {
     roadmap_stages: "1",
     conversations: "2",
-    stages_side_by_side: true,
+    stages_side_by_side: "Keep",
   },
   // And how a conflict is resolved, left where it is: it is one record for
   // the whole cluster, so only the Git pane's select speaks for it.

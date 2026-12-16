@@ -31,11 +31,14 @@
 //! that is doing too much.
 //!
 //! **The roadmap's limit hangs off the side-by-side tick**, which is the one
-//! thing on this part that is set somewhere else: while that device's stages
-//! run in sequence the number is drawn disabled, with the figure still in it and
-//! a line beside it saying when it applies. One at a time is the mode rather
-//! than a limit anybody chose, and a field cleared on the human's behalf would
-//! throw away something they typed.
+//! thing on this part that is set somewhere else — and the one thing drawn
+//! here that is the whole cluster's rather than this machine's (ADR-0033):
+//! while a roadmap's stages run in sequence the number is drawn disabled, with
+//! the figure still in it and a line beside it saying when it applies. One at a
+//! time is the mode rather than a limit anybody chose, and a field cleared on
+//! the human's behalf would throw away something they typed. A press here
+//! sends that switch as `Keep` and writes no record of it: the numbers are
+//! this machine's business, and the tick is the Scheduling pane's.
 //!
 //! **A place is taken by every stage that is under way, whatever it is doing**,
 //! and a place on the server by every Conversation with a session running or a
@@ -180,9 +183,11 @@ export function Concurrency(props: {
       serverTyped(),
     );
 
-  /// Where this device's side-by-side tick stands, which is what says whether
-  /// the roadmap's limit means anything — off until somebody has been to the
-  /// Scheduling pane.
+  /// Where the side-by-side tick stands, which is what says whether the
+  /// roadmap's limit means anything — off until somebody has been to the
+  /// Scheduling pane. The whole cluster's answer rather than this device's
+  /// (ADR-0033), drawn here only to say when the number applies; nothing on
+  /// this part writes it.
   const sideBySide = () => atOnce()?.stages_side_by_side ?? false;
 
   /// What is wrong with what is in each box, where anything is: the one refusal
@@ -196,11 +201,12 @@ export function Concurrency(props: {
   const both = (): AtOnceEdit => ({
     roadmap_stages: stages().trim(),
     conversations: conversations().trim(),
-    // And the tick the first of them stands under, where *this device's*
-    // reading has it: a save that said nothing about it would untick it, one
-    // request writing the whole file, and the tick is pressed on the Scheduling
-    // pane rather than here.
-    stages_side_by_side: sideBySide(),
+    // And the tick the first of them stands under left exactly where it is:
+    // it is one record for the whole cluster, where these two numbers are this
+    // machine's own, so a part that sent the answer its own read showed could
+    // untick a tick made on another device since — see [`SideBySideEdit`]. It
+    // is pressed on the Scheduling pane and nowhere else.
+    stages_side_by_side: "Keep",
   });
 
   /// What a save from this part carries, given what it has to say about the

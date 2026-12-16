@@ -262,25 +262,57 @@ fn cleanup_unset() -> serde_json::Value {
 }
 
 /// And how much Verkstead runs at once as a save that is not about it sends it:
-/// both fields empty and the tick off, which is nobody having said and the
-/// defaults asked for back — in sequence being the default the tick has.
+/// both fields empty, which is nobody having said and the defaults asked for
+/// back, and the tick left exactly where it stands.
+///
+/// The two numbers are this machine's and go back as values; the tick is one
+/// Replicated record for the whole cluster, so only the Scheduling pane's own
+/// press speaks for it and every other form sends `Keep` (ADR-0033).
 fn at_once_unset() -> serde_json::Value {
     serde_json::json!({
         "roadmap_stages": "",
         "conversations": "",
-        "stages_side_by_side": false,
+        "stages_side_by_side": "Keep",
     })
 }
 
 /// Save how much Verkstead runs at once and leave everything else alone, which
-/// is what a press on that pane sends: the field it was pressed from, the one
-/// beside it and the tick they stand under, because one request writes the whole
-/// of `config.yaml`.
-async fn save_at_once(
+/// is what a press on the **Concurrency** part of a device's tab sends: the
+/// field it was pressed from and the one beside it, because one request writes
+/// the whole of `config.yaml` — and the tick they stand under as `Keep`, that
+/// being the cluster's and set on the Scheduling pane.
+async fn save_at_once(app: &Router, roadmap_stages: &str, conversations: &str) -> SettingsSaved {
+    save(
+        app,
+        &serde_json::json!({
+            "git_author": { "display_name": "", "name": "", "email": "" },
+            "tokens": [],
+            "cleanup": cleanup_unset(),
+            "at_once": {
+                "roadmap_stages": roadmap_stages,
+                "conversations": conversations,
+                "stages_side_by_side": "Keep",
+            },
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
+            "sandbox_binds": [],
+            "session_memory_ceiling": "",
+            "ignored_comments": "Keep",
+            "mcp_servers": "Keep",
+            "instructions": "Keep",
+        }),
+    )
+    .await
+}
+
+/// And save the side-by-side tick, which is what a press on the **Scheduling**
+/// pane sends: the tick as its own answer, with the two numbers as that pane's
+/// read of this machine's file left them.
+async fn save_side_by_side(
     app: &Router,
     roadmap_stages: &str,
     conversations: &str,
-    stages_side_by_side: bool,
+    on: bool,
 ) -> SettingsSaved {
     save(
         app,
@@ -291,7 +323,7 @@ async fn save_at_once(
             "at_once": {
                 "roadmap_stages": roadmap_stages,
                 "conversations": conversations,
-                "stages_side_by_side": stages_side_by_side,
+                "stages_side_by_side": { "Set": { "on": on } },
             },
             "conflict_resolution": "Keep",
             "share_on_done": "Keep",
@@ -1590,7 +1622,7 @@ async fn a_limit_nobody_has_configured_is_three_stages_and_four_conversations() 
 async fn the_limits_go_in_and_come_back() {
     let (dir, app) = app().await;
 
-    let saved = save_at_once(&app, "1", "2", false).await;
+    let saved = save_at_once(&app, "1", "2").await;
 
     assert_eq!(saved.settings.at_once.roadmap_stages, 1);
     assert!(saved.settings.at_once.roadmap_stages_configured);
@@ -1622,7 +1654,7 @@ async fn the_limits_go_in_and_come_back() {
 async fn the_servers_places_are_a_setting_apart_from_the_roadmaps() {
     let (_dir, app) = app().await;
 
-    let saved = save_at_once(&app, "", "1", false).await;
+    let saved = save_at_once(&app, "", "1").await;
 
     assert_eq!(saved.settings.at_once.conversations, 1);
     assert!(saved.settings.at_once.conversations_configured);
@@ -1640,10 +1672,10 @@ async fn the_servers_places_are_a_setting_apart_from_the_roadmaps() {
 async fn a_limit_cleared_is_the_default_again() {
     let (_dir, app) = app().await;
 
-    save_at_once(&app, "2", "2", false).await;
+    save_at_once(&app, "2", "2").await;
 
     for typed in ["", "  ", "none", "0"] {
-        let saved = save_at_once(&app, typed, typed, false).await;
+        let saved = save_at_once(&app, typed, typed).await;
 
         assert_eq!(
             saved.settings.at_once.roadmap_stages, 3,
@@ -1664,7 +1696,7 @@ async fn a_limit_cleared_is_the_default_again() {
 async fn a_save_carrying_the_limit_as_it_stands_leaves_it() {
     let (_dir, app) = app().await;
 
-    save_at_once(&app, "1", "2", false).await;
+    save_at_once(&app, "1", "2").await;
 
     let saved = save(
         &app,
@@ -1675,7 +1707,7 @@ async fn a_save_carrying_the_limit_as_it_stands_leaves_it() {
             "at_once": {
                 "roadmap_stages": "1",
                 "conversations": "2",
-                "stages_side_by_side": false,
+                "stages_side_by_side": "Keep",
             },
             "conflict_resolution": "Keep",
             "share_on_done": "Keep",
@@ -1713,7 +1745,7 @@ async fn how_many_places_are_taken_rides_back_with_the_limit() {
 
     assert_eq!(settings(&app).await.at_once.places_taken, 0);
     assert_eq!(
-        save_at_once(&app, "", "1", false)
+        save_at_once(&app, "", "1")
             .await
             .settings
             .at_once
@@ -1737,18 +1769,21 @@ async fn running_stages_side_by_side_nobody_has_configured_is_off() {
     assert!(!settings(&app).await.at_once.stages_side_by_side);
 }
 
-/// And what a save of the tick says: it goes into the file the scheduler reads
-/// at every start and comes back off it — including from a router started afresh
-/// on the same directory, which is what a restart is.
+/// And what a save of the tick says: it goes into the record every device of
+/// the cluster reads and comes back off it — including from a router started
+/// afresh on the same directory, which is what a restart is. The `at_once:`
+/// block in the file never holds it.
 ///
 /// The number beside it keeps its value through the tick going on and off, which
 /// is what it is for: nothing consults it while the tick is off, and ticking the
-/// box again is the roadmap back at the limit it had.
+/// box again is the roadmap back at the limit it had. That number *is* in the
+/// file, being this machine's own — which is the whole seam this record is on
+/// one side of (ADR-0033).
 #[tokio::test]
 async fn running_stages_side_by_side_goes_in_and_comes_back() {
     let (dir, app) = app().await;
 
-    let saved = save_at_once(&app, "2", "", true).await;
+    let saved = save_side_by_side(&app, "2", "", true).await;
 
     assert!(saved.settings.at_once.stages_side_by_side);
     assert_eq!(
@@ -1756,12 +1791,16 @@ async fn running_stages_side_by_side_goes_in_and_comes_back() {
         "and the number beside it is the one somebody typed"
     );
 
-    // In the file the next start reads, rather than only in the answer, and in
-    // the words a human hand-editing it would write.
+    // Not in the file: the tick is a record for the whole cluster now, and the
+    // number it stands over is what the block is left holding.
     let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
     assert!(
-        written.contains("stages_side_by_side: true"),
-        "the tick is in config.yaml: {written}"
+        !written.contains("stages_side_by_side"),
+        "the tick is no key of config.yaml: {written}"
+    );
+    assert!(
+        written.contains("roadmap_stages: 2"),
+        "and the number beside it is: {written}"
     );
 
     assert!(settings(&app).await.at_once.stages_side_by_side);
@@ -1774,30 +1813,31 @@ async fn running_stages_side_by_side_goes_in_and_comes_back() {
     assert!(after.stages_side_by_side);
     assert_eq!(after.roadmap_stages, 2);
 
-    // And the tick off again, which is the mode the file says rather than a key
-    // left behind: the read says in sequence, and the number beside it is still
+    // And the tick off again, which is the record written again rather than
+    // withdrawn: the read says in sequence, and the number beside it is still
     // the one somebody typed.
-    let saved = save_at_once(&app, "2", "", false).await;
+    let saved = save_side_by_side(&app, "2", "", false).await;
 
     assert!(!saved.settings.at_once.stages_side_by_side);
     assert_eq!(saved.settings.at_once.roadmap_stages, 2);
 }
 
-/// A save from another section carries the tick as it stands, and that is what
-/// leaves it alone — the same contract both limits above are saved under,
-/// because one request writes the whole of `config.yaml`.
+/// A save from another section leaves the tick alone because it sends `Keep`
+/// for it, which is the contract every work setting travels under (ADR-0033) —
+/// and not the one both limits beside it are saved under, those being values a
+/// section carries as they stand.
 ///
 /// **The section here is the instructions one**, which has no control for the
-/// tick and so can only send it as the page read it. Main's version of this
-/// used the Language support section and its size, which is no longer a section
-/// of this page at all: a Language is a plugin, and its size is saved through
-/// its own pane — see `plugins/settings.rs`. The contract is the page's rather
-/// than any one section's, so it is read through a section that is still here.
+/// tick and so has nothing to say about it. Main's version of this used the
+/// Language support section and its size, which is no longer a section of this
+/// page at all: a Language is a plugin, and its size is saved through its own
+/// pane — see `plugins/settings.rs`. The contract is the page's rather than any
+/// one section's, so it is read through a section that is still here.
 #[tokio::test]
-async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
+async fn a_save_from_another_section_keeps_the_mode() {
     let (_dir, app) = app().await;
 
-    save_at_once(&app, "", "", true).await;
+    save_side_by_side(&app, "", "", true).await;
 
     let saved = save(
         &app,
@@ -1805,11 +1845,7 @@ async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
             "git_author": { "display_name": "", "name": "", "email": "" },
             "tokens": [],
             "cleanup": cleanup_unset(),
-            "at_once": {
-                "roadmap_stages": "",
-                "conversations": "",
-                "stages_side_by_side": true,
-            },
+            "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
             "share_on_done": "Keep",
             "sandbox_binds": [],
@@ -1825,6 +1861,18 @@ async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
         saved.settings.at_once.stages_side_by_side,
         "the tick stands"
     );
+
+    // And a press on the Concurrency part of a device's tab, whose whole
+    // business is the two numbers: it sends `Keep` for the tick, so a page
+    // drawn before this tick was made cannot untick it.
+    let saved = save_at_once(&app, "1", "2").await;
+
+    assert!(
+        saved.settings.at_once.stages_side_by_side,
+        "a save about the numbers is no save of the tick"
+    );
+    assert_eq!(saved.settings.at_once.roadmap_stages, 1);
+    assert_eq!(saved.settings.at_once.conversations, 2);
 }
 
 /// How a conflict is resolved where nobody has said: a merge, which is the half

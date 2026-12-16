@@ -679,20 +679,47 @@ pub struct MemoryCeilingView {
 /// that worth writing down. A save carrying one anyway configures nothing, which
 /// is the default again.
 ///
-/// And the switch those two stand under as a value rather than a string, a tick
-/// having two answers and no empty state: a save says which of the two this is,
-/// the way [`SettingsEdit::share_on_done`] does.
+/// And the switch those two stand under as an **action** rather than a value —
+/// see [`SideBySideEdit`]: the numbers are this machine's and the switch is the
+/// whole cluster's, so the one section carries both kinds of thing at once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
 pub struct AtOnceEdit {
     pub roadmap_stages: String,
     pub conversations: String,
 
-    /// Whether a roadmap's stages may run side by side at all. Sent by every
-    /// section, as every value here is: one request writes the whole of
-    /// `config.yaml`, so a save that left the tick out would be a save that
-    /// unticked it.
-    pub stages_side_by_side: bool,
+    /// What is to become of whether a roadmap's stages may run side by side at
+    /// all — `Keep` from every form but the Scheduling pane's own tick, see
+    /// [`SideBySideEdit`].
+    pub stages_side_by_side: SideBySideEdit,
+}
+
+/// What is to become of whether a roadmap's stages run side by side — see
+/// [`AtOnceEdit::stages_side_by_side`].
+///
+/// An action where the two numbers beside it in the section are values
+/// (ADR-0033): the switch is one record for the whole cluster, the newest
+/// write winning, so a form that rode it along as a value would untick a tick
+/// made on another device since its page was drawn. Only the Scheduling pane's
+/// own tick speaks for it, and every other form sends `Keep` — the
+/// **Concurrency** part of a device's tab among them, whose whole business is
+/// the two numbers beside it.
+///
+/// **Inside the section rather than beside it**, which is what tells the two
+/// kinds of thing apart here. The numbers are facts about one machine and a
+/// form drawn about that machine has every reason to go on speaking for them,
+/// so the section is still sent whole — with the one field in it saying *leave
+/// this where it is*.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub enum SideBySideEdit {
+    /// Leave the switch where it stands. What every form but the Scheduling
+    /// pane's tick sends.
+    Keep,
+
+    /// Stand it here. Nothing is written where it is where the record already
+    /// has it.
+    Set { on: bool },
 }
 
 /// Who a session's commits are by: the Author the Git section is about, which

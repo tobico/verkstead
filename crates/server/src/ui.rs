@@ -55,11 +55,11 @@ use verkstead_render::{
     RepoSwitched, Resolved, Resumed, RoleChoice, RuleField, RuleRefused, Running, ServeEdit,
     ServePress, ServerAttached, ServerField, ServerRefused, ServerRemoved, SetReading, SetView,
     SettingsEdit, SettingsSaved, SettingsView, ShareCommented, ShareOnDoneEdit, SharePublished,
-    SharedCommit, SharedConversation, ShowArchived, ShowingArchived, Standing, SteerCancelled,
-    SteerForm, SteerOpened, SteerPairingView, SteerSaved, SteerSubmission, StoreView, Submitted,
-    Subscribed, Subscription, TakenUp, TargetNamed, TargetRecorded, TerminalOpened, TimelineEvent,
-    TokenEdit, TokenForge, TokenSaved, TransferredTo, Transferring, UnreadableSet, Unsubscribe,
-    UpdateNotice, Verified,
+    SharedCommit, SharedConversation, ShowArchived, ShowingArchived, SideBySideEdit, Standing,
+    SteerCancelled, SteerForm, SteerOpened, SteerPairingView, SteerSaved, SteerSubmission,
+    StoreView, Submitted, Subscribed, Subscription, TakenUp, TargetNamed, TargetRecorded,
+    TerminalOpened, TimelineEvent, TokenEdit, TokenForge, TokenSaved, TransferredTo, Transferring,
+    UnreadableSet, Unsubscribe, UpdateNotice, Verified,
 };
 use verkstead_schema::{ApiError, Nudge, Response};
 
@@ -7235,16 +7235,14 @@ async fn save_settings(
                 // starts nothing at all — and a save carrying one anyway
                 // configures nothing, which is that default again.
                 //
-                // And the switch they stand under as the page has it, which is a
-                // tick rather than a field: two answers and no empty state, so
-                // what is sent is what the file holds afterwards. Every pane
-                // sends it, each from what its own read said — one request
-                // writes the whole file, and a section that spoke for the
-                // numbers and not for the tick would untick it.
+                // And the switch they stand under, which the file never holds:
+                // it is a record's, written below — see
+                // [`crate::settings::Settings::save_config`], which takes that
+                // one key back out and leaves the two numbers.
                 AtOnce::of(
                     Some(edit.at_once.roadmap_stages),
                     Some(edit.at_once.conversations),
-                    edit.at_once.stages_side_by_side,
+                    settings.config().at_once().stages_side_by_side(),
                 ),
                 // And how a conflict is resolved, which the file never holds:
                 // it is a record's, written below — see
@@ -7473,6 +7471,21 @@ async fn save_settings(
                 .map_err(std::io::Error::other)?,
         };
 
+        // And whether a roadmap's stages run side by side, the same way again:
+        // the Scheduling pane's own tick is the only form that speaks for the
+        // switch, and every other — the Concurrency part of a device's tab
+        // among them, whose whole business is the two numbers it stands over —
+        // sends `Keep`, so a save made from a page drawn before another
+        // device's tick never unticks it (ADR-0033).
+        let side_by_side_moved = match edit.at_once.stages_side_by_side {
+            SideBySideEdit::Keep => false,
+            SideBySideEdit::Set { on } => runtime
+                .block_on(crate::replicating::work_settings::side_by_side_saved(
+                    &pool, &settings, &device, on,
+                ))
+                .map_err(std::io::Error::other)?,
+        };
+
         // And the declarations this save wrote down, each with the header values
         // just written beside it — which is what is spoken to below. Read back
         // off the two files rather than built out of what came in, the way the
@@ -7519,7 +7532,7 @@ async fn save_settings(
             },
             trying,
             instructions_moved,
-            resolution_moved || sharing_moved || rules_moved || cleanup_moved,
+            resolution_moved || sharing_moved || rules_moved || cleanup_moved || side_by_side_moved,
             servers_moved,
         ))
     })

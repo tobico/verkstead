@@ -6,9 +6,12 @@
 //! that left one out would be a section that emptied it: what is sent is what
 //! the file holds afterwards. The work settings are not among them: the text
 //! every session is given, how a conflict is resolved, whether Done shares the
-//! record, the comments a review never addresses and what becomes of an
-//! archived Conversation are each a record for the whole cluster rather than a
-//! key of the file, and every form but the one that draws it sends `Keep`.
+//! record, the comments a review never addresses, what becomes of an archived
+//! Conversation and whether a roadmap's stages run side by side are each a
+//! record for the whole cluster rather than a key of the file, and every form
+//! but the one that draws it sends `Keep`. That last is one field *inside* a
+//! section whose other two are values, the two at-once numbers being each
+//! machine's own — see [`heldAtOnce`].
 //!
 //! Only the settings' own go back. The installation's entries come back on every
 //! read labelled as the unit's word, they were never in this file, and sending
@@ -96,10 +99,11 @@ export function heldConfig(told: SettingsView | undefined) {
 /// echoed it would be writing a choice into the file on behalf of somebody who
 /// never made it.
 ///
-/// And the tick the first of those numbers stands under where the read left it,
-/// which is off where the read has not landed: a switch has two answers and no
-/// empty state, so a section that sent nothing would be a section that unticked
-/// it. Off is what the server writes for a Verkstead nobody has told anything.
+/// And the tick the first of those numbers stands under left where it is: it
+/// is one record for the whole cluster, where the two numbers are each
+/// machine's own, so a section that sent the answer it last read could untick a
+/// tick made on another device — see [`SideBySideEdit`]. Only the Scheduling
+/// pane's own tick sends an answer.
 ///
 /// How many places are *taken* goes back nowhere. It is a reading rather than a
 /// setting, and there is nothing in the edit for it to be sent as.
@@ -111,7 +115,7 @@ export function heldAtOnce(told: SettingsView | undefined): AtOnceEdit {
     conversations: told?.at_once.conversations_configured
       ? String(told.at_once.conversations)
       : "",
-    stages_side_by_side: told?.at_once.stages_side_by_side ?? false,
+    stages_side_by_side: "Keep",
   };
 }
 

@@ -116,12 +116,14 @@ const PATHS = {
 const CEILING = { session_memory_ceiling: "20G" };
 
 /// And how much Verkstead runs at once as a save puts it back: both numbers as
-/// the strings a form holds and the tick they stand under where the read left
-/// it, carried by every section for that reason again — see [`heldAtOnce`].
+/// the strings a form holds, carried by every section for that reason again,
+/// and the tick they stand under left exactly where it is — see
+/// [`heldAtOnce`]: the numbers are this machine's and the tick is the
+/// cluster's.
 const AT_ONCE = {
   roadmap_stages: "1",
   conversations: "2",
-  stages_side_by_side: true,
+  stages_side_by_side: "Keep",
 };
 const PROFILES = profiles as ProfileEntry[];
 const REPOS = repos as RepoEntry[];

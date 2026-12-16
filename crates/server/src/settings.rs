@@ -42,7 +42,6 @@
 //! at_once:
 //!   roadmap_stages: 3
 //!   conversations: 4
-//!   stages_side_by_side: false
 //! session_memory_ceiling: 8G
 //! sandbox_binds:
 //!   - /var/cache/verkstead-node
@@ -91,15 +90,18 @@
 //!
 //! **Nor are the work settings**, each a **Replicated record** of its own
 //! (ADR-0033): how a conflict is resolved, whether Done shares the record to
-//! the pull request, the comments a review never addresses, and what becomes of
-//! an archived Conversation. Each key is taken up once and dropped the same
-//! way, under a marker of its own, and a key written back by hand is ignored —
-//! see [`crate::replicating::work_settings`],
+//! the pull request, the comments a review never addresses, what becomes of an
+//! archived Conversation, and whether a roadmap's stages run side by side.
+//! Each key is taken up once and dropped the same way, under a marker of its
+//! own, and a key written back by hand is ignored — see
+//! [`crate::replicating::work_settings`],
 //! [`Settings::holding_conflict_resolution`],
 //! [`Settings::holding_share_on_done`],
-//! [`Settings::holding_ignored_comments`] and [`Settings::holding_cleanup`].
-//! What stays in this file is what is about this machine rather than about the
-//! work.
+//! [`Settings::holding_ignored_comments`], [`Settings::holding_cleanup`] and
+//! [`Settings::holding_stages_side_by_side`]. What stays in this file is what
+//! is about this machine rather than about the work — the two at-once numbers
+//! the last of those is a switch over among them, which is why that one key
+//! leaves the `at_once:` block and the block stays.
 //!
 //! **Nothing here is ever an error.** A file that is not there, one that is
 //! empty, and one nothing can parse all come back as nothing configured: the
@@ -155,15 +157,18 @@
 //! the settings page refuses one, and a hand-edit that wrote one is read as a key
 //! nobody set, which is the default again.
 //!
-//! **And `stages_side_by_side` in front of the first of the two**, which is a
-//! switch rather than a number: unset or false, a roadmap runs **one stage at a
-//! time** whatever its lines declare, and only `true` lets its stages run side
-//! by side at all. Off where nobody has said, unlike everything else in this
-//! section, because a fanned-out roadmap's branches are several stacks to put
-//! back into one sequence before they can merge and that costs more than the
-//! fan-out buys — ADR-0031. `roadmap_stages` keeps its value while the switch
-//! is off and nothing consults it; the switch is what says whether a roadmap
-//! has one place or that many.
+//! **And `stages_side_by_side` in front of the first of the two** — **read and
+//! never written**, being a record now, and the one key of this block that is
+//! not about this machine. It is a switch rather than a number: unset or
+//! false, a roadmap runs **one stage at a time** whatever its lines declare,
+//! and only `true` lets its stages run side by side at all. Off where nobody
+//! has said, unlike everything else in this section, because a fanned-out
+//! roadmap's branches are several stacks to put back into one sequence before
+//! they can merge and that costs more than the fan-out buys — ADR-0031.
+//! `roadmap_stages` keeps its value while the switch is off and nothing
+//! consults it; the switch is what says whether a roadmap has one place or
+//! that many — which is a decision about how the work is done and so the whole
+//! cluster's, where the number it bounds is one machine's capacity.
 //!
 //! `conflict_resolution` is read that way too — and it is **read and never
 //! written**, being a record now: the default it falls back to is the safe
@@ -309,6 +314,18 @@ struct Held {
     /// And whether the log has been told about a `cleanup:` block nothing
     /// reads any more.
     ignoring_cleanup_said: AtomicBool,
+
+    /// And whether a roadmap's stages may run side by side, out of its own
+    /// record — see [`Settings::holding_stages_side_by_side`]. `None` until it
+    /// first is, and `false` where there is no record, which is nobody
+    /// anywhere having ticked.
+    side_by_side: RwLock<Option<bool>>,
+
+    /// And whether the log has been told about a `stages_side_by_side:` key
+    /// nothing reads any more. The two numbers beside it in that block are
+    /// read out of the file as they always were: they are facts about this
+    /// machine rather than work settings (ADR-0033).
+    ignoring_side_by_side_said: AtomicBool,
 
     /// And the live MCP server declarations out of their records, the same
     /// way — see [`Settings::holding_mcp_servers`]. `None` until they first
@@ -592,6 +609,47 @@ impl Settings {
             .is_some()
     }
 
+    /// Hold `on` as whether a roadmap's stages may run side by side: what its
+    /// one record says, or the off where there is no record — nobody of the
+    /// cluster having ticked, which is the cheaper of the two answers to be
+    /// handed by a Verkstead nobody has been to (ADR-0031).
+    ///
+    /// Held and laid over the file the four above it are, and from then on a
+    /// `stages_side_by_side:` key written into the `at_once:` block by hand is
+    /// ignored, the log saying so once. **The two numbers in that block are
+    /// untouched by this**: they are facts about this machine, read off this
+    /// machine's file and written back to it — see [`AtOnce`].
+    pub fn holding_stages_side_by_side(&self, on: bool) {
+        *self
+            .held
+            .side_by_side
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(on);
+    }
+
+    /// Forget the switch held, as a new start of the server would.
+    #[cfg(test)]
+    pub(crate) fn forgetting_stages_side_by_side(&self) {
+        *self
+            .held
+            .side_by_side
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.held
+            .ignoring_side_by_side_said
+            .store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the switch is held off its record yet — see
+    /// [`Settings::holding_stages_side_by_side`].
+    pub fn holds_stages_side_by_side(&self) -> bool {
+        self.held
+            .side_by_side
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
     /// Hold `servers` as every MCP server declared: the live records of the
     /// database's table, each carrying its uuid, in the order they were first
     /// written down — for [`Settings::config`] to lay over whatever
@@ -854,6 +912,34 @@ impl Settings {
             config.cleanup = cleanup;
         }
 
+        // And the record's switch over the file's, the same way — off where
+        // there is no record, which is nobody of the cluster having ticked.
+        // The two numbers it stands over are left exactly as the file has
+        // them: they are this machine's own (ADR-0033).
+        let side_by_side = *self
+            .held
+            .side_by_side
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        if let Some(on) = side_by_side {
+            if config.at_once.stages_side_by_side.is_some()
+                && !self
+                    .held
+                    .ignoring_side_by_side_said
+                    .swap(true, Ordering::Relaxed)
+            {
+                tracing::warn!(
+                    path = %path.display(),
+                    "config.yaml's `at_once:` block holds a `stages_side_by_side:` key, which \
+                     is ignored: whether a roadmap's stages run side by side is kept in the \
+                     database now, and is ticked on the settings page",
+                );
+            }
+
+            config.at_once.stages_side_by_side = Some(on);
+        }
+
         // And the records' declarations over the file's, the same way.
         let servers = self
             .held
@@ -997,8 +1083,11 @@ impl Settings {
     /// [`Settings::holding_instructions`], [`Settings::holding_mcp_servers`],
     /// [`Settings::holding_conflict_resolution`],
     /// [`Settings::holding_share_on_done`],
-    /// [`Settings::holding_ignored_comments`] and
-    /// [`Settings::holding_cleanup`].
+    /// [`Settings::holding_ignored_comments`],
+    /// [`Settings::holding_cleanup`] and
+    /// [`Settings::holding_stages_side_by_side`] — that last being one key of
+    /// the `at_once:` block rather than the block, the two numbers in it being
+    /// this machine's own.
     pub fn save_config(&self, config: &Config) -> std::io::Result<()> {
         let mut config = config.clone();
 
@@ -1028,6 +1117,12 @@ impl Settings {
 
         if self.holds_cleanup() {
             config.cleanup = Cleanup::default();
+        }
+
+        // The one key of a block rather than the block: the two numbers beside
+        // the switch are this machine's own and go on being written here.
+        if self.holds_stages_side_by_side() {
+            config.at_once.stages_side_by_side = None;
         }
 
         write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
@@ -1290,6 +1385,49 @@ impl Settings {
 
         let config = Config {
             cleanup: Cleanup::default(),
+            ..config
+        };
+
+        write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
+    }
+
+    /// And whether `config.yaml`'s `at_once:` block says a roadmap's stages may
+    /// run side by side, as written — `None` inside the pair where the key is
+    /// not there at all — and whether the file is an Annex's. `None` outright
+    /// where the file will not parse, which is the human's to fix.
+    ///
+    /// The key as it stands rather than what it falls back to: a block that
+    /// never held it takes nothing up, and neither does one holding the `false`
+    /// every form wrote on everybody's behalf.
+    pub(crate) fn side_by_side_as_written(&self) -> Option<(Option<bool>, bool)> {
+        Self::parsed(&self.config_path(), Config::read)
+            .map(|config| (config.at_once.stages_side_by_side, config.kept_by.is_some()))
+    }
+
+    /// Take the `stages_side_by_side:` key out of the `at_once:` block in
+    /// `config.yaml`, every other key as it stands, once the switch is a
+    /// record — see [`crate::replicating::work_settings`]. Nothing is written
+    /// where the block holds none, and a file that will not parse is left for
+    /// the human.
+    ///
+    /// **The key alone, the block staying for the two numbers beside it**,
+    /// which are this machine's own and are read out of this file as they
+    /// always were. The key goes absent rather than empty, the field being an
+    /// `Option` the serializer skips — see [`AtOnce`].
+    pub(crate) fn dropping_the_side_by_side_switch(&self) -> std::io::Result<()> {
+        let Some(config) = Self::parsed(&self.config_path(), Config::read) else {
+            return Ok(());
+        };
+
+        if config.at_once.stages_side_by_side.is_none() {
+            return Ok(());
+        }
+
+        let config = Config {
+            at_once: AtOnce {
+                stages_side_by_side: None,
+                ..config.at_once
+            },
             ..config
         };
 
@@ -3246,9 +3384,12 @@ impl AtOnce {
     /// that is not a whole number of at least one — the page refuses those
     /// rather than sending them, and a save that carried one anyway is a save
     /// that configured nothing.
-    /// And the switch beside them as the page has it, which is a tick rather than
-    /// a field: two answers, and the save says which of the two this is — the
-    /// shape [`Config::share_on_done`] has, for the reason it has it.
+    /// And the switch beside them as the *server* holds it rather than as the
+    /// page sent it — the page sends no value for it at all now. It is a
+    /// record for the whole cluster (ADR-0033), so a save never writes it into
+    /// this file: [`Settings::save_config`] takes the one key back out, the two
+    /// numbers around it staying, and [`Settings::config`] lays the record's
+    /// answer over whatever is left.
     pub fn of(
         roadmap_stages: Option<String>,
         conversations: Option<String>,
@@ -3321,6 +3462,13 @@ impl AtOnce {
     /// ADR-0031 — so the three ways of saying nothing here all mean the cheaper
     /// of the two. The numbers above are the answer a human would have chosen
     /// anyway; this is the answer they get before they have chosen.
+    ///
+    /// **And the whole cluster's rather than this machine's** (ADR-0033),
+    /// unlike the two numbers above it: ticked on one device, a roadmap fans
+    /// out on every device its stages land on. So what this reads is the
+    /// record laid over the file by [`Settings::config`], the key itself having
+    /// been taken up once and dropped — see
+    /// [`crate::replicating::work_settings`].
     ///
     /// Read afresh at the point of use rather than held from startup, the way
     /// those numbers are: a tick flipped from a phone decides what the next

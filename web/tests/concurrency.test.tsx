@@ -436,9 +436,10 @@ describe("changing the numbers", () => {
         at_once: {
           roadmap_stages: "2",
           conversations: "2",
-          // And the tick where that device's reading has it: the save writes
-          // the whole file, so one that said nothing about it would untick it.
-          stages_side_by_side: true,
+          // And the tick they stand under left exactly where it is: it is one
+          // record for the whole cluster, where these two numbers are this
+          // machine's own, and it is pressed on the Scheduling pane.
+          stages_side_by_side: "Keep",
         },
       }),
     );
@@ -463,7 +464,7 @@ describe("changing the numbers", () => {
       expect(sent(fetching).at_once).toEqual({
         roadmap_stages: "1",
         conversations: "6",
-        stages_side_by_side: true,
+        stages_side_by_side: "Keep",
       }),
     );
 
@@ -497,7 +498,7 @@ describe("changing the numbers", () => {
       expect(sent(fetching).at_once).toEqual({
         roadmap_stages: "",
         conversations: "",
-        stages_side_by_side: true,
+        stages_side_by_side: "Keep",
       }),
     );
 
@@ -624,12 +625,12 @@ describe("on a member's tab", () => {
     await waitFor(() =>
       expect(sent(fetching, THERE)).toMatchObject({
         at_once: {
-          // The member's own: a number nobody typed over there goes back empty,
-          // and the tick where that member's reading has it rather than where
-          // this device's does.
+          // The member's own: a number nobody typed over there goes back
+          // empty. The tick beside them is the cluster's rather than either
+          // device's, and this part says nothing about it at all.
           roadmap_stages: "",
           conversations: "6",
-          stages_side_by_side: false,
+          stages_side_by_side: "Keep",
         },
         // The member's own binds, which are none — this device's two would be
         // this machine's sandbox written onto that machine's.

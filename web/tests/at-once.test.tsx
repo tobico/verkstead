@@ -376,10 +376,12 @@ describe("running stages side by side", () => {
   });
 
   /// One press is the save: a tick is the whole answer, so there is nothing
-  /// half-written for a Save to wait for. What rides along is everything else in
-  /// the file as the read left it, this one request writing it whole — the
-  /// numbers among them, as the *server* holds them: they are set on each
-  /// device's tab, and a save that left them out would clear them.
+  /// half-written for a Save to wait for. The tick goes as this pane's own
+  /// answer, it being the one form that speaks for a record the whole cluster
+  /// reads; what rides along is everything else in the file as the read left
+  /// it, this one request writing it whole — the numbers among them, as the
+  /// *server* holds them: they are set on each device's tab, and a save that
+  /// left them out would clear them.
   it("saves itself the moment it is pressed", async () => {
     const fetching = theSettings(TOLD, json(answering(inSequence(TOLD))));
     mountPane();
@@ -393,7 +395,7 @@ describe("running stages side by side", () => {
         at_once: {
           roadmap_stages: "1",
           conversations: "2",
-          stages_side_by_side: false,
+          stages_side_by_side: { Set: { on: false } },
         },
       }),
     );
@@ -417,7 +419,7 @@ describe("running stages side by side", () => {
         at_once: {
           roadmap_stages: "",
           conversations: "",
-          stages_side_by_side: true,
+          stages_side_by_side: { Set: { on: true } },
         },
       }),
     );

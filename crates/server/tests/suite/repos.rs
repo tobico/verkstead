@@ -1351,7 +1351,7 @@ async fn adding_a_second_author_keeps_a_repo_that_recorded_none_as_the_first() {
             },
             "tokens": [],
             "cleanup": "Keep",
-            "at_once": { "roadmap_stages": "", "conversations": "", "stages_side_by_side": false },
+            "at_once": { "roadmap_stages": "", "conversations": "", "stages_side_by_side": "Keep" },
             "conflict_resolution": "Keep",
             "share_on_done": "Keep",
             "sandbox_binds": [],

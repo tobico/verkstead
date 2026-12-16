@@ -3428,7 +3428,7 @@ async fn the_viewers_own_tests_are_fed_from_here() {
             "at_once": {
                 "roadmap_stages": "1",
                 "conversations": "2",
-                "stages_side_by_side": true,
+                "stages_side_by_side": { "Set": { "on": true } },
             },
             // And a rebase configured, for the reason the size above is typed:
             // the fixture of a Verkstead that has been told everything carries

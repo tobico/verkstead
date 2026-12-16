@@ -6,10 +6,17 @@
 //! **One kind, a record per setting**, and which setting a record is, is its
 //! uuid: a fixed constant per key, the same on every device, the way the
 //! Instructions' one record is — see [`THE_CONFLICT_RESOLUTION`], the first of
-//! them, [`SHARING_ON_DONE`], [`THE_IGNORED_COMMENTS`] and [`THE_CLEANUP`]. One
-//! record per setting rather than one for all of them, so that a pick made on
-//! one device and a save made on another at the same moment lose nothing of
-//! each other: the merge is per record, and two settings are two records.
+//! them, [`SHARING_ON_DONE`], [`THE_IGNORED_COMMENTS`], [`THE_CLEANUP`] and
+//! [`STAGES_SIDE_BY_SIDE`]. One record per setting rather than one for all of
+//! them, so that a pick made on one device and a save made on another at the
+//! same moment lose nothing of each other: the merge is per record, and two
+//! settings are two records.
+//!
+//! **A setting is not always a whole key of the file.** The side-by-side
+//! switch is one key of the `at_once:` block, the two numbers beside it being
+//! facts about the machine they were set on and staying in that machine's
+//! file: so what is taken up and dropped here is that one key, and the block
+//! stays for the numbers — see [`side_by_side_taken_up`].
 //!
 //! **A setting is what one pane saves**, which is why the Cleanup's two steps
 //! are one record rather than two: they are one pane, one form and one save,
@@ -51,7 +58,7 @@
 //! **Held in memory for the settings**, as the Instructions are and for their
 //! reason: a session's git and a sandbox are composed on blocking threads from
 //! the files alone, so every write here and every merge hands the value on to
-//! [`Settings::holding_conflict_resolution`] and the three beside it. From then
+//! [`Settings::holding_conflict_resolution`] and the four beside it. From then
 //! on nothing else has to be taught: every reader of a setting goes through
 //! [`Settings::config`], which lays the records over the file.
 
@@ -112,6 +119,11 @@ pub const THE_IGNORED_COMMENTS: &str = "7a2b5f14-8e60-4d93-a1c7-0b46d9f2583e";
 /// nothing without whether that step is on.
 pub const THE_CLEANUP: &str = "5c9e4d83-1f27-42ab-b0e6-8d73a1c54b29";
 
+/// And the one whether a roadmap's stages run side by side is kept under — the
+/// switch alone, the two at-once numbers it is a switch over being each
+/// machine's own and staying in each machine's `config.yaml` (ADR-0033).
+pub const STAGES_SIDE_BY_SIDE: &str = "9d47b2e6-08c3-4f51-ae72-6b15d9c3e048";
+
 /// What a record of this kind holds besides its own stamps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -149,6 +161,11 @@ pub enum Setting {
     /// bulk and the delete that takes the whole of it, both steps together,
     /// which is what one record of it means.
     Cleanup { cleanup: Cleanup },
+
+    /// And whether a roadmap's stages may run side by side at all. The switch
+    /// alone: the two numbers it bounds are facts about the machine they were
+    /// set on and are no part of this record.
+    SideBySide { on: bool },
 }
 
 /// How a conflict is resolved as the record says it, or `None` where there is
@@ -222,6 +239,22 @@ pub async fn cleanup(pool: &SqlitePool) -> Result<Option<Cleanup>> {
     })
 }
 
+/// And whether a roadmap's stages may run side by side as the record says it,
+/// or `None` where there is no record — which is nobody of the cluster having
+/// ticked, and so the one stage at a time
+/// [`crate::settings::AtOnce::stages_side_by_side`] falls back to.
+///
+/// A record this release cannot place is `None` too, and that is the safe half
+/// here as well: a device that cannot read the switch works one stage at a
+/// time, which is the answer an unasked human gets (ADR-0031) and the one that
+/// leaves a roadmap's branches in a single chain.
+pub async fn side_by_side(pool: &SqlitePool) -> Result<Option<bool>> {
+    Ok(match setting_at(pool, STAGES_SIDE_BY_SIDE).await? {
+        Some(Setting::SideBySide { on }) => Some(on),
+        _ => None,
+    })
+}
+
 /// The setting the live record `uuid` holds, where there is one this release
 /// can place.
 async fn setting_at(pool: &SqlitePool, uuid: &str) -> Result<Option<Setting>> {
@@ -248,6 +281,10 @@ const RULES_TAKEN_UP: &str = "work_settings.ignored_comments";
 /// And the Cleanup's.
 const CLEANUP_TAKEN_UP: &str = "work_settings.cleanup";
 
+/// And the side-by-side switch's — the one key of the `at_once:` block that
+/// moves, under a marker naming that key rather than the block.
+const SIDE_BY_SIDE_TAKEN_UP: &str = "work_settings.stages_side_by_side";
+
 /// Take each of the work settings up out of `config.yaml` into the table,
 /// where it has not been already, and hold the records' values for the
 /// settings either way.
@@ -264,6 +301,7 @@ pub async fn taken_up(pool: &SqlitePool, settings: &Settings, device: &str) -> R
     sharing_taken_up(pool, settings, device).await?;
     rules_taken_up(pool, settings, device).await?;
     cleanup_taken_up(pool, settings, device).await?;
+    side_by_side_taken_up(pool, settings, device).await?;
 
     held(pool, settings).await
 }
@@ -453,6 +491,59 @@ async fn cleanup_taken_up(pool: &SqlitePool, settings: &Settings, device: &str) 
     Ok(())
 }
 
+/// And whether a roadmap's stages run side by side, out of
+/// `at_once.stages_side_by_side` — **the one key of that block**, the two
+/// numbers beside it staying where they are and the block staying for them.
+///
+/// The default here is **off** (ADR-0031), so the key nobody chose is the
+/// `false` every form wrote on everybody's behalf: only a `true` is taken up,
+/// and a block holding the other word leaves the cluster with no record at all.
+async fn side_by_side_taken_up(pool: &SqlitePool, settings: &Settings, device: &str) -> Result<()> {
+    if settings.holds_stages_side_by_side()
+        || replicated::taken_up_as(pool, SIDE_BY_SIDE_TAKEN_UP).await?
+    {
+        return Ok(());
+    }
+
+    let settings_ = settings.clone();
+    let read = tokio::task::spawn_blocking(move || settings_.side_by_side_as_written()).await?;
+
+    let Some((written, annex)) = read else {
+        return Ok(());
+    };
+
+    let kept = match written {
+        Some(true) if !annex => vec![(
+            STAGES_SIDE_BY_SIDE.to_owned(),
+            Fields::Known(Setting::SideBySide { on: true }),
+        )],
+        _ => Vec::new(),
+    };
+
+    replicated::take_up_as_the_oldest_as::<WorkSettings>(
+        pool,
+        device,
+        SIDE_BY_SIDE_TAKEN_UP,
+        &kept,
+    )
+    .await
+    .context("taking the side-by-side switch up out of config.yaml")?;
+
+    if !kept.is_empty() {
+        tracing::info!(
+            "whether a roadmap's stages run side by side is a record in the database now, out of \
+             config.yaml"
+        );
+    }
+
+    let settings = settings.clone();
+    tokio::task::spawn_blocking(move || settings.dropping_the_side_by_side_switch())
+        .await?
+        .context("taking the `stages_side_by_side:` key out of config.yaml")?;
+
+    Ok(())
+}
+
 /// Hand each record's value on to the settings, which is what every reader of
 /// a setting reads it out of.
 pub async fn held(pool: &SqlitePool, settings: &Settings) -> Result<()> {
@@ -460,6 +551,7 @@ pub async fn held(pool: &SqlitePool, settings: &Settings) -> Result<()> {
     settings.holding_share_on_done(share_on_done(pool).await?.unwrap_or(false));
     settings.holding_ignored_comments(ignored_comments(pool).await?.unwrap_or_default());
     settings.holding_cleanup(cleanup(pool).await?.unwrap_or_default());
+    settings.holding_stages_side_by_side(side_by_side(pool).await?.unwrap_or(false));
 
     Ok(())
 }
@@ -594,6 +686,43 @@ pub async fn cleanup_saved(
         device,
         THE_CLEANUP,
         Setting::Cleanup { cleanup: set },
+    )
+    .await
+}
+
+/// And write `on` as whether a roadmap's stages may run side by side, ticked
+/// here by `device` — **only where it differs from the record's**, again for
+/// [`resolution_saved`]'s reason. `true` where it was written.
+///
+/// The off where there is no record at all is no write, for the reason the
+/// share-on-Done switch's is: that absence says nobody of the cluster has been
+/// to the Scheduling pane, and a `false` written for them would be a record
+/// saying they had. Unticking where there *is* a record is the record written
+/// again rather than removed.
+///
+/// **Nothing of the two at-once numbers passes through here.** They are each
+/// machine's own, written into that machine's `config.yaml` by the save that
+/// carried them, so a tick on this pane moves no number anywhere.
+pub async fn side_by_side_saved(
+    pool: &SqlitePool,
+    settings: &Settings,
+    device: &str,
+    on: bool,
+) -> Result<bool> {
+    taken_up(pool, settings, device).await?;
+
+    let standing = side_by_side(pool).await?;
+
+    if standing == Some(on) || (standing.is_none() && !on) {
+        return Ok(false);
+    }
+
+    written_as(
+        pool,
+        settings,
+        device,
+        STAGES_SIDE_BY_SIDE,
+        Setting::SideBySide { on },
     )
     .await
 }
@@ -762,7 +891,8 @@ mod tests {
             settings.config_path(),
             "conflict_resolution: rebase\nshare_on_done: true\nignored_comments:\n  - author: \
              coderabbitai\ncleanup:\n  trim:\n    enabled: false\n  delete:\n    enabled: \
-             true\n    days: 90\nkept_by:\n  device: a\n  fingerprint: f\n",
+             true\n    days: 90\nat_once:\n  roadmap_stages: 5\n  stages_side_by_side: \
+             true\nkept_by:\n  device: a\n  fingerprint: f\n",
         )
         .unwrap();
 
@@ -777,13 +907,21 @@ mod tests {
         assert!(settings.config().ignored_comments().is_empty());
         assert!(settings.config().cleanup().trims());
         assert!(!settings.config().cleanup().deletes());
+        assert!(!settings.config().at_once().stages_side_by_side());
 
         let written = std::fs::read_to_string(settings.config_path()).unwrap();
         assert!(!written.contains("conflict_resolution"), "{written}");
         assert!(!written.contains("share_on_done"), "{written}");
         assert!(!written.contains("ignored_comments"), "{written}");
         assert!(!written.contains("cleanup"), "{written}");
+        assert!(!written.contains("stages_side_by_side"), "{written}");
         assert!(written.contains("kept_by"), "{written}");
+
+        // And the at-once numbers left standing: an Annex's are its Keeper's
+        // copy too, but they are copied in as a machine's facts rather than
+        // taken up as the cluster's — see [`crate::settings::Config::working_as`].
+        assert!(written.contains("roadmap_stages: 5"), "{written}");
+        assert_eq!(settings.config().at_once().roadmap_stages(), 5);
     }
 
     /// An installation whose `config.yaml` ticked the switch starts ticked out
@@ -1007,6 +1145,89 @@ mod tests {
         }
     }
 
+    /// And the side-by-side switch the same way, with the one thing none of the
+    /// four before it had to show: the key leaves the `at_once:` block and the
+    /// two numbers beside it stay in the file, those being this machine's own.
+    /// A key written back by hand afterwards is ignored, at the next start too.
+    #[tokio::test]
+    async fn the_side_by_side_switch_is_taken_up_and_a_later_key_ignored() {
+        let (dir, pool, settings) = fresh().await;
+
+        std::fs::write(
+            settings.config_path(),
+            "at_once:\n  roadmap_stages: 5\n  conversations: 2\n  stages_side_by_side: true\n",
+        )
+        .unwrap();
+
+        taken_up(&pool, &settings, "this-device").await.unwrap();
+
+        assert_eq!(side_by_side(&pool).await.unwrap(), Some(true));
+        assert_eq!(
+            stamp_of(&pool, STAGES_SIDE_BY_SIDE).await,
+            Some((0, "this-device".to_owned()))
+        );
+        assert!(settings.config().at_once().stages_side_by_side());
+
+        // The one key gone, the block still holding the two numbers it is a
+        // switch over — they are facts about this machine, not the cluster's.
+        let written = std::fs::read_to_string(settings.config_path()).unwrap();
+        assert!(!written.contains("stages_side_by_side"), "{written}");
+        assert!(written.contains("roadmap_stages: 5"), "{written}");
+        assert!(written.contains("conversations: 2"), "{written}");
+        assert_eq!(settings.config().at_once().roadmap_stages(), 5);
+        assert_eq!(settings.config().at_once().conversations(), 2);
+
+        std::fs::write(
+            settings.config_path(),
+            "at_once:\n  roadmap_stages: 5\n  stages_side_by_side: false\n",
+        )
+        .unwrap();
+        assert!(settings.config().at_once().stages_side_by_side());
+
+        let restarted = Settings::in_data_dir(dir.path());
+        restarted.forgetting_stages_side_by_side();
+        taken_up(&pool, &restarted, "this-device").await.unwrap();
+
+        assert!(restarted.config().at_once().stages_side_by_side());
+    }
+
+    /// A block that never ticked takes nothing up, and neither does one holding
+    /// the off every form wrote on everybody's behalf: there is no record at
+    /// all, so nobody's tick is unticked — and the key is gone from the block
+    /// either way, the numbers in it untouched.
+    #[tokio::test]
+    async fn only_a_side_by_side_tick_somebody_made_is_taken_up() {
+        for file in [
+            "",
+            "at_once:\n",
+            "at_once:\n  roadmap_stages: 2\n",
+            "at_once:\n  roadmap_stages: 2\n  stages_side_by_side: false\n",
+        ] {
+            let (_dir, pool, settings) = fresh().await;
+            std::fs::write(settings.config_path(), file).unwrap();
+
+            taken_up(&pool, &settings, "this-device").await.unwrap();
+
+            assert_eq!(stamp_of(&pool, STAGES_SIDE_BY_SIDE).await, None, "{file:?}");
+            assert!(
+                replicated::taken_up_as(&pool, SIDE_BY_SIDE_TAKEN_UP)
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !settings.config().at_once().stages_side_by_side(),
+                "{file:?}"
+            );
+
+            let written = std::fs::read_to_string(settings.config_path()).unwrap();
+            assert!(!written.contains("stages_side_by_side"), "{written}");
+
+            if file.contains("roadmap_stages") {
+                assert!(written.contains("roadmap_stages: 2"), "{written}");
+            }
+        }
+    }
+
     /// Each key is taken up under a marker of its own, so a device upgraded
     /// through the release that made the strategy a record takes the two
     /// settings after it up at the next start and leaves the strategy's record
@@ -1018,7 +1239,7 @@ mod tests {
         std::fs::write(
             settings.config_path(),
             "conflict_resolution: rebase\nshare_on_done: true\ncleanup:\n  delete:\n    enabled: \
-             true\n    days: 90\n",
+             true\n    days: 90\nat_once:\n  stages_side_by_side: true\n",
         )
         .unwrap();
 
@@ -1060,25 +1281,50 @@ mod tests {
 
         let ticked = stamp_of(&pool, SHARING_ON_DONE).await.unwrap();
 
-        // And this one, which made the Cleanup a record, at the start after
-        // that: the two records already written are left exactly where they
-        // are.
+        // And the one that made the Cleanup a record, at the start after that:
+        // the two records already written are left exactly where they are, and
+        // the side-by-side switch is still a key of the file at that release.
         let again = Settings::in_data_dir(dir.path());
         again.forgetting_the_conflict_resolution();
         again.forgetting_share_on_done();
         again.forgetting_the_ignored_comments();
         again.forgetting_the_cleanup();
-        taken_up(&pool, &again, "this-device").await.unwrap();
+        cleanup_taken_up(&pool, &again, "this-device")
+            .await
+            .unwrap();
+
+        assert_eq!(stamp(&pool).await, Some(stamped.clone()));
+        assert_eq!(stamp_of(&pool, SHARING_ON_DONE).await, Some(ticked.clone()));
+        assert!(
+            !replicated::taken_up_as(&pool, SIDE_BY_SIDE_TAKEN_UP)
+                .await
+                .unwrap()
+        );
+
+        let swept = stamp_of(&pool, THE_CLEANUP).await.unwrap();
+
+        // And this one, which made the switch the last of them, at the start
+        // after that: the three records already written are left exactly where
+        // they are.
+        let last = Settings::in_data_dir(dir.path());
+        last.forgetting_the_conflict_resolution();
+        last.forgetting_share_on_done();
+        last.forgetting_the_ignored_comments();
+        last.forgetting_the_cleanup();
+        last.forgetting_stages_side_by_side();
+        taken_up(&pool, &last, "this-device").await.unwrap();
 
         assert_eq!(stamp(&pool).await, Some(stamped));
         assert_eq!(stamp_of(&pool, SHARING_ON_DONE).await, Some(ticked));
-        assert!(again.config().share_on_done());
+        assert_eq!(stamp_of(&pool, THE_CLEANUP).await, Some(swept));
+        assert!(last.config().share_on_done());
         assert_eq!(
-            again.config().conflict_resolution(),
+            last.config().conflict_resolution(),
             ConflictResolution::Rebase
         );
-        assert!(again.config().cleanup().deletes());
-        assert_eq!(again.config().cleanup().delete_after(), 90);
+        assert!(last.config().cleanup().deletes());
+        assert_eq!(last.config().cleanup().delete_after(), 90);
+        assert!(last.config().at_once().stages_side_by_side());
     }
 
     /// A save of the switch is a write only where the tick changed: the off
@@ -1277,6 +1523,108 @@ mod tests {
 
         assert_eq!(settings.config().cleanup().trim_after(), 7);
         assert!(settings.config().cleanup().deletes());
+    }
+
+    /// A save of the side-by-side switch is a write only where the tick
+    /// changed, the way the share-on-Done switch's is — and it writes neither
+    /// of the two at-once numbers it stands over, those never reaching this
+    /// record at all.
+    #[tokio::test]
+    async fn a_save_writes_only_a_changed_side_by_side_tick() {
+        let (_dir, pool, settings) = fresh().await;
+
+        std::fs::write(
+            settings.config_path(),
+            "at_once:\n  roadmap_stages: 5\n  conversations: 2\n",
+        )
+        .unwrap();
+
+        assert!(
+            !side_by_side_saved(&pool, &settings, "this-device", false)
+                .await
+                .unwrap()
+        );
+        assert_eq!(records(&pool).await, 0, "no record made of the default");
+
+        assert!(
+            side_by_side_saved(&pool, &settings, "this-device", true)
+                .await
+                .unwrap()
+        );
+        let first = stamp_of(&pool, STAGES_SIDE_BY_SIDE).await.unwrap();
+        assert!(settings.config().at_once().stages_side_by_side());
+
+        // And the numbers exactly as this machine's file had them: the switch
+        // is the cluster's and they are the machine's, so a tick moves neither.
+        assert_eq!(settings.config().at_once().roadmap_stages(), 5);
+        assert_eq!(settings.config().at_once().conversations(), 2);
+
+        assert!(
+            !side_by_side_saved(&pool, &settings, "this-device", true)
+                .await
+                .unwrap()
+        );
+        assert_eq!(stamp_of(&pool, STAGES_SIDE_BY_SIDE).await.unwrap(), first);
+
+        // And unticking, which is the record written again rather than removed.
+        assert!(
+            side_by_side_saved(&pool, &settings, "this-device", false)
+                .await
+                .unwrap()
+        );
+        assert!(!settings.config().at_once().stages_side_by_side());
+        assert!(
+            replicated::records::<WorkSettings>(&pool)
+                .await
+                .unwrap()
+                .iter()
+                .all(|record| record.deleted_at.is_none())
+        );
+        assert_eq!(settings.config().at_once().roadmap_stages(), 5);
+    }
+
+    /// A member's tick merges in and wins by its stamp, and what this device
+    /// then holds is what its next roadmap is driven by — its own two numbers
+    /// untouched by the arrival.
+    #[tokio::test]
+    async fn a_members_side_by_side_tick_wins_by_its_stamp_and_a_roadmap_follows() {
+        let (_dir, pool, settings) = fresh().await;
+
+        std::fs::write(settings.config_path(), "at_once:\n  roadmap_stages: 5\n").unwrap();
+        taken_up(&pool, &settings, "this-device").await.unwrap();
+
+        let arriving = |updated_at, on| Record {
+            uuid: STAGES_SIDE_BY_SIDE.to_owned(),
+            updated_at,
+            deleted_at: None,
+            written_by: "far-device".to_owned(),
+            fields: Fields::Known(Setting::SideBySide { on }),
+        };
+
+        assert!(
+            replicated::merge::<WorkSettings>(&pool, &[arriving(10, true)])
+                .await
+                .unwrap()
+        );
+        held(&pool, &settings).await.unwrap();
+
+        assert!(settings.config().at_once().stages_side_by_side());
+        assert_eq!(settings.config().at_once().roadmap_stages(), 5);
+
+        // An older write changes nothing, and the pull is idempotent.
+        assert!(
+            !replicated::merge::<WorkSettings>(&pool, &[arriving(9, false)])
+                .await
+                .unwrap()
+        );
+        assert!(
+            !replicated::merge::<WorkSettings>(&pool, &[arriving(10, true)])
+                .await
+                .unwrap()
+        );
+        held(&pool, &settings).await.unwrap();
+
+        assert!(settings.config().at_once().stages_side_by_side());
     }
 
     /// A rule constraining nothing is dropped as the record is read, however

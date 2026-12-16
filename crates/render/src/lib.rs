@@ -126,7 +126,8 @@ pub use settings::{
     McpHeaderValues, McpServer, McpServerEdit, McpServersEdit, MemoryCeilingView, PathResolution,
     PathSource, PathsView, PointingRepo, RuleField, RuleRefused, Running, ServerField,
     ServerRefused, ServerTried, SettingsEdit, SettingsSaved, SettingsView, ShareOnDoneEdit,
-    StoreView, TokenEdit, TokenForge, TokenSaved, Tried, UnrepointedRepo, Unrepointing, Verified,
+    SideBySideEdit, StoreView, TokenEdit, TokenForge, TokenSaved, Tried, UnrepointedRepo,
+    Unrepointing, Verified,
 };
 pub use sharing::{
     CommentedOn, MissedOut, SHARE_MARKER, ShareCommented, SharePublished, SharedCommit,

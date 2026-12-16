@@ -99,11 +99,12 @@ const REST = {
   // cluster, so only the Cleanup pane's own presses speak for them.
   cleanup: "Keep",
   // And how much Verkstead runs at once, as the strings a form holds, with
-  // the tick they stand under where the read left it — see [`heldAtOnce`].
+  // the tick they stand under left exactly where it is — see [`heldAtOnce`]:
+  // the numbers are this machine's and the tick is the cluster's.
   at_once: {
     roadmap_stages: "1",
     conversations: "2",
-    stages_side_by_side: true,
+    stages_side_by_side: "Keep",
   },
   // And how a conflict is resolved, left where it is: it is one record for
   // the whole cluster, so only the Git pane's select speaks for it.
@@ -710,13 +711,14 @@ describe("on a member's tab", () => {
         share_on_done: "Keep",
         // And its at-once numbers and its ceiling as that member holds them,
         // which is nothing typed into any of them: a figure echoed from this
-        // device's file would be a choice nobody made over there. The Cleanup
-        // is the cluster's rather than that member's, and left where it is.
+        // device's file would be a choice nobody made over there. The Cleanup and
+        // the side-by-side tick are the cluster's rather than that member's, and
+        // left where they are.
         cleanup: "Keep",
         at_once: {
           roadmap_stages: "",
           conversations: "",
-          stages_side_by_side: false,
+          stages_side_by_side: "Keep",
         },
         session_memory_ceiling: "",
         // And the records as actions still, the hop or no hop: the text every
