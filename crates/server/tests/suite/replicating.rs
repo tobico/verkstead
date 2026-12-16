@@ -1,6 +1,6 @@
 //! **Replicated records across a cluster**: every device holding every
-//! Author and the one Instructions text, each serving its whole table to its
-//! members and pulling theirs (ADR-0028).
+//! Author, the one Instructions text and the work settings, each serving its
+//! whole table to its members and pulling theirs (ADR-0028, ADR-0033).
 //!
 //! **Real Verksteads, real dials and real streams**, as `tests/suite/mirroring.rs`
 //! stands them up for the Profiles: each serves `GET
@@ -10,7 +10,9 @@
 //! moves. Every assertion reads a device's own `/api/ui/authors`, the list the
 //! Git switcher draws, and every Author is written the way the Git section
 //! writes one; the Instructions are read as a launch reads them, and saved as
-//! the settings page saves them.
+//! the settings page saves them, and so is how a conflict is resolved — read
+//! as a resolution session's dispatch reads it, and picked as the Git pane's
+//! select picks it.
 //!
 //! **A device switched off** is its Peer Listener stopped and its streams let
 //! go; **switched on** is a new server over the same Data Directory, which
@@ -139,6 +141,9 @@ impl Verkstead {
             .await
             .unwrap();
         replicating::mcp_servers::taken_up(&pool, &Settings::in_data_dir(dir.path()), id)
+            .await
+            .unwrap();
+        replicating::work_settings::taken_up(&pool, &Settings::in_data_dir(dir.path()), id)
             .await
             .unwrap();
 
@@ -325,7 +330,7 @@ impl Verkstead {
                         "conversations": "",
                         "stages_side_by_side": false,
                     },
-                    "conflict_resolution": "Merge",
+                    "conflict_resolution": "Keep",
                     "share_on_done": false,
                     "sandbox_binds": [],
                     "session_memory_ceiling": "",
@@ -420,7 +425,7 @@ impl Verkstead {
                         "conversations": "",
                         "stages_side_by_side": false,
                     },
-                    "conflict_resolution": "Merge",
+                    "conflict_resolution": "Keep",
                     "share_on_done": false,
                     "sandbox_binds": [],
                     "session_memory_ceiling": "",
@@ -437,6 +442,41 @@ impl Verkstead {
             status.is_success(),
             "saving the Instructions: {status} {said}"
         );
+    }
+
+    /// How a conflict is resolved, picked the way the Git pane's select picks
+    /// it — every other section as a page that drew nothing sends it.
+    async fn picks_resolution(&self, word: &str) {
+        let (status, said) = pressing(
+            &self.workbench,
+            "/api/ui/settings",
+            Some(
+                &serde_json::json!({
+                    "git_author": { "display_name": "", "name": "", "email": "" },
+                    "tokens": [],
+                    "cleanup": {
+                        "trim": { "enabled": true, "days": "" },
+                        "delete": { "enabled": false, "days": "" },
+                    },
+                    "at_once": {
+                        "roadmap_stages": "",
+                        "conversations": "",
+                        "stages_side_by_side": false,
+                    },
+                    "conflict_resolution": { "Set": { "resolution": word } },
+                    "share_on_done": false,
+                    "sandbox_binds": [],
+                    "session_memory_ceiling": "",
+                    "ignored_comments": "Keep",
+                    "mcp_servers": "Keep",
+                    "instructions": "Keep",
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+
+        assert!(status.is_success(), "picking a strategy: {status} {said}");
     }
 
     /// The MCP servers section saved the way the settings page saves it: the
@@ -497,7 +537,7 @@ impl Verkstead {
                         "conversations": "",
                         "stages_side_by_side": false,
                     },
-                    "conflict_resolution": "Merge",
+                    "conflict_resolution": "Keep",
                     "share_on_done": false,
                     "sandbox_binds": [],
                     "session_memory_ceiling": "",
@@ -627,6 +667,36 @@ impl Verkstead {
                 self.settings().config().instructions()
             )
         });
+    }
+
+    /// How the next resolution session dispatched here is told to resolve a
+    /// conflict — what a dispatch reads, see `Settings::config` — once it is
+    /// `word`, or a panic saying what it was.
+    async fn resolution_saying(&self, word: &str) {
+        let said = || format!("{:?}", self.settings().config().conflict_resolution());
+
+        let waited = tokio::time::timeout(WAITING, async {
+            while said() != word {
+                tokio::time::sleep(LOOKING).await;
+            }
+        })
+        .await;
+
+        waited.unwrap_or_else(|_| {
+            panic!(
+                "the conflict resolution never said {word:?}: it said {:?}",
+                said()
+            )
+        });
+    }
+
+    /// The stamp this device holds on the conflict resolution's record, where
+    /// it holds one.
+    async fn resolution_stamp(&self) -> Option<(i64, String)> {
+        sqlx::query_as("SELECT updated_at, written_by FROM replicated WHERE kind = 'work_settings'")
+            .fetch_optional(&self.pool)
+            .await
+            .unwrap()
     }
 
     /// The stamp this device holds on the Instructions' record, where it holds
@@ -1782,6 +1852,144 @@ async fn a_stale_page_saving_another_section_keeps_a_newer_text() {
 
     b.instructions_saying("Say it at length.").await;
     a.instructions_saying("Say it at length.").await;
+}
+
+/// The strategy picked on A is what B's next resolution session is told after
+/// the Nudge; and with B switched off while A picks again, after B's start
+/// pull.
+#[tokio::test]
+async fn the_strategy_picked_on_one_device_resolves_the_other_devices_conflicts() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _b_holding = b.holding();
+
+    a.picks_resolution("Rebase").await;
+    b.resolution_saying("Rebase").await;
+
+    // And B's own settings pane draws it on its next read, off the same
+    // record: the select is not showing one device's pick and obeying
+    // another's.
+    let drawn = reading::<verkstead_render::SettingsView>(&b.workbench, "/api/ui/settings").await;
+    assert_eq!(format!("{:?}", drawn.conflict_resolution), "Rebase");
+
+    let dir = b.switched_off().await;
+    drop(_b_holding);
+
+    a.picks_resolution("Merge").await;
+
+    let b = Verkstead::standing(B, dir).await;
+    a.links(&b).await;
+
+    b.resolution_saying("Merge").await;
+}
+
+/// Two devices upgraded, one whose `config.yaml` named a strategy and one
+/// whose named none: both resolve that way, whichever was upgraded last — a
+/// file that said nothing takes nothing up, so the later device wipes nobody's
+/// pick.
+#[tokio::test]
+async fn a_device_upgraded_with_no_strategy_wipes_nobodys() {
+    for picked_first in [true, false] {
+        let picked = tempfile::tempdir().unwrap();
+        std::fs::write(
+            picked.path().join("config.yaml"),
+            "conflict_resolution: rebase\n",
+        )
+        .unwrap();
+
+        let (a, b) = match picked_first {
+            true => {
+                let a = Verkstead::standing(A, picked).await;
+                (a, Verkstead::answering(B).await)
+            }
+            false => {
+                let b = Verkstead::answering(B).await;
+                (Verkstead::standing(A, picked).await, b)
+            }
+        };
+
+        assert_eq!(
+            b.resolution_stamp().await,
+            None,
+            "nothing taken up of a file that named no strategy"
+        );
+
+        linked(&a, &b).await;
+        let _b_holding = b.holding();
+
+        // A pull of each other's on the membership moving, which a running
+        // server makes when a device is linked.
+        a.nudges.announce(Nudge::Devices);
+        b.nudges.announce(Nudge::Devices);
+
+        a.resolution_saying("Rebase").await;
+        b.resolution_saying("Rebase").await;
+    }
+}
+
+/// And the kind is served to a member on the records route like every kind
+/// beside it: one record, under the uuid the strategy is kept under, carrying
+/// the word somebody picked.
+#[tokio::test]
+async fn the_work_settings_are_served_to_a_member() {
+    let a = Verkstead::answering(A).await;
+
+    a.picks_resolution("Rebase").await;
+
+    let said: serde_json::Value =
+        reading(&a.over_the_link, "/api/peer/v1/records/work_settings").await;
+    let records: Vec<serde_json::Value> = serde_json::from_value(said.clone()).unwrap();
+
+    assert_eq!(records.len(), 1, "{said}");
+    assert_eq!(records[0]["written_by"], A, "{said}");
+    assert_eq!(records[0]["deleted_at"], serde_json::Value::Null, "{said}");
+    assert_eq!(records[0]["fields"]["setting"], "conflict_resolution");
+    assert_eq!(records[0]["fields"]["resolution"], "rebase");
+}
+
+/// A settings save about another section, which sends `Keep`, leaves the
+/// strategy's record as it was, its stamp unmoved; and so does the select's
+/// own save of the word the record already holds.
+#[tokio::test]
+async fn a_save_about_another_section_leaves_the_resolution_stamp() {
+    let a = Verkstead::answering(A).await;
+
+    a.picks_resolution("Rebase").await;
+    let stamp = a.resolution_stamp().await.expect("a record was written");
+
+    a.saves_author(WORK, "Ada Lovelace", "ada@work.example")
+        .await;
+    assert_eq!(a.resolution_stamp().await, Some(stamp.clone()));
+    a.resolution_saying("Rebase").await;
+
+    a.picks_resolution("Rebase").await;
+    assert_eq!(a.resolution_stamp().await, Some(stamp));
+}
+
+/// A section's save from a page drawn before another device's pick arrived
+/// never writes the old strategy back: it sends `Keep`, so the newer pick
+/// stands on both devices.
+#[tokio::test]
+async fn a_stale_page_saving_another_section_keeps_a_newer_strategy() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _a_holding = a.holding();
+    let _b_holding = b.holding();
+
+    b.picks_resolution("Rebase").await;
+    a.resolution_saying("Rebase").await;
+
+    a.picks_resolution("Merge").await;
+    b.resolution_saying("Merge").await;
+
+    // B's Git section, which sends `Keep` whatever word its page last drew.
+    b.saves_author(WORK, "Ada Lovelace", "ada@work.example")
+        .await;
+
+    b.resolution_saying("Merge").await;
+    a.resolution_saying("Merge").await;
 }
 
 /// A server declared on A is on B's Attach menu — the settings read both

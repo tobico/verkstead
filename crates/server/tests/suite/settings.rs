@@ -196,7 +196,7 @@ async fn save_author(app: &Router, name: &str, email: &str) -> SettingsSaved {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -218,7 +218,7 @@ async fn save_token(app: &Router, token: &str) -> SettingsSaved {
             "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": token } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -238,7 +238,7 @@ async fn clear_token(app: &Router) -> SettingsSaved {
             "tokens": [{ "forge": GITHUB, "token": "Clear" }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -297,7 +297,7 @@ async fn save_at_once(
                 "conversations": conversations,
                 "stages_side_by_side": stages_side_by_side,
             },
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -322,7 +322,7 @@ async fn save_cleanup(app: &Router, trim: (bool, &str), delete: (bool, &str)) ->
                 "delete": { "enabled": delete.0, "days": delete.1 },
             },
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -503,7 +503,7 @@ async fn a_save_about_one_author_leaves_the_others_as_they_were() {
             "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_anewone" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -560,7 +560,7 @@ async fn a_save_under_a_new_uuid_adds_an_author_and_the_read_carries_every_one()
             "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_thehomeone" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -631,7 +631,7 @@ async fn the_token_appears_in_no_answer_this_endpoint_gives() {
             "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_averysecrettoken" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -892,7 +892,7 @@ async fn a_save_carrying_the_binds_as_they_stand_leaves_them() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": ["/var/cache/verkstead-node"],
             "session_memory_ceiling": "",
@@ -986,7 +986,7 @@ async fn save_as_it_stands(app: &Router) -> SettingsSaved {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -1552,7 +1552,7 @@ async fn a_save_carrying_the_cleanup_as_it_stands_leaves_it() {
                 "delete": { "enabled": true, "days": "90" },
             },
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -1682,7 +1682,7 @@ async fn a_save_carrying_the_limit_as_it_stands_leaves_it() {
                 "conversations": "2",
                 "stages_side_by_side": false,
             },
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -1815,7 +1815,7 @@ async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
                 "conversations": "",
                 "stages_side_by_side": true,
             },
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -1848,8 +1848,10 @@ async fn a_conflict_nobody_has_configured_is_merged() {
     );
 }
 
-/// And what a save of it says: the word goes into the file the next resolution
-/// session is dispatched out of, and comes back off it.
+/// And what a save of it says: the word is what the next resolution session is
+/// dispatched with, and comes back off the page's next read — and a server
+/// that has just come up on the same Data Directory says the same, the
+/// strategy being a record rather than a key of the file (ADR-0033).
 #[tokio::test]
 async fn how_a_conflict_is_resolved_goes_in_and_comes_back() {
     let (dir, app) = app().await;
@@ -1861,7 +1863,7 @@ async fn how_a_conflict_is_resolved_goes_in_and_comes_back() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Rebase",
+            "conflict_resolution": { "Set": { "resolution": "Rebase" } },
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -1877,16 +1879,24 @@ async fn how_a_conflict_is_resolved_goes_in_and_comes_back() {
         ConflictResolution::Rebase
     );
 
-    // In the file rather than only in the answer, and as the word a human
-    // hand-editing it would write.
-    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
+    // And never in the file: it is a record in the database now, the
+    // cluster's rather than this device's.
+    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap_or_default();
     assert!(
-        written.contains("conflict_resolution: rebase"),
-        "the strategy is in config.yaml, in the file's own words: {written}"
+        !written.contains("conflict_resolution"),
+        "the strategy is not in config.yaml: {written}"
     );
 
     assert_eq!(
         settings(&app).await.conflict_resolution,
+        ConflictResolution::Rebase
+    );
+
+    // And to a server that has just come up on the same Data Directory, which
+    // is what the next resolution session reading this is dispatched out of.
+    let restarted = restarted(dir.path()).await;
+    assert_eq!(
+        settings(&restarted).await.conflict_resolution,
         ConflictResolution::Rebase
     );
 
@@ -1899,7 +1909,7 @@ async fn how_a_conflict_is_resolved_goes_in_and_comes_back() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": { "Set": { "resolution": "Merge" } },
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -1943,7 +1953,7 @@ async fn sharing_on_done_goes_in_and_comes_back() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": true,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -1986,7 +1996,7 @@ async fn a_save_carrying_the_switch_as_it_stands_leaves_it() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": true,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -2006,7 +2016,7 @@ async fn a_save_carrying_the_switch_as_it_stands_leaves_it() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": true,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -2108,7 +2118,7 @@ async fn a_save_from_another_section_leaves_the_instructions() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -2180,7 +2190,7 @@ async fn a_save_leaves_an_installers_own_descriptor_exactly_as_the_file_had_it()
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -2234,7 +2244,7 @@ async fn save_instructions(app: &Router, instructions: &str) -> SettingsSaved {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -2292,7 +2302,7 @@ async fn save_paths(app: &Router, binds: &[&str]) -> SettingsSaved {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": binds,
             "session_memory_ceiling": "",
@@ -2523,7 +2533,7 @@ async fn save_rules(app: &Router, rules: serde_json::Value) -> SettingsSaved {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -2688,7 +2698,7 @@ async fn a_refused_save_writes_nothing_at_all() {
             "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_thetoken" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -2841,7 +2851,7 @@ async fn save_servers_removing(
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -3107,7 +3117,7 @@ async fn a_save_refused_over_a_name_writes_nothing_at_all() {
             "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_thetoken" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -3318,7 +3328,7 @@ async fn a_header_value_appears_in_no_answer_this_endpoint_gives() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
+            "conflict_resolution": "Keep",
             "share_on_done": false,
             "sandbox_binds": [],
             "session_memory_ceiling": "",
@@ -4073,7 +4083,7 @@ mod trying {
                 "tokens": [],
                 "cleanup": super::cleanup_unset(),
                 "at_once": super::at_once_unset(),
-                "conflict_resolution": "Merge",
+                "conflict_resolution": "Keep",
                 "share_on_done": false,
                 "sandbox_binds": [],
                 "session_memory_ceiling": "",

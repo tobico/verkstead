@@ -1685,6 +1685,12 @@ moving: Moving | null, };
 export type ConflictResolution = "Merge" | "Rebase";
 
 /**
+ * What is to become of how a conflict is resolved on a save — see
+ * [`SettingsEdit::conflict_resolution`].
+ */
+export type ConflictResolutionEdit = "Keep" | { "Set": { resolution: ConflictResolution, } };
+
+/**
  * And what became of archiving one: putting a Closed Conversation away, so the
  * sidebar stops drawing it.
  *
@@ -4713,7 +4719,7 @@ name: string | null, };
  * the behaviour every kind used to get — so a new kind is safe to add and an
  * old page stays correct against a newer server.
  */
-export type Nudge = { "kind": "transcript", conversation: number, } | { "kind": "screen", conversation: number, } | { "kind": "commit", conversation: number, } | { "kind": "files", conversation: number, } | { "kind": "ports", conversation: number, } | { "kind": "terminals", conversation: number, } | { "kind": "forwards" } | { "kind": "set", conversation: number, } | { "kind": "liveness", conversation: number, } | { "kind": "conversation", conversation: number, } | { "kind": "conversations" } | { "kind": "repos" } | { "kind": "joins" } | { "kind": "devices" } | { "kind": "discovered" } | { "kind": "profiles" } | { "kind": "authors" } | { "kind": "instructions" } | { "kind": "mcp_servers" } | { "kind": "heirs" } | { "kind": "plugins" } | { "kind": "login", profile: string, } | { "kind": "logged_in", profile: string, } | { "kind": "everything" };
+export type Nudge = { "kind": "transcript", conversation: number, } | { "kind": "screen", conversation: number, } | { "kind": "commit", conversation: number, } | { "kind": "files", conversation: number, } | { "kind": "ports", conversation: number, } | { "kind": "terminals", conversation: number, } | { "kind": "forwards" } | { "kind": "set", conversation: number, } | { "kind": "liveness", conversation: number, } | { "kind": "conversation", conversation: number, } | { "kind": "conversations" } | { "kind": "repos" } | { "kind": "joins" } | { "kind": "devices" } | { "kind": "discovered" } | { "kind": "profiles" } | { "kind": "authors" } | { "kind": "instructions" } | { "kind": "work_settings" } | { "kind": "mcp_servers" } | { "kind": "heirs" } | { "kind": "plugins" } | { "kind": "login", profile: string, } | { "kind": "logged_in", profile: string, } | { "kind": "everything" };
 
 /**
  * One Nudge as it goes down a stream: what moved, and **whose news it is**.
@@ -4738,7 +4744,7 @@ export type Nudged = {
  * Device Id — absent for this device's own, which is every Nudge a
  * workbench has ever sent about its own work.
  */
-device?: string | null, } & ({ "kind": "transcript", conversation: number, } | { "kind": "screen", conversation: number, } | { "kind": "commit", conversation: number, } | { "kind": "files", conversation: number, } | { "kind": "ports", conversation: number, } | { "kind": "terminals", conversation: number, } | { "kind": "forwards" } | { "kind": "set", conversation: number, } | { "kind": "liveness", conversation: number, } | { "kind": "conversation", conversation: number, } | { "kind": "conversations" } | { "kind": "repos" } | { "kind": "joins" } | { "kind": "devices" } | { "kind": "discovered" } | { "kind": "profiles" } | { "kind": "authors" } | { "kind": "instructions" } | { "kind": "mcp_servers" } | { "kind": "heirs" } | { "kind": "plugins" } | { "kind": "login", profile: string, } | { "kind": "logged_in", profile: string, } | { "kind": "everything" });
+device?: string | null, } & ({ "kind": "transcript", conversation: number, } | { "kind": "screen", conversation: number, } | { "kind": "commit", conversation: number, } | { "kind": "files", conversation: number, } | { "kind": "ports", conversation: number, } | { "kind": "terminals", conversation: number, } | { "kind": "forwards" } | { "kind": "set", conversation: number, } | { "kind": "liveness", conversation: number, } | { "kind": "conversation", conversation: number, } | { "kind": "conversations" } | { "kind": "repos" } | { "kind": "joins" } | { "kind": "devices" } | { "kind": "discovered" } | { "kind": "profiles" } | { "kind": "authors" } | { "kind": "instructions" } | { "kind": "work_settings" } | { "kind": "mcp_servers" } | { "kind": "heirs" } | { "kind": "plugins" } | { "kind": "login", profile: string, } | { "kind": "logged_in", profile: string, } | { "kind": "everything" });
 
 /**
  * One Skill Pack the Attach menu offers: an enabled installed plugin's, loaded
@@ -7331,11 +7337,18 @@ cleanup: CleanupEdit,
  */
 at_once: AtOnceEdit, 
 /**
- * And how a conflicted pull request is resolved where its Repo says
- * nothing, as a value for the same reason: there are two answers and a save
- * says which of them this is to be.
+ * And what is to become of how a conflicted pull request is resolved
+ * where its Repo says nothing, which is an action for the Instructions'
+ * reason (ADR-0033): the strategy is one record for the whole cluster,
+ * the newest write winning, so a section that rode it along as a value
+ * would write back whatever its page last read — over a pick made on
+ * another device since. Only the Git pane's select speaks for it, and
+ * every other form sends `Keep`.
+ *
+ * Nothing about it can be turned down: there are two words and the save
+ * says which of them this is.
  */
-conflict_resolution: ConflictResolution, 
+conflict_resolution: ConflictResolutionEdit, 
 /**
  * And whether Done shares the record to the pull request, as a value for
  * that reason too — a switch has two answers and a save says which of them

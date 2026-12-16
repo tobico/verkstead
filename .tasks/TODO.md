@@ -19,7 +19,7 @@ Roadmap stage: [03: The work settings become the cluster's](docs/roadmaps/device
 
 ## Tasks
 
-- [ ] 01: The record kind and the conflict resolution — [details](01-the-record-kind-and-the-conflict-resolution.md)
+- [x] 01: The record kind and the conflict resolution — [details](01-the-record-kind-and-the-conflict-resolution.md)
 - [ ] 02: Share on Done and the ignored comments — [details](02-share-on-done-and-the-ignored-comments.md)
 - [ ] 03: The Cleanup — [details](03-the-cleanup.md)
 - [ ] 04: The side-by-side switch — [details](04-the-side-by-side-switch.md)

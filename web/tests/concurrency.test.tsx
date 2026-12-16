@@ -425,7 +425,9 @@ describe("changing the numbers", () => {
           trim: { enabled: true, days: "5" },
           delete: { enabled: true, days: "90" },
         },
-        conflict_resolution: TOLD.conflict_resolution,
+        // And how a conflict is resolved, left where it is: it is one record for
+        // the whole cluster, so only the Git pane's select speaks for it.
+        conflict_resolution: "Keep",
         share_on_done: TOLD.share_on_done,
         sandbox_binds: [
           "/var/cache/verkstead-node",
@@ -633,8 +635,9 @@ describe("on a member's tab", () => {
         // The member's own binds, which are none — this device's two would be
         // this machine's sandbox written onto that machine's.
         sandbox_binds: [],
-        // And its own resolution strategy, which is not this device's Rebase.
-        conflict_resolution: "Merge",
+        // And how a conflict is resolved left where it is, the hop or no hop: it
+        // is one record for the whole cluster, so no tab speaks for it.
+        conflict_resolution: "Keep",
         // And its ceiling and its Cleanup as that member holds them, which is
         // nothing typed into either.
         session_memory_ceiling: "",

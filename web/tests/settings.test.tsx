@@ -560,7 +560,7 @@ describe("saving", () => {
         mcp_servers: "Keep",
         cleanup: CLEANUP,
         at_once: AT_ONCE,
-        conflict_resolution: TOLD.conflict_resolution,
+        conflict_resolution: "Keep",
         share_on_done: TOLD.share_on_done,
         ...PATHS,
         ...CEILING,
@@ -860,7 +860,7 @@ describe("replacing and clearing the token", () => {
         mcp_servers: "Keep",
         cleanup: CLEANUP,
         at_once: AT_ONCE,
-        conflict_resolution: TOLD.conflict_resolution,
+        conflict_resolution: "Keep",
         share_on_done: TOLD.share_on_done,
         ...PATHS,
         ...CEILING,
@@ -1315,11 +1315,11 @@ describe("sharing on Done", () => {
         ignored_comments: "Keep",
         mcp_servers: "Keep",
         // And everything else in the file as it stands, because one request
-        // writes the whole of it — the resolution the select beside it owns
-        // included.
+        // writes the whole of it — the resolution aside, which the select
+        // beside this checkbox owns and which a tick says nothing about.
         cleanup: CLEANUP,
         at_once: AT_ONCE,
-        conflict_resolution: TOLD.conflict_resolution,
+        conflict_resolution: "Keep",
         ...PATHS,
         ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
@@ -1433,7 +1433,9 @@ describe("how a conflict is resolved", () => {
         tokens: [],
         ignored_comments: "Keep",
         mcp_servers: "Keep",
-        conflict_resolution: "Merge",
+        // The one form of the page that speaks for the strategy, and it says
+        // so as an action: the strategy is one record for the whole cluster.
+        conflict_resolution: { Set: { resolution: "Merge" } },
         // And everything else in the file as it stands, the checkbox below it
         // included.
         share_on_done: TOLD.share_on_done,
@@ -1468,7 +1470,7 @@ describe("how a conflict is resolved", () => {
       expect(
         (sent(fetching) as { conflict_resolution: unknown })
           .conflict_resolution,
-      ).toBe("Rebase"),
+      ).toEqual({ Set: { resolution: "Rebase" } }),
     );
 
     await waitFor(() => expect(thePicker().value).toBe("Rebase"));

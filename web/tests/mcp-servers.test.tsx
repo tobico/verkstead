@@ -76,7 +76,9 @@ const REST = {
     conversations: "2",
     stages_side_by_side: true,
   },
-  conflict_resolution: TOLD.conflict_resolution,
+  // And how a conflict is resolved, left where it is: it is one record for
+  // the whole cluster, so only the Git pane's select speaks for it.
+  conflict_resolution: "Keep",
   share_on_done: TOLD.share_on_done,
   sandbox_binds: ["/var/cache/verkstead-node", "/var/cache/verkstead-cargo"],
   // And the ceiling one session is bounded at, which every save carries: one
@@ -386,7 +388,9 @@ describe("the pane", () => {
           conversations: "",
           stages_side_by_side: false,
         },
-        conflict_resolution: UNSET.conflict_resolution,
+        // And how a conflict is resolved, left where it is: it is one record for
+        // the whole cluster, so only the Git pane's select speaks for it.
+        conflict_resolution: "Keep",
         share_on_done: UNSET.share_on_done,
         sandbox_binds: [],
         // Nothing configured, which is the device's own default asked for: the

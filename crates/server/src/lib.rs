@@ -2738,6 +2738,15 @@ pub async fn run(config: Config, started_by: StartedBy) -> Result<()> {
         .await
         .context("taking the Instructions up out of config.yaml into the database")?;
 
+    // And how a conflict is resolved the same way, once: a strategy somebody
+    // picked stamped older than any edit, the merge every form writes on
+    // everybody's behalf and an Annex's never taken up — and the record held
+    // before anything resolves a conflict. See
+    // [`replicating::work_settings::taken_up`].
+    replicating::work_settings::taken_up(&pool, &settings, device.id())
+        .await
+        .context("taking the work settings up out of config.yaml into the database")?;
+
     // And the declared MCP servers the same way, once: each under a uuid
     // derived from its name, stamped older than any edit, its header values
     // rekeyed under that uuid; an Annex's never taken up — see

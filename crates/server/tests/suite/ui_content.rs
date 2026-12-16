@@ -3434,7 +3434,7 @@ async fn the_viewers_own_tests_are_fed_from_here() {
             // the fixture of a Verkstead that has been told everything carries
             // the answer somebody chose, and `settings-unset.json` is the one
             // nobody has chosen anything in.
-            "conflict_resolution": "Rebase",
+            "conflict_resolution": { "Set": { "resolution": "Rebase" } },
 
             // And the switch on, for that reason again — this is the
             // fixture of a Verkstead that has been told everything, and off is

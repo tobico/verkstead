@@ -160,7 +160,11 @@ export function useWritingPaths() {
         cleanup: heldCleanup(standing),
         // And how much Verkstead runs at once, likewise — see [`heldAtOnce`].
         at_once: heldAtOnce(standing),
-        conflict_resolution: standing?.conflict_resolution ?? "Merge",
+        // And how a conflict is resolved, left where it is: it is one record
+        // for the whole cluster, and a form that sent the word it last read
+        // could write it back over a pick made on another device — see
+        // [`ConflictResolutionEdit`].
+        conflict_resolution: "Keep",
         share_on_done: standing?.share_on_done ?? false,
         // And the ceiling one session is bounded at — see [`heldCeiling`].
         session_memory_ceiling: heldCeiling(standing),

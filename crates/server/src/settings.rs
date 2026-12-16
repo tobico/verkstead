@@ -50,7 +50,6 @@
 //!   roadmap_stages: 3
 //!   conversations: 4
 //!   stages_side_by_side: false
-//! conflict_resolution: merge
 //! share_on_done: false
 //! session_memory_ceiling: 8G
 //! sandbox_binds:
@@ -100,6 +99,14 @@
 //! the other file are keyed by the declaration's uuid rather than its name
 //! from the same move on — see [`crate::replicating::mcp_servers`] and
 //! [`Settings::holding_mcp_servers`].
+//!
+//! **Nor is how a conflict is resolved**, the first of the work settings to
+//! become a **Replicated record** of its own (ADR-0033): the
+//! `conflict_resolution:` key is taken up once and dropped the same way, and
+//! a key written back by hand is ignored — see
+//! [`crate::replicating::work_settings`] and
+//! [`Settings::holding_conflict_resolution`]. What stays in this file is what
+//! is about this machine rather than about the work.
 //!
 //! **Nothing here is ever an error.** A file that is not there, one that is
 //! empty, and one nothing can parse all come back as nothing configured: the
@@ -164,9 +171,10 @@
 //! is off and nothing consults it; the switch is what says whether a roadmap
 //! has one place or that many.
 //!
-//! `conflict_resolution` is written that way too, and the default it falls back
-//! to is the safe half of the choice: a conflicted pull request has its base
-//! merged in rather than its branch rebased and force-pushed. One Repo may say
+//! `conflict_resolution` is read that way too — and it is **read and never
+//! written**, being a record now: the default it falls back to is the safe
+//! half of the choice, a conflicted pull request having its base merged in
+//! rather than its branch rebased and force-pushed. One Repo may say
 //! otherwise — that override is a fact about the Repo and lives in the store
 //! beside it, not here.
 //!
@@ -266,6 +274,16 @@ struct Held {
     /// And whether the log has been told about an `instructions:` key nothing
     /// reads any more.
     ignoring_instructions_said: AtomicBool,
+
+    /// And how a conflict is resolved, out of its record — see
+    /// [`Settings::holding_conflict_resolution`]. The outer `None` until it
+    /// first is, and the inner one where there is no record, which is nobody
+    /// anywhere having picked and so a merge.
+    conflict_resolution: RwLock<Option<Option<ConflictResolution>>>,
+
+    /// And whether the log has been told about a `conflict_resolution:` key
+    /// nothing reads any more.
+    ignoring_resolution_said: AtomicBool,
 
     /// And the live MCP server declarations out of their records, the same
     /// way — see [`Settings::holding_mcp_servers`]. `None` until they first
@@ -389,6 +407,47 @@ impl Settings {
     pub fn holds_instructions(&self) -> bool {
         self.held
             .instructions
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Hold `resolution` as how a conflicted pull request is resolved where
+    /// its Repo says nothing: what its record says, or `None` where there is
+    /// no record — nobody of the cluster having picked, which is a merge.
+    ///
+    /// Held for the reason the Instructions are, and laid over the file by
+    /// [`Settings::config`].
+    ///
+    /// **And from then on `config.yaml` is not read for it**: a
+    /// `conflict_resolution:` key written into the file by hand is ignored,
+    /// the log saying so once — see [`crate::replicating::work_settings`].
+    pub fn holding_conflict_resolution(&self, resolution: Option<ConflictResolution>) {
+        *self
+            .held
+            .conflict_resolution
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(resolution);
+    }
+
+    /// Forget the strategy held, as a new start of the server would.
+    #[cfg(test)]
+    pub(crate) fn forgetting_the_conflict_resolution(&self) {
+        *self
+            .held
+            .conflict_resolution
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.held
+            .ignoring_resolution_said
+            .store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the strategy is held off its record yet — see
+    /// [`Settings::holding_conflict_resolution`].
+    pub fn holds_conflict_resolution(&self) -> bool {
+        self.held
+            .conflict_resolution
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_some()
@@ -550,6 +609,33 @@ impl Settings {
             config.instructions = prose_written(text);
         }
 
+        // And the record's strategy over the file's, the same way — the
+        // record's absence included, which is nobody of the cluster having
+        // picked and so the merge the getter falls back to.
+        let resolution = *self
+            .held
+            .conflict_resolution
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        if let Some(resolution) = resolution {
+            if config.conflict_resolution.is_some()
+                && !self
+                    .held
+                    .ignoring_resolution_said
+                    .swap(true, Ordering::Relaxed)
+            {
+                tracing::warn!(
+                    path = %path.display(),
+                    "config.yaml holds a `conflict_resolution:` key, which is ignored: how a \
+                     conflict is resolved is kept in the database now, and is picked on the \
+                     settings page",
+                );
+            }
+
+            config.conflict_resolution = resolution;
+        }
+
         // And the records' declarations over the file's, the same way.
         let servers = self
             .held
@@ -688,9 +774,10 @@ impl Settings {
     /// [`Settings::config`], and writing it into the file would be a second
     /// copy nothing reads.
     ///
-    /// **And never with the Instructions or the MCP servers in it once they
-    /// are held**, for the same reason — see [`Settings::holding_instructions`]
-    /// and [`Settings::holding_mcp_servers`].
+    /// **And never with the Instructions, the MCP servers or the conflict
+    /// resolution in it once they are held**, for the same reason — see
+    /// [`Settings::holding_instructions`], [`Settings::holding_mcp_servers`]
+    /// and [`Settings::holding_conflict_resolution`].
     pub fn save_config(&self, config: &Config) -> std::io::Result<()> {
         let mut config = config.clone();
 
@@ -704,6 +791,10 @@ impl Settings {
 
         if self.holds_mcp_servers() {
             config.mcp_servers = Vec::new();
+        }
+
+        if self.holds_conflict_resolution() {
+            config.conflict_resolution = None;
         }
 
         write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
@@ -828,6 +919,42 @@ impl Settings {
 
         let config = Config {
             instructions: None,
+            ..config
+        };
+
+        write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
+    }
+
+    /// How `config.yaml` says a conflict is resolved as written, for taking
+    /// it up into the database, and whether the file is an Annex's — or
+    /// `None` where the file will not parse, which is the human's to fix.
+    ///
+    /// The key as it stands rather than what it falls back to: a file that
+    /// never named a strategy takes nothing up, and so does one naming the
+    /// merge every form writes on everybody's behalf — see
+    /// [`crate::replicating::work_settings`].
+    pub(crate) fn conflict_resolution_as_written(
+        &self,
+    ) -> Option<(Option<ConflictResolution>, bool)> {
+        Self::parsed(&self.config_path(), Config::read)
+            .map(|config| (config.conflict_resolution, config.kept_by.is_some()))
+    }
+
+    /// Take the `conflict_resolution:` key out of `config.yaml`, every other
+    /// key as it stands, once the strategy is a record — see
+    /// [`crate::replicating::work_settings`]. Nothing is written where the
+    /// file holds none, and a file that will not parse is left for the human.
+    pub(crate) fn dropping_the_conflict_resolution(&self) -> std::io::Result<()> {
+        let Some(config) = Self::parsed(&self.config_path(), Config::read) else {
+            return Ok(());
+        };
+
+        if config.conflict_resolution.is_none() {
+            return Ok(());
+        }
+
+        let config = Config {
+            conflict_resolution: None,
             ..config
         };
 
@@ -1682,7 +1809,7 @@ pub struct Config {
     /// in, which is what nobody choosing anything gets, or the branch rebased
     /// onto the base and force-pushed.
     ///
-    /// Written the way `rust_build_cache` is, and for the same reason: an absent
+    /// Read the way `rust_build_cache` is, and for the same reason: an absent
     /// key, an absent file and one nothing can parse all mean a merge. A human
     /// should never have a worse experience for not having checked the settings,
     /// and the worse experience here is a branch rewritten under whoever was
@@ -1690,6 +1817,12 @@ pub struct Config {
     ///
     /// One Repo can say otherwise — that override is a fact about the Repo and
     /// lives in the store beside it, and this is what it falls back to.
+    ///
+    /// **Read, and never written again.** The strategy is a **Replicated
+    /// record** for the whole cluster now (ADR-0033): the key an installation
+    /// from before wrote is taken up once and dropped, and from then on what
+    /// [`Settings::config`] lays here is the record's — see
+    /// [`crate::replicating::work_settings`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conflict_resolution: Option<ConflictResolution>,
 
@@ -1967,10 +2100,11 @@ impl Config {
             // refuses it rather than sending it, there being nothing a roadmap
             // with no places could do.
             at_once,
-            // Written down as it stands rather than left out where it is the
-            // default, the way the build cache's switch is: what the page sends
-            // is where the setting is to sit, and a key that appeared only for
-            // one of the two answers would read as a file half-written.
+            // And the strategy, which the file never holds once it is a
+            // record: what is handed in is what the record already says, and
+            // [`Settings::save_config`] takes it back out again. A save that
+            // is about the strategy writes the record instead — see
+            // [`crate::replicating::work_settings::saved`].
             conflict_resolution: Some(conflict_resolution),
             // And the switch beside it, for the reason above it.
             share_on_done: Some(share_on_done),

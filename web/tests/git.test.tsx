@@ -371,7 +371,9 @@ describe("what the press saves", () => {
         conversations: "2",
         stages_side_by_side: true,
       },
-      conflict_resolution: TOLD.conflict_resolution,
+      // And how a conflict is resolved, left where it is: it is one record for
+      // the whole cluster, so only the Git pane's select speaks for it.
+      conflict_resolution: "Keep",
       sandbox_binds: [
         "/var/cache/verkstead-node",
         "/var/cache/verkstead-cargo",

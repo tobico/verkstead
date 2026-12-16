@@ -173,6 +173,19 @@ pub enum Nudge {
     /// all that moved is what it pulled.
     Instructions,
 
+    /// A work setting moved: one saved here, or a member's record of one
+    /// merged into the table (ADR-0033).
+    ///
+    /// The settings that hold for the whole cluster rather than for the
+    /// machine they were set on — how a conflicted pull request is resolved,
+    /// to begin with — each a record of one kind under a uuid of its own.
+    ///
+    /// **What a member hears to pull this device's work settings again**, as
+    /// [`Nudge::Authors`] is for the Authors — announced to the cluster where
+    /// a save here changes a record, and kept to this device's own pages
+    /// where all that moved is what it pulled.
+    WorkSettings,
+
     /// The declared MCP servers moved: one declared, edited or removed here,
     /// or a member's records of them merged into the table (ADR-0028).
     ///

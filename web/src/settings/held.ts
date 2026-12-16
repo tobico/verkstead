@@ -5,8 +5,9 @@
 //! every value in it — the author, the share-on-Done switch and the sandbox
 //! binds. A section that left one out would be a section that
 //! emptied it: what is sent is what the file holds afterwards. The text every
-//! session is given is not among them: it is a record for the whole cluster
-//! rather than a key of the file, and every form but its own sends `Keep`.
+//! session is given is not among them, and nor is how a conflict is resolved:
+//! each is a record for the whole cluster rather than a key of the file, and
+//! every form but the one that draws it sends `Keep`.
 //!
 //! Only the settings' own go back. The installation's entries come back on every
 //! read labelled as the unit's word, they were never in this file, and sending
@@ -53,9 +54,11 @@ export function heldConfig(told: SettingsView | undefined) {
     cleanup: heldCleanup(told),
     // And how much Verkstead runs at once — see [`heldAtOnce`].
     at_once: heldAtOnce(told),
-    // And how a conflicted pull request is resolved, which is one of two words
-    // and never absent: there is no third state for a form to send.
-    conflict_resolution: told?.conflict_resolution ?? "Merge",
+    // And how a conflicted pull request is resolved, left where it is: it is
+    // one record for the whole cluster too, and a form that sent the word it
+    // last read could write it back over a pick made on another device — see
+    // [`ConflictResolutionEdit`]. Only the Git pane's select sends a word.
+    conflict_resolution: "Keep" as const,
     // And the binds the settings hold, again for that reason — a list a form
     // left out would be a list it emptied. See [`heldPaths`].
     ...heldPaths(told),

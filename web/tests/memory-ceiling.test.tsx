@@ -423,8 +423,9 @@ describe("on a member's tab", () => {
         // The member's own binds, which are none — this device's two would be
         // this machine's sandbox written onto that machine's.
         sandbox_binds: [],
-        // And its own resolution strategy, which is not this device's Rebase.
-        conflict_resolution: "Merge",
+        // And how a conflict is resolved left where it is, the hop or no hop: it
+        // is one record for the whole cluster, so no tab speaks for it.
+        conflict_resolution: "Keep",
         // And its Cleanup and its at-once numbers as that member holds them,
         // which is nothing typed into either: a figure echoed from this
         // device's file would be a choice nobody made over there.

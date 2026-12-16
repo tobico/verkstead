@@ -488,6 +488,12 @@ function standsFor(device: Device, moved: Nudge): readonly QueryKey[] | null {
     case "instructions":
       return [keyOf(device, "settings")];
 
+    // A work setting moved: one saved on this device, or a record of one
+    // pulled off a member. The settings page draws them — how a conflict is
+    // resolved, to begin with — and nothing else does.
+    case "work_settings":
+      return [keyOf(device, "settings")];
+
     // The declared MCP servers moved: one declared, edited or removed on this
     // device, or a record of one pulled off a member. The settings page draws
     // them, and so does the Attach menu, off the same read.

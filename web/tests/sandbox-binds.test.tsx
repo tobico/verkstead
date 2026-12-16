@@ -108,7 +108,9 @@ const REST = {
     conversations: "2",
     stages_side_by_side: true,
   },
-  conflict_resolution: TOLD.conflict_resolution,
+  // And how a conflict is resolved, left where it is: it is one record for
+  // the whole cluster, so only the Git pane's select speaks for it.
+  conflict_resolution: "Keep",
   share_on_done: TOLD.share_on_done,
   // And the ceiling one session is bounded at, for that reason again — see
   // [`heldCeiling`].
@@ -701,8 +703,9 @@ describe("on a member's tab", () => {
         sandbox_binds: ["/srv/cache/npm"],
         git_author: UNSET.git_author,
         tokens: [],
-        // And its own resolution strategy, which is not this device's Rebase.
-        conflict_resolution: "Merge",
+        // And how a conflict is resolved left where it is, the hop or no hop: it
+        // is one record for the whole cluster, so no tab speaks for it.
+        conflict_resolution: "Keep",
         share_on_done: UNSET.share_on_done,
         // And its Cleanup, its at-once numbers and its ceiling as that member
         // holds them, which is nothing typed into any of them: a figure echoed

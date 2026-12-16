@@ -40,25 +40,25 @@ use verkstead_render::{
     CleanupView, ClonableRepo, Cloning, CommentedOn, CompanionAdded, CompanionBaseRecorded,
     CompanionBranchRenamed, CompanionModeChoice, CompanionModeChosen, CompanionRemoved,
     CompanionView, CompileCaching, ComponentsView, Confirming, ConflictResolution,
-    ConversationArchived, ConversationClosed, ConversationEntry, ConversationMove,
-    ConversationSteered, ConversationStopped, ConversationUnarchived, ConversationView, Creation,
-    Cursor, DevicesView, DiskUse, DroppedRow, Eviction, FileDeleted, FileDeleting, FileListsView,
-    FileMade, FileMaking, FileReading, FileRenamed, FileRenaming, FileRootsView, FileStatusView,
-    FileWrite, FileWritten, FolderListing, ForgeToken, ForgeTokenEdit, ForgeVerified,
-    GrillingStarted, HeaderEdit, IgnoreRule, IgnoredCommentsEdit, InstallPress, InstructionsEdit,
-    LanguageCleared, LanguageView, Locked, McpHeader, McpServer, McpServerEdit, McpServersEdit,
-    MemoryCeilingView, Merging, MissedOut, NewAdoption, NewAnnex, NewCompanion, NewConversation,
-    NewJoin, NewRank, OfferedPack, OpenTerminal, PackAttached, PackRemoved, PairingView, Parked,
-    PendingSteerView, Permitting, Picking, ProcessChoice, ProcessEntry, ProcessPicked, ProfileEdit,
-    ProfileEntry, ProvidedProcess, PushKey, Registration, RemoteBanner, RemoteView, RepoChoice,
-    RepoEntry, RepoSwitched, Resolved, Resumed, RoleChoice, RuleField, RuleRefused, Running,
-    ServeEdit, ServePress, ServerAttached, ServerField, ServerRefused, ServerRemoved, SetReading,
-    SetView, SettingsEdit, SettingsSaved, SettingsView, ShareCommented, SharePublished,
-    SharedCommit, SharedConversation, ShowArchived, ShowingArchived, Standing, SteerCancelled,
-    SteerForm, SteerOpened, SteerPairingView, SteerSaved, SteerSubmission, StoreView, Submitted,
-    Subscribed, Subscription, TakenUp, TargetNamed, TargetRecorded, TerminalOpened, TimelineEvent,
-    TokenEdit, TokenForge, TokenSaved, TransferredTo, Transferring, UnreadableSet, Unsubscribe,
-    UpdateNotice, Verified,
+    ConflictResolutionEdit, ConversationArchived, ConversationClosed, ConversationEntry,
+    ConversationMove, ConversationSteered, ConversationStopped, ConversationUnarchived,
+    ConversationView, Creation, Cursor, DevicesView, DiskUse, DroppedRow, Eviction, FileDeleted,
+    FileDeleting, FileListsView, FileMade, FileMaking, FileReading, FileRenamed, FileRenaming,
+    FileRootsView, FileStatusView, FileWrite, FileWritten, FolderListing, ForgeToken,
+    ForgeTokenEdit, ForgeVerified, GrillingStarted, HeaderEdit, IgnoreRule, IgnoredCommentsEdit,
+    InstallPress, InstructionsEdit, LanguageCleared, LanguageView, Locked, McpHeader, McpServer,
+    McpServerEdit, McpServersEdit, MemoryCeilingView, Merging, MissedOut, NewAdoption, NewAnnex,
+    NewCompanion, NewConversation, NewJoin, NewRank, OfferedPack, OpenTerminal, PackAttached,
+    PackRemoved, PairingView, Parked, PendingSteerView, Permitting, Picking, ProcessChoice,
+    ProcessEntry, ProcessPicked, ProfileEdit, ProfileEntry, ProvidedProcess, PushKey, Registration,
+    RemoteBanner, RemoteView, RepoChoice, RepoEntry, RepoSwitched, Resolved, Resumed, RoleChoice,
+    RuleField, RuleRefused, Running, ServeEdit, ServePress, ServerAttached, ServerField,
+    ServerRefused, ServerRemoved, SetReading, SetView, SettingsEdit, SettingsSaved, SettingsView,
+    ShareCommented, SharePublished, SharedCommit, SharedConversation, ShowArchived,
+    ShowingArchived, Standing, SteerCancelled, SteerForm, SteerOpened, SteerPairingView,
+    SteerSaved, SteerSubmission, StoreView, Submitted, Subscribed, Subscription, TakenUp,
+    TargetNamed, TargetRecorded, TerminalOpened, TimelineEvent, TokenEdit, TokenForge, TokenSaved,
+    TransferredTo, Transferring, UnreadableSet, Unsubscribe, UpdateNotice, Verified,
 };
 use verkstead_schema::{ApiError, Nudge, Response};
 
@@ -7020,6 +7020,17 @@ async fn save_settings(
         return unavailable("The settings couldn't be saved.");
     }
 
+    // And how a conflict is resolved the same way, which the Git pane's select
+    // writes to its record — see
+    // [`crate::replicating::work_settings::taken_up`].
+    if let Err(error) =
+        crate::replicating::work_settings::taken_up(&state.pool, &state.settings, &state.device)
+            .await
+    {
+        tracing::error!(error = ?error, "taking the work settings up into the database failed");
+        return unavailable("The settings couldn't be saved.");
+    }
+
     // A save that adds an Author beside the only one there is ends the one
     // Author's standing for every Repo that records none, so they are recorded
     // as it first — see [`recording_the_only_author`].
@@ -7167,6 +7178,7 @@ async fn save_settings(
                 Vec::new(),
                 false,
                 false,
+                false,
             ));
         }
 
@@ -7240,10 +7252,10 @@ async fn save_settings(
                     Some(edit.at_once.conversations),
                     edit.at_once.stages_side_by_side,
                 ),
-                // And how a conflict is resolved, in every Repo there is, which
-                // is one of two words and never absent: there is no third state
-                // for a page to send.
-                stored(edit.conflict_resolution),
+                // And how a conflict is resolved, which the file never holds:
+                // it is a record's, written below — see
+                // [`crate::settings::Settings::save_config`].
+                settings.config().conflict_resolution(),
                 // And whether Done shares the record to the pull request, which is
                 // a switch: two answers, and the save says which of them this is.
                 edit.share_on_done,
@@ -7399,6 +7411,23 @@ async fn save_settings(
                 .map_err(std::io::Error::other)?,
         };
 
+        // And how a conflict is resolved, where this save was about it: the
+        // Git pane's select is the only form that speaks for the strategy, and
+        // every other sends `Keep` so that a page drawn before another
+        // device's pick never writes the old one back (ADR-0033). Nothing is
+        // written where it is what the record already says.
+        let resolution_moved = match edit.conflict_resolution {
+            ConflictResolutionEdit::Keep => false,
+            ConflictResolutionEdit::Set { resolution } => runtime
+                .block_on(crate::replicating::work_settings::saved(
+                    &pool,
+                    &settings,
+                    &device,
+                    stored(resolution),
+                ))
+                .map_err(std::io::Error::other)?,
+        };
+
         // And the declarations this save wrote down, each with the header values
         // just written beside it — which is what is spoken to below. Read back
         // off the two files rather than built out of what came in, the way the
@@ -7445,13 +7474,14 @@ async fn save_settings(
             },
             trying,
             instructions_moved,
+            resolution_moved,
             servers_moved,
         ))
     })
     .await;
 
     match saved {
-        Ok(Ok((mut saved, trying, instructions_moved, servers_moved))) => {
+        Ok(Ok((mut saved, trying, instructions_moved, resolution_moved, servers_moved))) => {
             // After the writing and never before it — see [`crate::mcp`]: a URL
             // is typed once beside a token that will not be shown again, and a
             // server that could not be reached this minute is still a
@@ -7470,6 +7500,13 @@ async fn save_settings(
             // And where it moved the Instructions, for the same reason.
             if instructions_moved {
                 state.nudges.announce(Nudge::Instructions);
+            }
+
+            // And where it moved how a conflict is resolved, for the same
+            // reason: a pick made here is what every member's next pull of the
+            // work settings is to find (ADR-0033).
+            if resolution_moved {
+                state.nudges.announce(Nudge::WorkSettings);
             }
 
             // And where it moved the declarations.

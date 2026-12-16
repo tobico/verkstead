@@ -966,10 +966,17 @@ pub struct SettingsEdit {
     /// back.
     pub at_once: AtOnceEdit,
 
-    /// And how a conflicted pull request is resolved where its Repo says
-    /// nothing, as a value for the same reason: there are two answers and a save
-    /// says which of them this is to be.
-    pub conflict_resolution: ConflictResolution,
+    /// And what is to become of how a conflicted pull request is resolved
+    /// where its Repo says nothing, which is an action for the Instructions'
+    /// reason (ADR-0033): the strategy is one record for the whole cluster,
+    /// the newest write winning, so a section that rode it along as a value
+    /// would write back whatever its page last read — over a pick made on
+    /// another device since. Only the Git pane's select speaks for it, and
+    /// every other form sends `Keep`.
+    ///
+    /// Nothing about it can be turned down: there are two words and the save
+    /// says which of them this is.
+    pub conflict_resolution: ConflictResolutionEdit,
 
     /// And whether Done shares the record to the pull request, as a value for
     /// that reason too — a switch has two answers and a save says which of them
@@ -1042,6 +1049,20 @@ pub struct SettingsEdit {
     /// compile and nobody to ask about it, so a save carrying it cannot fail
     /// the way one carrying a rule can.
     pub instructions: InstructionsEdit,
+}
+
+/// What is to become of how a conflict is resolved on a save — see
+/// [`SettingsEdit::conflict_resolution`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub enum ConflictResolutionEdit {
+    /// Leave the strategy alone. What every form but the Git pane's select
+    /// sends.
+    Keep,
+
+    /// Make this the strategy, in every Repo that says nothing of its own.
+    /// Nothing is written where it is what the record already says.
+    Set { resolution: ConflictResolution },
 }
 
 /// What is to become of the Instructions on a save — see

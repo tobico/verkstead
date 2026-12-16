@@ -156,6 +156,7 @@ import type {
   AuthorRemoved,
   AuthorSaved,
   ConflictResolution,
+  ConflictResolutionEdit,
   ForgeToken,
   ForgeTokenEdit,
   ForgeVerified,
@@ -481,8 +482,9 @@ export function GitPane(props: {
 
   /// Everything in `config.yaml` this form is not about, as it stands — see
   /// [`heldConfig`], which the wizard's git step sends the same way. The
-  /// resolution is among it: the select below saves itself, so what a press of
-  /// Save says about it is what the server already holds.
+  /// resolution is among it as `Keep`: the select below saves itself, so a
+  /// press of Save has nothing to say about it, and saying anything would be
+  /// writing back whatever this page last read.
   const held = () => heldConfig(told());
 
   /// Where the share-on-Done checkbox sits, which is off until somebody has
@@ -505,9 +507,14 @@ export function GitPane(props: {
   /// Both values on every call, each control passing its own and leaving the
   /// other where the server has it — one place that knows what a save beside
   /// the form carries, rather than one per control to fall out of step.
+  ///
+  /// The resolution travels as an action rather than a value: it is one record
+  /// for the whole cluster, so the checkbox sends `Keep` and the select alone
+  /// sends a word — a tick made on a page drawn before another device's pick
+  /// never writes the old one back.
   const beside = (owned: {
     share_on_done: boolean;
-    conflict_resolution: ConflictResolution;
+    conflict_resolution: ConflictResolutionEdit;
   }): SettingsEdit => ({
     git_author: heldAuthor(told()),
     // Untouched, for the reason a blank field is a `Keep`.
@@ -833,13 +840,11 @@ export function GitPane(props: {
   const [sentAbout, setSentAbout] = createSignal<string | null>(null);
 
   /// The checkbox's own save, which is its own press — see [`beside`] for what
-  /// rides along with it.
+  /// rides along with it. The resolution is left alone: the select beside it
+  /// owns that, and a tick is no word about it.
   const flipping = useMutation(() => ({
     mutationFn: (share_on_done: boolean) =>
-      saveSettings(
-        null,
-        beside({ share_on_done, conflict_resolution: resolution() }),
-      ),
+      saveSettings(null, beside({ share_on_done, conflict_resolution: "Keep" })),
     onSuccess: (saved: SettingsSaved) =>
       queries.setQueryData(["settings"], saved.settings),
   }));
@@ -847,12 +852,17 @@ export function GitPane(props: {
   /// And the select's, which is the same shape: picking is the save.
   ///
   /// A mutation of its own rather than the checkbox's, so that a save one of
-  /// them could not make is said under the control that made it.
+  /// them could not make is said under the control that made it. The one form
+  /// of the page that speaks for the strategy, picking being the whole of
+  /// what it does.
   const picking = useMutation(() => ({
-    mutationFn: (conflict_resolution: ConflictResolution) =>
+    mutationFn: (resolution: ConflictResolution) =>
       saveSettings(
         null,
-        beside({ share_on_done: sharing(), conflict_resolution }),
+        beside({
+          share_on_done: sharing(),
+          conflict_resolution: { Set: { resolution } },
+        }),
       ),
     onSuccess: (saved: SettingsSaved) =>
       queries.setQueryData(["settings"], saved.settings),
