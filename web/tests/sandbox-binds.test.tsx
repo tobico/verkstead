@@ -1,14 +1,15 @@
-//! The sandbox binds on the settings page: what the Sandbox binds part of the
-//! Sandbox pane draws of each row, and what adding or taking one away puts on
-//! the wire.
+//! The sandbox binds on a device's tab of the Devices section: what the Sandbox
+//! binds part draws of each row, what adding or taking one away puts on the
+//! wire, and which device it is put to.
 //!
 //! The part mounted on its own, as `SandboxBinds`, because that is what it is:
-//! one of the two parts the Sandbox pane draws under its head. What the Sandbox
-//! card says of the binds — how many there are, and how many the server cannot
-//! see — is `sandbox.test.tsx`'s. Every part of the page reads the one settings
-//! query and saves through the one endpoint, which is what the groups below
-//! keep returning to: a press on one row must not cost what the rest of the page
-//! is drawn from.
+//! one of the parts a tab draws under that device's reading. What the Devices
+//! card says of this machine's binds — how many the server cannot see — is
+//! `devices.test.tsx`'s, and what a tab draws off which device is
+//! `configuration.test.tsx`'s. Every part of a tab reads the one settings query
+//! for its device and saves through the one endpoint, which is what the groups
+//! below keep returning to: a press on one row must not cost what the rest of
+//! that file holds.
 //!
 //! Three things are worth a test rather than a reading of the source, and they
 //! are what most of this file is:
@@ -28,12 +29,19 @@
 //!   writing the box rather than a second way of saving. How the dropdown itself
 //!   behaves is asked in `browsing.test.tsx`, where the field is driven on its
 //!   own.
+//! - **And which device all of it is about** (ADR-0033). The part is drawn on a
+//!   device's tab, and on a member's tab it reads and writes *that* member over
+//!   the hop: the list goes to the member's own endpoint, the rest of the file
+//!   rides along as the member's reading holds it rather than as this machine's,
+//!   the answer replaces the member's reading and no other device's, and the
+//!   field browses that member's filesystem rather than this one's.
 //!
 //! The read is a fixture the server's own tests wrote, so what the page is drawn
 //! from is the shape the endpoint really answers with. What resolution *means*
 //! is the server's — `crates/server/tests/suite/settings.rs` is what says so — and the
 //! variants below only move an entry between the two sources, which no router
-//! behind a fixture has both of.
+//! behind a fixture has both of. A member answers the very same shapes, the far
+//! end being this same viewer's namespace served over the Peer Listener.
 
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
@@ -45,11 +53,12 @@ import type {
   SettingsSaved,
   SettingsView,
 } from "../src/api/types";
+import { Reaching } from "../src/reaching";
 import { SandboxBinds } from "../src/settings/SandboxBinds";
 import rowStyles from "../src/settings/PathEditor.module.css";
 import styles from "../src/settings/SandboxBinds.module.css";
 import { browse, held, listingAt, rows as offered, tap } from "./fields";
-import { json, serving, whenever, type Answer } from "./serving";
+import { askedFor, json, serving, whenever, type Answer } from "./serving";
 import told from "./fixtures/settings.json" with { type: "json" };
 import unset from "./fixtures/settings-unset.json" with { type: "json" };
 
@@ -61,6 +70,21 @@ const UNSET = unset as SettingsView;
 /// press sends is the list with that one entry gone and the other where it was.
 const BIND = "/var/cache/verkstead-node";
 const BESIDE = "/var/cache/verkstead-cargo";
+
+/// Where this device's own file is read and written, which is the path this
+/// part has always asked at.
+const HERE = "/api/ui/settings";
+
+/// A member of this cluster, by the Device Id the tab reaching it carries.
+const MEMBER = "b9848802c777ffdd4da2761f540a8e99";
+
+/// And where that member's own file is read and written, which is the whole of
+/// what the hop is.
+///
+/// Written out rather than composed the way the client composes it, because the
+/// path is exactly what is being asked about: a test that built the string the
+/// same way would pass on a client that built it wrong.
+const THERE = `/api/ui/members/${MEMBER}/settings`;
 
 /// The rest of the settings as every save from this pane sends them: the author
 /// as it stands, the token untouched, and what the sections above own.
@@ -146,14 +170,61 @@ function mounting(what: () => JSX.Element) {
   ));
 }
 
-/// The binds in the Sandbox binds part of the Sandbox pane.
+/// The binds on this device's own tab, which is the part under no device at
+/// all — `null` being what a page that never said is.
 function mountPane() {
   return mounting(() => <SandboxBinds />);
 }
 
+/// And the part as a member's tab draws it: the same component, inside the
+/// `Reaching` the tab provides.
+///
+/// Both at once, each in a wrapper of its own, because half of what is asked
+/// below is that the two are two: two readings, two paths and two cache entries,
+/// so a press on one must leave the other where it stood.
+function mountTabs() {
+  return mounting(() => (
+    <>
+      <div data-whose="member">
+        <Reaching.Provider value={() => MEMBER}>
+          <SandboxBinds />
+        </Reaching.Provider>
+      </div>
+      <div data-whose="here">
+        <SandboxBinds />
+      </div>
+    </>
+  ));
+}
+
+/// And a member's tab alone, for the one thing two of them cannot be asked
+/// about: a field is found by its label, and two tabs put two of that label on
+/// the page.
+function mountMemberTab() {
+  return mounting(() => (
+    <Reaching.Provider value={() => MEMBER}>
+      <SandboxBinds />
+    </Reaching.Provider>
+  ));
+}
+
 /// The settings, which is the one read this pane makes.
 function theSettings(standing: SettingsView, ...answers: Array<Answer>) {
-  return serving(whenever("/api/ui/settings", json(standing)), ...answers);
+  return serving(whenever(HERE, json(standing)), ...answers);
+}
+
+/// And both devices' readings, each held for the path it belongs to: two tabs
+/// make two reads with no order between them, so neither is positional.
+function theDevices(
+  here: SettingsView,
+  there: SettingsView,
+  ...answers: Array<Answer>
+) {
+  return serving(
+    whenever(HERE, json(here)),
+    whenever(THERE, json(there)),
+    ...answers,
+  );
 }
 
 /// What a save answers with, which is the settings as they now stand.
@@ -167,13 +238,20 @@ function answering(standing: SettingsView): SettingsSaved {
   };
 }
 
-function sent(fetching: ReturnType<typeof serving>): unknown {
+function sent(fetching: ReturnType<typeof serving>, path = HERE): unknown {
   const written = fetching.mock.calls.find(
-    ([asked, init]) =>
-      String(asked) === "/api/ui/settings" && init?.method === "POST",
+    ([asked, init]) => String(asked) === path && init?.method === "POST",
   );
   expect(written, "expected the page to have saved").toBeTruthy();
   return JSON.parse(String(written![1]?.body));
+}
+
+/// Whether anything was saved to one device at all, which is what *and no
+/// other* is read by.
+function saved(fetching: ReturnType<typeof serving>, path = HERE): boolean {
+  return fetching.mock.calls.some(
+    ([asked, init]) => String(asked) === path && init?.method === "POST",
+  );
 }
 
 /// The pane once the read it stands on has landed.
@@ -469,6 +547,38 @@ describe("browsing for one", () => {
     );
   });
 
+  /// And on a member's tab the field browses *that* machine's directories,
+  /// which is the whole of what makes the field worth having there: a path
+  /// typed from a phone for a laptop is a path nobody can see, and the
+  /// dropdown is the look at what is actually there. The browse is addressed
+  /// under the member's Device Id, as its read and its save are — nothing here
+  /// is handed a device, the field reading which one the tab is about exactly
+  /// as the list around it does.
+  it("browses that member's filesystem on its tab", async () => {
+    const fetching = theDevices(
+      TOLD,
+      UNSET,
+      whenever(listingAt("/home/ada", MEMBER), json(HOME)),
+      whenever(THERE, json(answering(UNSET)), "POST"),
+    );
+    mountMemberTab();
+
+    await browsed("Add a path");
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    await waitFor(() =>
+      expect(sent(fetching, THERE)).toMatchObject({
+        sandbox_binds: ["/home/ada/work"],
+      }),
+    );
+
+    // This machine's own directories were never asked for: the one browse that
+    // went out named the member.
+    expect(askedFor(fetching, listingAt("/home/ada"))).toBe(0);
+    expect(askedFor(fetching, listingAt("/home/ada", MEMBER))).toBeGreaterThan(
+      0,
+    );
+  });
 });
 
 describe("taking a row away", () => {
@@ -513,5 +623,204 @@ describe("taking a row away", () => {
         sandbox_binds: [BESIDE],
       }),
     );
+  });
+});
+
+describe("on a member's tab", () => {
+  /// One device's rows where both tabs are drawn, by whose wrapper they are in:
+  /// there are two lists with the one shape on the page, which is the point.
+  async function rowsOf(
+    container: ParentNode,
+    whose: "member" | "here",
+  ): Promise<HTMLElement[]> {
+    return await waitFor(() => {
+      const found = [
+        ...container.querySelectorAll<HTMLElement>(
+          `[data-whose="${whose}"] .${rowStyles.row}`,
+        ),
+      ];
+      expect(found.length, `expected ${whose}'s rows to be drawn`).toBeGreaterThan(0);
+      return found;
+    });
+  }
+
+  /// And what those rows name, which is how one device's list is told from the
+  /// other's.
+  function pathsOf(container: ParentNode, whose: "member" | "here"): string[] {
+    return [
+      ...container.querySelectorAll(
+        `[data-whose="${whose}"] .${rowStyles.row} .${rowStyles.path}`,
+      ),
+    ].map((named) => named.textContent ?? "");
+  }
+
+  /// And the field a path is added in on one of them, with the press beside it.
+  async function addingOn(
+    container: ParentNode,
+    whose: "member" | "here",
+  ): Promise<{ field: HTMLInputElement; add: HTMLElement }> {
+    return await waitFor(() => {
+      const field = container.querySelector<HTMLInputElement>(
+        `[data-whose="${whose}"] input`,
+      );
+      const add = container.querySelector<HTMLElement>(
+        `[data-whose="${whose}"] button[type="submit"]`,
+      );
+      expect(field, `expected ${whose}'s field to be drawn`).not.toBeNull();
+      expect(add, `expected ${whose}'s press to be drawn`).not.toBeNull();
+      return { field: field!, add: add! };
+    });
+  }
+
+  /// The whole of what this stage is for: a path added under a member's name is
+  /// written into *that* machine's `config.yaml`, over the hop and under its
+  /// Device Id.
+  ///
+  /// **And the rest of the file is the member's.** One request writes the whole
+  /// of it, so what rides along has to be what that member answered with: the
+  /// member here holds none of this device's binds, resolves conflicts the other
+  /// way and has had nothing typed into its Cleanup, its ceiling or its at-once
+  /// numbers, so a save built from this device's reading would be unmistakable
+  /// on the wire.
+  it("saves a bind to that member, built from that member's reading", async () => {
+    const fetching = theDevices(
+      TOLD,
+      UNSET,
+      whenever(THERE, json(answering(UNSET)), "POST"),
+    );
+    const { container } = mountTabs();
+
+    const { field, add } = await addingOn(container, "member");
+    fireEvent.input(field, { target: { value: "/srv/cache/npm" } });
+    fireEvent.click(add);
+
+    await waitFor(() =>
+      expect(sent(fetching, THERE)).toEqual({
+        // The member's own list with the new entry on the end, which is none of
+        // this device's two.
+        sandbox_binds: ["/srv/cache/npm"],
+        git_author: UNSET.git_author,
+        tokens: [],
+        // And its own resolution strategy, which is not this device's Rebase.
+        conflict_resolution: "Merge",
+        share_on_done: UNSET.share_on_done,
+        // And its Cleanup, its at-once numbers and its ceiling as that member
+        // holds them, which is nothing typed into any of them: a figure echoed
+        // from this device's file would be a choice nobody made over there.
+        cleanup: {
+          trim: { enabled: true, days: "" },
+          delete: { enabled: false, days: "" },
+        },
+        at_once: {
+          roadmap_stages: "",
+          conversations: "",
+          stages_side_by_side: false,
+        },
+        session_memory_ceiling: "",
+        // And the records as actions still, the hop or no hop: the text every
+        // session is given is one record for the whole cluster rather than a
+        // key of anybody's file.
+        instructions: "Keep",
+        ignored_comments: "Keep",
+        mcp_servers: "Keep",
+      }),
+    );
+
+    expect(saved(fetching, HERE), "this device is not written to").toBe(false);
+  });
+
+  /// And a Remove on a member's row is the same save: that member's list with
+  /// the one entry gone and every other where it was, put to that member.
+  it("takes a bind away on that member's tab", async () => {
+    const fetching = theDevices(
+      UNSET,
+      TOLD,
+      whenever(THERE, json(answering(TOLD)), "POST"),
+    );
+    const { container } = mountTabs();
+
+    const rows = await rowsOf(container, "member");
+    fireEvent.click(
+      rows[0]!.querySelector<HTMLButtonElement>(`.${rowStyles.remove}`)!,
+    );
+
+    await waitFor(() =>
+      expect(sent(fetching, THERE)).toMatchObject({
+        sandbox_binds: [BESIDE],
+      }),
+    );
+
+    expect(saved(fetching, HERE), "this device is not written to").toBe(false);
+  });
+
+  /// The answer to a save is that machine's file read back, so it lands on that
+  /// machine's reading: the member's rows follow it, and this device's tab is
+  /// left exactly where it stood.
+  it("puts the answer on that device's reading and no other", async () => {
+    const now: SettingsView = {
+      ...UNSET,
+      paths: {
+        binds: [
+          {
+            path: "/srv/cache/npm",
+            source: "Settings",
+            resolution: "Resolves",
+          },
+        ],
+      },
+    };
+    const fetching = theDevices(
+      TOLD,
+      UNSET,
+      whenever(THERE, json(answering(now)), "POST"),
+    );
+    const { container } = mountTabs();
+
+    // This device's own two, read before the save and unchanged after it.
+    expect(await rowsOf(container, "here")).toHaveLength(2);
+
+    const { field, add } = await addingOn(container, "member");
+    fireEvent.input(field, { target: { value: "/srv/cache/npm" } });
+    fireEvent.click(add);
+
+    await waitFor(() =>
+      expect(pathsOf(container, "member")).toEqual(["/srv/cache/npm"]),
+    );
+    expect(
+      pathsOf(container, "here"),
+      "this device's reading is not the member's",
+    ).toEqual([BIND, BESIDE]);
+
+    expect(saved(fetching, HERE)).toBe(false);
+  });
+
+  /// And a hop that refuses is said under the list that was pressed, in the
+  /// hop's own words: a member that was reachable when the tab was drawn and is
+  /// not when the press lands is the ordinary way this fails.
+  it("says a save the hop refused", async () => {
+    const why = `device ${MEMBER} answered at none of the addresses it advertised`;
+    theDevices(
+      TOLD,
+      UNSET,
+      whenever(THERE, json({ error: why }, 502), "POST"),
+    );
+    const { container } = mountTabs();
+
+    const { field, add } = await addingOn(container, "member");
+    fireEvent.input(field, { target: { value: "/srv/cache/npm" } });
+    fireEvent.click(add);
+
+    await waitFor(() =>
+      expect(
+        container.querySelector<HTMLElement>(
+          `[data-whose="member"] .${styles.failure}`,
+        )?.textContent,
+      ).toBe(`The settings couldn't be saved. ${why}`),
+    );
+
+    expect(
+      container.querySelector(`[data-whose="here"] .${styles.failure}`),
+      "a member's refusal is not this device's",
+    ).toBeNull();
   });
 });

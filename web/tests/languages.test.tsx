@@ -1,12 +1,12 @@
-//! The Build caches part of the Sandbox pane, which has no language rows: a
+//! The Build caches part of a device's tab, which has no language rows: a
 //! language's switch, size and cache are its plugin's, on the Plugins page —
 //! see `plugin-settings.test.tsx` and `plugins.test.tsx`. What the part keeps
 //! is the line saying there is no sccache where the server can see one.
 //!
 //! The part mounted on its own, as `BuildCaches`, because that is what it is:
-//! one of the two parts the Sandbox pane draws under its head. What the Sandbox
-//! card says of the caches and the pane that holds this part are
-//! `sandbox.test.tsx`'s.
+//! one of the parts a tab draws under that device's reading. What the Devices
+//! card says of this machine's caches is `devices.test.tsx`'s, and the tab that
+//! holds this part is `configuration.test.tsx`'s.
 //!
 //! The read is a fixture the server's own tests wrote — the descriptors
 //! Verkstead ships, and one an installer wrote into `config.yaml` — so what the
@@ -65,7 +65,7 @@ afterEach(() => {
 
 describe("the Build caches part", () => {
   /// The part says what it is under a heading of its own, because the pane's
-  /// head is the Sandbox's and the binds stand beside it under theirs.
+  /// head is the Devices' and the binds stand beside it under theirs.
   it("heads the part Build Caches", async () => {
     theSettings(TOLD);
     const { container } = mountPane();

@@ -21,7 +21,7 @@
 }
 
 /* The Concurrency part of the Scheduling pane, headed as a part of a pane is
-   on the Git and Sandbox panes. */
+   on the Git pane and on a device's tab. */
 .part {
   margin-top: 0.85rem;
 }

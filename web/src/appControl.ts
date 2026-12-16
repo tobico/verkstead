@@ -3,11 +3,11 @@
 //!
 //! **Two surfaces, one condition, and the human sees both.** The onboarding
 //! wizard's machine step says it while somebody is standing at the box; the
-//! settings page's Sandbox section says it long after, which is where a machine
-//! that has started enforcing since onboarding is read. They were two constants
-//! of the same name in two files, word for word the same but joined
-//! differently, so a correction to the sentence would have reached one of them
-//! and neither the other nor the test pinning it.
+//! machine's own tab in the settings page's Devices section says it long after,
+//! which is where a machine that has started enforcing since onboarding is
+//! read. They were two constants of the same name in two files, word for word
+//! the same but joined differently, so a correction to the sentence would have
+//! reached one of them and neither the other nor the test pinning it.
 //!
 //! **Worded apart because the two states are different news.** Enforcing is a
 //! session that cannot run what it builds here, today. Evaluation blocks
@@ -54,4 +54,25 @@ export const APP_CONTROL: Record<AppControl, AppControlSaid> = {
       "enforcing it, and a session then can't run what it builds here. " +
       "Verkstead never changes this setting.",
   },
+};
+
+/// And the same condition in the two words a card has room for: the state
+/// named, on the one line that says what is waiting on the human.
+///
+/// **On a card and not only on the tab**, the way an unreadable `config.yaml`
+/// entry is and for the same reason — whoever needs to read it is precisely
+/// whoever is not in there editing build caches and binds. The settings page is
+/// the surface meant to be read long after onboarding, and a condition nobody
+/// opens a tab to find would leave the wizard's one sighting of it as the only
+/// one there ever was. The tab is where the two states are worded apart; this
+/// is two words naming which — see `Devices.tsx`, which is the card that says
+/// them, for *this device's own* and no member's.
+///
+/// **Evaluation counts as well as enforcing.** It blocks nothing today, and
+/// Windows decides for itself whether to harden, so a machine in it is one that
+/// can cross into the broken state with nobody told — and a card that said
+/// nothing is how nobody is told.
+export const ON_A_CARD: Record<AppControl, string> = {
+  Enforcing: "Smart App Control enforcing",
+  Evaluation: "Smart App Control evaluating",
 };

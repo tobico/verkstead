@@ -1,7 +1,8 @@
 /* The Build caches part — see `Languages.tsx`.
 
-   The Build caches part of the Sandbox pane, whose card is the Sandbox's — see
-   `Sandbox.tsx`. What is here is only what stands in the part. */
+   The Build caches part of a device's tab in the Devices section — see
+   `Configuration.tsx`, which is the body it stands in. What is here is only
+   what stands in the part. */
 
 /* Something the human would have to leave the browser to fix. Drawn as a notice
    rather than as an error — nothing has failed, and what it says is what will be
@@ -32,7 +33,7 @@
   margin: 0.5rem 0 0;
 }
 
-/* The part's heading inside the Sandbox pane — see `Sandbox.tsx` — drawn as the
+/* The part's heading on the tab — see `Configuration.tsx` — drawn as the
    Git pane's are: a heading over the rows, the pane's own title being the
    section's. */
 .heading {

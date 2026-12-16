@@ -17,11 +17,21 @@
 //! the browse all address one device out of one account of which it is.
 //!
 //! **And a save goes back the way the read came**, which is what makes a tab
-//! more than a reading: a figure typed on a member's tab is posted to that
-//! member's own settings endpoint, built out of that member's reading, and the
-//! file it answers with replaces that member's reading alone — see
-//! `MemoryCeiling.tsx`, which is the first part here to be edited rather than
-//! only said.
+//! more than a reading: a figure typed or a path added on a member's tab is
+//! posted to that member's own settings endpoint, built out of that member's
+//! reading, and the file it answers with replaces that member's reading alone —
+//! see `MemoryCeiling.tsx` and `SandboxBinds.tsx`, which are the two parts here
+//! that are edited rather than only said.
+//!
+//! **The whole of the Sandbox is here**, there being no root section left: the
+//! app-control line, the build caches, the binds and the ceiling were one pane
+//! at `/settings/sandbox`, and every one of them is a fact about one machine, so
+//! a rump section would have held nothing cluster-wide. What is left in the
+//! middle pane is the warnings — *no sccache*, *1 bind unseen*, *Smart App
+//! Control enforcing* — which the **Devices** card says for this device alone,
+//! after the count it already carries; a member's are on that member's tab,
+//! because a page that said them would be asking every device in the cluster
+//! each time it was drawn.
 //!
 //! **An unreachable member's tab asks it nothing.** Where the membership's last
 //! dial found nothing, [`Unreachable`] stands where this body would, and this
@@ -39,6 +49,7 @@ import styles from "./Configuration.module.css";
 import { BuildCaches } from "./Languages";
 import { MemoryCeiling } from "./MemoryCeiling";
 import { useSettings } from "./PathEditor";
+import { SandboxBinds } from "./SandboxBinds";
 
 /// The configuration itself: the standing line where there is one, then the
 /// parts, each under its own heading.
@@ -78,6 +89,15 @@ export function Configuration(): JSX.Element {
           be handed. A language's own cache is its plugin's, cluster-wide, and
           stays on the Plugins page. */}
       <BuildCaches />
+
+      {/* And the paths bound into every sandbox on this machine, whichever of
+          the two sources said them — the installation's flags as the unit's
+          read-only word, and the settings' own, which are added and taken away
+          here. Each row says whether *this* machine's server can see what it
+          names, which is the one thing a human cannot check from a phone: see
+          `SandboxBinds.tsx`. The add field browses this device too, so a path
+          is tapped together out of the directories that are actually there. */}
+      <SandboxBinds />
 
       {/* And how much memory one session on this machine may take before the
           kernel ends it — the bound beside what a sandbox says a session may

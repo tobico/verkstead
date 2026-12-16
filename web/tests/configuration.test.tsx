@@ -20,8 +20,10 @@
 //! The rest of the settings page is untouched beside it. The credentials,
 //! Cleanup, Scheduling and the Instructions are the cluster's work settings and
 //! have no device in them, so they go on reading this machine's however many
-//! tabs have been opened — which is asked here too, over the root Sandbox
-//! section drawn beside a member's tab.
+//! tabs have been opened — which is asked here too, over the **Devices** card
+//! drawn beside a member's tab. That card is what the middle pane says about a
+//! configuration now, the root Sandbox section having gone whole: this
+//! device's own warnings after the count, and nothing of any member's.
 //!
 //! Both reads are fixtures the server's own tests wrote, so what a tab is fed
 //! here is the shape the endpoint really answers with — a member answering the
@@ -48,10 +50,10 @@ import type {
 } from "../src/api/types";
 import notice from "../src/notices.module.css";
 import configuration from "../src/settings/Configuration.module.css";
-import { DevicesPane } from "../src/settings/Devices";
+import { DevicesCard, DevicesPane } from "../src/settings/Devices";
+import devicesCard from "../src/settings/Devices.module.css";
 import languages from "../src/settings/Languages.module.css";
-import { SandboxCard } from "../src/settings/Sandbox";
-import sandbox from "../src/settings/Sandbox.module.css";
+import rows from "../src/settings/PathEditor.module.css";
 import card from "../src/settings/SettingsCard.module.css";
 import { askedFor, json, serving, whenever, type Answer } from "./serving";
 import devicesLinked from "./fixtures/devices-linked.json" with { type: "json" };
@@ -122,6 +124,37 @@ function seen(standing: SettingsView): SettingsView {
         ...entry,
         resolution: "Resolves" as const,
       })),
+    },
+  };
+}
+
+/// And with the binds of a machine of its own: the installation's word in front,
+/// which is the order the server composes the list in, and one of the settings'
+/// own that that machine's server cannot see.
+///
+/// Named apart from this device's two, which is the whole of what the rows are
+/// asked about: a fixture carrying the same paths on both ends would draw the
+/// same list whichever device answered.
+function installed(standing: SettingsView): SettingsView {
+  return {
+    ...standing,
+    paths: {
+      binds: [
+        {
+          path: "/etc/verkstead/certs",
+          source: "Installation",
+          resolution: "Resolves",
+        },
+        {
+          path: "/srv/cache/laptop-npm",
+          source: "Settings",
+          resolution: {
+            Unresolved: {
+              why: "The server can't see it. There's nothing at that path.",
+            },
+          },
+        },
+      ],
     },
   };
 }
@@ -261,6 +294,14 @@ function note(container: ParentNode): string | null {
   );
 }
 
+/// And what the binds part draws on the tab showing, which is every row of it
+/// in the order the device gave them.
+function paths(container: ParentNode): string[] {
+  return [...container.querySelectorAll(`.${rows.row} .${rows.path}`)].map(
+    (path) => path.textContent ?? "",
+  );
+}
+
 /// And the line that stands where a configuration would, on the tab of a member
 /// the last dial found nothing at.
 function unreachable(container: ParentNode): string | null {
@@ -365,6 +406,19 @@ describe("a member's tab", () => {
     );
   });
 
+  /// And evaluation is worded apart from enforcing, as a machine that blocks
+  /// nothing today and may start on its own: the two states are different news,
+  /// and the line that said everything was fine is how nobody is told.
+  it("words evaluation apart on the tab", async () => {
+    theMachine(WINDOWS, whenever(THERE, json(guarded(TOLD, "Evaluation"))));
+    const { container } = mountPane(LAPTOP.device);
+
+    await waitFor(() =>
+      expect(appControl(container)).toContain("It blocks nothing today"),
+    );
+    expect(appControl(container)).toContain("whether to start enforcing it");
+  });
+
   /// And a device whose reading says nothing about Smart App Control draws no
   /// line at all, which is every Mac, every Linux box and every Windows box the
   /// setting is off on. What is absent is absent rather than blank — the rest
@@ -379,14 +433,49 @@ describe("a member's tab", () => {
     expect(appControl(container)).toBeNull();
   });
 
-  /// And what the rest of the page reads is untouched: the root Sandbox section
-  /// beside a member's tab still says this machine's, the two keys being two
-  /// entries of the cache.
+  /// And the binds with them, which are the last part to move: every row that
+  /// member's server said, both sources and each one's resolution, and this
+  /// device's two nowhere on the tab. What a press on a row does is
+  /// `sandbox-binds.test.tsx`'s.
+  it("draws that member's binds, both sources and all", async () => {
+    theMachine(LINKED, whenever(THERE, json(installed(MEMBERS))));
+    const { container } = mountPane(LAPTOP.device);
+
+    await waitFor(() =>
+      expect(paths(container)).toEqual([
+        "/etc/verkstead/certs",
+        "/srv/cache/laptop-npm",
+      ]),
+    );
+
+    // The installation's own is the unit's word there as here: labelled, and
+    // with no press on it.
+    const [unit, settings] = [...container.querySelectorAll(`.${rows.row}`)];
+    expect(unit!.querySelector(`.${rows.source}`)?.textContent).toBe(
+      "the installation's",
+    );
+    expect(unit!.querySelector(`.${rows.remove}`)).toBeNull();
+
+    // And that member's server's own sentence about the one it cannot see,
+    // which is the whole point of asking the device rather than this machine.
+    expect(settings!.querySelector(`.${rows.unresolved}`)?.textContent).toBe(
+      "The server can't see it. There's nothing at that path.",
+    );
+  });
+
+  /// And what the rest of the page reads is untouched: the Devices card beside
+  /// a member's tab says this machine's own warnings and none of that member's,
+  /// the two keys being two entries of the cache.
+  ///
+  /// **Which is the whole of what the middle pane says about a configuration
+  /// now**, the Sandbox card having gone with its section: a member's warnings
+  /// are on that member's tab, because a card that said them would be a page
+  /// dialling every machine in the cluster each time it was drawn.
   it("leaves the rest of the page reading this device's", async () => {
     theMachine(WINDOWS, whenever(THERE, json(MEMBERS)));
     const { container } = mounting(() => (
       <>
-        <SandboxCard open={false} press={vi.fn()} />
+        <DevicesCard open={false} press={vi.fn()} />
         <DevicesPane back={vi.fn()} showing={LAPTOP.device} show={vi.fn()} />
       </>
     ));
@@ -397,13 +486,13 @@ describe("a member's tab", () => {
     );
 
     // …and this machine's own on the card, which has none of them: an sccache
-    // found and nothing said about Smart App Control, so the line is the count
-    // of binds in the quiet colour.
+    // found, every bind seen and nothing said about Smart App Control, so the
+    // line is the count of devices in the quiet colour.
     const status = await waitFor(() => {
       const said = container.querySelector<HTMLElement>(
-        `.${sandbox.sandboxCard} .${card.status}`,
+        `.${devicesCard.devicesCard} .${card.status}`,
       );
-      expect(said?.textContent).toBe("2 binds");
+      expect(said?.textContent).toBe("2 devices linked");
       return said!;
     });
     expect(status.classList).not.toContain(card.warn);

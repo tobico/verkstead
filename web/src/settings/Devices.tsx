@@ -17,7 +17,9 @@
 //! facts about one machine, so they are drawn under the name of the machine
 //! they are true of and asked of that machine over the **Relay**: the tab
 //! provides the device and everything inside it reads it, so the read, the save
-//! and the browse address one device out of one account of which it is.
+//! and the browse address one device out of one account of which it is. The
+//! root **Sandbox** section those parts stood in is gone, whole: there is no
+//! card, no pane and no `sandbox` word, and a sandbox is configured here.
 //!
 //! **The card says how many devices are linked to this one** — *other*
 //! devices, this one being the tab the strip already holds, and nought said as
@@ -27,13 +29,22 @@
 //! any device of the cluster is behind the latest stable release: the one
 //! thing on this page somebody would want to be told without opening the pane.
 //!
-//! It reads nothing of the settings query the rest of the page shares, for the
-//! reason the Remote Access readings beside it read nothing of it either: a
-//! device is not configured. The name is the
-//! hostname, the word for the OS is the platform's own — *Linux (WSL)* where
-//! the kernel says so, which is the one case a hostname cannot tell apart — and
-//! the addresses are read off the machine's interfaces at the moment it
-//! answers.
+//! **And after both, what this device's own configuration is waiting on** — see
+//! [`waiting`]: *no sccache*, *1 bind unseen*, *Smart App Control enforcing*,
+//! which is what the Sandbox card said before that card went. A warning the
+//! open tab alone shows is one nobody opens the tab to find, so they are said
+//! where somebody scanning the settings meets them, drawn as the warnings they
+//! are. **This device's own and no member's**: that is read off the one
+//! settings query every section of this page shares, so the card asks nothing
+//! the page was not asking already — where a line about a member's would be a
+//! middle pane dialling every machine in the cluster each time it was drawn,
+//! and saying nothing about the sleeping ones.
+//!
+//! The membership itself is a reading rather than a setting, and the two are
+//! two reads: the name is the hostname, the word for the OS is the platform's
+//! own — *Linux (WSL)* where the kernel says so, which is the one case a
+//! hostname cannot tell apart — and the addresses are read off the machine's
+//! interfaces at the moment it answers.
 //!
 //! **A strip of tabs over a body** — see [`Cluster`]: this device's tab first,
 //! then a tab apiece for the devices linked to it, each labelled with the
@@ -41,9 +52,9 @@
 //! the one showing. One shape always, the strip being drawn as one tab where
 //! nothing is linked, because linking is reached from this pane on a device
 //! that has never linked. Which tab is showing is read off the path, the way
-//! the settings' own openings are, and the tab is where stage 02 of this
-//! roadmap puts each device's own configuration. What is read off this machine
-//! now is what a member last said of its own.
+//! the settings' own openings are, and under the reading stands that device's
+//! own configuration, whole. What is read off this machine on its own tab is
+//! what a member answers with on its.
 //!
 //! **Every member's tab carries an Unlink and this device's tab does not**,
 //! there being nothing to unlink this machine from itself. It is the second of
@@ -152,6 +163,7 @@ import { AnnexMark, keeperOf } from "../AnnexMark";
 import { Icon } from "../Icon";
 import { Modal } from "../Modal";
 import { PaneSticky } from "../Panes";
+import { ON_A_CARD } from "../appControl";
 import {
   addDevice,
   addFound,
@@ -169,6 +181,7 @@ import type {
   InstallKind,
   LinkedDevice,
   PendingJoin,
+  SettingsView,
 } from "../api/types";
 import { listed, osIcon, sessionsOn, useDevices } from "../devices";
 import { useReading } from "../freshness";
@@ -177,6 +190,9 @@ import { Reaching, type Device } from "../reaching";
 import { PaneHead } from "../workbench/PaneHead";
 import { Configuration, Unreachable } from "./Configuration";
 import styles from "./Devices.module.css";
+import { cacheWarnings } from "./Languages";
+import { useSettings } from "./PathEditor";
+import { bindWarnings } from "./SandboxBinds";
 import { SettingsCard } from "./SettingsCard";
 
 /// How often an open pane says it is still looking, in milliseconds — see
@@ -264,6 +280,38 @@ function linked(count: number): string {
   return `${count} ${count === 1 ? "device" : "devices"} linked`;
 }
 
+/// What is waiting on the human about **this device's** own configuration, in
+/// the fewest words that name each — the line the card carries after the count.
+///
+/// **The Sandbox card said these, and there is no Sandbox card** (ADR-0033):
+/// every part of that section is a fact about one machine and has gone to that
+/// machine's tab, so the warnings went with them. A warning the open tab alone
+/// shows is one nobody opens the tab to find — *no sccache*, *1 bind unseen*
+/// and *Smart App Control enforcing* are exactly what somebody scanning the
+/// settings has to meet — so this card takes them over, it being where a device
+/// is now read.
+///
+/// **This device's own, and no member's.** The reading behind it is the one
+/// every section of this page shares, which is this machine's; a member's
+/// warnings are on that member's tab, because a card that said them would be a
+/// middle pane asking every device in the cluster over the hop each time it was
+/// drawn — and saying nothing for the sleeping ones.
+///
+/// The machine's own condition leads, it being about neither of the other two:
+/// what a session can do with what it builds, over what the caches and the
+/// binds hand it.
+function waiting(told: SettingsView | undefined): string[] {
+  if (told === undefined) {
+    return [];
+  }
+
+  return [
+    ...(told.app_control ? [ON_A_CARD[told.app_control]] : []),
+    ...cacheWarnings(told),
+    ...bindWarnings(told.paths),
+  ];
+}
+
 /// Whether any device of this cluster is behind the latest stable release,
 /// which is the tag the card carries after the count.
 ///
@@ -288,6 +336,11 @@ export function DevicesCard(props: {
 }): JSX.Element {
   const devices = useDevices();
 
+  // What this machine is configured as, which is what the warnings after the
+  // count are read off — the same reading every section of this page shares,
+  // so the card makes no read the page was not making already.
+  const settings = useSettings();
+
   return (
     <Choose>
       <Match when={devices.isPending}>
@@ -299,20 +352,29 @@ export function DevicesCard(props: {
         </ErrorLine>
       </Match>
       <Match when={devices.data}>
-        {(here) => (
-          <SettingsCard
-            class={styles.devicesCard}
-            title="Devices"
-            open={props.open}
-            press={props.press}
-            status={
-              <>
-                {linked(here().members.length)}
-                <Show when={behind(here())}> · update available</Show>
-              </>
-            }
-          />
-        )}
+        {(here) => {
+          const said = () => waiting(settings.data);
+
+          return (
+            <SettingsCard
+              class={styles.devicesCard}
+              title="Devices"
+              open={props.open}
+              press={props.press}
+              // Only what this device's configuration is waiting on: the count
+              // is the cluster as it stands and the release tag is a fact about
+              // it, neither of them anything to put right here.
+              warn={said().length > 0}
+              status={
+                <>
+                  {linked(here().members.length)}
+                  <Show when={behind(here())}> · update available</Show>
+                  <For each={said()}>{(what) => <> · {what}</>}</For>
+                </>
+              }
+            />
+          );
+        }}
       </Match>
     </Choose>
   );

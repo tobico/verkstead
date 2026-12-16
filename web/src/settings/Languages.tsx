@@ -11,15 +11,17 @@
 //!
 //! What this part keeps is the one thing that is not a language's (Set 1784,
 //! Q3): the line saying there is no sccache where the server can see one,
-//! drawn on the Sandbox card as well — see `Sandbox.tsx` — because whoever
-//! needs to read it is precisely whoever is not editing.
+//! drawn on the **Devices** card as well — see `Devices.tsx`, which says this
+//! device's own — because whoever needs to read it is precisely whoever is not
+//! editing.
 //!
 //! The card and the part read the one query, which is the one the credentials
 //! above them read: one payload holds both files, and a read apiece would be
 //! two opinions about what is saved.
 //!
-//! **And it is drawn on a device's tab too** (ADR-0033), whether sccache is
-//! there to be handed to a session being a fact about one machine's disk. That
+//! **And the part itself is on a device's tab** (ADR-0033), whether sccache is
+//! there to be handed to a session being a fact about one machine's disk — see
+//! `Configuration.tsx`, which is the body of a tab and where this stands. That
 //! is the whole of what this part had to learn: the shared read is of whichever
 //! device the page around it is about — see `useSettings` in `PathEditor.tsx` —
 //! so the part asks the machine whose tab it is on without being told which
@@ -94,15 +96,16 @@ function warnedAny(told: SettingsView | undefined): boolean {
   return (told?.languages ?? []).some(warned);
 }
 
-/// What the Sandbox card says about the build caches where something is waiting
-/// on the human — compiles nothing caches — or nothing at all where nothing is.
-/// See `Sandbox.tsx`, which is the card.
+/// What the Devices card says about this device's build caches where something
+/// is waiting on the human — compiles nothing caches — or nothing at all where
+/// nothing is. See `Devices.tsx`, which is the card, and `bindWarnings` in
+/// `SandboxBinds.tsx`, which is the one beside it.
 export function cacheWarnings(told: SettingsView): string[] {
   return warnedAny(told) ? ["No sccache"] : [];
 }
 
-/// And the part itself: the Build caches part of the Sandbox pane, under its
-/// own heading — see `Sandbox.tsx`, which is the pane.
+/// And the part itself: the Build caches part of a device's tab, under its
+/// own heading — see `Configuration.tsx`, which is the body it stands in.
 export function BuildCaches(): JSX.Element {
   const settings = useSettings();
 

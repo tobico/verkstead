@@ -25,6 +25,6 @@ Roadmap stage: [02: A member's sandbox over the relay](docs/roadmaps/devices-sec
 
 - [x] 01: A member's settings arrive on its tab — [details](01-a-members-settings-on-its-tab.md)
 - [x] 02: The Memory Ceiling moves, and the save with it — [details](02-the-memory-ceiling-moves.md)
-- [ ] 03: The binds move, and the root section goes — [details](03-the-binds-move-and-the-section-goes.md)
+- [x] 03: The binds move, and the root section goes — [details](03-the-binds-move-and-the-section-goes.md)
 - [ ] 04: The at-once numbers move, and Scheduling keeps the switch — [details](04-the-at-once-numbers-move.md)
 - [ ] 05: The words catch up — [details](05-the-words-catch-up.md)

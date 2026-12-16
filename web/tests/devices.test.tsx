@@ -9,10 +9,11 @@
 //! addresses are what the machine answered with a moment ago.
 //!
 //! Two halves mounted apart, because that is what they are: a card in the
-//! middle pane saying how many devices are linked and whether any of them is
-//! behind the release, and in the details pane it opens a strip of tabs over
-//! the one showing — this device, the members, and the joins waiting to be
-//! answered.
+//! middle pane saying how many devices are linked, whether any of them is
+//! behind the release and what **this device's own** configuration is waiting
+//! on — the warnings the Sandbox card said before that section became these
+//! tabs — and in the details pane it opens a strip of tabs over the one showing
+//! — this device, the members, and the joins waiting to be answered.
 //!
 //! **A tab apiece rather than a row apiece**, which is what the strip is for:
 //! one tab is showing at a time, so a test about a member turns to its tab
@@ -50,6 +51,7 @@ import {
 import type { IconDefinition } from "@fortawesome/free-solid-svg-icons";
 
 import type {
+  AppControl,
   DevicesView,
   DiscoveredDevice,
   LinkedDevice,
@@ -59,6 +61,7 @@ import type {
 import { listenForNudges } from "../src/nudge";
 import { DevicesCard, DevicesPane } from "../src/settings/Devices";
 import style from "../src/settings/Devices.module.css";
+import card from "../src/settings/SettingsCard.module.css";
 import devicesFixture from "./fixtures/devices.json" with { type: "json" };
 import devicesBesideAnAnnex from "./fixtures/devices-beside-an-annex.json" with { type: "json" };
 import devicesDiscovered from "./fixtures/devices-discovered.json" with { type: "json" };
@@ -118,6 +121,49 @@ const KEPT = devicesKept as DevicesView;
 /// beside a name can say.
 const HEARD = devicesDiscovered as DiscoveredDevice[];
 
+/// What this machine is configured as, as the endpoint answers it — and with
+/// nothing on it waiting on the human: an sccache the server found, and every
+/// bind resolving.
+///
+/// The fixture carries neither, the router it was written from running no
+/// sessions and naming directories that are not on whatever wrote it. Quieted
+/// here because the card's line is read all over this file and the warnings on
+/// it are one test's subject rather than every test's: a machine with nothing
+/// to say is what a test about a count or a release tag is about, and the two
+/// tests that *are* about a warning answer with a `whenever` of their own.
+/// What this machine is configured as with every warning it can say in it, which
+/// is the fixture exactly as it stands: compiles that nothing caches, and binds
+/// naming directories that are not there.
+const WARNED = told as SettingsView;
+
+/// And the same with the machine's code-integrity state on it, which no fixture
+/// carries: the routers that write them are a Linux's, and the setting is
+/// Windows' own.
+function guarded(
+  standing: SettingsView,
+  app_control: AppControl,
+): SettingsView {
+  return { ...standing, app_control };
+}
+
+const QUIET: SettingsView = (() => {
+  const standing = told as SettingsView;
+
+  return {
+    ...standing,
+    languages: standing.languages.map((language) => ({
+      ...language,
+      compiling: language.compiling ? "Cached" : null,
+    })),
+    paths: {
+      binds: standing.paths.binds.map((entry) => ({
+        ...entry,
+        resolution: "Resolves" as const,
+      })),
+    },
+  };
+})();
+
 /// And what every device of this cluster is configured as, which the body under
 /// the strip draws (ADR-0033): this machine on its own tab, and a member's
 /// asked of that member under its Device Id.
@@ -133,14 +179,11 @@ const HEARD = devicesDiscovered as DiscoveredDevice[];
 /// another file's subject, and a test that is about it answers with a
 /// `whenever` of its own, which wins.
 const CONFIGURED: Array<Answer> = [
-  whenever("/api/ui/settings", json(told as SettingsView)),
+  whenever("/api/ui/settings", json(QUIET)),
   ...[DEVICES, WSL, LINKED, WAITING, KEEPING, BESIDE_AN_ANNEX, KEPT]
     .flatMap((list) => list.members)
     .map((member) =>
-      whenever(
-        `/api/ui/members/${member.identity.device}/settings`,
-        json(told as SettingsView),
-      ),
+      whenever(`/api/ui/members/${member.identity.device}/settings`, json(QUIET)),
     ),
 ];
 
@@ -197,12 +240,19 @@ function thenHeard(...answers: DiscoveredDevice[][]) {
 }
 
 /// A server answering the two reads this pane makes.
-function theMachine(listed: DevicesView = DEVICES, heard: Heard = []) {
-  return stubbing(theDevice(listed), theHeard(heard));
+function theMachine(
+  listed: DevicesView = DEVICES,
+  heard: Heard = [],
+  ...answers: Array<Answer>
+) {
+  return stubbing(theDevice(listed), theHeard(heard), ...answers);
 }
 
-function mountCard(listed: DevicesView = DEVICES) {
-  theMachine(listed);
+/// The card, over whatever membership a test says — and whatever else it says
+/// beside it, which is how the one test about this machine's own configuration
+/// serves a machine with something waiting on the human.
+function mountCard(listed: DevicesView = DEVICES, ...answers: Array<Answer>) {
+  theMachine(listed, [], ...answers);
   return mounting(() => <DevicesCard open={false} press={vi.fn()} />);
 }
 
@@ -235,18 +285,24 @@ function mountPane(
   return mountingThePane(showing);
 }
 
-/// The card's one line, the whole of it: how many devices are linked and the
-/// tag after it where one of them is behind the release.
+/// The card's one line, the whole of it: how many devices are linked, the tag
+/// after it where one of them is behind the release, and what this device's own
+/// configuration is waiting on after that.
 ///
 /// Waited for, because the card is drawn off a read of its own — there is
 /// nothing on it at all until the devices have answered.
-async function theLine(): Promise<string> {
+async function theStatus(): Promise<HTMLElement> {
   return waitFor(() => {
-    const line = document.querySelector("article h2 + span")?.textContent;
+    const said = document.querySelector<HTMLElement>("article h2 + span");
 
-    expect(line).toMatch(/^(no devices|\d+ devices?) linked/);
-    return line!;
+    expect(said?.textContent).toMatch(/^(no devices|\d+ devices?) linked/);
+    return said!;
   });
+}
+
+/// And that line as the words on it.
+async function theLine(): Promise<string> {
+  return (await theStatus()).textContent ?? "";
 }
 
 /// The strip of tabs, which every reading of this pane draws — one tab where
@@ -2753,6 +2809,87 @@ describe("the devices card", () => {
     mountCard(LINKED);
 
     expect(await theLine()).toMatch(/^2 devices linked/);
+  });
+
+  /// And after the count, what **this device's own** configuration is waiting
+  /// on. The Sandbox card said these and there is no Sandbox card: a warning
+  /// the open tab alone shows is one nobody opens the tab to find, so the
+  /// section that is now a tab says them where somebody scanning the settings
+  /// meets them.
+  ///
+  /// The machine's own condition leads, it being about neither of the other two
+  /// — what a session can do with what it builds, over what the caches and the
+  /// binds hand it — and the whole line is in the warning colour.
+  it("says what this device's configuration is waiting on, after the count", async () => {
+    mountCard(
+      LINKED,
+      whenever("/api/ui/settings", json(guarded(WARNED, "Enforcing"))),
+    );
+
+    const status = await theStatus();
+
+    expect(status.textContent).toBe(
+      "2 devices linked · Smart App Control enforcing · No sccache · 2 binds unseen",
+    );
+    expect(status.classList).toContain(card.warn);
+  });
+
+  /// One bind in the singular, so the line reads as English — and evaluating
+  /// named as itself, it being different news from enforcing.
+  it("says one bind unseen in the singular, and words evaluating apart", async () => {
+    mountCard(
+      LINKED,
+      whenever(
+        "/api/ui/settings",
+        json({
+          ...guarded(WARNED, "Evaluation"),
+          paths: { binds: WARNED.paths.binds.slice(0, 1) },
+          languages: QUIET.languages,
+        }),
+      ),
+    );
+
+    expect(await theLine()).toBe(
+      "2 devices linked · Smart App Control evaluating · 1 bind unseen",
+    );
+  });
+
+  /// And a machine with nothing waiting on the human says the count and
+  /// nothing else, in the quiet colour: there is nothing wrong with a sandbox
+  /// that needs no extra directory, and a card that counted binds would be
+  /// saying a thing nobody has to read.
+  it("says nothing where this device's configuration is waiting on nothing", async () => {
+    mountCard(LINKED);
+
+    const status = await theStatus();
+
+    expect(status.textContent).toBe("2 devices linked");
+    expect(status.classList).not.toContain(card.warn);
+  });
+
+  /// And nothing of a member's, which is the price of the hop and what it buys:
+  /// a sleeping laptop's unseen bind is not something this line could know
+  /// without dialling every device in the cluster each time it was drawn, so a
+  /// member's warnings are on that member's tab. The card asks no member
+  /// anything at all.
+  it("says nothing of a member's warnings, and asks no member", async () => {
+    const member = LINKED.members[0]!.identity.device;
+    const fetching = theMachine(
+      LINKED,
+      [],
+      whenever(
+        `/api/ui/members/${member}/settings`,
+        json(guarded(WARNED, "Enforcing")),
+      ),
+    );
+    mounting(() => <DevicesCard open={false} press={vi.fn()} />);
+
+    expect(await theLine()).toBe("2 devices linked");
+    expect(
+      askedFor(fetching, `/api/ui/members/${member}/settings`),
+      "the card makes no read the page was not making already",
+    ).toBe(0);
+    expect(askedFor(fetching, "/api/ui/settings")).toBeGreaterThan(0);
   });
 });
 

@@ -9,11 +9,11 @@
 //! Two shapes under the settings, because there are two kinds of thing the
 //! pane draws:
 //!
-//! - `desktop`, `git`, `devices`, `sandbox`, `instructions`, `mcp-servers`,
+//! - `desktop`, `git`, `devices`, `instructions`, `mcp-servers`,
 //!   `scheduling`, `cleanup`, `remote`, `components`, `repos` and `plugins` —
 //!   what the desktop app does about its own window, everything git is told,
-//!   the devices this workbench is one of, what a session's sandbox holds (the
-//!   build caches and the extra paths), the text every session is given, the
+//!   the devices this workbench is one of and what each of them is configured
+//!   as, the text every session is given, the
 //!   MCP servers a Conversation may attach, how much Verkstead runs at once,
 //!   what becomes of an archived Conversation, whether this machine can be
 //!   reached from a phone, what it has installed beyond what the wizard checks,
@@ -52,13 +52,20 @@
 //! conversation page, so nothing under the settings is named by a Repo's id at
 //! all.
 //!
+//! And `sandbox` was a word here, for the build caches and the binds under one
+//! head. Gone the same way (ADR-0033): what a sandbox holds is a fact about one
+//! machine, so every part of that pane is drawn on the tab of the machine it is
+//! true of, under `devices/:device`, and there is no root section left to open.
+//! So `/settings/sandbox` names no pane and answers as any unknown opening
+//! does, which is what the slugs retired before it answer with.
+//!
 //! A path naming a pane this build does not have leaves the details bare, which
 //! is what they are when nothing is open at all: the URL is a record of what was
 //! picked rather than a promise that it is still there.
 
 /// The openings named by a word rather than by an id: what the desktop app does
 /// about its own window, everything git is told, which devices this one is in a
-/// cluster with, what a session's sandbox holds,
+/// cluster with and what each of them is configured as,
 /// the text every session is given, the MCP servers a Conversation may attach,
 /// how much Verkstead runs at once, what becomes of an archived Conversation, how this
 /// machine is reached from a phone, what it has installed beyond the wizard's
@@ -81,7 +88,6 @@ export const WORDS = [
   "desktop",
   "git",
   "devices",
-  "sandbox",
   "instructions",
   "mcp-servers",
   "scheduling",

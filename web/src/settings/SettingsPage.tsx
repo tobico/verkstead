@@ -9,15 +9,22 @@
 //! folded together they are sections of one pane, read down in the order a
 //! fresh install needs them: everything git is told first, because without the
 //! token and the author nothing a session does with a Repo can be pushed, then
-//! the devices this workbench is one of, then
-//! what a session's sandbox holds, then the one text every
+//! the devices this workbench is one of and what each of them is configured as,
+//! then the one text every
 //! session is given, then the MCP servers a Conversation may attach, then how
 //! much of the machine Verkstead helps itself to, then what becomes of a
 //! Conversation once it is archived, then whether this machine can be reached
 //! from a phone, then what it has installed beyond the wizard's checks (on a
-//! machine that can have anything there), then the Agent Profiles and the
-//! Repos a Conversation is settled against, and last the extra directories a
-//! sandbox is given.
+//! machine that can have anything there), and last the Agent Profiles, the
+//! Repos a Conversation is settled against and the Plugins installed.
+//!
+//! **What a session's sandbox holds is no longer among them** (ADR-0033). It
+//! was a section of its own between the devices and the instructions — the
+//! build caches and the binds under one head, with the Memory Ceiling beside
+//! them for a while — and every part of it is a fact about one machine, so each
+//! is drawn on that machine's tab of the Devices section now. The section is
+//! gone whole rather than left as a rump: there was nothing cluster-wide in it
+//! to keep.
 //!
 //! **And one section above all of those that is not the server's at all**: what
 //! the desktop app does about its own window, drawn only where the page is being
@@ -76,7 +83,6 @@ import { GitCard, GitPane } from "./Git";
 import { InstructionsCard, InstructionsPane } from "./Instructions";
 import { McpServersCard, McpServersPane } from "./McpServers";
 import { RemoteCard, RemotePane } from "./Remote";
-import { SandboxCard, SandboxPane } from "./Sandbox";
 import { bridge } from "./bridge";
 import {
   SETTINGS,
@@ -293,7 +299,10 @@ function Settings(props: {
             was told — one machine, or one of a cluster — and where linking
             another is reached from. A section of its own rather than the third
             section of Remote Access (ADR-0033), because the list has grown and
-            each device's own configuration is coming to its tab. See
+            each device's own configuration is on its tab — what a session runs
+            inside beyond its own worktree, which was a section of its own under
+            this one until that pane moved here whole. So the warnings that card
+            said are on this one's line, for this device alone. See
             `Devices.tsx`. */}
         <DevicesCard
           open={
@@ -301,20 +310,10 @@ function Settings(props: {
           }
           press={() => props.select("devices")}
         />
-        {/* Under it and above the lists: what a session runs
-            inside beyond its own worktree — the build caches it is handed and the
-            paths bound into its sandbox (see `Sandbox.tsx`). The other thing
-            Verkstead itself was told rather than anything a Conversation is
-            settled against, and the part of it that is on without anybody having
-            been here. */}
-        <SandboxCard
-          open={props.opening === "sandbox"}
-          press={() => props.select("sandbox")}
-        />
         {/* And under it, the other thing a session is handed before it has done
             anything: the one text every session is given, whatever agent its
-            Profile runs. It reads beside the sandbox for the reason the sandbox
-            reads beside the git section — both are about what a session starts
+            Profile runs. It reads beside the devices for the reason the sandbox
+            read beside the git section — both are about what a session starts
             with rather than about what any Conversation is settled against —
             and above the Cleanup, because it is a setting somebody comes back
             to rather than one they read once. */}
@@ -447,9 +446,6 @@ function Details(props: {
       </Match>
       <Match when={props.opening === "git"}>
         <GitPane back={props.back} />
-      </Match>
-      <Match when={props.opening === "sandbox"}>
-        <SandboxPane back={props.back} />
       </Match>
       <Match when={props.opening === "instructions"}>
         <InstructionsPane back={props.back} />
