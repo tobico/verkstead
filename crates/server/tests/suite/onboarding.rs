@@ -396,8 +396,8 @@ async fn told(app: &Router) -> SettingsView {
 
 /// One probe of the machine's Smart App Control, and both of the human's
 /// surfaces read it: the wizard's machine step, where somebody is standing at
-/// the box, and the settings page's Sandbox section, which is where the same
-/// condition is read long after onboarding is over.
+/// the box, and this machine's own tab in the Devices section, which is where
+/// the same condition is read long after onboarding is over.
 ///
 /// **Both states and neither.** Enforcing is a session that cannot run what it
 /// builds here; evaluation blocks nothing today and is a machine that can cross
@@ -405,7 +405,7 @@ async fn told(app: &Router) -> SettingsView {
 /// setting is off on, which is both Unixes and every Windows box the human has
 /// turned it off on. All three go down the wire as themselves, and what each
 /// means is the viewer's to word — see `web/tests/dependencies.test.tsx`, and
-/// `web/tests/sandbox.test.tsx`.
+/// `web/tests/configuration.test.tsx`.
 ///
 /// Stated rather than read, which is what lets this be asked at all: the real
 /// answer is one registry value on a machine nobody's suite is standing on.
@@ -435,8 +435,8 @@ async fn the_wizard_and_the_settings_read_the_one_app_control_probe() {
         assert_eq!(
             told(&app).await.app_control,
             said,
-            "and the settings page's Sandbox section says it again, off the \
-             same reading"
+            "and this machine's own tab in the Devices section says it again, \
+             off the same reading"
         );
     }
 }

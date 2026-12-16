@@ -189,15 +189,16 @@ pub struct SettingsView {
     pub paths: PathsView,
 
     /// And whether Smart App Control is on, on a Windows machine that has it —
-    /// which is the standing line in the Sandbox section, and the second of the
-    /// three places that state is drawn.
+    /// which is the line standing over that machine's tab in the Devices
+    /// section, and the second of the three places that state is drawn.
     ///
     /// **Read-only, the way a language's `compiling` is**: it is the machine
     /// rather than a setting, and turning it off is the human's one-way
     /// decision in Windows Security. It is here because the wizard is a first
     /// run rather than somewhere to go back to, and this is where a condition
     /// is read long after one — a machine that has hardened since onboarding
-    /// says so here and nowhere else on the page.
+    /// says so on its own tab, and on the Devices card after the count where
+    /// that machine is this one.
     ///
     /// `null` is every machine with nothing to warn about, which is both
     /// Unixes and every Windows box the setting is off on. See
@@ -209,7 +210,7 @@ pub struct SettingsView {
     ///
     /// `null` is a Mac and a Windows box: a seatbelt and a local account bound
     /// what a session *reaches* and not what it takes, so there is no ceiling
-    /// to draw and the Sandbox pane draws no field for one — see
+    /// to draw and that device's tab draws no field for one — see
     /// [`MemoryCeilingView`].
     pub memory_ceiling: Option<MemoryCeilingView>,
 
@@ -556,13 +557,15 @@ pub struct CleanupStepEdit {
 /// it is one somebody chose — which is what lets the field draw the default as a
 /// placeholder.
 ///
-/// And the switch the first of those numbers stands under: whether a roadmap's
-/// stages may run side by side at all, which is **off where nobody has said**
-/// and the one answer on this page given before anybody chose it.
+/// And the switch the first of those numbers is a limit under: whether a
+/// roadmap's stages may run side by side at all, which is **off where nobody
+/// has said** and the one answer on this page given before anybody chose it.
+/// The two numbers are drawn on this device's tab and the switch in the
+/// Scheduling section, off this one payload either way.
 ///
 /// And **how many of the server's places are taken**, which is neither a setting
 /// nor a default but a reading: a server whose places are all held by stages
-/// waiting on answers starts nothing more until one is answered, and the pane
+/// waiting on answers starts nothing more until one is answered, and the tab
 /// draws that beside the limit rather than leaving it to look like a stall.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
@@ -607,7 +610,8 @@ pub struct AtOnceView {
 }
 
 /// How much memory one session of this device may take before the kernel ends
-/// it: the **Memory Ceiling**, as the Sandbox pane draws and sets it (ADR-0032).
+/// it: the **Memory Ceiling**, as that device's tab in the Devices section
+/// draws and sets it (ADR-0032).
 ///
 /// **The device's own figure rather than a work setting mirrored across the
 /// cluster.** What a session may take is a fact about the machine it is taken

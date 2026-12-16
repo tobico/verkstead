@@ -1,5 +1,5 @@
-//! The **Build caches** part of the settings page's Sandbox section, and the
-//! one thing in it: whether the server can see an sccache.
+//! The **Build caches** part of a device's tab in the **Devices** section, and
+//! the one thing in it: whether that device's server can see an sccache.
 //!
 //! **No language has a row here.** Every language is a Language plugin's —
 //! the seven Verkstead ships are six built-in plugins, and an installer's own
