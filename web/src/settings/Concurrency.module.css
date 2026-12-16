@@ -1,0 +1,143 @@
+/* How much of one machine Verkstead helps itself to — a part of a device's tab
+   in the Devices section, see `Concurrency.tsx`. The part's heading is drawn
+   the way the Memory Ceiling's beside it is, and each number stands with its
+   press in the row that part's figure stands in: the value is a count, so a
+   box the width of the pane would say it was expecting prose. Written out here
+   rather than borrowed across modules, because a class handed between two of
+   them is a rule whose margin wins by whichever the bundler wrote first. */
+
+.heading {
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+}
+
+.concurrency {
+  margin-top: 0.85rem;
+}
+
+/* The labels over the fields. Said as a child rather than as a descendant
+   because the roadmap's own hangs inside the nested group, which is laid out by
+   `Check.module.css` — a block rule reaching into it would put the group's own
+   furniture under its words. */
+.concurrency > label,
+.concurrency fieldset > label {
+  display: block;
+  margin: 1.25rem 0 0.35rem;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
+/* And the roadmap's own, which hangs off the side-by-side tick set on the
+   Scheduling pane: the space above it is the nested group's — see
+   `Check.module.css`, which is where the indent it is read by lives too. */
+.concurrency fieldset > label {
+  margin-top: 0;
+}
+
+/* And why that limit is greyed while that device's stages run in sequence: the
+   same quiet as the line under the server's field, close enough to the group to
+   read as being about it. */
+.inSequence {
+  margin: 0.4rem 0 0;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.field {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.field input {
+  width: 5rem;
+  font: inherit;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 0.4rem;
+  padding: 0.5rem 0.6rem;
+}
+
+.field button {
+  padding: 0.5rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--paper);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+
+.field button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.field input:disabled {
+  cursor: not-allowed;
+}
+
+.field input:focus-visible {
+  border-color: var(--accent);
+}
+
+@media (hover: hover) {
+  .field input:not(:disabled):hover {
+    border-color: var(--ink-soft);
+  }
+
+  .field button:not(:disabled):hover {
+    background: var(--accent-deep);
+    border-color: var(--accent-deep);
+  }
+}
+
+/* And an Annex's, which are its Keeper's and have nothing to press: the words a
+   label would have carried, with the number after them where the box would have
+   stood. */
+.standing {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  margin: 1.25rem 0 0;
+  font-size: 0.9rem;
+}
+
+.standing .what {
+  color: var(--ink-soft);
+}
+
+.standing .number {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  color: var(--ink);
+}
+
+/* And the line saying whose they are, which is why there is nothing to press:
+   the same quiet as the line about the places taken under it. */
+.kept {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+/* What the limit above is measured against, under its field: the same quiet as
+   the card's lines, close enough to the box to read as being about it rather
+   than as a part of its own. */
+.taken {
+  margin: 0.4rem 0 0;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.taken .places {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  color: var(--ink);
+}
+
+.failure {
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+}

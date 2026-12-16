@@ -331,13 +331,13 @@ function Settings(props: {
           open={props.opening === "mcp-servers"}
           press={() => props.select("mcp-servers")}
         />
-        {/* And how much of this machine Verkstead helps itself to: how many
-            stages of one roadmap it works side by side. Under the four above
-            because those are about what a session is given and this is about how
-            many of them there are — and above the Cleanup, because it is a
-            setting about the work rather than about what becomes of the record of
-            it. A card of its own with room in its pane for the limit across the
-            whole server, which is the same question asked wider. */}
+        {/* And whether a roadmap's stages are worked side by side or one after
+            another. Under the four above because those are about what a session
+            is given and this is about when one runs — and above the Cleanup,
+            because it is a setting about the work rather than about what becomes
+            of the record of it. The one switch of it now (ADR-0033): how many
+            run at once is each device's own number, on its tab in the Devices
+            section, and this pane carries the line that points there. */}
         <AtOnceCard
           open={props.opening === "scheduling"}
           press={() => props.select("scheduling")}
@@ -454,7 +454,10 @@ function Details(props: {
         <McpServersPane back={props.back} />
       </Match>
       <Match when={props.opening === "scheduling"}>
-        <AtOncePane back={props.back} />
+        {/* And the way through to where the numbers went, which is the same
+            navigation a card makes: the pane says how many run at once is each
+            device's own, and the word is what opens that section. */}
+        <AtOncePane back={props.back} devices={() => props.select("devices")} />
       </Match>
       <Match when={props.opening === "cleanup"}>
         <CleanupPane back={props.back} />

@@ -4,10 +4,11 @@
 //!
 //! **A fact about one machine is read and written on that machine's tab**
 //! (ADR-0033). Whether Smart App Control is on, whether the server can see an
-//! sccache, what is bound into a session's sandbox and how much memory one may
-//! take are each true of one box and of no other, so they are drawn under the
-//! name of the box they are true of — on a phone as readily as on the machine
-//! itself, the call going to that member over the **Relay**.
+//! sccache, what is bound into a session's sandbox, how much memory one may
+//! take and how much of the box Verkstead helps itself to are each true of one
+//! box and of no other, so they are drawn under the name of the box they are
+//! true of — on a phone as readily as on the machine itself, the call going to
+//! that member over the **Relay**.
 //!
 //! **The tab says which device it is and the parts read it**, rather than each
 //! being handed one: the viewer has one account of which device a page is
@@ -20,13 +21,17 @@
 //! more than a reading: a figure typed or a path added on a member's tab is
 //! posted to that member's own settings endpoint, built out of that member's
 //! reading, and the file it answers with replaces that member's reading alone —
-//! see `MemoryCeiling.tsx` and `SandboxBinds.tsx`, which are the two parts here
-//! that are edited rather than only said.
+//! see `MemoryCeiling.tsx`, `SandboxBinds.tsx` and `Concurrency.tsx`, which are
+//! the parts here that are edited rather than only said.
 //!
 //! **The whole of the Sandbox is here**, there being no root section left: the
 //! app-control line, the build caches, the binds and the ceiling were one pane
 //! at `/settings/sandbox`, and every one of them is a fact about one machine, so
-//! a rump section would have held nothing cluster-wide. What is left in the
+//! a rump section would have held nothing cluster-wide. The at-once numbers
+//! arrive the same way, out of the **Scheduling** pane rather than that one: the
+//! question they answer is *how much of this machine does Verkstead help itself
+//! to*, which is the ceiling's kind of fact, and what is left behind there is
+//! the one switch about how the work is done. What is left in the
 //! middle pane is the warnings — *no sccache*, *1 bind unseen*, *Smart App
 //! Control enforcing* — which the **Devices** card says for this device alone,
 //! after the count it already carries; a member's are on that member's tab,
@@ -45,6 +50,7 @@
 import { Show, type JSX } from "solid-js";
 
 import { APP_CONTROL } from "../appControl";
+import { Concurrency } from "./Concurrency";
 import styles from "./Configuration.module.css";
 import { BuildCaches } from "./Languages";
 import { MemoryCeiling } from "./MemoryCeiling";
@@ -58,7 +64,16 @@ import { SandboxBinds } from "./SandboxBinds";
 /// configuration this is — see `Devices.tsx`, which is where the tab provides
 /// it. Nothing here names a device: a part that asked would be a second account
 /// of what the tab already says.
-export function Configuration(): JSX.Element {
+///
+/// Whose **Annex** the device is comes in as a prop all the same, which is the
+/// one thing here that is not: it is a fact about the cluster rather than about
+/// the device's own file, read off the membership the strip above is drawn from
+/// — see `keeperOf`, and [`Concurrency`], which is the part it changes.
+export function Configuration(props: {
+  /// Whose Annex this tab's device is, where it is one, as the membership holds
+  /// it: `null` on every other tab.
+  keeper?: string | null;
+}): JSX.Element {
   const settings = useSettings();
 
   return (
@@ -105,6 +120,14 @@ export function Configuration(): JSX.Element {
           Nothing at all on a Mac's tab or a Windows device's, whose sandboxes
           bound the first and not the second: see `MemoryCeiling.tsx`. */}
       <MemoryCeiling />
+
+      {/* And how much of this machine Verkstead helps itself to beside it: how
+          many stages of one roadmap it works on this box together, and how many
+          Conversations take a place on it. The ceiling's kind of fact rather
+          than work policy, which is why they read together — and an Annex's are
+          its Keeper's, written into its file at every boot, so that tab draws
+          them with nothing to press: see `Concurrency.tsx`. */}
+      <Concurrency keeper={props.keeper} />
     </div>
   );
 }

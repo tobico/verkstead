@@ -1,45 +1,30 @@
-//! How much Verkstead runs at once, on the settings page: what the card says of
-//! the two limits, what the fields in its pane put on the wire, how many of the
-//! server's places the pane says are taken, and the numbers this page refuses.
+//! When Verkstead works a roadmap's stages side by side, on the settings page:
+//! what the Scheduling card says, what the tick in its pane puts on the wire,
+//! and the line pointing at where the numbers went.
 //!
 //! Two halves mounted apart, because that is what they are: a card in the middle
-//! pane saying how much runs at once, and the fields that change it in the
-//! details pane it opens.
+//! pane saying which of the two ways a roadmap is worked, and the switch that
+//! changes it in the details pane it opens.
 //!
-//! Two fields and a press each, the way a duration on the Cleanup pane is saved:
-//! the numbers are typed, so nothing is committed while somebody is halfway
-//! through writing one — and either press sends both, the page having one request
-//! to write the whole file with. That save sends the whole of the settings edit —
-//! the author as it stands, the token untouched and every other section where the
-//! read left it — because the server writes both files in one request, and that is
-//! what these check is not lost.
+//! **One switch and nothing else** (ADR-0033). Both at-once numbers are each
+//! device's own now, drawn as the **Concurrency** part of its tab in the
+//! Devices section — see `concurrency.test.tsx`, which is where the fields, the
+//! refusals and the saves are asked about. What is left here is the decision
+//! about how the work is done rather than about one machine's capacity, so the
+//! card says the mode alone and the pane carries a line through to the rest.
 //!
-//! **And these are the one pair of fields with a floor under them.** Everywhere
-//! else what cannot be read is the default asked for back, and that holds here for
-//! the cleared box; what does not is a number below one, which asks for a roadmap
-//! — or a server — that never starts anything. So the press is refused and nothing
-//! is sent — checked here, because a page that quietly saved three instead would be
-//! saving something nobody typed.
+//! **The tick is its own press**, the way the Git pane's share-on-Done tick is:
+//! there is nothing half-written for a Save to wait for, and the box shows where
+//! things stand rather than where somebody pressed. The save it makes sends the
+//! whole of the settings edit — the author as it stands, the token untouched,
+//! the numbers as the *server* holds them and every other section where the read
+//! left it — because the server writes the file in one request, and that is what
+//! these check is not lost.
 //!
-//! **And whether a roadmap fans out at all is a tick rather than a field**, so
-//! it is its own press: there is nothing half-written for a Save to wait for, and
-//! the numbers it carries are the ones the server holds rather than the ones in
-//! the boxes. The roadmap's limit is nested under it — the page's pattern for
-//! configuration that only means something while something else is on — greyed
-//! with the number still in it while stages run in sequence, and the card says
-//! the mode in that number's place for the same reason.
-//!
-//! **And how many places are taken is a reading rather than a setting**: it is
-//! drawn beside the limit it is measured against and goes back nowhere, because a
-//! server holding every place starts nothing more until one comes free and that
-//! has to read as held rather than as stalled.
-//!
-//! The read is a fixture the server's own tests wrote, so what the page is drawn
-//! from is the shape the endpoint really answers with: `settings.json` is the
-//! Verkstead that has been told everything — stages side by side, one stage of a
-//! roadmap at a time and two Conversations across the server — and
-//! `settings-unset.json` is the one nobody has been to, which is in sequence at
-//! three and four.
+//! Both reads are fixtures the server's own tests wrote, so the shape drawn from
+//! is the shape the endpoint really answers with: `settings.json` is the machine
+//! somebody has been to, which works stages side by side, and
+//! `settings-unset.json` is the one nobody has, which works them in sequence.
 
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
@@ -48,7 +33,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SettingsSaved, SettingsView } from "../src/api/types";
 import card from "../src/CardButton.module.css";
-import check from "../src/Check.module.css";
 import { AtOnceCard, AtOncePane } from "../src/settings/AtOnce";
 import styles from "../src/settings/AtOnce.module.css";
 import line from "../src/settings/SettingsCard.module.css";
@@ -88,18 +72,12 @@ const REST = {
 };
 
 /// The same settings with the limits somewhere else — what a save answers with,
-/// and what a fixture of a number nobody typed is drawn from.
-///
-/// `taken` is how many of the server's places are held, which rides back with
-/// every read and is nothing a save sets.
+/// and what a fixture of a mode nobody chose is drawn from.
 function limited(
   standing: SettingsView,
   limits: {
     roadmap_stages?: number;
-    roadmap_stages_configured?: boolean;
     conversations?: number;
-    conversations_configured?: boolean;
-    places_taken?: number;
     stages_side_by_side?: boolean;
   },
 ): SettingsView {
@@ -132,10 +110,16 @@ function mountCard(open = false) {
   };
 }
 
-/// The field in the details pane, and what its way back asked for.
+/// The switch in the details pane, with its way back and its way through to the
+/// Devices section.
 function mountPane() {
   const back = vi.fn();
-  return { ...mounting(() => <AtOncePane back={back} />), back };
+  const devices = vi.fn();
+  return {
+    ...mounting(() => <AtOncePane back={back} devices={devices} />),
+    back,
+    devices,
+  };
 }
 
 /// Both halves at once, over the one query client — which is the page as the
@@ -145,7 +129,7 @@ function mountBoth() {
   return mounting(() => (
     <>
       <AtOnceCard open press={vi.fn()} />
-      <AtOncePane back={vi.fn()} />
+      <AtOncePane back={vi.fn()} devices={vi.fn()} />
     </>
   ));
 }
@@ -177,12 +161,6 @@ function sent(fetching: ReturnType<typeof serving>): unknown {
   return JSON.parse(String(written![1]?.body));
 }
 
-/// Whether anything was saved at all, for the tests about the press that is
-/// refused.
-function saved(fetching: ReturnType<typeof serving>): boolean {
-  return fetching.mock.calls.some(([, init]) => init?.method === "POST");
-}
-
 /// The card itself, once it is drawn — waited for, because it stands on a read.
 async function theCard(container: ParentNode): Promise<HTMLElement> {
   return await waitFor(() => {
@@ -202,124 +180,59 @@ async function theStatus(container: ParentNode): Promise<HTMLElement> {
   return status!;
 }
 
-/// The roadmap's own field, by the words beside it.
-async function theField(): Promise<HTMLInputElement> {
-  return (await waitFor(() =>
-    screen.getByLabelText(/Stages of one roadmap/),
-  )) as HTMLInputElement;
-}
-
-/// And the server's, beside it.
-async function theServerField(): Promise<HTMLInputElement> {
-  return (await waitFor(() =>
-    screen.getByLabelText(/Conversations across the whole server/),
-  )) as HTMLInputElement;
-}
-
-/// And the tick above them, which is what says whether that first field means
-/// anything.
+/// The tick, which is the whole of what this pane sets.
 function theTick(): HTMLInputElement {
   return screen.getByRole("checkbox", {
     name: "Run stages side by side",
   }) as HTMLInputElement;
 }
 
-/// The group the roadmap's limit hangs in, which is the `fieldset` the browser
-/// greys and refuses input through while the tick above it is off.
-function theGroup(container: ParentNode): HTMLFieldSetElement {
-  const nested = container.querySelector<HTMLFieldSetElement>(
-    `.${check.nested}`,
-  );
-  expect(nested, "expected the limit to hang off the tick").not.toBeNull();
-  return nested!;
-}
-
 /// The same settings with the tick somewhere else, which is the one thing
-/// `limited` is asked for most.
+/// `limited` is asked for.
 const fanningOut = (standing: SettingsView): SettingsView =>
   limited(standing, { stages_side_by_side: true });
 
 const inSequence = (standing: SettingsView): SettingsView =>
   limited(standing, { stages_side_by_side: false });
 
-/// A press per field, in the order the fields stand in — the same shape the
-/// Cleanup pane's two durations are pressed by.
-const theSaves = () => screen.getAllByRole("button", { name: "Save" });
-const theSave = () => theSaves()[0]!;
-const theServerSave = () => theSaves()[1]!;
-
 describe("the card", () => {
-  /// What somebody scanning the page is after: how much of their machine this is
-  /// helping itself to. Drawn whether or not anybody chose it, because the
-  /// default is as much an answer to *how many* as a choice would be. The
-  /// roadmap's limit comes first on the line, as a count of stages.
-  it("says how much of one roadmap runs at once", async () => {
-    theSettings(fanningOut(UNSET));
-    const { container } = mountCard();
-
-    expect((await theStatus(container)).textContent).toMatch(/^3 stages · /);
-  });
-
-  /// And the other limit beside it on the same line, because there are two and
-  /// the card is what somebody scanning the page reads both off.
-  it("says how many conversations the whole server runs at once", async () => {
+  /// What somebody scanning the page is after: which of the two ways a roadmap
+  /// is worked. The mode alone — how many stages a roadmap fans out to is that
+  /// device's own number now, and a count here would be this machine's drawn on
+  /// a page about the whole cluster's work.
+  it("says a roadmap's stages run side by side", async () => {
     theSettings(fanningOut(UNSET));
     const { container } = mountCard();
 
     expect((await theStatus(container)).textContent).toBe(
-      "3 stages · 4 conversations",
+      "stages side by side",
     );
   });
 
-  /// And the mode in the count's place while stages run in sequence, which is
-  /// what a Verkstead nobody has been to does. The limit is not consulted there,
-  /// so a card saying *3 stages* would be naming a number nothing is being run
-  /// at — and the server's own count stands beside it as it always does.
+  /// And the other mode, which is what a Verkstead nobody has been to does: in
+  /// sequence a roadmap's branches are one chain and every join rebase moves
+  /// nothing.
   it("says stages run in sequence while the tick is off", async () => {
     theSettings(UNSET);
     const { container } = mountCard();
 
     expect((await theStatus(container)).textContent).toBe(
-      "stages in sequence · 4 conversations",
+      "stages in sequence",
     );
   });
 
-  /// Even over a limit somebody set. The number is kept for when the tick goes
-  /// back on rather than being what the roadmap is doing now, and *1 stage*
-  /// there would read as the choice that is holding the roadmap to one.
-  it("says the mode over a limit somebody chose", async () => {
-    theSettings(inSequence(TOLD));
+  /// Even over numbers somebody set. They are not this card's to say any more,
+  /// so a line carrying one would be saying something this pane cannot change.
+  it("says the mode alone over numbers somebody chose", async () => {
+    theSettings(limited(TOLD, { roadmap_stages: 1, conversations: 2 }));
     const { container } = mountCard();
 
     expect((await theStatus(container)).textContent).toBe(
-      "stages in sequence · 2 conversations",
+      "stages side by side",
     );
   });
 
-  /// And the numbers somebody chose, in the words that agree with them: *1
-  /// stage* rather than *1 stages*, this being the number a human is most likely
-  /// to have set.
-  it("says the numbers somebody chose, in words that agree with them", async () => {
-    theSettings(TOLD);
-    const { container } = mountCard();
-
-    expect((await theStatus(container)).textContent).toBe(
-      "1 stage · 2 conversations",
-    );
-  });
-
-  /// And the singular on the server's count too, which is the number somebody
-  /// reaches for on a machine that is doing too much.
-  it("says one conversation in the singular", async () => {
-    theSettings(limited(TOLD, { conversations: 1 }));
-    const { container } = mountCard();
-
-    expect((await theStatus(container)).textContent).toBe(
-      "1 stage · 1 conversation",
-    );
-  });
-
-  /// And never as a warning: a limit is a choice, not something waiting on
+  /// And never as a warning: a mode is a choice, not something waiting on
   /// anybody.
   it("draws its line in the quiet colour", async () => {
     theSettings(UNSET);
@@ -360,10 +273,9 @@ describe("the card", () => {
 });
 
 describe("the names it goes by", () => {
-  /// The section is Scheduling — what this machine runs and when — and the
-  /// limits it holds today are its Concurrency part, under a heading of their
-  /// own so the next thing about scheduling has somewhere to stand.
-  it("is Scheduling on the card and the pane, with the limits under Concurrency", async () => {
+  /// The section is Scheduling — what this machine runs and when — on both
+  /// halves of it.
+  it("is Scheduling on the card and the pane", async () => {
     theSettings(TOLD);
     const { container, unmount } = mountCard();
 
@@ -380,90 +292,73 @@ describe("the names it goes by", () => {
         "Scheduling",
       ),
     );
-    const part = await waitFor(() =>
-      screen.getByRole("heading", { level: 3, name: "Concurrency" }),
-    );
-    expect(part.closest("section")!.contains(await theField())).toBe(true);
-  });
-});
-
-describe("the limit as the pane draws it", () => {
-  /// A number nobody configured is the default drawn as a placeholder rather than
-  /// as text somebody typed — the field says what will happen without claiming
-  /// anybody chose it.
-  it("draws a number nobody configured as the placeholder", async () => {
-    theSettings(UNSET);
-    mountPane();
-
-    const field = await theField();
-
-    expect(field.value).toBe("");
-    expect(field.placeholder).toBe("3");
-
-    const server = await theServerField();
-
-    expect(server.value).toBe("");
-    expect(server.placeholder).toBe("4");
   });
 
-  it("draws a number somebody configured as the value", async () => {
+  /// And the pane holds the switch and nothing else: the numbers it used to set
+  /// are each device's own, so a field left behind here would be this machine's
+  /// drawn where the cluster's work is settled.
+  it("holds the switch alone, with no numbers to set", async () => {
     theSettings(TOLD);
     mountPane();
 
-    expect((await theField()).value).toBe("1");
-    expect((await theServerField()).value).toBe("2");
+    await waitFor(() => expect(theTick().checked).toBe(true));
+
+    expect(screen.queryByLabelText(/Stages of one roadmap/)).toBeNull();
+    expect(
+      screen.queryByLabelText(/Conversations across the whole server/),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByText(/taken when this was read/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Concurrency" })).toBeNull();
   });
 
-  /// The one thing about these numbers a human cannot work out from them: that a
-  /// stage they have been asked a question about is holding a place.
-  it("says what holds a place", async () => {
+  /// And it says what the two modes do, which is the one thing about this tick
+  /// a human cannot read off its own words.
+  it("says what each mode does", async () => {
     theSettings(TOLD);
     mountPane();
 
-    await waitFor(() => screen.getByText(/even one waiting on you/));
-  });
-
-  /// And what the server's limit is measured against, beside it: a server
-  /// holding every place starts nothing more until one comes free, and a number
-  /// nobody could see would leave that looking like a stall.
-  it("says how many of the server's places are taken", async () => {
-    theSettings(limited(TOLD, { conversations: 4, places_taken: 4 }));
-    mountPane();
-
-    await waitFor(() => screen.getByText(/taken when this was read/));
-    expect(screen.getByText("4 of 4")).toBeTruthy();
-  });
-
-  /// And it is drawn as it came back rather than clamped to the limit: a press
-  /// goes ahead over the limit and is counted from then on, so more places can be
-  /// held than there are.
-  it("says a count standing above the limit as it came back", async () => {
-    theSettings(limited(TOLD, { conversations: 2, places_taken: 3 }));
-    mountPane();
-
-    await waitFor(() => screen.getByText("3 of 2"));
-  });
-
-  it("says so when the server could not be read at all", async () => {
-    serving(() =>
-      Promise.resolve(
-        new Response("nope", { status: 500, statusText: "Server Error" }),
-      ),
+    await waitFor(() =>
+      screen.getByText(/up to the limit on the device running it/),
     );
-    mountPane();
-
-    await waitFor(() => screen.getByText(/The settings couldn't be read/));
+    screen.getByText(/each cut from the top of the last/);
   });
 });
 
-/// Whether a roadmap fans out at all: the tick the roadmap's limit hangs off.
+describe("the way through to the numbers", () => {
+  /// How many run at once is each device's own number now, so the pane that no
+  /// longer sets it says where it is set instead: a line with the section's own
+  /// word as the press, the way an Annex's tab reaches Components.
+  it("points at the Devices section by a link in a line", async () => {
+    theSettings(TOLD);
+    const { container, devices } = mountPane();
+
+    const through = await waitFor(() => {
+      const press = container.querySelector<HTMLElement>(`.${styles.through}`);
+      expect(press, "expected the line to carry a link").not.toBeNull();
+      return press!;
+    });
+
+    expect(through.textContent).toBe("Devices");
+    expect(
+      through.closest("p")?.textContent,
+      "the link stands in a sentence saying what is over there",
+    ).toBe("How many run at once is set per device, on its tab in Devices.");
+
+    fireEvent.click(through);
+
+    expect(devices).toHaveBeenCalled();
+  });
+});
+
+/// Whether a roadmap fans out at all, which is the whole of what this pane sets.
 ///
 /// It is its own press, the way the Git pane's share-on-Done tick is, and it
 /// shows where things stand rather than where somebody pressed — so a save still
 /// in flight, or one that came back refused, leaves the box saying what is true.
 describe("running stages side by side", () => {
-  /// Off for a Verkstead nobody has been to, which is the one default in this
-  /// section that is not what a human would have chosen anyway: in sequence a
+  /// Off for a Verkstead nobody has been to, which is the one default in the
+  /// settings that is not what a human would have chosen anyway: in sequence a
   /// roadmap's branches are one chain and every join rebase moves nothing.
   it("draws the tick off where nobody has said", async () => {
     theSettings(UNSET);
@@ -481,7 +376,9 @@ describe("running stages side by side", () => {
 
   /// One press is the save: a tick is the whole answer, so there is nothing
   /// half-written for a Save to wait for. What rides along is everything else in
-  /// both files as the read left it, this one request writing them whole.
+  /// the file as the read left it, this one request writing it whole — the
+  /// numbers among them, as the *server* holds them: they are set on each
+  /// device's tab, and a save that left them out would clear them.
   it("saves itself the moment it is pressed", async () => {
     const fetching = theSettings(TOLD, json(answering(inSequence(TOLD))));
     mountPane();
@@ -504,36 +401,29 @@ describe("running stages side by side", () => {
     await waitFor(() => expect(theTick().checked).toBe(false));
   });
 
-  /// And the numbers it carries are the server's rather than the fields': a tick
-  /// pressed halfway through typing a limit would otherwise write the `9` of a
-  /// `90` somebody thought better of, and this press was never about the limit.
-  /// The answer then puts the box back on what the file holds, so nothing is
-  /// left in it claiming to have been saved — and a tick going off greys that
-  /// box, where a half-typed number is one nobody can finish.
-  it("sends the stored limit rather than a half-typed one", async () => {
-    const fetching = theSettings(TOLD, json(answering(inSequence(TOLD))));
+  /// And a number nobody typed rides along as the empty string rather than as
+  /// the default it is being shown as: a pane that echoed one would be writing a
+  /// choice into a file on behalf of somebody who never made it.
+  it("sends a number nobody typed as the default asked for back", async () => {
+    const fetching = theSettings(UNSET, json(answering(fanningOut(UNSET))));
     mountPane();
 
-    fireEvent.input(await theField(), { target: { value: "9" } });
+    await waitFor(() => expect(theTick().checked).toBe(false));
     fireEvent.click(theTick());
 
     await waitFor(() =>
-      expect(sent(fetching)).toEqual({
-        ...REST,
+      expect(sent(fetching)).toMatchObject({
         at_once: {
-          roadmap_stages: "1",
-          conversations: "2",
-          stages_side_by_side: false,
+          roadmap_stages: "",
+          conversations: "",
+          stages_side_by_side: true,
         },
       }),
     );
-
-    // And the box is back on what the file holds rather than on the 9.
-    await waitFor(async () => expect((await theField()).value).toBe("1"));
   });
 
-  /// Said under the tick that made it, rather than under the fields' own Save:
-  /// a save the tick could not make is the tick's to report.
+  /// Said under the tick that made it: there is nothing else on this pane for a
+  /// failure to be said under.
   it("says so when the tick's own save fails", async () => {
     theSettings(TOLD, () =>
       Promise.resolve(
@@ -551,74 +441,16 @@ describe("running stages side by side", () => {
     expect(theTick().checked).toBe(true);
   });
 
-  /// The limit hangs off the tick: while stages run in sequence it is greyed and
-  /// refuses input, with the number still in it — ticking the box again is the
-  /// roadmap back at the limit it had, and a field cleared on somebody's behalf
-  /// would throw away what they typed.
-  it("greys the roadmap's limit while stages run in sequence", async () => {
-    theSettings(inSequence(TOLD));
-    const { container } = mountBoth();
-
-    await waitFor(() => expect(theTick().checked).toBe(false));
-
-    expect(theGroup(container).disabled).toBe(true);
-    expect((await theField()).matches(":disabled")).toBe(true);
-    expect((await theField()).value).toBe("1");
-    expect(theSave().matches(":disabled")).toBe(true);
-
-    screen.getByText(/applies while stages run side by side/);
-  });
-
-  /// A greyed group refuses input rather than only looking as though it would:
-  /// the browser will not take the press at all, so nothing is saved.
-  it("refuses a save from the greyed limit", async () => {
-    const fetching = theSettings(inSequence(TOLD));
-    mountPane();
-
-    await waitFor(() => expect(theTick().checked).toBe(false));
-
-    fireEvent.click(theSave());
-
-    expect(saved(fetching), "a disabled press is no press").toBe(false);
-  });
-
-  /// And the limit takes input again once the tick is on, with nothing said
-  /// beside it: there is nothing to explain about a field that applies.
-  it("takes the roadmap's limit while stages run side by side", async () => {
-    theSettings(TOLD);
-    const { container } = mountBoth();
-
-    await waitFor(() => expect(theTick().checked).toBe(true));
-
-    expect(theGroup(container).disabled).toBe(false);
-    expect((await theField()).matches(":disabled")).toBe(false);
-    expect(
-      screen.queryByText(/applies while stages run side by side/),
-    ).toBeNull();
-  });
-
-  /// The server's limit never hangs off the tick. It is there for the machine,
-  /// whatever any one roadmap is doing.
-  it("leaves the server's limit alone", async () => {
-    theSettings(inSequence(TOLD));
-    mountPane();
-
-    await waitFor(() => expect(theTick().checked).toBe(false));
-
-    expect((await theServerField()).matches(":disabled")).toBe(false);
-    expect(theServerSave().matches(":disabled")).toBe(false);
-  });
-
-  /// And one press is the whole page following: the save's answer is a fresh read
-  /// of both files, so the card's line and the field beside it move without
-  /// anything being read again.
-  it("carries the card and the field with one press", async () => {
+  /// And one press is the whole page following: the save's answer is a fresh
+  /// read of the file, so the card's line moves without anything being read
+  /// again.
+  it("carries the card with one press", async () => {
     theSettings(TOLD, json(answering(inSequence(TOLD))));
     const { container } = mountBoth();
 
     await waitFor(async () =>
       expect((await theStatus(container)).textContent).toBe(
-        "1 stage · 2 conversations",
+        "stages side by side",
       ),
     );
 
@@ -626,197 +458,20 @@ describe("running stages side by side", () => {
 
     await waitFor(async () =>
       expect((await theStatus(container)).textContent).toBe(
-        "stages in sequence · 2 conversations",
+        "stages in sequence",
       ),
     );
-    expect(theGroup(container).disabled).toBe(true);
-    expect((await theField()).value).toBe("1");
-  });
-});
-
-describe("changing the limits", () => {
-  /// The press saves the number, and everything else in the file rides along as
-  /// the read left it: one request writes both files, so a save here must not be
-  /// able to take the credentials or another section with it.
-  ///
-  /// The field this press is not about rides along as it stands too, which is
-  /// what keeps one press from clearing the limit beside it.
-  it("sends what was typed, with the rest of the file as it stands", async () => {
-    const fetching = theSettings(
-      TOLD,
-      json(answering(limited(TOLD, { roadmap_stages: 2 }))),
-    );
-    mountPane();
-
-    fireEvent.input(await theField(), { target: { value: "2" } });
-    fireEvent.click(theSave());
-
-    await waitFor(() =>
-      expect(sent(fetching)).toEqual({
-        ...REST,
-        at_once: {
-          roadmap_stages: "2",
-          conversations: "2",
-          // And the tick where it stands, the tick having committed itself.
-          stages_side_by_side: true,
-        },
-      }),
-    );
-
-    // And the field follows the answer rather than the press.
-    await waitFor(async () => expect((await theField()).value).toBe("2"));
+    expect(theTick().checked).toBe(false);
   });
 
-  /// And the server's own field, by its own press — which sends both for that
-  /// same reason.
-  it("sends the server's limit from its own press", async () => {
-    const fetching = theSettings(
-      TOLD,
-      json(answering(limited(TOLD, { conversations: 6 }))),
-    );
-    mountPane();
-
-    fireEvent.input(await theServerField(), { target: { value: "6" } });
-    fireEvent.click(theServerSave());
-
-    await waitFor(() =>
-      expect(sent(fetching)).toEqual({
-        ...REST,
-        at_once: {
-          roadmap_stages: "1",
-          conversations: "6",
-          // And the tick where it stands, the tick having committed itself.
-          stages_side_by_side: true,
-        },
-      }),
-    );
-
-    await waitFor(async () => expect((await theServerField()).value).toBe("6"));
-  });
-
-  /// Clearing a box is asking for the default back rather than for a roadmap — or
-  /// a server — with no places, which is what an empty string means to the server.
-  it("sends an empty field where the box was cleared", async () => {
-    const fetching = theSettings(
-      TOLD,
-      json(
-        answering(
-          limited(TOLD, {
-            roadmap_stages: 3,
-            roadmap_stages_configured: false,
-            conversations: 4,
-            conversations_configured: false,
-          }),
-        ),
-      ),
-    );
-    mountPane();
-
-    fireEvent.input(await theField(), { target: { value: "" } });
-    fireEvent.input(await theServerField(), { target: { value: "" } });
-    fireEvent.click(theSave());
-
-    await waitFor(() =>
-      expect(sent(fetching)).toEqual({
-        ...REST,
-        at_once: {
-          roadmap_stages: "",
-          conversations: "",
-          // And the tick where it stands, the tick having committed itself.
-          stages_side_by_side: true,
-        },
-      }),
-    );
-
-    // And the fields are drawing the defaults again, as placeholders.
-    await waitFor(async () => expect((await theField()).placeholder).toBe("3"));
-    await waitFor(async () =>
-      expect((await theServerField()).placeholder).toBe("4"),
-    );
-  });
-
-  /// And the one refusal on this page that is the page's own. A limit of nought
-  /// is a roadmap that never starts anything: nothing is sent, and the line says
-  /// what a number here can be.
-  it("refuses a limit that would start nothing", async () => {
-    const fetching = theSettings(TOLD);
-    mountPane();
-
-    fireEvent.input(await theField(), { target: { value: "0" } });
-
-    await waitFor(() => screen.getByText(/isn't a whole number of stages/));
-
-    fireEvent.click(theSave());
-
-    expect(saved(fetching), "a refused press saves nothing").toBe(false);
-  });
-
-  /// And a server with no places, for the reason a roadmap with none is refused:
-  /// what it asks for is a Verkstead that starts nothing at all, ever. In the
-  /// server's own words, because the line says back what the number counts.
-  it("refuses a server with no places at all", async () => {
-    const fetching = theSettings(TOLD);
-    mountPane();
-
-    fireEvent.input(await theServerField(), { target: { value: "0" } });
-
-    await waitFor(() => screen.getByText(/isn't a whole number of conversations/));
-
-    fireEvent.click(theServerSave());
-
-    expect(saved(fetching), "a refused press saves nothing").toBe(false);
-  });
-
-  /// And **either** press is refused while either field is bad, because one press
-  /// sends both: a save let through here would write the number the page had
-  /// just turned down.
-  it("refuses the other field's press while one is bad", async () => {
-    const fetching = theSettings(TOLD);
-    mountPane();
-
-    fireEvent.input(await theServerField(), { target: { value: "0" } });
-
-    await waitFor(() => screen.getByText(/isn't a whole number of conversations/));
-
-    fireEvent.click(theSave());
-
-    expect(saved(fetching), "the press that sends both saves neither").toBe(
-      false,
-    );
-  });
-
-  /// And anything else that is not a whole number of places, for the reason a
-  /// nought is: the page has a floor and a grammar, and neither of them is the
-  /// server's to guess at afterwards.
-  it("refuses a limit that is not a whole number of stages", async () => {
-    const fetching = theSettings(TOLD);
-    mountPane();
-
-    for (const typed of ["lots", "2.5", "-1"]) {
-      fireEvent.input(await theField(), { target: { value: typed } });
-
-      await waitFor(() => screen.getByText(/isn't a whole number of stages/));
-
-      fireEvent.click(theSave());
-
-      expect(saved(fetching), `nothing a roadmap could run in ${typed}`).toBe(
-        false,
-      );
-    }
-  });
-
-  it("says so when the save fails", async () => {
-    const fetching = theSettings(TOLD, () =>
+  it("says so when the server could not be read at all", async () => {
+    serving(() =>
       Promise.resolve(
-        new Response("nope", { status: 503, statusText: "Unavailable" }),
+        new Response("nope", { status: 500, statusText: "Server Error" }),
       ),
     );
     mountPane();
 
-    fireEvent.input(await theField(), { target: { value: "2" } });
-    fireEvent.click(theSave());
-
-    await waitFor(() => screen.getByText(/couldn't be saved/));
-    expect(saved(fetching)).toBe(true);
+    await waitFor(() => screen.getByText(/The settings couldn't be read/));
   });
 });

@@ -72,6 +72,13 @@
 //! Keeper reaches **Components**, by a link in the body: the row was pressed
 //! whole to open that pane, and a press on a tab is what turns to the tab.
 //!
+//! **And whose Annex a device is reaches the body with it**, which is the one
+//! fact down there that is the cluster's rather than that device's own file's:
+//! an Annex's at-once numbers are its Keeper's, written into its `config.yaml`
+//! at every boot (ADR-0033, amending ADR-0024), so its tab draws them with
+//! nothing to press and a line saying whose they are. Everything else on it is
+//! the Annex's own — see [`Concurrency`](./Concurrency.tsx).
+//!
 //! **A member the last dial could not reach is the same tab, its body dimmed,
 //! reading *unreachable*.** It is not taken off the strip and nothing about it
 //! is left out: a machine with its lid shut is still one of this cluster, and
@@ -1127,8 +1134,11 @@ function Cluster(props: {
               />
 
               {/* And what this machine is configured as, read off this machine
-                  the way the root section read it. */}
-              <Configuration />
+                  the way the root section read it. Whose Annex it is rides in
+                  beside it, which is the one fact of the body that is the
+                  cluster's rather than the file's: an Annex's at-once numbers
+                  are its Keeper's, written in at every boot. */}
+              <Configuration keeper={keeperOf(props.of, props.of.this)} />
             </>
           }
         >
@@ -1186,7 +1196,7 @@ function Cluster(props: {
                   when={one.reachable}
                   fallback={<Unreachable name={one.identity.name} />}
                 >
-                  <Configuration />
+                  <Configuration keeper={keeperOf(props.of, one.identity)} />
                 </Show>
               </>
             )}

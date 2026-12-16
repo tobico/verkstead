@@ -49,6 +49,7 @@ import type {
   SettingsView,
 } from "../src/api/types";
 import notice from "../src/notices.module.css";
+import concurrency from "../src/settings/Concurrency.module.css";
 import configuration from "../src/settings/Configuration.module.css";
 import { DevicesCard, DevicesPane } from "../src/settings/Devices";
 import devicesCard from "../src/settings/Devices.module.css";
@@ -56,6 +57,7 @@ import languages from "../src/settings/Languages.module.css";
 import rows from "../src/settings/PathEditor.module.css";
 import card from "../src/settings/SettingsCard.module.css";
 import { askedFor, json, serving, whenever, type Answer } from "./serving";
+import devicesKeeping from "./fixtures/devices-keeping.json" with { type: "json" };
 import devicesLinked from "./fixtures/devices-linked.json" with { type: "json" };
 import told from "./fixtures/settings.json" with { type: "json" };
 
@@ -68,6 +70,12 @@ const LINKED = devicesLinked as DevicesView;
 const LAPTOP = LINKED.members[0]!.identity;
 const ASLEEP = LINKED.members[1]!.identity;
 
+/// And this device keeping an Annex, which is the one tab whose at-once numbers
+/// are somebody else's: a Keeper writes that block into its Annex's
+/// `config.yaml` at every boot, so the tab draws them with nothing to press.
+const KEEPING = devicesKeeping as DevicesView;
+const ANNEX = KEEPING.members[1]!.identity;
+
 /// Where each of the three is asked for its settings: this device at the path
 /// it has always been asked at, and a member under its Device Id.
 ///
@@ -77,6 +85,7 @@ const ASLEEP = LINKED.members[1]!.identity;
 const HERE = "/api/ui/settings";
 const THERE = `/api/ui/members/${LAPTOP.device}/settings`;
 const SLEEPING = `/api/ui/members/${ASLEEP.device}/settings`;
+const KEPT = `/api/ui/members/${ANNEX.device}/settings`;
 
 /// Where each tab stands on the strip: this device's first, then the members in
 /// the order the reading gives them.
@@ -171,6 +180,20 @@ function bounded(standing: SettingsView, size: string): SettingsView {
       size_unread: false,
     },
   };
+}
+
+/// And with at-once numbers of its own, which is how one device's are told from
+/// another's: the fixture carries the same pair on both ends otherwise.
+function running(
+  standing: SettingsView,
+  limits: {
+    roadmap_stages?: number;
+    conversations?: number;
+    places_taken?: number;
+    stages_side_by_side?: boolean;
+  },
+): SettingsView {
+  return { ...standing, at_once: { ...standing.at_once, ...limits } };
 }
 
 /// A machine with nothing to say about any of them: an sccache found, every
@@ -406,6 +429,35 @@ describe("a member's tab", () => {
     );
   });
 
+  /// And the numbers beside that ceiling, which are the other thing a tab
+  /// *edits*: how much of the machine Verkstead helps itself to is a fact about
+  /// the box it is taken from, so the pair under a member's name is that
+  /// member's and this device's is nowhere on the tab. What the part does with
+  /// them is `concurrency.test.tsx`'s.
+  it("draws that member's at-once numbers", async () => {
+    theMachine(
+      LINKED,
+      whenever(THERE, json(running(MEMBERS, { roadmap_stages: 5 }))),
+    );
+    const { container } = mountPane(LAPTOP.device);
+
+    const box = await waitFor(() => {
+      const found = container.querySelector<HTMLInputElement>(
+        "#concurrency-roadmap-stages",
+      );
+      expect(found, "expected the numbers to be drawn").not.toBeNull();
+      return found!;
+    });
+
+    expect(box.value, "the member's number rather than this device's").toBe(
+      "5",
+    );
+    expect(
+      container.querySelector<HTMLInputElement>("#concurrency-conversations")
+        ?.value,
+    ).toBe("2");
+  });
+
   /// And evaluation is worded apart from enforcing, as a machine that blocks
   /// nothing today and may start on its own: the two states are different news,
   /// and the line that said everything was fine is how nobody is told.
@@ -559,5 +611,70 @@ describe("a member that is not answering", () => {
     await waitFor(() => expect(refused(container)).toContain("knows no device"));
 
     expect(askedFor(fetching, THERE)).toBe(1);
+  });
+});
+
+describe("an annex's tab", () => {
+  /// A Keeper writes the at-once block into its Annex's `config.yaml` at every
+  /// boot, the pair being two devices on one machine's hardware (ADR-0033,
+  /// amending ADR-0024). So the tab draws those numbers with nothing to press
+  /// and a line saying whose they are — and everything else on it is the
+  /// Annex's own, which is what the ceiling beside them says.
+  ///
+  /// Whose Annex a device is comes off the membership rather than off its own
+  /// file, so this is where that reaches the body: the tab is the only thing
+  /// that knows it.
+  it("draws its keeper's numbers with nothing to press, and its own ceiling", async () => {
+    theMachine(KEEPING, whenever(KEPT, json(bounded(QUIET, "12G"))));
+    const { container } = mountPane(ANNEX.device);
+
+    await waitFor(() =>
+      expect(
+        container.querySelector<HTMLElement>(`.${concurrency.kept}`)
+          ?.textContent,
+      ).toContain("These follow this device, which writes them into this annex"),
+    );
+
+    expect(
+      container.querySelector("#concurrency-roadmap-stages"),
+      "an edit made here would be written over at the next boot",
+    ).toBeNull();
+    expect(container.querySelector("#concurrency-conversations")).toBeNull();
+
+    // And its Memory Ceiling is its own, drawn in a box that takes input: the
+    // Keeper's generated flake may have set it to suit the box, and it is still
+    // the Annex's to change.
+    const ceiling = container.querySelector<HTMLInputElement>(
+      "#session-memory-ceiling",
+    );
+    expect(ceiling?.value).toBe("12G");
+    expect(ceiling!.matches(":disabled")).toBe(false);
+
+    // And its binds likewise, each row of the settings' own with the press that
+    // takes it away: what is bound into a sandbox on that box is nobody else's.
+    expect(paths(container)).toEqual([
+      "/var/cache/verkstead-node",
+      "/var/cache/verkstead-cargo",
+    ]);
+    expect(
+      container.querySelectorAll(`.${rows.row} .${rows.remove}`),
+    ).toHaveLength(2);
+  });
+
+  /// And a Keeper's own tab is nobody's Annex, so its numbers are its own to
+  /// press: keeping one is not being one.
+  it("leaves the keeper's own numbers to press", async () => {
+    theMachine(KEEPING, whenever(KEPT, json(QUIET)));
+    const { container } = mountPane();
+
+    await waitFor(() =>
+      expect(
+        container.querySelector<HTMLInputElement>(
+          "#concurrency-roadmap-stages",
+        ),
+      ).not.toBeNull(),
+    );
+
+    expect(container.querySelector(`.${concurrency.kept}`)).toBeNull();
   });
 });
