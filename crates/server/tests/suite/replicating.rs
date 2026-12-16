@@ -2642,6 +2642,124 @@ async fn a_stale_page_saving_another_section_keeps_the_newer_work_settings() {
     a.side_by_side_saying(false).await;
 }
 
+/// An **Annex** obeys a work setting saved on its Keeper, and one saved on any
+/// other device of the cluster, **with no boot in between** — which is what
+/// the Keeper's copy-in losing the five is standing on.
+///
+/// B here is A's Annex: its `config.yaml` names A as its **Keeper** and holds
+/// the five keys as the copy-in used to leave them, a Cleanup and a strategy
+/// of their own among them. It takes none of them up — they were never
+/// anybody's choice made here, only its Keeper's old copy — and it writes no
+/// record of its own at that start: every record it ends up holding was
+/// written by A or by C.
+///
+/// And its own machine's keys stand through all of it: its binds, its `PATH`,
+/// its Memory Ceiling, its two at-once numbers and the mark saying whose Annex
+/// it is are all still in its file, where the five keys are gone from it for
+/// good.
+#[tokio::test]
+async fn an_annex_obeys_a_work_setting_saved_on_its_keeper_and_on_any_other_device() {
+    // The Annex's Data Directory as the release before this one left it: its
+    // Keeper's copy of the five beside the keys that are its own machine's.
+    let kept = tempfile::tempdir().unwrap();
+    std::fs::write(
+        kept.path().join("config.yaml"),
+        format!(
+            "conflict_resolution: rebase\nshare_on_done: true\n\
+             ignored_comments:\n  - author: coderabbitai\n\
+             cleanup:\n  trim:\n    enabled: false\n  delete:\n    enabled: true\n    days: 90\n\
+             at_once:\n  roadmap_stages: 5\n  conversations: 6\n  stages_side_by_side: true\n\
+             sandbox_binds:\n  - /srv/data\n\
+             session_path:\n  - /home/verkstead/.local/bin\n\
+             session_memory_ceiling: 4G\n\
+             kept_by:\n  device: {A}\n  fingerprint: \"3F:0A\"\n"
+        ),
+    )
+    .unwrap();
+
+    let a = Verkstead::answering(A).await;
+    let annex = Verkstead::standing(B, kept).await;
+    let c = Verkstead::answering(C).await;
+
+    // Nothing of the Keeper's old copy taken up: an Annex's file was never
+    // anybody's choice made there.
+    for uuid in [
+        replicating::work_settings::THE_CONFLICT_RESOLUTION,
+        replicating::work_settings::SHARING_ON_DONE,
+        replicating::work_settings::THE_IGNORED_COMMENTS,
+        replicating::work_settings::THE_CLEANUP,
+        replicating::work_settings::STAGES_SIDE_BY_SIDE,
+    ] {
+        assert_eq!(
+            annex.stamp_of(uuid).await,
+            None,
+            "the Annex wrote a record of its own at its start"
+        );
+    }
+
+    // An Annex is a Member of the whole cluster, and its membership is its
+    // Keeper's — so it is linked to every device, not only to A.
+    linked(&a, &annex).await;
+    linked(&a, &c).await;
+    linked(&annex, &c).await;
+    let _a_holding = a.holding();
+    let _annex_holding = annex.holding();
+    let _c_holding = c.holding();
+
+    // What its Keeper saves, its own sessions and sweeps obey.
+    a.picks_resolution("Rebase").await;
+    a.sets_cleanup((true, "7"), (true, "60")).await;
+    annex.resolution_saying("Rebase").await;
+    annex.cleanup_saying((true, 7), (true, 60)).await;
+
+    // And so does what any other device of the cluster saves.
+    c.ticks_sharing(true).await;
+    c.writes_rules(&[("dependabot", "")]).await;
+    c.ticks_side_by_side(true).await;
+    annex.sharing_saying(true).await;
+    annex.rules_saying(&[("dependabot", "")]).await;
+    annex.side_by_side_saying(true).await;
+
+    // Every record it holds is somebody else's write: it has made none.
+    for uuid in [
+        replicating::work_settings::THE_CONFLICT_RESOLUTION,
+        replicating::work_settings::SHARING_ON_DONE,
+        replicating::work_settings::THE_IGNORED_COMMENTS,
+        replicating::work_settings::THE_CLEANUP,
+        replicating::work_settings::STAGES_SIDE_BY_SIDE,
+    ] {
+        let (_, written_by) = annex
+            .stamp_of(uuid)
+            .await
+            .unwrap_or_else(|| panic!("the Annex holds no record under {uuid}"));
+
+        assert_ne!(written_by, B, "the Annex wrote a record of its own");
+    }
+
+    // And its own machine's keys stand as they were, with the five gone from
+    // its file for good.
+    let written = std::fs::read_to_string(annex.settings().config_path()).unwrap();
+
+    for key in [
+        "conflict_resolution",
+        "share_on_done",
+        "ignored_comments",
+        "cleanup",
+        "stages_side_by_side",
+    ] {
+        assert!(
+            !written.contains(key),
+            "{key} is still in the file: {written}"
+        );
+    }
+
+    assert!(written.contains("/srv/data"), "{written}");
+    assert!(written.contains("/home/verkstead/.local/bin"), "{written}");
+    assert!(written.contains("session_memory_ceiling: 4G"), "{written}");
+    assert!(written.contains(&format!("device: {A}")), "{written}");
+    annex.at_once_saying(5, 6);
+}
+
 /// A server declared on A is on B's Attach menu — the settings read both
 /// draw it from — and a session on B attached to it is launched with it.
 #[tokio::test]

@@ -2897,31 +2897,36 @@ impl Config {
         true
     }
 
-    /// The same config with everything about the work rather than the machine
-    /// as `keeper` says it — what a Keeper hands its Annex at every start, so a
-    /// change on the Keeper reaches the Annex's sessions at its next (see
+    /// The same config with the **two at-once numbers** as `keeper` says them
+    /// — what a Keeper hands its Annex at every start, so a change on the
+    /// Keeper reaches the Annex's sessions at its next (see
     /// [`crate::annex::booting`]).
     ///
-    /// **The Keeper's values, not a merge** (ADR-0024, *The Annex has no
-    /// settings of its own*): how much runs at once, the Cleanup, the comments Wrapping
-    /// ignores, how a conflict is resolved and whether the record is shared on
-    /// Done — each one as the Keeper's file has it. Everything about the Annex's own
-    /// machine stands as it was: its sandbox binds, `session_path`,
-    /// `languages` and `kept_by`.
+    /// **The numbers and nothing else** (ADR-0024, *The Annex has no settings
+    /// of its own*): `roadmap_stages` and `conversations`, which say how much
+    /// of a machine Verkstead helps itself to — and the machine an Annex runs
+    /// on is its Keeper's, so they are the Keeper's to say. Everything about
+    /// the Annex's own machine stands as it was: its sandbox binds,
+    /// `session_path`, `session_memory_ceiling`, `languages` and `kept_by`.
     ///
-    /// **And not the Authors, the Instructions or the MCP servers**: they are
-    /// records in the database rather than the file, and the Annex, a linked
-    /// Member, pulls them the way every member does (ADR-0028). An
-    /// `instructions:` or `mcp_servers:` key the Annex's file still holds is
-    /// the Keeper's old copy, which the Annex drops at its own start rather
-    /// than takes up.
+    /// **And nothing about the work.** The Cleanup, how a conflict is
+    /// resolved, whether the record is shared on Done, the comments Wrapping
+    /// ignores and whether a roadmap's stages run side by side are
+    /// **Replicated records** rather than keys of anybody's file (ADR-0033),
+    /// and the Annex, a linked Member, pulls them the way every member does —
+    /// so a save made on its Keeper, or on any other device of the cluster,
+    /// reaches it without a boot in between. Nor the Authors, the Instructions
+    /// or the MCP servers, records before them and for the same reason
+    /// (ADR-0028).
+    ///
+    /// A key for any of those the Annex's file still holds is the Keeper's old
+    /// copy from before it was a record: the Annex drops it at its own start
+    /// rather than taking it up, and a start of this one never writes it back
+    /// — a copy-in that did would leave the Annex's file disagreeing with its
+    /// own records for good.
     pub fn working_as(&self, keeper: &Config) -> Config {
         Config {
-            cleanup: keeper.cleanup.clone(),
-            at_once: keeper.at_once.clone(),
-            conflict_resolution: keeper.conflict_resolution,
-            share_on_done: keeper.share_on_done,
-            ignored_comments: keeper.ignored_comments.clone(),
+            at_once: self.at_once.clone().numbers_of(&keeper.at_once),
             ..self.clone()
         }
     }
@@ -3419,6 +3424,26 @@ impl AtOnce {
             // Nothing to tidy beside them: a switch has two answers, and every
             // other way of writing one down is nobody having said — which the
             // accessor below reads as off.
+            stages_side_by_side: self.stages_side_by_side,
+        }
+    }
+
+    /// And the same section with `keeper`'s two numbers in place of this one's
+    /// — what a Keeper hands its Annex at every boot, see
+    /// [`Config::working_as`], the machine the Annex runs on being the
+    /// Keeper's.
+    ///
+    /// **The switch beside them is left exactly as it was**, which on an Annex
+    /// is absent: it is the cluster's rather than either machine's (ADR-0033),
+    /// so the Keeper's answer reaches the Annex as a record it pulls and never
+    /// as a key written into its file. Copying the block whole would write the
+    /// one key the take-up has just dropped back into it at every boot, for a
+    /// file that disagreed with its own records and a log line at every read
+    /// saying the key was ignored.
+    fn numbers_of(self, keeper: &AtOnce) -> AtOnce {
+        AtOnce {
+            roadmap_stages: keeper.roadmap_stages,
+            conversations: keeper.conversations,
             stages_side_by_side: self.stages_side_by_side,
         }
     }
@@ -7622,5 +7647,81 @@ mod tests {
         assert_eq!(ids, ["work", "home"], "in the order they were, none lost");
         assert_eq!(page.author("work").unwrap().name(), Some("T. Cohen"));
         assert_eq!(page.author("home").unwrap().name(), Some("Tobi"));
+    }
+
+    /// A Keeper's copy-in is the two at-once numbers and nothing else: the
+    /// Annex's file comes back with the Keeper's numbers and every key of its
+    /// own machine exactly as it was, and with no key for any of the five work
+    /// settings — whatever the Keeper's own reading of them says.
+    ///
+    /// The Keeper here holds a record for each of the five, which is what a
+    /// serve holds, so its own `config()` answers a strategy, a tick, a rule, a
+    /// Cleanup and the switch. None of them is the Annex's to be told: they are
+    /// the cluster's (ADR-0033), and the Annex pulls them as a linked member.
+    /// A copy-in that carried them would write back the five keys the Annex's
+    /// own take-up has just dropped, at every boot, for a file disagreeing with
+    /// its own records for good.
+    #[test]
+    fn a_keepers_copy_in_is_the_at_once_numbers_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = Settings::in_data_dir(dir.path());
+
+        std::fs::write(
+            keeper.config_path(),
+            "at_once:\n  roadmap_stages: 5\n  conversations: 6\nsession_memory_ceiling: 16G\n",
+        )
+        .unwrap();
+
+        // The Keeper's records, held as a serve holds them.
+        keeper.holding_conflict_resolution(Some(ConflictResolution::Rebase));
+        keeper.holding_share_on_done(true);
+        keeper
+            .holding_ignored_comments(vec![IgnoreRule::of(Some("coderabbitai".to_owned()), None)]);
+        keeper.holding_cleanup(Cleanup::of(
+            CleanupStep::of(false, None),
+            CleanupStep::of(true, Some("90".to_owned())),
+        ));
+        keeper.holding_stages_side_by_side(true);
+
+        // And the Annex's own file as its start leaves it: the five keys
+        // dropped by its take-up, its machine's own keys standing.
+        let annex = Config::read(
+            "sandbox_binds:\n- /srv/data\n\
+             session_path:\n- /home/verkstead/.local/bin\n\
+             session_memory_ceiling: 4G\n\
+             kept_by:\n  device: a\n  fingerprint: f\n",
+        )
+        .unwrap();
+
+        let copied = annex.working_as(&keeper.config());
+        let written = copied.text().unwrap();
+
+        // The numbers are the Keeper's.
+        assert_eq!(copied.at_once().roadmap_stages(), 5);
+        assert_eq!(copied.at_once().conversations(), 6);
+
+        // And none of the five is in the file, the switch inside that same
+        // block included.
+        for key in [
+            "conflict_resolution",
+            "share_on_done",
+            "ignored_comments",
+            "cleanup",
+            "stages_side_by_side",
+        ] {
+            assert!(!written.contains(key), "{key} was copied in: {written}");
+        }
+
+        // And the Annex's own machine stands as it was: its binds, its `PATH`,
+        // its Memory Ceiling — which is this device alone's (ADR-0032) and not
+        // the Keeper's 16G — and the mark saying whose Annex it is.
+        assert_eq!(copied.sandbox_binds(), ["/srv/data"]);
+        assert_eq!(copied.session_path(), ["/home/verkstead/.local/bin"]);
+        assert_eq!(copied.session_memory_ceiling_written(), Some("4G"));
+        assert_eq!(
+            copied.kept_by().map(|keeper| keeper.device()),
+            Some("a"),
+            "{written}"
+        );
     }
 }

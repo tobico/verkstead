@@ -51,9 +51,11 @@
 //!   edit made since an upgrade wins, and between two devices' taken-up values
 //!   the Device Id decides.
 //! - **An Annex takes nothing up.** Its `config.yaml` held only its Keeper's
-//!   old copy, handed in at boot, so the key is dropped rather than taken up
-//!   and the Annex is given the setting by its Keeper as a member, like any
-//!   other.
+//!   old copy, handed in at every boot while this was a key, so the key is
+//!   dropped rather than taken up and the Annex is given the setting by the
+//!   cluster as a member, like any other. A boot hands in the two at-once
+//!   numbers and nothing else from then on — see
+//!   [`crate::settings::Config::working_as`] — so the key stays dropped.
 //!
 //! **Held in memory for the settings**, as the Instructions are and for their
 //! reason: a session's git and a sandbox are composed on blocking threads from
