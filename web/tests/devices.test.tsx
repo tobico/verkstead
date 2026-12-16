@@ -121,16 +121,6 @@ const KEPT = devicesKept as DevicesView;
 /// beside a name can say.
 const HEARD = devicesDiscovered as DiscoveredDevice[];
 
-/// What this machine is configured as, as the endpoint answers it — and with
-/// nothing on it waiting on the human: an sccache the server found, and every
-/// bind resolving.
-///
-/// The fixture carries neither, the router it was written from running no
-/// sessions and naming directories that are not on whatever wrote it. Quieted
-/// here because the card's line is read all over this file and the warnings on
-/// it are one test's subject rather than every test's: a machine with nothing
-/// to say is what a test about a count or a release tag is about, and the two
-/// tests that *are* about a warning answer with a `whenever` of their own.
 /// What this machine is configured as with every warning it can say in it, which
 /// is the fixture exactly as it stands: compiles that nothing caches, and binds
 /// naming directories that are not there.
@@ -146,6 +136,15 @@ function guarded(
   return { ...standing, app_control };
 }
 
+/// And what it is configured as with nothing on it waiting on the human: an
+/// sccache the server found, and every bind resolving.
+///
+/// The fixture carries neither, the router it was written from running no
+/// sessions and naming directories that are not on whatever wrote it. Quieted
+/// here because the card's line is read all over this file and the warnings on
+/// it are one test's subject rather than every test's: a machine with nothing
+/// to say is what a test about a count or a release tag is about, and the two
+/// tests that *are* about a warning answer with a `whenever` of their own.
 const QUIET: SettingsView = (() => {
   const standing = told as SettingsView;
 
