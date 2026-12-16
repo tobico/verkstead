@@ -258,9 +258,12 @@ flowchart LR
   half was configuration the workbench could not draw and a second rule to read
   every entry by. The flag refuses one by name; an entry still in it in
   `config.yaml` reaches no session, draws no row and is dropped from the file by
-  the next save the Sandbox pane's binds make. It is the only path list left of
-  the two that were said this way (*revised 2026-09-06, onboarding stage 01*: the
-  watched paths were the other, and went). The two sets union, and each keeps
+  the next save the **Sandbox binds** part of that device's tab makes (*revised
+  2026-12-16, building devices-section/02-a-members-sandbox-over-the-relay*: it
+  was the Sandbox pane's, that section being gone — see the cards-and-panes
+  bullet below). It is the only path list left of the two that were said this
+  way (*revised 2026-09-06, onboarding stage 01*: the watched paths were the
+  other, and went). The two sets union, and each keeps
   its own answer to a bind that is not there: the flag's refuses startup, the
   setting's is skipped for that session with a line in the log. What makes the
   browser half safe is not that a bind stopped being a hole but that reaching
@@ -288,8 +291,12 @@ flowchart LR
   and is now about defaults rather than about who may configure it: this hole is
   one directory of Verkstead's own making, holding nothing but build output, so
   it can be opened for somebody who never asked and the only control over it is
-  the one that *takes it away*. Every bind on the Sandbox pane is somebody
-  else's directory, and is opened only because it was typed there.
+  the one that *takes it away*. Every bind in the **Sandbox binds** part of a
+  device's tab is somebody else's directory, and is opened only because it was
+  typed there (*revised 2026-12-16, building
+  devices-section/02-a-members-sandbox-over-the-relay*: it was the Sandbox
+  pane's list, and is that device's own now — see the cards-and-panes bullet
+  below).
 - **Companion repos** (*settled 2026-08-27, staging companion-repos — being
   built by that roadmap*): a conversation may add other registered repos to its
   sandbox, each read-only or read-write. Configured while the brief drafts — an

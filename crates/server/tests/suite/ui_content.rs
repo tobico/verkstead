@@ -3363,7 +3363,8 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     // file the way one really is — there being no editor for it here. It is a
     // Language plugin of its own on the Plugins page, its size taken up into
     // that plugin's record; the settings still list it beside the built-ins,
-    // which is what the Sandbox card's sccache line reads.
+    // which is what the Build caches part of a device's tab reads, and the
+    // Devices card's own sccache line with it.
     std::fs::write(
         told_dir.path().join("config.yaml"),
         "languages:\n  gleam:\n    label: Gleam\n    size: 8G\n    detect:\n      \

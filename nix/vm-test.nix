@@ -1293,9 +1293,10 @@ testers.runNixOSTest {
 
 
     def save_memory_ceiling(size):
-        """And the Memory Ceiling, written the way the Sandbox pane's field
-        writes it: the `config.yaml` key, read at every session spawn, so what a
-        save changes is the next session rather than the server.
+        """And the Memory Ceiling, written the way the field on that device's
+        tab in the Devices section writes it: the `config.yaml` key, read at
+        every session spawn, so what a save changes is the next session rather
+        than the server.
 
         Which is the whole reason the memory subtest can set one at all. The
         unit passes this device's default and a unit is restarted to change it;
