@@ -79,7 +79,9 @@ const REST = {
   // And how a conflict is resolved, left where it is: it is one record for
   // the whole cluster, so only the Git pane's select speaks for it.
   conflict_resolution: "Keep",
-  share_on_done: TOLD.share_on_done,
+  // And whether Done shares the record to the pull request, left where it is
+  // for that reason again: only the Git pane's own checkbox speaks for it.
+  share_on_done: "Keep",
   sandbox_binds: ["/var/cache/verkstead-node", "/var/cache/verkstead-cargo"],
   // And the ceiling one session is bounded at, which every save carries: one
   // request writes the whole file, so a figure left out would be one cleared.
@@ -391,7 +393,9 @@ describe("the pane", () => {
         // And how a conflict is resolved, left where it is: it is one record for
         // the whole cluster, so only the Git pane's select speaks for it.
         conflict_resolution: "Keep",
-        share_on_done: UNSET.share_on_done,
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
         sandbox_binds: [],
         // Nothing configured, which is the device's own default asked for: the
         // fixture nobody has been to carries no figure of its own.

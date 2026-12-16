@@ -428,7 +428,9 @@ describe("changing the numbers", () => {
         // And how a conflict is resolved, left where it is: it is one record for
         // the whole cluster, so only the Git pane's select speaks for it.
         conflict_resolution: "Keep",
-        share_on_done: TOLD.share_on_done,
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
         sandbox_binds: [
           "/var/cache/verkstead-node",
           "/var/cache/verkstead-cargo",

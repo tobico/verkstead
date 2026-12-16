@@ -978,10 +978,16 @@ pub struct SettingsEdit {
     /// says which of them this is.
     pub conflict_resolution: ConflictResolutionEdit,
 
-    /// And whether Done shares the record to the pull request, as a value for
-    /// that reason too — a switch has two answers and a save says which of them
-    /// this is to be.
-    pub share_on_done: bool,
+    /// And what is to become of whether Done shares the record to the pull
+    /// request, an action for the reason the strategy above it is one
+    /// (ADR-0033): the switch is one record for the whole cluster, the newest
+    /// write winning, so a section that rode it along as a value would untick
+    /// a tick made on another device since. Only the Git pane's checkbox
+    /// speaks for it, and every other form sends `Keep`.
+    ///
+    /// Nothing about it can be turned down either: a switch has two answers
+    /// and the save says which of them this is.
+    pub share_on_done: ShareOnDoneEdit,
 
     /// The Sandbox Configuration binds the settings own, as values again: what
     /// is sent is what `config.yaml` holds afterwards, so a row taken off the
@@ -1014,16 +1020,19 @@ pub struct SettingsEdit {
     /// save clears is one that reached no session on that machine anyway.
     pub session_memory_ceiling: String,
 
-    /// And what is to become of the ignore rules, which is an action rather
-    /// than a value — the one other field here that is.
+    /// And what is to become of the ignore rules, an action for two reasons
+    /// now rather than one.
     ///
-    /// The token's half is an action because it is write-only. This one is
-    /// because it is the only setting a save can be *refused* over: a pattern
-    /// that will not compile is turned down, and a section that rode the rules
-    /// along as values would have a language's switch refused over a
-    /// pattern somebody hand-edited into the file weeks ago. So a save that is
-    /// not about the rules says nothing about them, and the ones on disk are
-    /// left exactly where they are.
+    /// The first is its own, and the token's half is an action for neither of
+    /// them: the rules are the only setting a save can be *refused* over, so a
+    /// section that rode them along as values would have a language's switch
+    /// refused over a pattern somebody hand-edited into the file weeks ago.
+    /// The second is the switch's above (ADR-0033): the rules are one record
+    /// for the whole cluster, so a section that sent the list its page last
+    /// read would write it back over a rule added on another device since.
+    ///
+    /// So a save that is not about the rules says nothing about them, and the
+    /// ones the cluster holds are left exactly where they are.
     pub ignored_comments: IgnoredCommentsEdit,
 
     /// And what is to become of the declared MCP servers, which is an action for
@@ -1063,6 +1072,20 @@ pub enum ConflictResolutionEdit {
     /// Make this the strategy, in every Repo that says nothing of its own.
     /// Nothing is written where it is what the record already says.
     Set { resolution: ConflictResolution },
+}
+
+/// What is to become of whether Done shares the record to the pull request on
+/// a save — see [`SettingsEdit::share_on_done`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub enum ShareOnDoneEdit {
+    /// Leave the switch where it stands. What every form but the Git pane's
+    /// checkbox sends.
+    Keep,
+
+    /// Stand it here. Nothing is written where it is where the record already
+    /// has it.
+    Set { on: bool },
 }
 
 /// What is to become of the Instructions on a save — see
@@ -1224,7 +1247,10 @@ pub struct IgnoreRule {
 /// the same reason: nothing about a rule is secret, but the rules are the one
 /// thing a save can be refused over, and a section that is not about them
 /// should not be able to have its own save turned down by a pattern it never
-/// showed anybody.
+/// showed anybody. And an action for [`ShareOnDoneEdit`]'s reason besides: the
+/// rules are one record for the whole cluster (ADR-0033), so a form that sent
+/// the list it last read could write it back over a rule added on another
+/// device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
 pub enum IgnoredCommentsEdit {
@@ -1234,7 +1260,9 @@ pub enum IgnoredCommentsEdit {
 
     /// Write these in place of whatever is there — the whole list, in the order
     /// it is to be read back in, so a row taken off the page is a rule taken
-    /// out of the file. An empty list is the human having removed the last one.
+    /// out of the record. An empty list is the human having removed the last
+    /// one, which is an empty list rather than an absence: the record is
+    /// edited and never removed.
     Set { rules: Vec<IgnoreRule> },
 }
 

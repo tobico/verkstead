@@ -3958,7 +3958,10 @@ export type IgnoreRule = { author: string, body: string, };
  * the same reason: nothing about a rule is secret, but the rules are the one
  * thing a save can be refused over, and a section that is not about them
  * should not be able to have its own save turned down by a pattern it never
- * showed anybody.
+ * showed anybody. And an action for [`ShareOnDoneEdit`]'s reason besides: the
+ * rules are one record for the whole cluster (ADR-0033), so a form that sent
+ * the list it last read could write it back over a rule added on another
+ * device.
  */
 export type IgnoredCommentsEdit = "Keep" | { "Set": { rules: Array<IgnoreRule>, } };
 
@@ -7350,11 +7353,17 @@ at_once: AtOnceEdit,
  */
 conflict_resolution: ConflictResolutionEdit, 
 /**
- * And whether Done shares the record to the pull request, as a value for
- * that reason too — a switch has two answers and a save says which of them
- * this is to be.
+ * And what is to become of whether Done shares the record to the pull
+ * request, an action for the reason the strategy above it is one
+ * (ADR-0033): the switch is one record for the whole cluster, the newest
+ * write winning, so a section that rode it along as a value would untick
+ * a tick made on another device since. Only the Git pane's checkbox
+ * speaks for it, and every other form sends `Keep`.
+ *
+ * Nothing about it can be turned down either: a switch has two answers
+ * and the save says which of them this is.
  */
-share_on_done: boolean, 
+share_on_done: ShareOnDoneEdit, 
 /**
  * The Sandbox Configuration binds the settings own, as values again: what
  * is sent is what `config.yaml` holds afterwards, so a row taken off the
@@ -7389,16 +7398,19 @@ sandbox_binds: Array<string>,
  */
 session_memory_ceiling: string, 
 /**
- * And what is to become of the ignore rules, which is an action rather
- * than a value — the one other field here that is.
+ * And what is to become of the ignore rules, an action for two reasons
+ * now rather than one.
  *
- * The token's half is an action because it is write-only. This one is
- * because it is the only setting a save can be *refused* over: a pattern
- * that will not compile is turned down, and a section that rode the rules
- * along as values would have a language's switch refused over a
- * pattern somebody hand-edited into the file weeks ago. So a save that is
- * not about the rules says nothing about them, and the ones on disk are
- * left exactly where they are.
+ * The first is its own, and the token's half is an action for neither of
+ * them: the rules are the only setting a save can be *refused* over, so a
+ * section that rode them along as values would have a language's switch
+ * refused over a pattern somebody hand-edited into the file weeks ago.
+ * The second is the switch's above (ADR-0033): the rules are one record
+ * for the whole cluster, so a section that sent the list its page last
+ * read would write it back over a rule added on another device since.
+ *
+ * So a save that is not about the rules says nothing about them, and the
+ * ones the cluster holds are left exactly where they are.
  */
 ignored_comments: IgnoredCommentsEdit, 
 /**
@@ -7637,6 +7649,12 @@ running: Running, };
  * nothing to leave on a pull request.
  */
 export type ShareCommented = { "Commented": { share: ShareView, on: Array<CommentedOn>, missed: Array<MissedOut>, } } | { "NotPublished": { why: SharePublished, } } | "NoPullRequest";
+
+/**
+ * What is to become of whether Done shares the record to the pull request on
+ * a save — see [`SettingsEdit::share_on_done`].
+ */
+export type ShareOnDoneEdit = "Keep" | { "Set": { on: boolean, } };
 
 /**
  * What became of publishing a share: where it went, or why it did not go.

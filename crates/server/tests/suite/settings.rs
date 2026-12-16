@@ -197,7 +197,7 @@ async fn save_author(app: &Router, name: &str, email: &str) -> SettingsSaved {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -219,7 +219,7 @@ async fn save_token(app: &Router, token: &str) -> SettingsSaved {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -239,7 +239,7 @@ async fn clear_token(app: &Router) -> SettingsSaved {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -298,7 +298,7 @@ async fn save_at_once(
                 "stages_side_by_side": stages_side_by_side,
             },
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -323,7 +323,7 @@ async fn save_cleanup(app: &Router, trim: (bool, &str), delete: (bool, &str)) ->
             },
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -504,7 +504,7 @@ async fn a_save_about_one_author_leaves_the_others_as_they_were() {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -561,7 +561,7 @@ async fn a_save_under_a_new_uuid_adds_an_author_and_the_read_carries_every_one()
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -632,7 +632,7 @@ async fn the_token_appears_in_no_answer_this_endpoint_gives() {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -893,7 +893,7 @@ async fn a_save_carrying_the_binds_as_they_stand_leaves_them() {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": ["/var/cache/verkstead-node"],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -987,7 +987,7 @@ async fn save_as_it_stands(app: &Router) -> SettingsSaved {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1553,7 +1553,7 @@ async fn a_save_carrying_the_cleanup_as_it_stands_leaves_it() {
             },
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1683,7 +1683,7 @@ async fn a_save_carrying_the_limit_as_it_stands_leaves_it() {
                 "stages_side_by_side": false,
             },
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1816,7 +1816,7 @@ async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
                 "stages_side_by_side": true,
             },
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1864,7 +1864,7 @@ async fn how_a_conflict_is_resolved_goes_in_and_comes_back() {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": { "Set": { "resolution": "Rebase" } },
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1910,7 +1910,7 @@ async fn how_a_conflict_is_resolved_goes_in_and_comes_back() {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": { "Set": { "resolution": "Merge" } },
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1939,9 +1939,10 @@ async fn sharing_on_done_nobody_has_configured_is_off() {
     assert!(!settings(&app).await.share_on_done);
 }
 
-/// And what a save of it says: the switch goes into the file the wrap-up reads,
-/// and comes back off it — including from a router started afresh on the same
-/// directory, which is what a restart is.
+/// And what a save of it says: the tick is what the next wrap-up reads, and it
+/// comes back off the page's next read — and a server that has just come up on
+/// the same Data Directory says the same, the switch being a record rather than
+/// a key of the file (ADR-0033).
 #[tokio::test]
 async fn sharing_on_done_goes_in_and_comes_back() {
     let (dir, app) = app().await;
@@ -1954,7 +1955,7 @@ async fn sharing_on_done_goes_in_and_comes_back() {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": true,
+            "share_on_done": { "Set": { "on": true } },
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1966,12 +1967,12 @@ async fn sharing_on_done_goes_in_and_comes_back() {
 
     assert!(saved.settings.share_on_done);
 
-    // In the file rather than only in the answer, and in the words a human
-    // hand-editing it would write.
-    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
+    // And never in the file: it is a record in the database now, the cluster's
+    // rather than this device's.
+    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap_or_default();
     assert!(
-        written.contains("share_on_done: true"),
-        "the switch is in config.yaml: {written}"
+        !written.contains("share_on_done"),
+        "the switch is not in config.yaml: {written}"
     );
 
     assert!(settings(&app).await.share_on_done);
@@ -1980,13 +1981,34 @@ async fn sharing_on_done_goes_in_and_comes_back() {
     // is the whole of what surviving a restart means here.
     let restarted = restarted(dir.path()).await;
     assert!(settings(&restarted).await.share_on_done);
+
+    // And back off again, because a setting that could only be turned on would
+    // be a setting nobody could undo from a phone.
+    save(
+        &app,
+        &serde_json::json!({
+            "git_author": { "display_name": "", "name": "", "email": "" },
+            "tokens": [],
+            "cleanup": cleanup_unset(),
+            "at_once": at_once_unset(),
+            "conflict_resolution": "Keep",
+            "share_on_done": { "Set": { "on": false } },
+            "sandbox_binds": [],
+            "session_memory_ceiling": "",
+            "ignored_comments": "Keep",
+            "mcp_servers": "Keep",
+            "instructions": "Keep",
+        }),
+    )
+    .await;
+
+    assert!(!settings(&app).await.share_on_done);
 }
 
-/// A save from another section carries the switch as it stands, and that is
-/// what leaves it alone — the same contract the paths above are saved under,
-/// because one request writes the whole of `config.yaml`.
+/// A save from another section says nothing about the switch, and that is what
+/// leaves it alone: a page drawn before another device's tick never unticks it.
 #[tokio::test]
-async fn a_save_carrying_the_switch_as_it_stands_leaves_it() {
+async fn a_save_from_another_section_leaves_the_switch_alone() {
     let (_dir, app) = app().await;
 
     save(
@@ -1997,7 +2019,7 @@ async fn a_save_carrying_the_switch_as_it_stands_leaves_it() {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": true,
+            "share_on_done": { "Set": { "on": true } },
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -2017,7 +2039,7 @@ async fn a_save_carrying_the_switch_as_it_stands_leaves_it() {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": true,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -2119,7 +2141,7 @@ async fn a_save_from_another_section_leaves_the_instructions() {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -2191,7 +2213,7 @@ async fn a_save_leaves_an_installers_own_descriptor_exactly_as_the_file_had_it()
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -2245,7 +2267,7 @@ async fn save_instructions(app: &Router, instructions: &str) -> SettingsSaved {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -2303,7 +2325,7 @@ async fn save_paths(app: &Router, binds: &[&str]) -> SettingsSaved {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": binds,
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -2534,7 +2556,7 @@ async fn save_rules(app: &Router, rules: serde_json::Value) -> SettingsSaved {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": { "Set": { "rules": rules } },
@@ -2589,18 +2611,21 @@ async fn the_ignore_rules_go_in_and_come_back() {
     );
 }
 
-/// The file rather than the process, said as plainly as a test can say it: a
-/// second server over the same Data Directory reads what the first one wrote.
+/// The database rather than the process, said as plainly as a test can say it:
+/// a second server over the same Data Directory reads what the first one wrote.
+///
+/// And never the file: the rules are one record for the whole cluster now
+/// (ADR-0033).
 #[tokio::test]
-async fn the_rules_are_in_the_config_file_and_outlive_the_server() {
+async fn the_rules_are_in_the_record_and_outlive_the_server() {
     let (dir, app) = app().await;
 
     save_rules(&app, serde_json::json!([rule("coderabbitai", "billing")])).await;
 
-    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
+    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap_or_default();
 
-    assert!(written.contains("ignored_comments"), "{written}");
-    assert!(written.contains("coderabbitai"), "{written}");
+    assert!(!written.contains("ignored_comments"), "{written}");
+    assert!(!written.contains("coderabbitai"), "{written}");
 
     let restarted = app_over(dir.path()).await;
 
@@ -2699,7 +2724,7 @@ async fn a_refused_save_writes_nothing_at_all() {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": { "Set": { "rules": [rule("", "[oh")] } },
@@ -2852,7 +2877,7 @@ async fn save_servers_removing(
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -3118,7 +3143,7 @@ async fn a_save_refused_over_a_name_writes_nothing_at_all() {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -3329,7 +3354,7 @@ async fn a_header_value_appears_in_no_answer_this_endpoint_gives() {
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
-            "share_on_done": false,
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -4084,7 +4109,7 @@ mod trying {
                 "cleanup": super::cleanup_unset(),
                 "at_once": super::at_once_unset(),
                 "conflict_resolution": "Keep",
-                "share_on_done": false,
+                "share_on_done": "Keep",
                 "sandbox_binds": [],
                 "session_memory_ceiling": "",
                 "ignored_comments": "Keep",

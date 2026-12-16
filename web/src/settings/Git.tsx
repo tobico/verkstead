@@ -168,6 +168,7 @@ import type {
   SettingsEdit,
   SettingsSaved,
   SettingsView,
+  ShareOnDoneEdit,
   TokenEdit,
   TokenForge,
   TokenSaved,
@@ -482,9 +483,10 @@ export function GitPane(props: {
 
   /// Everything in `config.yaml` this form is not about, as it stands — see
   /// [`heldConfig`], which the wizard's git step sends the same way. The
-  /// resolution is among it as `Keep`: the select below saves itself, so a
-  /// press of Save has nothing to say about it, and saying anything would be
-  /// writing back whatever this page last read.
+  /// resolution, the tick and the rules are among it as `Keep`: each of the
+  /// three controls saves itself, so a press of Save has nothing to say about
+  /// any of them, and saying anything would be writing back whatever this page
+  /// last read.
   const held = () => heldConfig(told());
 
   /// Where the share-on-Done checkbox sits, which is off until somebody has
@@ -508,23 +510,23 @@ export function GitPane(props: {
   /// other where the server has it — one place that knows what a save beside
   /// the form carries, rather than one per control to fall out of step.
   ///
-  /// The resolution travels as an action rather than a value: it is one record
-  /// for the whole cluster, so the checkbox sends `Keep` and the select alone
-  /// sends a word — a tick made on a page drawn before another device's pick
-  /// never writes the old one back.
+  /// Both travel as actions rather than as values: each is one record for the
+  /// whole cluster, so the checkbox sends `Keep` for the resolution and the
+  /// select sends `Keep` for the switch — a tick made on a page drawn before
+  /// another device's pick never writes the old word back, and a pick made on
+  /// one drawn before another device's tick never unticks it.
   const beside = (owned: {
-    share_on_done: boolean;
+    share_on_done: ShareOnDoneEdit;
     conflict_resolution: ConflictResolutionEdit;
   }): SettingsEdit => ({
     git_author: heldAuthor(told()),
     // Untouched, for the reason a blank field is a `Keep`.
     tokens: [],
-    // And the rules left exactly where they are: neither control is the form's
-    // save, and one that spoke for them could be turned down over a pattern it
-    // never showed anybody — see [`ruleEdit`].
-    ignored_comments: "Keep",
-    // And the declared MCP servers, for the reason beside it: they are the other
+    // And the declared MCP servers left where they are: they are the other
     // setting that travels as an action, and this form has never drawn one.
+    // The rules ride along in [`held`] as `Keep` for both of their reasons —
+    // neither control is the form's save, and one that spoke for them could be
+    // turned down over a pattern it never showed anybody.
     mcp_servers: "Keep",
     ...held(),
     ...owned,
@@ -773,10 +775,10 @@ export function GitPane(props: {
 
   /// Save, with whatever is to become of each token.
   ///
-  /// The switch below rides along as it stands, along with everything else this
-  /// form is not about — see [`held`]: pressing Save is about the fields, and a
-  /// switch that came back off with the author would be a switch the form
-  /// flipped.
+  /// The switch below is left alone, along with everything else this form is
+  /// not about — see [`held`]: pressing Save is about the fields and the rules,
+  /// and a switch that came back off with the author would be a switch the
+  /// form flipped, on this device and on every other.
   const write = (tokens: ForgeTokenEdit[]) => {
     // Whatever the last save was turned down over went with the press that is
     // being made now: the answer to this one says what is wrong with what is
@@ -793,19 +795,23 @@ export function GitPane(props: {
     setSentAbout(about.id);
 
     save.mutate({
+      // Everything in `config.yaml` this press is not about, first, so that
+      // the keys below it are this form's last word on their own — see
+      // [`held`], which carries the switch and the rules as `Keep`.
+      ...held(),
       git_author: about,
       tokens: drafting() && !said(tokens) ? [] : tokens,
-      share_on_done: sharing(),
       // And the ignore rules, which this pane is the one that owns: the whole
       // list where somebody has touched a row, and `Keep` where nobody has —
       // see [`ruleEdit`]. That is what stops a corrected email address being
-      // refused over a pattern somebody hand-edited into the file weeks ago.
+      // refused over a pattern somebody hand-edited into the file weeks ago,
+      // and what keeps it from writing a list back over a rule added on
+      // another device.
       ignored_comments: ruleEdit(),
       // And the declared servers left where they are: this form has nothing to
       // say about them, and one that spoke for them could be turned down over a
       // name somebody hand-edited into the file weeks ago.
       mcp_servers: "Keep",
-      ...held(),
     });
   };
 
@@ -841,10 +847,14 @@ export function GitPane(props: {
 
   /// The checkbox's own save, which is its own press — see [`beside`] for what
   /// rides along with it. The resolution is left alone: the select beside it
-  /// owns that, and a tick is no word about it.
+  /// owns that, and a tick is no word about it. The one control of the page
+  /// that speaks for the switch, ticking being the whole of what it does.
   const flipping = useMutation(() => ({
-    mutationFn: (share_on_done: boolean) =>
-      saveSettings(null, beside({ share_on_done, conflict_resolution: "Keep" })),
+    mutationFn: (on: boolean) =>
+      saveSettings(
+        null,
+        beside({ share_on_done: { Set: { on } }, conflict_resolution: "Keep" }),
+      ),
     onSuccess: (saved: SettingsSaved) =>
       queries.setQueryData(["settings"], saved.settings),
   }));
@@ -854,13 +864,13 @@ export function GitPane(props: {
   /// A mutation of its own rather than the checkbox's, so that a save one of
   /// them could not make is said under the control that made it. The one form
   /// of the page that speaks for the strategy, picking being the whole of
-  /// what it does.
+  /// what it does — and it says nothing about the tick beside it.
   const picking = useMutation(() => ({
     mutationFn: (resolution: ConflictResolution) =>
       saveSettings(
         null,
         beside({
-          share_on_done: sharing(),
+          share_on_done: "Keep",
           conflict_resolution: { Set: { resolution } },
         }),
       ),

@@ -231,7 +231,10 @@ export function CleanupPane(props: {
         conflict_resolution: "Keep",
         // And whether Done shares the record to the pull request, as it
         // stands, for the reason the values above it are sent.
-        share_on_done: told()?.share_on_done ?? false,
+        // And whether Done shares the record to the pull request, left where
+        // it is for that reason again: a form that sent the tick it last read
+        // could untick one made on another device — see [`ShareOnDoneEdit`].
+        share_on_done: "Keep",
         // And the paths as they stand — see [`heldPaths`].
         ...heldPaths(told()),
         // And the ceiling one session is bounded at — see [`heldCeiling`].
@@ -240,9 +243,9 @@ export function CleanupPane(props: {
         // record for the whole cluster, and a form that sent the text it last
         // read could write it back over a newer one — see [`InstructionsEdit`].
         instructions: "Keep",
-        // And the ignore rules left exactly where they are. Alone among the
-        // settings they travel as an action rather than a value: this form has
-        // nothing to say about them, and one that spoke for them could have its
+        // And the ignore rules left exactly where they are, for the reason the
+        // tick above them is: they are one record for the whole cluster too, and
+        // this form has nothing to say about them — nor any business having its
         // own save refused over a pattern it never showed anybody — see
         // [`IgnoredCommentsEdit`].
         ignored_comments: "Keep",

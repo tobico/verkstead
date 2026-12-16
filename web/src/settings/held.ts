@@ -2,12 +2,13 @@
 //! of the human is not about them.
 //!
 //! One request writes the whole of `config.yaml`, so every section's save sends
-//! every value in it — the author, the share-on-Done switch and the sandbox
-//! binds. A section that left one out would be a section that
-//! emptied it: what is sent is what the file holds afterwards. The text every
-//! session is given is not among them, and nor is how a conflict is resolved:
-//! each is a record for the whole cluster rather than a key of the file, and
-//! every form but the one that draws it sends `Keep`.
+//! every value in it — the author, the Cleanup and the sandbox binds. A section
+//! that left one out would be a section that emptied it: what is sent is what
+//! the file holds afterwards. The work settings are not among them: the text
+//! every session is given, how a conflict is resolved, whether Done shares the
+//! record and the comments a review never addresses are each a record for the
+//! whole cluster rather than a key of the file, and every form but the one that
+//! draws it sends `Keep`.
 //!
 //! Only the settings' own go back. The installation's entries come back on every
 //! read labelled as the unit's word, they were never in this file, and sending
@@ -59,6 +60,16 @@ export function heldConfig(told: SettingsView | undefined) {
     // last read could write it back over a pick made on another device — see
     // [`ConflictResolutionEdit`]. Only the Git pane's select sends a word.
     conflict_resolution: "Keep" as const,
+    // And whether Done shares the record to the pull request, for that reason
+    // again: a form that sent the tick it last read could untick one made on
+    // another device — see [`ShareOnDoneEdit`]. Only the Git pane's checkbox
+    // sends an answer.
+    share_on_done: "Keep" as const,
+    // And the comments a review never addresses, for that reason and one of
+    // their own: they are a record too, and a form that spoke for them could
+    // have its own save turned down by a pattern it never showed anybody —
+    // see [`IgnoredCommentsEdit`]. Only the Git pane's rows send a list.
+    ignored_comments: "Keep" as const,
     // And the binds the settings hold, again for that reason — a list a form
     // left out would be a list it emptied. See [`heldPaths`].
     ...heldPaths(told),

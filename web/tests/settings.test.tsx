@@ -561,7 +561,9 @@ describe("saving", () => {
         cleanup: CLEANUP,
         at_once: AT_ONCE,
         conflict_resolution: "Keep",
-        share_on_done: TOLD.share_on_done,
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
         ...PATHS,
         ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
@@ -861,7 +863,9 @@ describe("replacing and clearing the token", () => {
         cleanup: CLEANUP,
         at_once: AT_ONCE,
         conflict_resolution: "Keep",
-        share_on_done: TOLD.share_on_done,
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
         ...PATHS,
         ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
@@ -1309,7 +1313,7 @@ describe("sharing on Done", () => {
         // not a submit.
         git_author: TOLD.git_author,
         tokens: [],
-        share_on_done: false,
+        share_on_done: { Set: { on: false } },
         // The rules ride along as an action rather than a value: a tick says
         // nothing about them — see [`ruleEdit`].
         ignored_comments: "Keep",
@@ -1438,7 +1442,9 @@ describe("how a conflict is resolved", () => {
         conflict_resolution: { Set: { resolution: "Merge" } },
         // And everything else in the file as it stands, the checkbox below it
         // included.
-        share_on_done: TOLD.share_on_done,
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
         cleanup: CLEANUP,
         at_once: AT_ONCE,
         ...PATHS,

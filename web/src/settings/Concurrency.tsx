@@ -222,7 +222,10 @@ export function Concurrency(props: {
     // write it back over a pick made on another device — see
     // [`ConflictResolutionEdit`].
     conflict_resolution: "Keep",
-    share_on_done: told()?.share_on_done ?? false,
+    // And whether Done shares the record to the pull request, left where it
+    // is for that reason again: a form that sent the tick it last read could
+    // untick one made on another device — see [`ShareOnDoneEdit`].
+    share_on_done: "Keep",
     // And the paths as they stand — see [`heldPaths`].
     ...heldPaths(told()),
     // And the ceiling one session is bounded at — see [`heldCeiling`].
@@ -232,9 +235,10 @@ export function Concurrency(props: {
     // write it back over a newer one saved on another device.
     instructions: "Keep",
     // And the ignore rules and the declared servers as actions rather than
-    // values, for the reason every other part sends them that way: a part that
-    // spoke for them could have its own save refused over something somebody
-    // hand-edited into the file weeks ago.
+    // values, for the reason every other part sends them that way: the rules
+    // are one record for the whole cluster, and a part that spoke for either
+    // could have its own save refused over something somebody hand-edited into
+    // the file weeks ago.
     ignored_comments: "Keep",
     mcp_servers: "Keep",
     // And the one thing this part is about — see [`both`].

@@ -331,7 +331,7 @@ impl Verkstead {
                         "stages_side_by_side": false,
                     },
                     "conflict_resolution": "Keep",
-                    "share_on_done": false,
+                    "share_on_done": "Keep",
                     "sandbox_binds": [],
                     "session_memory_ceiling": "",
                     "ignored_comments": "Keep",
@@ -426,7 +426,7 @@ impl Verkstead {
                         "stages_side_by_side": false,
                     },
                     "conflict_resolution": "Keep",
-                    "share_on_done": false,
+                    "share_on_done": "Keep",
                     "sandbox_binds": [],
                     "session_memory_ceiling": "",
                     "ignored_comments": "Keep",
@@ -464,7 +464,7 @@ impl Verkstead {
                         "stages_side_by_side": false,
                     },
                     "conflict_resolution": { "Set": { "resolution": word } },
-                    "share_on_done": false,
+                    "share_on_done": "Keep",
                     "sandbox_binds": [],
                     "session_memory_ceiling": "",
                     "ignored_comments": "Keep",
@@ -477,6 +477,68 @@ impl Verkstead {
         .await;
 
         assert!(status.is_success(), "picking a strategy: {status} {said}");
+    }
+
+    /// And whether Done shares the record, ticked the way the Git pane's
+    /// checkbox ticks it — every other section as a page that drew nothing
+    /// sends it.
+    async fn ticks_sharing(&self, on: bool) {
+        let (status, said) = self
+            .saves_settings(serde_json::json!({
+                "share_on_done": { "Set": { "on": on } },
+            }))
+            .await;
+
+        assert!(status.is_success(), "ticking the switch: {status} {said}");
+    }
+
+    /// And the comments a review never addresses, written the way the Git
+    /// pane's rows write them: the whole list, each row an `(author, body)`.
+    async fn writes_rules(&self, rules: &[(&str, &str)]) {
+        let rules: Vec<_> = rules
+            .iter()
+            .map(|(author, body)| serde_json::json!({ "author": author, "body": body }))
+            .collect();
+
+        let (status, said) = self
+            .saves_settings(serde_json::json!({
+                "ignored_comments": { "Set": { "rules": rules } },
+            }))
+            .await;
+
+        assert!(status.is_success(), "writing the rules: {status} {said}");
+    }
+
+    /// A settings save with `owned` over everything a page that drew nothing
+    /// sends — which is every work setting as `Keep`, so that what a test
+    /// names is the only thing its save speaks for.
+    async fn saves_settings(&self, owned: serde_json::Value) -> (StatusCode, String) {
+        let mut edit = serde_json::json!({
+            "git_author": { "display_name": "", "name": "", "email": "" },
+            "tokens": [],
+            "cleanup": {
+                "trim": { "enabled": true, "days": "" },
+                "delete": { "enabled": false, "days": "" },
+            },
+            "at_once": {
+                "roadmap_stages": "",
+                "conversations": "",
+                "stages_side_by_side": false,
+            },
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
+            "sandbox_binds": [],
+            "session_memory_ceiling": "",
+            "ignored_comments": "Keep",
+            "mcp_servers": "Keep",
+            "instructions": "Keep",
+        });
+
+        for (key, value) in owned.as_object().expect("an object of owned keys") {
+            edit[key] = value.clone();
+        }
+
+        pressing(&self.workbench, "/api/ui/settings", Some(&edit.to_string())).await
     }
 
     /// The MCP servers section saved the way the settings page saves it: the
@@ -538,7 +600,7 @@ impl Verkstead {
                         "stages_side_by_side": false,
                     },
                     "conflict_resolution": "Keep",
-                    "share_on_done": false,
+                    "share_on_done": "Keep",
                     "sandbox_binds": [],
                     "session_memory_ceiling": "",
                     "ignored_comments": "Keep",
@@ -690,13 +752,74 @@ impl Verkstead {
         });
     }
 
-    /// The stamp this device holds on the conflict resolution's record, where
-    /// it holds one.
+    /// Whether Done shares the record here — what a wrap-up reads, see
+    /// `Settings::config` — once it is `on`, or a panic saying what it was.
+    async fn sharing_saying(&self, on: bool) {
+        let waited = tokio::time::timeout(WAITING, async {
+            while self.settings().config().share_on_done() != on {
+                tokio::time::sleep(LOOKING).await;
+            }
+        })
+        .await;
+
+        waited.unwrap_or_else(|_| panic!("whether Done shares the record never said {on}"));
+    }
+
+    /// And the comments a review here never addresses — what the comment reader
+    /// reads — once they are `rules`, each as `(author, body)`, or a panic
+    /// saying what they were.
+    async fn rules_saying(&self, rules: &[(&str, &str)]) {
+        let said = || {
+            self.settings()
+                .config()
+                .ignored_comments()
+                .iter()
+                .map(|rule| {
+                    (
+                        rule.author().unwrap_or_default().to_owned(),
+                        rule.body().unwrap_or_default().to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let wanted: Vec<_> = rules
+            .iter()
+            .map(|(author, body)| ((*author).to_owned(), (*body).to_owned()))
+            .collect();
+
+        let waited = tokio::time::timeout(WAITING, async {
+            while said() != wanted {
+                tokio::time::sleep(LOOKING).await;
+            }
+        })
+        .await;
+
+        waited.unwrap_or_else(|_| {
+            panic!(
+                "the ignored comments never said {wanted:?}: they said {:?}",
+                said()
+            )
+        });
+    }
+
+    /// The stamp this device holds on the record `uuid`, where it holds one.
+    async fn stamp_of(&self, uuid: &str) -> Option<(i64, String)> {
+        sqlx::query_as(
+            "SELECT updated_at, written_by FROM replicated \
+             WHERE kind = 'work_settings' AND uuid = ?",
+        )
+        .bind(uuid)
+        .fetch_optional(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    /// And the one on the conflict resolution's record, which most of these
+    /// are about.
     async fn resolution_stamp(&self) -> Option<(i64, String)> {
-        sqlx::query_as("SELECT updated_at, written_by FROM replicated WHERE kind = 'work_settings'")
-            .fetch_optional(&self.pool)
+        self.stamp_of(replicating::work_settings::THE_CONFLICT_RESOLUTION)
             .await
-            .unwrap()
     }
 
     /// The stamp this device holds on the Instructions' record, where it holds
@@ -1928,50 +2051,160 @@ async fn a_device_upgraded_with_no_strategy_wipes_nobodys() {
     }
 }
 
+/// The tick made on A is what B's next wrap-up shares on Done; and with B
+/// switched off while A unticks, after B's start pull.
+#[tokio::test]
+async fn the_tick_made_on_one_device_shares_on_done_on_the_others() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _b_holding = b.holding();
+
+    a.ticks_sharing(true).await;
+    b.sharing_saying(true).await;
+
+    // And B's own settings pane draws it on its next read, off the same
+    // record: the checkbox is not showing one device's tick and sharing on
+    // another's.
+    let drawn = reading::<verkstead_render::SettingsView>(&b.workbench, "/api/ui/settings").await;
+    assert!(drawn.share_on_done);
+
+    let dir = b.switched_off().await;
+    drop(_b_holding);
+
+    a.ticks_sharing(false).await;
+
+    let b = Verkstead::standing(B, dir).await;
+    a.links(&b).await;
+
+    b.sharing_saying(false).await;
+}
+
+/// And a rule written on A is a comment ignored on B, the last one taken off
+/// included — which is the record written empty rather than removed, so B
+/// hears the removal as a list and not as an absence.
+#[tokio::test]
+async fn a_rule_written_on_one_device_is_ignored_on_the_others() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _a_holding = a.holding();
+    let _b_holding = b.holding();
+
+    a.writes_rules(&[("coderabbitai", "billing")]).await;
+    b.rules_saying(&[("coderabbitai", "billing")]).await;
+
+    // And a second rule added on B reaches A, the pane on each device drawing
+    // the one list.
+    b.writes_rules(&[("coderabbitai", "billing"), ("", "^nit:")])
+        .await;
+    a.rules_saying(&[("coderabbitai", "billing"), ("", "^nit:")])
+        .await;
+
+    let drawn = reading::<verkstead_render::SettingsView>(&a.workbench, "/api/ui/settings").await;
+    assert_eq!(drawn.ignored_comments.len(), 2);
+
+    // And the last of them taken off on A is no rule on B.
+    a.writes_rules(&[]).await;
+    b.rules_saying(&[]).await;
+
+    assert!(
+        a.stamp_of(replicating::work_settings::THE_IGNORED_COMMENTS)
+            .await
+            .is_some(),
+        "the record stands, emptied rather than removed"
+    );
+}
+
 /// And the kind is served to a member on the records route like every kind
-/// beside it: one record, under the uuid the strategy is kept under, carrying
-/// the word somebody picked.
+/// beside it: a record per setting, each under the uuid that setting is kept
+/// under, carrying what somebody chose.
 #[tokio::test]
 async fn the_work_settings_are_served_to_a_member() {
     let a = Verkstead::answering(A).await;
 
     a.picks_resolution("Rebase").await;
+    a.ticks_sharing(true).await;
+    a.writes_rules(&[("coderabbitai", "billing")]).await;
 
     let said: serde_json::Value =
         reading(&a.over_the_link, "/api/peer/v1/records/work_settings").await;
     let records: Vec<serde_json::Value> = serde_json::from_value(said.clone()).unwrap();
 
-    assert_eq!(records.len(), 1, "{said}");
-    assert_eq!(records[0]["written_by"], A, "{said}");
-    assert_eq!(records[0]["deleted_at"], serde_json::Value::Null, "{said}");
-    assert_eq!(records[0]["fields"]["setting"], "conflict_resolution");
-    assert_eq!(records[0]["fields"]["resolution"], "rebase");
+    assert_eq!(records.len(), 3, "{said}");
+
+    let setting = |uuid: &str| {
+        records
+            .iter()
+            .find(|record| record["uuid"] == uuid)
+            .unwrap_or_else(|| panic!("a record under {uuid}: {said}"))
+            .clone()
+    };
+
+    for record in &records {
+        assert_eq!(record["written_by"], A, "{said}");
+        assert_eq!(record["deleted_at"], serde_json::Value::Null, "{said}");
+    }
+
+    let resolution = setting(replicating::work_settings::THE_CONFLICT_RESOLUTION);
+    assert_eq!(resolution["fields"]["setting"], "conflict_resolution");
+    assert_eq!(resolution["fields"]["resolution"], "rebase");
+
+    let sharing = setting(replicating::work_settings::SHARING_ON_DONE);
+    assert_eq!(sharing["fields"]["setting"], "share_on_done");
+    assert_eq!(sharing["fields"]["on"], true);
+
+    let rules = setting(replicating::work_settings::THE_IGNORED_COMMENTS);
+    assert_eq!(rules["fields"]["setting"], "ignored_comments");
+    assert_eq!(rules["fields"]["rules"][0]["author"], "coderabbitai");
+    assert_eq!(rules["fields"]["rules"][0]["body"], "billing");
 }
 
-/// A settings save about another section, which sends `Keep`, leaves the
-/// strategy's record as it was, its stamp unmoved; and so does the select's
-/// own save of the word the record already holds.
+/// A settings save about another section, which sends `Keep` for every work
+/// setting, leaves all three records as they were, their stamps unmoved; and
+/// so does each control's own save of what its record already holds.
 #[tokio::test]
-async fn a_save_about_another_section_leaves_the_resolution_stamp() {
+async fn a_save_about_another_section_leaves_the_work_settings_stamps() {
     let a = Verkstead::answering(A).await;
 
     a.picks_resolution("Rebase").await;
-    let stamp = a.resolution_stamp().await.expect("a record was written");
+    a.ticks_sharing(true).await;
+    a.writes_rules(&[("coderabbitai", "billing")]).await;
+
+    let stamps = async || {
+        (
+            a.resolution_stamp().await.expect("a strategy was written"),
+            a.stamp_of(replicating::work_settings::SHARING_ON_DONE)
+                .await
+                .expect("a tick was written"),
+            a.stamp_of(replicating::work_settings::THE_IGNORED_COMMENTS)
+                .await
+                .expect("a rule was written"),
+        )
+    };
+
+    let stamped = stamps().await;
 
     a.saves_author(WORK, "Ada Lovelace", "ada@work.example")
         .await;
-    assert_eq!(a.resolution_stamp().await, Some(stamp.clone()));
+    assert_eq!(stamps().await, stamped);
     a.resolution_saying("Rebase").await;
+    a.sharing_saying(true).await;
+    a.rules_saying(&[("coderabbitai", "billing")]).await;
 
+    // And a control that saved what its record already says is no write
+    // either: one request saves the whole page, and nothing of it changed.
     a.picks_resolution("Rebase").await;
-    assert_eq!(a.resolution_stamp().await, Some(stamp));
+    a.ticks_sharing(true).await;
+    a.writes_rules(&[("coderabbitai", "billing")]).await;
+    assert_eq!(stamps().await, stamped);
 }
 
 /// A section's save from a page drawn before another device's pick arrived
 /// never writes the old strategy back: it sends `Keep`, so the newer pick
-/// stands on both devices.
+/// stands on both devices. And the tick and the rules beside it, the same way.
 #[tokio::test]
-async fn a_stale_page_saving_another_section_keeps_a_newer_strategy() {
+async fn a_stale_page_saving_another_section_keeps_the_newer_work_settings() {
     let a = Verkstead::answering(A).await;
     let b = Verkstead::answering(B).await;
     linked(&a, &b).await;
@@ -1979,17 +2212,31 @@ async fn a_stale_page_saving_another_section_keeps_a_newer_strategy() {
     let _b_holding = b.holding();
 
     b.picks_resolution("Rebase").await;
+    b.ticks_sharing(true).await;
+    b.writes_rules(&[("dependabot", "")]).await;
     a.resolution_saying("Rebase").await;
+    a.sharing_saying(true).await;
+    a.rules_saying(&[("dependabot", "")]).await;
 
+    // A's own saves, which B's page was drawn before.
     a.picks_resolution("Merge").await;
+    a.ticks_sharing(false).await;
+    a.writes_rules(&[("coderabbitai", "billing")]).await;
     b.resolution_saying("Merge").await;
+    b.sharing_saying(false).await;
+    b.rules_saying(&[("coderabbitai", "billing")]).await;
 
-    // B's Git section, which sends `Keep` whatever word its page last drew.
+    // B's Git section, which sends `Keep` whatever word, tick and list its page
+    // last drew.
     b.saves_author(WORK, "Ada Lovelace", "ada@work.example")
         .await;
 
     b.resolution_saying("Merge").await;
+    b.sharing_saying(false).await;
+    b.rules_saying(&[("coderabbitai", "billing")]).await;
     a.resolution_saying("Merge").await;
+    a.sharing_saying(false).await;
+    a.rules_saying(&[("coderabbitai", "billing")]).await;
 }
 
 /// A server declared on A is on B's Attach menu — the settings read both

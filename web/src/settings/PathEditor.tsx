@@ -165,7 +165,10 @@ export function useWritingPaths() {
         // could write it back over a pick made on another device — see
         // [`ConflictResolutionEdit`].
         conflict_resolution: "Keep",
-        share_on_done: standing?.share_on_done ?? false,
+        // And whether Done shares the record to the pull request, left where
+        // it is for that reason again: a form that sent the tick it last read
+        // could untick one made on another device — see [`ShareOnDoneEdit`].
+        share_on_done: "Keep",
         // And the ceiling one session is bounded at — see [`heldCeiling`].
         session_memory_ceiling: heldCeiling(standing),
         // And the text every session is given, left where it is: it is one
@@ -173,9 +176,9 @@ export function useWritingPaths() {
         // read could write it back over a newer one — see [`InstructionsEdit`].
         instructions: "Keep",
         ...lists,
-        // And the ignore rules left exactly where they are. Alone among the
-        // settings they travel as an action rather than a value: this form has
-        // nothing to say about them, and one that spoke for them could have its
+        // And the ignore rules left exactly where they are, for the reason the
+        // tick above them is: they are one record for the whole cluster too, and
+        // this form has nothing to say about them — nor any business having its
         // own save refused over a pattern it never showed anybody — see
         // [`IgnoredCommentsEdit`].
         ignored_comments: "Keep",

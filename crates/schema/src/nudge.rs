@@ -178,7 +178,12 @@ pub enum Nudge {
     ///
     /// The settings that hold for the whole cluster rather than for the
     /// machine they were set on — how a conflicted pull request is resolved,
-    /// to begin with — each a record of one kind under a uuid of its own.
+    /// whether Done shares the record to it and the comments a review never
+    /// addresses — each a record of one kind under a uuid of its own.
+    ///
+    /// **One kind, one Nudge.** What a member does on hearing it is pull the
+    /// whole table, so a save that moved two of the settings is this once
+    /// rather than twice.
     ///
     /// **What a member hears to pull this device's work settings again**, as
     /// [`Nudge::Authors`] is for the Authors — announced to the cluster where

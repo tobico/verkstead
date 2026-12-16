@@ -199,10 +199,6 @@ export function savingServers(
     // Untouched. This has no business with the credentials, and a blank token
     // field read as *clear this* is exactly what `Keep` is here to stop.
     tokens: [],
-    share_on_done: told?.share_on_done ?? false,
-    // And the ignore rules left exactly where they are: a save that spoke for
-    // them could be refused over a pattern it never showed anybody.
-    ignored_comments: "Keep",
     mcp_servers: servers,
     // And everything else in `config.yaml`, as it stands — see
     // [`heldConfig`]. A save writes the whole file, so a section left out would

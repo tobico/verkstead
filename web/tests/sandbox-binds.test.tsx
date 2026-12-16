@@ -111,7 +111,9 @@ const REST = {
   // And how a conflict is resolved, left where it is: it is one record for
   // the whole cluster, so only the Git pane's select speaks for it.
   conflict_resolution: "Keep",
-  share_on_done: TOLD.share_on_done,
+  // And whether Done shares the record to the pull request, left where it is
+  // for that reason again: only the Git pane's own checkbox speaks for it.
+  share_on_done: "Keep",
   // And the ceiling one session is bounded at, for that reason again — see
   // [`heldCeiling`].
   session_memory_ceiling: "20G",
@@ -706,7 +708,9 @@ describe("on a member's tab", () => {
         // And how a conflict is resolved left where it is, the hop or no hop: it
         // is one record for the whole cluster, so no tab speaks for it.
         conflict_resolution: "Keep",
-        share_on_done: UNSET.share_on_done,
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
         // And its Cleanup, its at-once numbers and its ceiling as that member
         // holds them, which is nothing typed into any of them: a figure echoed
         // from this device's file would be a choice nobody made over there.

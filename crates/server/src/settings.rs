@@ -50,16 +50,12 @@
 //!   roadmap_stages: 3
 //!   conversations: 4
 //!   stages_side_by_side: false
-//! share_on_done: false
 //! session_memory_ceiling: 8G
 //! sandbox_binds:
 //!   - /var/cache/verkstead-node
 //!   - verkstead=/var/cache/verkstead-cargo
 //! session_path:
 //!   - /home/you/.local/bin
-//! ignored_comments:
-//!   - author: coderabbitai
-//!     body: billing
 //! kept_by:
 //!   device: 86f1933fecb070cbee865fbb84819d14
 //!   fingerprint: "3F:0A:…"
@@ -100,13 +96,16 @@
 //! from the same move on — see [`crate::replicating::mcp_servers`] and
 //! [`Settings::holding_mcp_servers`].
 //!
-//! **Nor is how a conflict is resolved**, the first of the work settings to
-//! become a **Replicated record** of its own (ADR-0033): the
-//! `conflict_resolution:` key is taken up once and dropped the same way, and
-//! a key written back by hand is ignored — see
-//! [`crate::replicating::work_settings`] and
-//! [`Settings::holding_conflict_resolution`]. What stays in this file is what
-//! is about this machine rather than about the work.
+//! **Nor are the work settings**, each a **Replicated record** of its own
+//! (ADR-0033): how a conflict is resolved, whether Done shares the record to
+//! the pull request, and the comments a review never addresses. Each key is
+//! taken up once and dropped the same way, under a marker of its own, and a
+//! key written back by hand is ignored — see
+//! [`crate::replicating::work_settings`],
+//! [`Settings::holding_conflict_resolution`],
+//! [`Settings::holding_share_on_done`] and
+//! [`Settings::holding_ignored_comments`]. What stays in this file is what is
+//! about this machine rather than about the work.
 //!
 //! **Nothing here is ever an error.** A file that is not there, one that is
 //! empty, and one nothing can parse all come back as nothing configured: the
@@ -189,12 +188,13 @@
 //! take is a fact about the machine it is taken from, and one number would be
 //! wrong on every other device of a cluster.
 //!
-//! And `share_on_done` is written that way and defaults the other way about:
-//! the three ways of saying nothing all mean **off**. The other defaults here
-//! are the answer a human would have chosen anyway; this one publishes a gist
-//! under their own account and comments on a pull request other people read,
-//! and neither is a thing to do to somebody who has never been to the settings
-//! page — see [`Config::share_on_done`].
+//! And `share_on_done` is read that way too — **read and never written**, being
+//! a record beside it — and it defaults the other way about: the three ways of
+//! saying nothing all mean **off**. The other defaults here are the answer a
+//! human would have chosen anyway; this one publishes a gist under their own
+//! account and comments on a pull request other people read, and neither is a
+//! thing to do to somebody who has never been to the settings page — see
+//! [`Config::share_on_done`].
 //!
 //! And `kept_by` is the one key here that says what this Verkstead *is* rather
 //! than how it works: an **Annex**, and which device is its **Keeper**
@@ -284,6 +284,26 @@ struct Held {
     /// And whether the log has been told about a `conflict_resolution:` key
     /// nothing reads any more.
     ignoring_resolution_said: AtomicBool,
+
+    /// And whether Done shares the record to the pull request, out of its
+    /// record — see [`Settings::holding_share_on_done`]. `None` until it first
+    /// is, and `false` where there is no record, which is nobody anywhere
+    /// having ticked.
+    share_on_done: RwLock<Option<bool>>,
+
+    /// And whether the log has been told about a `share_on_done:` key nothing
+    /// reads any more.
+    ignoring_sharing_said: AtomicBool,
+
+    /// And the comments a review never addresses, out of their one record —
+    /// see [`Settings::holding_ignored_comments`]. `None` until they first
+    /// are, and an empty list where there is no record or the last rule was
+    /// taken off.
+    ignored_comments: RwLock<Option<Vec<IgnoreRule>>>,
+
+    /// And whether the log has been told about an `ignored_comments:` key
+    /// nothing reads any more.
+    ignoring_rules_said: AtomicBool,
 
     /// And the live MCP server declarations out of their records, the same
     /// way — see [`Settings::holding_mcp_servers`]. `None` until they first
@@ -448,6 +468,82 @@ impl Settings {
     pub fn holds_conflict_resolution(&self) -> bool {
         self.held
             .conflict_resolution
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Hold `on` as whether Done shares the record to the pull request: what
+    /// its record says, or `false` where there is no record — nobody of the
+    /// cluster having ticked, which is off.
+    ///
+    /// Held and laid over the file the way the strategy above it is, and from
+    /// then on a `share_on_done:` key written in by hand is ignored, the log
+    /// saying so once.
+    pub fn holding_share_on_done(&self, on: bool) {
+        *self
+            .held
+            .share_on_done
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(on);
+    }
+
+    /// Forget the switch held, as a new start of the server would.
+    #[cfg(test)]
+    pub(crate) fn forgetting_share_on_done(&self) {
+        *self
+            .held
+            .share_on_done
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.held
+            .ignoring_sharing_said
+            .store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the switch is held off its record yet — see
+    /// [`Settings::holding_share_on_done`].
+    pub fn holds_share_on_done(&self) -> bool {
+        self.held
+            .share_on_done
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Hold `rules` as the comments a review is never to address: what their
+    /// one record says, or empty where there is no record — nobody of the
+    /// cluster having written one, which is no comment ignored.
+    ///
+    /// Held and laid over the file the two above it are, and from then on an
+    /// `ignored_comments:` key written in by hand is ignored, the log saying
+    /// so once.
+    pub fn holding_ignored_comments(&self, rules: Vec<IgnoreRule>) {
+        *self
+            .held
+            .ignored_comments
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(rules);
+    }
+
+    /// Forget the rules held, as a new start of the server would.
+    #[cfg(test)]
+    pub(crate) fn forgetting_the_ignored_comments(&self) {
+        *self
+            .held
+            .ignored_comments
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.held
+            .ignoring_rules_said
+            .store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the rules are held off their record yet — see
+    /// [`Settings::holding_ignored_comments`].
+    pub fn holds_ignored_comments(&self) -> bool {
+        self.held
+            .ignored_comments
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_some()
@@ -636,6 +732,57 @@ impl Settings {
             config.conflict_resolution = resolution;
         }
 
+        // And the record's switch over the file's, the same way — `false`
+        // where there is no record, which is the off a Verkstead nobody has
+        // been to the settings page of is in.
+        let sharing = *self
+            .held
+            .share_on_done
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        if let Some(on) = sharing {
+            if config.share_on_done.is_some()
+                && !self
+                    .held
+                    .ignoring_sharing_said
+                    .swap(true, Ordering::Relaxed)
+            {
+                tracing::warn!(
+                    path = %path.display(),
+                    "config.yaml holds a `share_on_done:` key, which is ignored: whether Done \
+                     shares the record is kept in the database now, and is ticked on the \
+                     settings page",
+                );
+            }
+
+            config.share_on_done = Some(on);
+        }
+
+        // And the record's rules over the file's, the same way — empty where
+        // there is no record, which is nobody having written one.
+        let rules = self
+            .held
+            .ignored_comments
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+
+        if let Some(rules) = rules {
+            if !config.ignored_comments.is_empty()
+                && !self.held.ignoring_rules_said.swap(true, Ordering::Relaxed)
+            {
+                tracing::warn!(
+                    path = %path.display(),
+                    "config.yaml holds an `ignored_comments:` key, which is ignored: the \
+                     comments a review never addresses are kept in the database now, and are \
+                     written on the settings page",
+                );
+            }
+
+            config.ignored_comments = rules;
+        }
+
         // And the records' declarations over the file's, the same way.
         let servers = self
             .held
@@ -774,10 +921,12 @@ impl Settings {
     /// [`Settings::config`], and writing it into the file would be a second
     /// copy nothing reads.
     ///
-    /// **And never with the Instructions, the MCP servers or the conflict
-    /// resolution in it once they are held**, for the same reason — see
-    /// [`Settings::holding_instructions`], [`Settings::holding_mcp_servers`]
-    /// and [`Settings::holding_conflict_resolution`].
+    /// **And never with the Instructions, the MCP servers or any of the work
+    /// settings in it once they are held**, for the same reason — see
+    /// [`Settings::holding_instructions`], [`Settings::holding_mcp_servers`],
+    /// [`Settings::holding_conflict_resolution`],
+    /// [`Settings::holding_share_on_done`] and
+    /// [`Settings::holding_ignored_comments`].
     pub fn save_config(&self, config: &Config) -> std::io::Result<()> {
         let mut config = config.clone();
 
@@ -795,6 +944,14 @@ impl Settings {
 
         if self.holds_conflict_resolution() {
             config.conflict_resolution = None;
+        }
+
+        if self.holds_share_on_done() {
+            config.share_on_done = None;
+        }
+
+        if self.holds_ignored_comments() {
+            config.ignored_comments = Vec::new();
         }
 
         write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
@@ -955,6 +1112,69 @@ impl Settings {
 
         let config = Config {
             conflict_resolution: None,
+            ..config
+        };
+
+        write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
+    }
+
+    /// Whether `config.yaml` says Done shares the record as written, for
+    /// taking it up into the database, and whether the file is an Annex's — or
+    /// `None` where the file will not parse.
+    ///
+    /// The key as it stands rather than what it falls back to, and the default
+    /// here is the off every form wrote on everybody's behalf: a file holding
+    /// `false` takes nothing up — see [`crate::replicating::work_settings`].
+    pub(crate) fn share_on_done_as_written(&self) -> Option<(Option<bool>, bool)> {
+        Self::parsed(&self.config_path(), Config::read)
+            .map(|config| (config.share_on_done, config.kept_by.is_some()))
+    }
+
+    /// Take the `share_on_done:` key out of `config.yaml`, every other key as
+    /// it stands, once the switch is a record — see
+    /// [`crate::replicating::work_settings`].
+    pub(crate) fn dropping_share_on_done(&self) -> std::io::Result<()> {
+        let Some(config) = Self::parsed(&self.config_path(), Config::read) else {
+            return Ok(());
+        };
+
+        if config.share_on_done.is_none() {
+            return Ok(());
+        }
+
+        let config = Config {
+            share_on_done: None,
+            ..config
+        };
+
+        write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
+    }
+
+    /// And the comments `config.yaml` says a review never addresses, as
+    /// written — the whole list, with the rules the reading half drops already
+    /// dropped — and whether the file is an Annex's.
+    ///
+    /// No form has ever written a rule on anybody's behalf, so what says this
+    /// key was nobody's choice is its being empty.
+    pub(crate) fn ignored_comments_as_written(&self) -> Option<(Vec<IgnoreRule>, bool)> {
+        Self::parsed(&self.config_path(), Config::read)
+            .map(|config| (config.ignored_comments, config.kept_by.is_some()))
+    }
+
+    /// Take the `ignored_comments:` key out of `config.yaml`, every other key
+    /// as it stands, once the rules are a record — see
+    /// [`crate::replicating::work_settings`].
+    pub(crate) fn dropping_the_ignored_comments(&self) -> std::io::Result<()> {
+        let Some(config) = Self::parsed(&self.config_path(), Config::read) else {
+            return Ok(());
+        };
+
+        if config.ignored_comments.is_empty() {
+            return Ok(());
+        }
+
+        let config = Config {
+            ignored_comments: Vec::new(),
             ..config
         };
 
@@ -1829,11 +2049,19 @@ pub struct Config {
     /// And whether a Conversation's record is shared to its pull request when
     /// the work settles to Done.
     ///
-    /// Written the way the two above it are and defaulting the other way about:
-    /// an absent key, an absent file and one nothing can parse all mean **off**.
+    /// Read the way the one above it is and defaulting the other way about: an
+    /// absent key, an absent file and one nothing can parse all mean **off**.
     /// What the switch turns on writes to GitHub under the human's own account,
     /// which is not something to start doing to somebody who has never been to
     /// the settings page.
+    ///
+    /// **Read, and never written again.** The switch is a **Replicated
+    /// record** for the whole cluster now (ADR-0033): the key an installation
+    /// from before wrote is taken up once and dropped, and from then on what
+    /// [`Settings::config`] lays here is the record's — see
+    /// [`crate::replicating::work_settings`]. Only a `true` is taken up: the
+    /// `false` every form wrote on everybody's behalf is the default, and a
+    /// record of it would say somebody had been to the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     share_on_done: Option<bool>,
 
@@ -1914,6 +2142,14 @@ pub struct Config {
     /// misread of this file could take work away rather than leave it undone.
     /// A pattern that will not compile is kept exactly as it was written and
     /// matches nothing, with a line in the log — see [`IgnoreRule::matches`].
+    ///
+    /// **Read here only to be taken up.** The rules are one **Replicated
+    /// record** for the whole cluster now (ADR-0033): this key is what a file
+    /// from before held, taken up into the database once and dropped — see
+    /// [`crate::replicating::work_settings`] — and after that the record's
+    /// list is laid over it by [`Settings::config`] and never written back by
+    /// [`Settings::save_config`]. Every rule a file holds is one somebody
+    /// wrote, so what takes nothing up here is an empty key.
     #[serde(
         default,
         deserialize_with = "rules_written",
@@ -2104,9 +2340,12 @@ impl Config {
             // record: what is handed in is what the record already says, and
             // [`Settings::save_config`] takes it back out again. A save that
             // is about the strategy writes the record instead — see
-            // [`crate::replicating::work_settings::saved`].
+            // [`crate::replicating::work_settings::resolution_saved`].
             conflict_resolution: Some(conflict_resolution),
-            // And the switch beside it, for the reason above it.
+            // And the switch beside it, which the file never holds either: it
+            // is a record too, and a save that is about it writes that
+            // instead — see
+            // [`crate::replicating::work_settings::sharing_saved`].
             share_on_done: Some(share_on_done),
             sandbox_binds: entries_written(sandbox_binds),
             // And the ceiling as the field was left, where the page drew one: an
@@ -2124,11 +2363,14 @@ impl Config {
             // token, and for the same reason: a page told about one thing has no
             // business rewriting another.
             session_path: Vec::new(),
-            // Whole, and not put through the reading half's own drop above: what
-            // reaches here has already been through [`IgnoreRule::trouble`] at
-            // the endpoint, which refuses the rule the reading merely skips —
-            // and dropping one here would be a save that quietly wrote fewer
-            // rules than the page sent.
+            // And the rules, which the file never holds either: they are one
+            // record, written at the endpoint — see
+            // [`crate::replicating::work_settings::rules_saved`]. What is
+            // handed in here is what the record already says, and
+            // [`Settings::save_config`] takes it back out. A pattern that will
+            // not compile is still turned down before any of this is written,
+            // the endpoint putting every sent rule through
+            // [`IgnoreRule::trouble`] first.
             ignored_comments,
             // And the declared servers, whole and undropped, for the reason the
             // rules above are: what reaches here has already been through

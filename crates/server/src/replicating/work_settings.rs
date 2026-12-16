@@ -6,10 +6,17 @@
 //! **One kind, a record per setting**, and which setting a record is, is its
 //! uuid: a fixed constant per key, the same on every device, the way the
 //! Instructions' one record is — see [`THE_CONFLICT_RESOLUTION`], the first of
-//! them. One record per setting rather than one for all of them, so that a
-//! pick made on one device and a save made on another at the same moment lose
-//! nothing of each other: the merge is per record, and two settings are two
-//! records.
+//! them, [`SHARING_ON_DONE`] and [`THE_IGNORED_COMMENTS`]. One record per
+//! setting rather than one for all of them, so that a pick made on one device
+//! and a save made on another at the same moment lose nothing of each other:
+//! the merge is per record, and two settings are two records.
+//!
+//! **And no record of this kind is ever removed.** Every one of these settings
+//! is *edited*: a strategy picked back to the merge, a switch unticked and the
+//! last rule taken off a list are each a value written again rather than a
+//! record withdrawn — an empty rule list is an empty list and not an absence.
+//! So nothing here writes a deletion stamp, and a removal that arrived from
+//! somewhere else would say the cluster had never been configured at all.
 //!
 //! **A record this release does not know is still readable.** The whole table
 //! of a kind deserializes in one read, here and on the member being pulled, so
@@ -40,9 +47,9 @@
 //! **Held in memory for the settings**, as the Instructions are and for their
 //! reason: a session's git and a sandbox are composed on blocking threads from
 //! the files alone, so every write here and every merge hands the value on to
-//! [`Settings::holding_conflict_resolution`]. From then on nothing else has to
-//! be taught: every reader of the setting goes through [`Settings::config`],
-//! which lays the record over the file.
+//! [`Settings::holding_conflict_resolution`] and the two beside it. From then
+//! on nothing else has to be taught: every reader of a setting goes through
+//! [`Settings::config`], which lays the records over the file.
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -53,7 +60,7 @@ use verkstead_schema::Nudge;
 use super::Replicating;
 use crate::AppState;
 use crate::relaying::Read;
-use crate::settings::Settings;
+use crate::settings::{IgnoreRule, Settings};
 use crate::store::ConflictResolution;
 use crate::store::replicated::{self, Kind, Written};
 
@@ -85,6 +92,16 @@ impl Replicating for WorkSettings {
 /// device.
 pub const THE_CONFLICT_RESOLUTION: &str = "b4f1c6a8-2d57-4e39-9c08-7a51e3b2d6f4";
 
+/// And the one whether Done shares the record to the pull request is kept
+/// under.
+pub const SHARING_ON_DONE: &str = "3e8d0b27-6c94-4a1f-b5d2-9f30c7e84a16";
+
+/// And the one the comments a review is never to address are kept under — the
+/// whole list in one record, which is what makes a rule added on one device
+/// and one added on another a merge the newer write settles rather than two
+/// halves of a list.
+pub const THE_IGNORED_COMMENTS: &str = "7a2b5f14-8e60-4d93-a1c7-0b46d9f2583e";
+
 /// What a record of this kind holds besides its own stamps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -108,6 +125,15 @@ pub enum Setting {
     /// How a conflicted pull request is resolved where its Repo says nothing
     /// of its own.
     ConflictResolution { resolution: ConflictResolution },
+
+    /// Whether a Conversation's record is shared to its pull request when the
+    /// work settles to Done.
+    ShareOnDone { on: bool },
+
+    /// And the classes of comment a review is never to address, in the order
+    /// they are read back in — the whole list, which is what one record of it
+    /// means.
+    IgnoredComments { rules: Vec<IgnoreRule> },
 }
 
 /// How a conflict is resolved as the record says it, or `None` where there is
@@ -118,12 +144,62 @@ pub enum Setting {
 /// not a strategy this device can obey, and the safe half of the choice is
 /// what a device that cannot read the pick does.
 pub async fn conflict_resolution(pool: &SqlitePool) -> Result<Option<ConflictResolution>> {
+    Ok(match setting_at(pool, THE_CONFLICT_RESOLUTION).await? {
+        Some(Setting::ConflictResolution { resolution }) => Some(resolution),
+        _ => None,
+    })
+}
+
+/// Whether Done shares the record to the pull request as the record says it,
+/// or `None` where there is no record — which is nobody of the cluster having
+/// ticked, and so the off [`crate::settings::Config::share_on_done`] falls
+/// back to.
+///
+/// A record this release cannot place is `None` for the reason the strategy's
+/// is: the safe half of this choice is not publishing a gist under somebody's
+/// own account on the word of a device that cannot be read.
+pub async fn share_on_done(pool: &SqlitePool) -> Result<Option<bool>> {
+    Ok(match setting_at(pool, SHARING_ON_DONE).await? {
+        Some(Setting::ShareOnDone { on }) => Some(on),
+        _ => None,
+    })
+}
+
+/// And the comments a review is never to address as the record says them, or
+/// `None` where there is no record — which is nobody of the cluster having
+/// written a rule, and so no comment ignored.
+///
+/// `None` for a record this release cannot place too, and that is the safe
+/// half here as well: a rule nothing can read is a comment addressed rather
+/// than a pull request silenced.
+///
+/// **With a rule constraining nothing dropped**, the one refusal the reading
+/// of `config.yaml` makes for itself — see
+/// [`crate::settings::Config::ignored_comments`]. A rule giving neither field
+/// matches *every* comment there is, so a record carrying one, however it came
+/// to, would silence every pull request on this device: the same misread that
+/// is refused in the file is refused here.
+pub async fn ignored_comments(pool: &SqlitePool) -> Result<Option<Vec<IgnoreRule>>> {
+    Ok(match setting_at(pool, THE_IGNORED_COMMENTS).await? {
+        Some(Setting::IgnoredComments { rules }) => Some(
+            rules
+                .into_iter()
+                .filter(|rule| rule.author().is_some() || rule.body().is_some())
+                .collect(),
+        ),
+        _ => None,
+    })
+}
+
+/// The setting the live record `uuid` holds, where there is one this release
+/// can place.
+async fn setting_at(pool: &SqlitePool, uuid: &str) -> Result<Option<Setting>> {
     Ok(replicated::live_records::<WorkSettings>(pool)
         .await?
         .into_iter()
-        .find(|record| record.uuid == THE_CONFLICT_RESOLUTION)
+        .find(|record| record.uuid == uuid)
         .and_then(|record| match record.fields {
-            Fields::Known(Setting::ConflictResolution { resolution }) => Some(resolution),
+            Fields::Known(setting) => Some(setting),
             Fields::Unknown(_) => None,
         }))
 }
@@ -132,69 +208,172 @@ pub async fn conflict_resolution(pool: &SqlitePool) -> Result<Option<ConflictRes
 /// setting of the kind — see [`replicated::take_up_as_the_oldest_as`].
 const RESOLUTION_TAKEN_UP: &str = "work_settings.conflict_resolution";
 
-/// Take the conflict resolution up out of `config.yaml` into the table, where
-/// it has not been already, and hold the record's value for the settings
-/// either way.
+/// And what the share-on-Done switch's is marked as.
+const SHARING_TAKEN_UP: &str = "work_settings.share_on_done";
+
+/// And the ignore rules'.
+const RULES_TAKEN_UP: &str = "work_settings.ignored_comments";
+
+/// Take each of the work settings up out of `config.yaml` into the table,
+/// where it has not been already, and hold the records' values for the
+/// settings either way.
 ///
-/// **Once**, the database first and the file second, as the Instructions are
+/// **Once each, and under a marker of its own**, so a setting that became a
+/// record in an earlier release is not disturbed by one becoming a record in
+/// this one. The database first and the file second, as the Instructions are
 /// — see [`super::instructions::taken_up`]. A file that will not parse is left
-/// alone and nothing taken up until the human fixes it. After the move, a
-/// `conflict_resolution:` key written into the file by hand is ignored, and
-/// [`Settings::config`] says so in the log.
+/// alone and nothing taken up until the human fixes it. After the move, a key
+/// written back into the file by hand is ignored, and [`Settings::config`]
+/// says so in the log.
 pub async fn taken_up(pool: &SqlitePool, settings: &Settings, device: &str) -> Result<()> {
-    if settings.holds_conflict_resolution() {
-        return Ok(());
-    }
-
-    if !replicated::taken_up_as(pool, RESOLUTION_TAKEN_UP).await? {
-        let settings_ = settings.clone();
-        let read =
-            tokio::task::spawn_blocking(move || settings_.conflict_resolution_as_written()).await?;
-
-        if let Some((written, annex)) = read {
-            // Nothing taken up of a key nobody chose — the merge every form
-            // writes on everybody's behalf — nor of an Annex's, which is its
-            // Keeper's old copy.
-            let kept = match written {
-                Some(ConflictResolution::Rebase) if !annex => vec![(
-                    THE_CONFLICT_RESOLUTION.to_owned(),
-                    Fields::Known(Setting::ConflictResolution {
-                        resolution: ConflictResolution::Rebase,
-                    }),
-                )],
-                _ => Vec::new(),
-            };
-
-            replicated::take_up_as_the_oldest_as::<WorkSettings>(
-                pool,
-                device,
-                RESOLUTION_TAKEN_UP,
-                &kept,
-            )
-            .await
-            .context("taking the conflict resolution up out of config.yaml")?;
-
-            if !kept.is_empty() {
-                tracing::info!(
-                    "how a conflict is resolved is a record in the database now, out of \
-                     config.yaml"
-                );
-            }
-
-            let settings = settings.clone();
-            tokio::task::spawn_blocking(move || settings.dropping_the_conflict_resolution())
-                .await?
-                .context("taking the `conflict_resolution:` key out of config.yaml")?;
-        }
-    }
+    resolution_taken_up(pool, settings, device).await?;
+    sharing_taken_up(pool, settings, device).await?;
+    rules_taken_up(pool, settings, device).await?;
 
     held(pool, settings).await
 }
 
-/// Hand the record's value on to the settings, which is what every reader of
-/// the setting reads it out of.
+/// How a conflict is resolved, out of `conflict_resolution:` — see
+/// [`taken_up`].
+async fn resolution_taken_up(pool: &SqlitePool, settings: &Settings, device: &str) -> Result<()> {
+    if settings.holds_conflict_resolution()
+        || replicated::taken_up_as(pool, RESOLUTION_TAKEN_UP).await?
+    {
+        return Ok(());
+    }
+
+    let settings_ = settings.clone();
+    let read =
+        tokio::task::spawn_blocking(move || settings_.conflict_resolution_as_written()).await?;
+
+    let Some((written, annex)) = read else {
+        return Ok(());
+    };
+
+    // Nothing taken up of a key nobody chose — the merge every form writes on
+    // everybody's behalf — nor of an Annex's, which is its Keeper's old copy.
+    let kept = match written {
+        Some(ConflictResolution::Rebase) if !annex => vec![(
+            THE_CONFLICT_RESOLUTION.to_owned(),
+            Fields::Known(Setting::ConflictResolution {
+                resolution: ConflictResolution::Rebase,
+            }),
+        )],
+        _ => Vec::new(),
+    };
+
+    replicated::take_up_as_the_oldest_as::<WorkSettings>(pool, device, RESOLUTION_TAKEN_UP, &kept)
+        .await
+        .context("taking the conflict resolution up out of config.yaml")?;
+
+    if !kept.is_empty() {
+        tracing::info!(
+            "how a conflict is resolved is a record in the database now, out of config.yaml"
+        );
+    }
+
+    let settings = settings.clone();
+    tokio::task::spawn_blocking(move || settings.dropping_the_conflict_resolution())
+        .await?
+        .context("taking the `conflict_resolution:` key out of config.yaml")?;
+
+    Ok(())
+}
+
+/// And whether Done shares the record, out of `share_on_done:`.
+///
+/// The default here is **off**, so the key nobody chose is the `false` every
+/// form wrote on everybody's behalf: only a `true` is taken up, and a file
+/// holding the other word leaves the cluster with no record at all.
+async fn sharing_taken_up(pool: &SqlitePool, settings: &Settings, device: &str) -> Result<()> {
+    if settings.holds_share_on_done() || replicated::taken_up_as(pool, SHARING_TAKEN_UP).await? {
+        return Ok(());
+    }
+
+    let settings_ = settings.clone();
+    let read = tokio::task::spawn_blocking(move || settings_.share_on_done_as_written()).await?;
+
+    let Some((written, annex)) = read else {
+        return Ok(());
+    };
+
+    let kept = match written {
+        Some(true) if !annex => vec![(
+            SHARING_ON_DONE.to_owned(),
+            Fields::Known(Setting::ShareOnDone { on: true }),
+        )],
+        _ => Vec::new(),
+    };
+
+    replicated::take_up_as_the_oldest_as::<WorkSettings>(pool, device, SHARING_TAKEN_UP, &kept)
+        .await
+        .context("taking the share-on-Done switch up out of config.yaml")?;
+
+    if !kept.is_empty() {
+        tracing::info!(
+            "whether Done shares the record is a record in the database now, out of config.yaml"
+        );
+    }
+
+    let settings = settings.clone();
+    tokio::task::spawn_blocking(move || settings.dropping_share_on_done())
+        .await?
+        .context("taking the `share_on_done:` key out of config.yaml")?;
+
+    Ok(())
+}
+
+/// And the comments a review is never to address, out of `ignored_comments:`.
+///
+/// Every rule a file holds is one somebody wrote — no form has ever written a
+/// rule on anybody's behalf — so what says a key was nobody's choice here is
+/// its being empty, which is the same thing as the key never having been
+/// there.
+async fn rules_taken_up(pool: &SqlitePool, settings: &Settings, device: &str) -> Result<()> {
+    if settings.holds_ignored_comments() || replicated::taken_up_as(pool, RULES_TAKEN_UP).await? {
+        return Ok(());
+    }
+
+    let settings_ = settings.clone();
+    let read = tokio::task::spawn_blocking(move || settings_.ignored_comments_as_written()).await?;
+
+    let Some((written, annex)) = read else {
+        return Ok(());
+    };
+
+    let kept = match annex {
+        false if !written.is_empty() => vec![(
+            THE_IGNORED_COMMENTS.to_owned(),
+            Fields::Known(Setting::IgnoredComments { rules: written }),
+        )],
+        _ => Vec::new(),
+    };
+
+    replicated::take_up_as_the_oldest_as::<WorkSettings>(pool, device, RULES_TAKEN_UP, &kept)
+        .await
+        .context("taking the ignored comments up out of config.yaml")?;
+
+    if !kept.is_empty() {
+        tracing::info!(
+            "the comments a review never addresses are a record in the database now, out of \
+             config.yaml"
+        );
+    }
+
+    let settings = settings.clone();
+    tokio::task::spawn_blocking(move || settings.dropping_the_ignored_comments())
+        .await?
+        .context("taking the `ignored_comments:` key out of config.yaml")?;
+
+    Ok(())
+}
+
+/// Hand each record's value on to the settings, which is what every reader of
+/// a setting reads it out of.
 pub async fn held(pool: &SqlitePool, settings: &Settings) -> Result<()> {
     settings.holding_conflict_resolution(conflict_resolution(pool).await?);
+    settings.holding_share_on_done(share_on_done(pool).await?.unwrap_or(false));
+    settings.holding_ignored_comments(ignored_comments(pool).await?.unwrap_or_default());
 
     Ok(())
 }
@@ -207,7 +386,7 @@ pub async fn held(pool: &SqlitePool, settings: &Settings) -> Result<()> {
 /// A pick that matches what the record already says is no write, and so is the
 /// merge where there is no record at all — the state a Verkstead nobody has
 /// configured is in, which the absence of a record is what says.
-pub async fn saved(
+pub async fn resolution_saved(
     pool: &SqlitePool,
     settings: &Settings,
     device: &str,
@@ -221,13 +400,95 @@ pub async fn saved(
         return Ok(false);
     }
 
-    let written = replicated::write::<WorkSettings>(
+    written_as(
         pool,
+        settings,
         device,
         THE_CONFLICT_RESOLUTION,
-        &Fields::Known(Setting::ConflictResolution { resolution: picked }),
+        Setting::ConflictResolution { resolution: picked },
     )
-    .await?;
+    .await
+}
+
+/// Write `on` as whether Done shares the record to the pull request, ticked
+/// here by `device` — **only where it differs from the record's**, for the
+/// reason [`resolution_saved`] writes only a changed pick. `true` where it was
+/// written.
+///
+/// The off where there is no record at all is no write either: that absence is
+/// what says nobody of the cluster has been to the settings page, and a `false`
+/// written for them would be a record saying they had.
+pub async fn sharing_saved(
+    pool: &SqlitePool,
+    settings: &Settings,
+    device: &str,
+    on: bool,
+) -> Result<bool> {
+    taken_up(pool, settings, device).await?;
+
+    let standing = share_on_done(pool).await?;
+
+    if standing == Some(on) || (standing.is_none() && !on) {
+        return Ok(false);
+    }
+
+    written_as(
+        pool,
+        settings,
+        device,
+        SHARING_ON_DONE,
+        Setting::ShareOnDone { on },
+    )
+    .await
+}
+
+/// And write `rules` as the comments a review is never to address, the whole
+/// list as the pane drew it — **only where it differs from the record's**,
+/// again for [`resolution_saved`]'s reason. `true` where it was written.
+///
+/// An empty list where there is no record is no write, for the reason an
+/// unticked switch is none: no rules is what a Verkstead nobody has written one
+/// on is in, and the record's absence is what says so. An empty list where
+/// there *is* a record is the human having taken the last rule off, which is
+/// the record written empty rather than removed.
+pub async fn rules_saved(
+    pool: &SqlitePool,
+    settings: &Settings,
+    device: &str,
+    rules: &[IgnoreRule],
+) -> Result<bool> {
+    taken_up(pool, settings, device).await?;
+
+    let standing = ignored_comments(pool).await?;
+
+    if standing.as_deref() == Some(rules) || (standing.is_none() && rules.is_empty()) {
+        return Ok(false);
+    }
+
+    written_as(
+        pool,
+        settings,
+        device,
+        THE_IGNORED_COMMENTS,
+        Setting::IgnoredComments {
+            rules: rules.to_vec(),
+        },
+    )
+    .await
+}
+
+/// One setting written down under its own uuid, and held for the files after
+/// it — never as a removal, whatever the value is: see this module's own
+/// documentation.
+async fn written_as(
+    pool: &SqlitePool,
+    settings: &Settings,
+    device: &str,
+    uuid: &str,
+    setting: Setting,
+) -> Result<bool> {
+    let written =
+        replicated::write::<WorkSettings>(pool, device, uuid, &Fields::Known(setting)).await?;
 
     held(pool, settings).await?;
 
@@ -250,13 +511,35 @@ mod tests {
         (dir, pool, settings)
     }
 
-    async fn stamp(pool: &SqlitePool) -> Option<(i64, String)> {
+    /// The stamp on the record `uuid`, where there is one — by uuid rather
+    /// than by position, a kind with a record per setting having no first one
+    /// worth naming.
+    async fn stamp_of(pool: &SqlitePool, uuid: &str) -> Option<(i64, String)> {
         replicated::records::<WorkSettings>(pool)
             .await
             .unwrap()
             .into_iter()
-            .next()
+            .find(|record| record.uuid == uuid)
             .map(|record| (record.updated_at, record.written_by))
+    }
+
+    /// And the strategy's, which most of these tests are about.
+    async fn stamp(pool: &SqlitePool) -> Option<(i64, String)> {
+        stamp_of(pool, THE_CONFLICT_RESOLUTION).await
+    }
+
+    /// How many records of the kind there are at all, for the tests that are
+    /// about a setting taking nothing up.
+    async fn records(pool: &SqlitePool) -> usize {
+        replicated::records::<WorkSettings>(pool)
+            .await
+            .unwrap()
+            .len()
+    }
+
+    /// A rule as the settings write one.
+    fn rule(author: Option<&str>, body: Option<&str>) -> IgnoreRule {
+        IgnoreRule::of(author.map(str::to_owned), body.map(str::to_owned))
     }
 
     /// An installation whose `config.yaml` named a strategy starts with that
@@ -269,7 +552,7 @@ mod tests {
 
         std::fs::write(
             settings.config_path(),
-            "conflict_resolution: rebase\nshare_on_done: true\n",
+            "conflict_resolution: rebase\nsession_memory_ceiling: 8G\n",
         )
         .unwrap();
 
@@ -287,7 +570,7 @@ mod tests {
 
         let written = std::fs::read_to_string(settings.config_path()).unwrap();
         assert!(!written.contains("conflict_resolution"), "{written}");
-        assert!(written.contains("share_on_done: true"), "{written}");
+        assert!(written.contains("session_memory_ceiling: 8G"), "{written}");
 
         std::fs::write(settings.config_path(), "conflict_resolution: merge\n").unwrap();
         assert_eq!(
@@ -311,7 +594,11 @@ mod tests {
     /// the file either way.
     #[tokio::test]
     async fn only_a_strategy_somebody_picked_is_taken_up() {
-        for file in ["", "share_on_done: true\n", "conflict_resolution: merge\n"] {
+        for file in [
+            "",
+            "session_memory_ceiling: 8G\n",
+            "conflict_resolution: merge\n",
+        ] {
             let (_dir, pool, settings) = fresh().await;
             std::fs::write(settings.config_path(), file).unwrap();
 
@@ -334,29 +621,397 @@ mod tests {
         }
     }
 
-    /// An Annex's `conflict_resolution:` key is its Keeper's old copy: dropped
-    /// from the file and not taken up.
+    /// An Annex's work-setting keys are its Keeper's old copy: dropped from
+    /// the file and not taken up, any of them.
     #[tokio::test]
     async fn an_annex_takes_nothing_up() {
         let (_dir, pool, settings) = fresh().await;
 
         std::fs::write(
             settings.config_path(),
-            "conflict_resolution: rebase\nkept_by:\n  device: a\n  fingerprint: f\n",
+            "conflict_resolution: rebase\nshare_on_done: true\nignored_comments:\n  - author: \
+             coderabbitai\nkept_by:\n  device: a\n  fingerprint: f\n",
         )
         .unwrap();
 
         taken_up(&pool, &settings, "this-device").await.unwrap();
 
-        assert_eq!(stamp(&pool).await, None);
+        assert_eq!(records(&pool).await, 0);
         assert_eq!(
             settings.config().conflict_resolution(),
             ConflictResolution::Merge
         );
+        assert!(!settings.config().share_on_done());
+        assert!(settings.config().ignored_comments().is_empty());
 
         let written = std::fs::read_to_string(settings.config_path()).unwrap();
         assert!(!written.contains("conflict_resolution"), "{written}");
+        assert!(!written.contains("share_on_done"), "{written}");
+        assert!(!written.contains("ignored_comments"), "{written}");
         assert!(written.contains("kept_by"), "{written}");
+    }
+
+    /// An installation whose `config.yaml` ticked the switch starts ticked out
+    /// of the database, stamped older than any edit, and the key gone from the
+    /// file; a hand-edited key added afterwards is ignored, at the next start
+    /// too.
+    #[tokio::test]
+    async fn the_switch_in_config_yaml_is_taken_up_and_a_later_key_ignored() {
+        let (dir, pool, settings) = fresh().await;
+
+        std::fs::write(
+            settings.config_path(),
+            "share_on_done: true\nsession_memory_ceiling: 8G\n",
+        )
+        .unwrap();
+
+        taken_up(&pool, &settings, "this-device").await.unwrap();
+
+        assert_eq!(share_on_done(&pool).await.unwrap(), Some(true));
+        assert_eq!(
+            stamp_of(&pool, SHARING_ON_DONE).await,
+            Some((0, "this-device".to_owned()))
+        );
+        assert!(settings.config().share_on_done());
+
+        let written = std::fs::read_to_string(settings.config_path()).unwrap();
+        assert!(!written.contains("share_on_done"), "{written}");
+        assert!(written.contains("session_memory_ceiling: 8G"), "{written}");
+
+        std::fs::write(settings.config_path(), "share_on_done: false\n").unwrap();
+        assert!(settings.config().share_on_done());
+
+        let restarted = Settings::in_data_dir(dir.path());
+        restarted.forgetting_share_on_done();
+        taken_up(&pool, &restarted, "this-device").await.unwrap();
+
+        assert!(restarted.config().share_on_done());
+    }
+
+    /// A file that never ticked takes nothing up, and neither does one holding
+    /// the off every form writes on everybody's behalf: there is no record at
+    /// all, so nobody's tick is unticked — and the key is gone from the file
+    /// either way.
+    #[tokio::test]
+    async fn only_a_tick_somebody_made_is_taken_up() {
+        for file in ["", "session_memory_ceiling: 8G\n", "share_on_done: false\n"] {
+            let (_dir, pool, settings) = fresh().await;
+            std::fs::write(settings.config_path(), file).unwrap();
+
+            taken_up(&pool, &settings, "this-device").await.unwrap();
+
+            assert_eq!(stamp_of(&pool, SHARING_ON_DONE).await, None, "{file:?}");
+            assert!(
+                replicated::taken_up_as(&pool, SHARING_TAKEN_UP)
+                    .await
+                    .unwrap()
+            );
+            assert!(!settings.config().share_on_done(), "{file:?}");
+
+            let written = std::fs::read_to_string(settings.config_path()).unwrap();
+            assert!(!written.contains("share_on_done"), "{written}");
+        }
+    }
+
+    /// And the rules the same way: an installation whose file held them starts
+    /// with them out of the database, in the order it held them, and the key
+    /// gone; one written back by hand afterwards is ignored.
+    #[tokio::test]
+    async fn the_rules_in_config_yaml_are_taken_up_and_a_later_key_ignored() {
+        let (dir, pool, settings) = fresh().await;
+
+        std::fs::write(
+            settings.config_path(),
+            "ignored_comments:\n  - author: coderabbitai\n    body: billing\n  - body: '^nit:'\n",
+        )
+        .unwrap();
+
+        taken_up(&pool, &settings, "this-device").await.unwrap();
+
+        assert_eq!(
+            ignored_comments(&pool).await.unwrap(),
+            Some(vec![
+                rule(Some("coderabbitai"), Some("billing")),
+                rule(None, Some("^nit:")),
+            ])
+        );
+        assert_eq!(
+            stamp_of(&pool, THE_IGNORED_COMMENTS).await,
+            Some((0, "this-device".to_owned()))
+        );
+        assert_eq!(settings.config().ignored_comments().len(), 2);
+
+        let written = std::fs::read_to_string(settings.config_path()).unwrap();
+        assert!(!written.contains("ignored_comments"), "{written}");
+
+        std::fs::write(
+            settings.config_path(),
+            "ignored_comments:\n  - author: dependabot\n",
+        )
+        .unwrap();
+        assert_eq!(settings.config().ignored_comments().len(), 2);
+
+        let restarted = Settings::in_data_dir(dir.path());
+        restarted.forgetting_the_ignored_comments();
+        taken_up(&pool, &restarted, "this-device").await.unwrap();
+
+        assert_eq!(restarted.config().ignored_comments().len(), 2);
+    }
+
+    /// A file holding no rule takes nothing up — every rule a file holds is one
+    /// somebody wrote, so the key being empty is the same thing as its never
+    /// having been there.
+    #[tokio::test]
+    async fn a_file_with_no_rules_takes_nothing_up() {
+        for file in ["", "ignored_comments: []\n", "ignored_comments:\n  -\n"] {
+            let (_dir, pool, settings) = fresh().await;
+            std::fs::write(settings.config_path(), file).unwrap();
+
+            taken_up(&pool, &settings, "this-device").await.unwrap();
+
+            assert_eq!(
+                stamp_of(&pool, THE_IGNORED_COMMENTS).await,
+                None,
+                "{file:?}"
+            );
+            assert!(
+                replicated::taken_up_as(&pool, RULES_TAKEN_UP)
+                    .await
+                    .unwrap()
+            );
+            assert!(settings.config().ignored_comments().is_empty(), "{file:?}");
+        }
+    }
+
+    /// Each key is taken up under a marker of its own, so a device upgraded
+    /// through the release that made the strategy a record takes the two
+    /// settings after it up at the next start and leaves the strategy's record
+    /// alone.
+    #[tokio::test]
+    async fn a_key_is_taken_up_without_disturbing_the_ones_before_it() {
+        let (dir, pool, settings) = fresh().await;
+
+        std::fs::write(
+            settings.config_path(),
+            "conflict_resolution: rebase\nshare_on_done: true\n",
+        )
+        .unwrap();
+
+        // The release that made the strategy a record, and nothing after it.
+        resolution_taken_up(&pool, &settings, "this-device")
+            .await
+            .unwrap();
+
+        assert_eq!(records(&pool).await, 1);
+        assert!(
+            !replicated::taken_up_as(&pool, SHARING_TAKEN_UP)
+                .await
+                .unwrap()
+        );
+
+        let stamped = stamp(&pool).await.unwrap();
+
+        // And the one that made the switch one, at the next start of the
+        // server on the same Data Directory.
+        let restarted = Settings::in_data_dir(dir.path());
+        restarted.forgetting_the_conflict_resolution();
+        restarted.forgetting_share_on_done();
+        restarted.forgetting_the_ignored_comments();
+        taken_up(&pool, &restarted, "this-device").await.unwrap();
+
+        assert_eq!(stamp(&pool).await, Some(stamped));
+        assert_eq!(share_on_done(&pool).await.unwrap(), Some(true));
+        assert!(restarted.config().share_on_done());
+        assert_eq!(
+            restarted.config().conflict_resolution(),
+            ConflictResolution::Rebase
+        );
+    }
+
+    /// A save of the switch is a write only where the tick changed: the off
+    /// where there is no record, and the same answer again, each leave the
+    /// stamp as it was — and unticking is a write rather than the record's
+    /// removal.
+    #[tokio::test]
+    async fn a_save_writes_only_a_changed_tick() {
+        let (_dir, pool, settings) = fresh().await;
+
+        assert!(
+            !sharing_saved(&pool, &settings, "this-device", false)
+                .await
+                .unwrap()
+        );
+        assert_eq!(records(&pool).await, 0, "no record made of the default");
+
+        assert!(
+            sharing_saved(&pool, &settings, "this-device", true)
+                .await
+                .unwrap()
+        );
+        let first = stamp_of(&pool, SHARING_ON_DONE).await.unwrap();
+        assert!(settings.config().share_on_done());
+
+        assert!(
+            !sharing_saved(&pool, &settings, "this-device", true)
+                .await
+                .unwrap()
+        );
+        assert_eq!(stamp_of(&pool, SHARING_ON_DONE).await.unwrap(), first);
+
+        assert!(
+            sharing_saved(&pool, &settings, "this-device", false)
+                .await
+                .unwrap()
+        );
+        assert!(!settings.config().share_on_done());
+        assert!(
+            replicated::records::<WorkSettings>(&pool)
+                .await
+                .unwrap()
+                .iter()
+                .all(|record| record.deleted_at.is_none())
+        );
+    }
+
+    /// And a save of the rules only where the list changed — the empty list
+    /// where there is no record being no write, and the last rule taken off
+    /// being the record written empty rather than removed.
+    #[tokio::test]
+    async fn a_save_writes_only_a_changed_list() {
+        let (_dir, pool, settings) = fresh().await;
+
+        assert!(
+            !rules_saved(&pool, &settings, "this-device", &[])
+                .await
+                .unwrap()
+        );
+        assert_eq!(records(&pool).await, 0, "no record made of no rules");
+
+        let written = [rule(Some("coderabbitai"), None)];
+        assert!(
+            rules_saved(&pool, &settings, "this-device", &written)
+                .await
+                .unwrap()
+        );
+        let first = stamp_of(&pool, THE_IGNORED_COMMENTS).await.unwrap();
+        assert_eq!(settings.config().ignored_comments(), &written);
+
+        assert!(
+            !rules_saved(&pool, &settings, "this-device", &written)
+                .await
+                .unwrap()
+        );
+        assert_eq!(stamp_of(&pool, THE_IGNORED_COMMENTS).await.unwrap(), first);
+
+        // The last rule taken off, which is an empty list and not an absence.
+        assert!(
+            rules_saved(&pool, &settings, "this-device", &[])
+                .await
+                .unwrap()
+        );
+        assert_eq!(ignored_comments(&pool).await.unwrap(), Some(Vec::new()));
+        assert!(settings.config().ignored_comments().is_empty());
+        assert!(
+            replicated::records::<WorkSettings>(&pool)
+                .await
+                .unwrap()
+                .iter()
+                .all(|record| record.deleted_at.is_none())
+        );
+    }
+
+    /// A rule constraining nothing is dropped as the record is read, however
+    /// it got in: one matches every comment there is, and the device reading it
+    /// would silence every pull request it has.
+    #[tokio::test]
+    async fn a_rule_constraining_nothing_is_not_read_off_the_record() {
+        let (_dir, pool, settings) = fresh().await;
+
+        replicated::merge::<WorkSettings>(
+            &pool,
+            &[Record {
+                uuid: THE_IGNORED_COMMENTS.to_owned(),
+                updated_at: 10,
+                deleted_at: None,
+                written_by: "far-device".to_owned(),
+                fields: Fields::Known(Setting::IgnoredComments {
+                    rules: vec![IgnoreRule::default(), rule(Some("dependabot"), None)],
+                }),
+            }],
+        )
+        .await
+        .unwrap();
+
+        held(&pool, &settings).await.unwrap();
+
+        assert_eq!(
+            settings.config().ignored_comments(),
+            &[rule(Some("dependabot"), None)]
+        );
+    }
+
+    /// A member's tick and a member's rules merge in and win by their stamps,
+    /// and what this device then holds is what its next wrap-up and its next
+    /// review read.
+    #[tokio::test]
+    async fn a_members_tick_and_rules_win_by_their_stamps() {
+        let (_dir, pool, settings) = fresh().await;
+
+        taken_up(&pool, &settings, "this-device").await.unwrap();
+
+        let arriving = |uuid: &str, updated_at, setting| Record {
+            uuid: uuid.to_owned(),
+            updated_at,
+            deleted_at: None,
+            written_by: "far-device".to_owned(),
+            fields: Fields::Known(setting),
+        };
+
+        let rules = vec![rule(None, Some("billing"))];
+
+        assert!(
+            replicated::merge::<WorkSettings>(
+                &pool,
+                &[
+                    arriving(SHARING_ON_DONE, 10, Setting::ShareOnDone { on: true }),
+                    arriving(
+                        THE_IGNORED_COMMENTS,
+                        10,
+                        Setting::IgnoredComments {
+                            rules: rules.clone(),
+                        },
+                    ),
+                ],
+            )
+            .await
+            .unwrap()
+        );
+        held(&pool, &settings).await.unwrap();
+
+        assert!(settings.config().share_on_done());
+        assert_eq!(settings.config().ignored_comments(), rules.as_slice());
+
+        // An older write of either changes nothing, and the pull is
+        // idempotent.
+        assert!(
+            !replicated::merge::<WorkSettings>(
+                &pool,
+                &[
+                    arriving(SHARING_ON_DONE, 9, Setting::ShareOnDone { on: false }),
+                    arriving(
+                        THE_IGNORED_COMMENTS,
+                        9,
+                        Setting::IgnoredComments { rules: Vec::new() },
+                    ),
+                ],
+            )
+            .await
+            .unwrap()
+        );
+        held(&pool, &settings).await.unwrap();
+
+        assert!(settings.config().share_on_done());
+        assert_eq!(settings.config().ignored_comments(), rules.as_slice());
     }
 
     /// A save is a write only where the pick changed: the merge where there is
@@ -366,14 +1021,14 @@ mod tests {
         let (_dir, pool, settings) = fresh().await;
 
         assert!(
-            !saved(&pool, &settings, "this-device", ConflictResolution::Merge)
+            !resolution_saved(&pool, &settings, "this-device", ConflictResolution::Merge)
                 .await
                 .unwrap()
         );
         assert_eq!(stamp(&pool).await, None, "no record made of the default");
 
         assert!(
-            saved(&pool, &settings, "this-device", ConflictResolution::Rebase)
+            resolution_saved(&pool, &settings, "this-device", ConflictResolution::Rebase)
                 .await
                 .unwrap()
         );
@@ -384,7 +1039,7 @@ mod tests {
         );
 
         assert!(
-            !saved(&pool, &settings, "this-device", ConflictResolution::Rebase)
+            !resolution_saved(&pool, &settings, "this-device", ConflictResolution::Rebase)
                 .await
                 .unwrap()
         );
@@ -393,7 +1048,7 @@ mod tests {
         // And back again, which is a write rather than the record's removal:
         // these records are edited and never removed.
         assert!(
-            saved(&pool, &settings, "this-device", ConflictResolution::Merge)
+            resolution_saved(&pool, &settings, "this-device", ConflictResolution::Merge)
                 .await
                 .unwrap()
         );

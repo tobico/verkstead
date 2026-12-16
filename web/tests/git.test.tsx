@@ -354,7 +354,9 @@ describe("what the press saves", () => {
       tokens: [
         { forge: GITHUB, token: { Set: { token: "ghp_intheenvironment" } } },
       ],
-      share_on_done: TOLD.share_on_done,
+      // And whether Done shares the record to the pull request, left where it is
+      // for that reason again: only the Git pane's own checkbox speaks for it.
+      share_on_done: "Keep",
       // The one thing a save can be refused over, left alone: a wizard turned
       // down over a pattern somebody hand-edited into the file weeks ago would
       // be a wizard nobody could finish.

@@ -3439,7 +3439,7 @@ async fn the_viewers_own_tests_are_fed_from_here() {
             // And the switch on, for that reason again — this is the
             // fixture of a Verkstead that has been told everything, and off is
             // what `settings-unset.json` already carries.
-            "share_on_done": true,
+            "share_on_done": { "Set": { "on": true } },
 
             // And the binds this Verkstead was told about, which come back
             // labelled as the settings' own — the router behind this fixture was

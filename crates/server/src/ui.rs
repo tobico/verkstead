@@ -54,11 +54,11 @@ use verkstead_render::{
     RemoteBanner, RemoteView, RepoChoice, RepoEntry, RepoSwitched, Resolved, Resumed, RoleChoice,
     RuleField, RuleRefused, Running, ServeEdit, ServePress, ServerAttached, ServerField,
     ServerRefused, ServerRemoved, SetReading, SetView, SettingsEdit, SettingsSaved, SettingsView,
-    ShareCommented, SharePublished, SharedCommit, SharedConversation, ShowArchived,
-    ShowingArchived, Standing, SteerCancelled, SteerForm, SteerOpened, SteerPairingView,
-    SteerSaved, SteerSubmission, StoreView, Submitted, Subscribed, Subscription, TakenUp,
-    TargetNamed, TargetRecorded, TerminalOpened, TimelineEvent, TokenEdit, TokenForge, TokenSaved,
-    TransferredTo, Transferring, UnreadableSet, Unsubscribe, UpdateNotice, Verified,
+    ShareCommented, ShareOnDoneEdit, SharePublished, SharedCommit, SharedConversation,
+    ShowArchived, ShowingArchived, Standing, SteerCancelled, SteerForm, SteerOpened,
+    SteerPairingView, SteerSaved, SteerSubmission, StoreView, Submitted, Subscribed, Subscription,
+    TakenUp, TargetNamed, TargetRecorded, TerminalOpened, TimelineEvent, TokenEdit, TokenForge,
+    TokenSaved, TransferredTo, Transferring, UnreadableSet, Unsubscribe, UpdateNotice, Verified,
 };
 use verkstead_schema::{ApiError, Nudge, Response};
 
@@ -7105,20 +7105,18 @@ async fn save_settings(
         // turned the rules away would leave the human working out which half of
         // the page they are looking at.
         let (rules, refused) = match &edit.ignored_comments {
-            // Whatever is written down, carried through untouched — a pattern
-            // that will not compile included. The reading half keeps one of
-            // those and this half is not entitled to drop it: a save about the
-            // build cache has no business quietly rewriting a rule, and no
-            // business being refused over one either.
-            IgnoredCommentsEdit::Keep => {
-                (settings.config().ignored_comments().to_vec(), Vec::new())
-            }
+            // Nothing at all, which is what leaves the record exactly where it
+            // is — a pattern that will not compile included. The reading half
+            // keeps one of those and this half is not entitled to drop it: a
+            // save about the build cache has no business quietly rewriting a
+            // rule, and no business being refused over one either.
+            IgnoredCommentsEdit::Keep => (None, Vec::new()),
 
             IgnoredCommentsEdit::Set { rules } => {
                 let rules: Vec<_> = rules.iter().map(as_stored).collect();
                 let refused = refusals(&rules);
 
-                (rules, refused)
+                (Some(rules), refused)
             }
         };
 
@@ -7256,9 +7254,9 @@ async fn save_settings(
                 // it is a record's, written below — see
                 // [`crate::settings::Settings::save_config`].
                 settings.config().conflict_resolution(),
-                // And whether Done shares the record to the pull request, which is
-                // a switch: two answers, and the save says which of them this is.
-                edit.share_on_done,
+                // And the switch beside it, which the file never holds either:
+                // it is a record's, written below.
+                settings.config().share_on_done(),
                 // And the binds as values too: what is sent is what the file holds
                 // afterwards, so a row taken off the page is a row taken out of the
                 // file. Only the settings' own — the installation's are the unit's
@@ -7272,9 +7270,10 @@ async fn save_settings(
                 // sends an empty one, which takes a key out of a file where it reached no
                 // session anyway — see [`crate::settings::Config::session_memory_ceiling`].
                 Some(edit.session_memory_ceiling),
-                // And the rules, decided above: either what was already written down
-                // or the whole list the page sent, in the order it sent it.
-                rules,
+                // And the rules, which the file never holds: they are one
+                // record, written below — the list decided above is what goes
+                // into it.
+                settings.config().ignored_comments().to_vec(),
                 // And the declared servers, which the file never holds: they are
                 // records, written below — see
                 // [`crate::settings::Settings::save_config`].
@@ -7419,11 +7418,39 @@ async fn save_settings(
         let resolution_moved = match edit.conflict_resolution {
             ConflictResolutionEdit::Keep => false,
             ConflictResolutionEdit::Set { resolution } => runtime
-                .block_on(crate::replicating::work_settings::saved(
+                .block_on(crate::replicating::work_settings::resolution_saved(
                     &pool,
                     &settings,
                     &device,
                     stored(resolution),
+                ))
+                .map_err(std::io::Error::other)?,
+        };
+
+        // And whether Done shares the record, the same way: the Git pane's
+        // checkbox is the only form that speaks for the switch, and every
+        // other sends `Keep` so that a save made from a page drawn before
+        // another device's tick never unticks it (ADR-0033).
+        let sharing_moved = match edit.share_on_done {
+            ShareOnDoneEdit::Keep => false,
+            ShareOnDoneEdit::Set { on } => runtime
+                .block_on(crate::replicating::work_settings::sharing_saved(
+                    &pool, &settings, &device, on,
+                ))
+                .map_err(std::io::Error::other)?,
+        };
+
+        // And the comments a review never addresses, the same way again: the
+        // whole list as the Git pane's rows drew it, which is why a row taken
+        // off is a rule taken out of the record — and an empty list is the
+        // last rule removed rather than the record withdrawn. Every refusal
+        // the list could earn was earned above, before a byte of either file
+        // was written.
+        let rules_moved = match &rules {
+            None => false,
+            Some(rules) => runtime
+                .block_on(crate::replicating::work_settings::rules_saved(
+                    &pool, &settings, &device, rules,
                 ))
                 .map_err(std::io::Error::other)?,
         };
@@ -7474,14 +7501,14 @@ async fn save_settings(
             },
             trying,
             instructions_moved,
-            resolution_moved,
+            resolution_moved || sharing_moved || rules_moved,
             servers_moved,
         ))
     })
     .await;
 
     match saved {
-        Ok(Ok((mut saved, trying, instructions_moved, resolution_moved, servers_moved))) => {
+        Ok(Ok((mut saved, trying, instructions_moved, work_settings_moved, servers_moved))) => {
             // After the writing and never before it — see [`crate::mcp`]: a URL
             // is typed once beside a token that will not be shown again, and a
             // server that could not be reached this minute is still a
@@ -7502,10 +7529,12 @@ async fn save_settings(
                 state.nudges.announce(Nudge::Instructions);
             }
 
-            // And where it moved how a conflict is resolved, for the same
-            // reason: a pick made here is what every member's next pull of the
-            // work settings is to find (ADR-0033).
-            if resolution_moved {
+            // And where it moved a work setting, for the same reason: a pick,
+            // a tick or a rule made here is what every member's next pull of
+            // the work settings is to find (ADR-0033). One Nudge for the kind
+            // rather than one per setting — what a member does on hearing it
+            // is pull the table.
+            if work_settings_moved {
                 state.nudges.announce(Nudge::WorkSettings);
             }
 
