@@ -55,7 +55,6 @@ import {
   heldAtOnce,
   heldAuthor,
   heldCeiling,
-  heldCleanup,
   heldPaths,
 } from "./held";
 import styles from "./AtOnce.module.css";
@@ -156,8 +155,11 @@ export function AtOncePane(props: {
     // blank token field read as *clear this* is exactly what `Keep` is
     // here to stop.
     tokens: [],
-    // And what becomes of an archived Conversation — see [`heldCleanup`].
-    cleanup: heldCleanup(told()),
+    // And what becomes of an archived Conversation, left where it is: both
+    // steps are one record for the whole cluster, and a form that sent the rows
+    // it last read could write them back over days typed on another device —
+    // see [`CleanupEdit`].
+    cleanup: "Keep",
     // And how a conflict is resolved, left where it is: it is one record for
     // the whole cluster, and a form that sent the word it last read could
     // write it back over a pick made on another device — see

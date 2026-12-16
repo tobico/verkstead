@@ -362,10 +362,7 @@ describe("what the press saves", () => {
       // be a wizard nobody could finish.
       ignored_comments: "Keep",
       mcp_servers: "Keep",
-      cleanup: {
-        trim: { enabled: true, days: "5" },
-        delete: { enabled: true, days: "90" },
-      },
+      cleanup: "Keep",
       // And how much Verkstead runs at once, as the strings a form holds, with
       // the tick they stand under where the read left it — see [`heldAtOnce`].
       at_once: {

@@ -1192,7 +1192,14 @@ branch: string,
 detaching: boolean, };
 
 /**
- * And the Cleanup as the human has just set it.
+ * What is to become of the Cleanup on a save — see
+ * [`SettingsEdit::cleanup`].
+ */
+export type CleanupEdit = "Keep" | { "Set": { cleanup: CleanupRows, } };
+
+/**
+ * And the Cleanup as the human has just set it: both rows together, which is
+ * what one save of it is.
  *
  * The days are a string because that is what a form holds, and an empty one is
  * *no duration configured* rather than a duration of nothing — which is what
@@ -1200,7 +1207,7 @@ detaching: boolean, };
  * is not a whole number of days: the page sends what was typed, and nothing
  * here is refused over it.
  */
-export type CleanupEdit = { trim: CleanupStepEdit, delete: CleanupStepEdit, };
+export type CleanupRows = { trim: CleanupStepEdit, delete: CleanupStepEdit, };
 
 /**
  * One row of it: the switch, and the days as they were typed.
@@ -7328,9 +7335,20 @@ export type SettingsEdit = { git_author: Author,
  */
 tokens: Array<ForgeTokenEdit>, 
 /**
- * And what the Cleanup is to do after an archiving, as values for that
- * reason again: two switches and two durations, and a save says where each
- * of them is to stand.
+ * And what is to become of the Cleanup, an action for the reason the
+ * strategy below it is one (ADR-0033): the two steps are one record for
+ * the whole cluster, the newest write winning, so a section that rode them
+ * along as values would write back whatever its page last read — over days
+ * typed or a switch flipped on another device since. Only the Cleanup
+ * pane's own two presses speak for them, and every other form sends
+ * `Keep`.
+ *
+ * Both rows where it is sent, because they are one pane and one save:
+ * a step's days mean nothing without whether that step is on.
+ *
+ * Nothing about them can be turned down: two switches have two answers
+ * apiece, and a duration that is not a whole number of days is the default
+ * asked for back rather than a refusal.
  */
 cleanup: CleanupEdit, 
 /**

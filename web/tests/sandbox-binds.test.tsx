@@ -95,12 +95,9 @@ const REST = {
   // form does says anything about them — see [`IgnoredCommentsEdit`].
   ignored_comments: "Keep",
   mcp_servers: "Keep",
-  // And the Cleanup as the read left it, each duration as the string a form
-  // holds — see [`heldCleanup`].
-  cleanup: {
-    trim: { enabled: true, days: "5" },
-    delete: { enabled: true, days: "90" },
-  },
+  // And the Cleanup left where it is: both steps are one record for the whole
+  // cluster, so only the Cleanup pane's own presses speak for them.
+  cleanup: "Keep",
   // And how much Verkstead runs at once, as the strings a form holds, with
   // the tick they stand under where the read left it — see [`heldAtOnce`].
   at_once: {
@@ -711,13 +708,11 @@ describe("on a member's tab", () => {
         // And whether Done shares the record to the pull request, left where it is
         // for that reason again: only the Git pane's own checkbox speaks for it.
         share_on_done: "Keep",
-        // And its Cleanup, its at-once numbers and its ceiling as that member
-        // holds them, which is nothing typed into any of them: a figure echoed
-        // from this device's file would be a choice nobody made over there.
-        cleanup: {
-          trim: { enabled: true, days: "" },
-          delete: { enabled: false, days: "" },
-        },
+        // And its at-once numbers and its ceiling as that member holds them,
+        // which is nothing typed into any of them: a figure echoed from this
+        // device's file would be a choice nobody made over there. The Cleanup
+        // is the cluster's rather than that member's, and left where it is.
+        cleanup: "Keep",
         at_once: {
           roadmap_stages: "",
           conversations: "",

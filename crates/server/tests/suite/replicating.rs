@@ -321,10 +321,7 @@ impl Verkstead {
                         "email": email,
                     },
                     "tokens": [],
-                    "cleanup": {
-                        "trim": { "enabled": true, "days": "" },
-                        "delete": { "enabled": false, "days": "" },
-                    },
+                    "cleanup": "Keep",
                     "at_once": {
                         "roadmap_stages": "",
                         "conversations": "",
@@ -416,10 +413,7 @@ impl Verkstead {
                 &serde_json::json!({
                     "git_author": { "display_name": "", "name": "", "email": "" },
                     "tokens": [],
-                    "cleanup": {
-                        "trim": { "enabled": true, "days": "" },
-                        "delete": { "enabled": false, "days": "" },
-                    },
+                    "cleanup": "Keep",
                     "at_once": {
                         "roadmap_stages": "",
                         "conversations": "",
@@ -454,10 +448,7 @@ impl Verkstead {
                 &serde_json::json!({
                     "git_author": { "display_name": "", "name": "", "email": "" },
                     "tokens": [],
-                    "cleanup": {
-                        "trim": { "enabled": true, "days": "" },
-                        "delete": { "enabled": false, "days": "" },
-                    },
+                    "cleanup": "Keep",
                     "at_once": {
                         "roadmap_stages": "",
                         "conversations": "",
@@ -509,6 +500,22 @@ impl Verkstead {
         assert!(status.is_success(), "writing the rules: {status} {said}");
     }
 
+    /// And what becomes of an archived Conversation, set the way the Cleanup
+    /// pane's two presses set it: both rows at once, each a switch and the days
+    /// as they were typed.
+    async fn sets_cleanup(&self, trim: (bool, &str), delete: (bool, &str)) {
+        let (status, said) = self
+            .saves_settings(serde_json::json!({
+                "cleanup": { "Set": { "cleanup": {
+                    "trim": { "enabled": trim.0, "days": trim.1 },
+                    "delete": { "enabled": delete.0, "days": delete.1 },
+                } } },
+            }))
+            .await;
+
+        assert!(status.is_success(), "setting the Cleanup: {status} {said}");
+    }
+
     /// A settings save with `owned` over everything a page that drew nothing
     /// sends — which is every work setting as `Keep`, so that what a test
     /// names is the only thing its save speaks for.
@@ -516,10 +523,7 @@ impl Verkstead {
         let mut edit = serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
             "tokens": [],
-            "cleanup": {
-                "trim": { "enabled": true, "days": "" },
-                "delete": { "enabled": false, "days": "" },
-            },
+            "cleanup": "Keep",
             "at_once": {
                 "roadmap_stages": "",
                 "conversations": "",
@@ -590,10 +594,7 @@ impl Verkstead {
                 &serde_json::json!({
                     "git_author": { "display_name": "", "name": "", "email": "" },
                     "tokens": [],
-                    "cleanup": {
-                        "trim": { "enabled": true, "days": "" },
-                        "delete": { "enabled": false, "days": "" },
-                    },
+                    "cleanup": "Keep",
                     "at_once": {
                         "roadmap_stages": "",
                         "conversations": "",
@@ -798,6 +799,37 @@ impl Verkstead {
         waited.unwrap_or_else(|_| {
             panic!(
                 "the ignored comments never said {wanted:?}: they said {:?}",
+                said()
+            )
+        });
+    }
+
+    /// And what the next sweep here does to an archived Conversation — what
+    /// the sweep reads, see `Settings::config` — once it is `trim` and
+    /// `delete`, each a switch and a number of days, or a panic saying what it
+    /// was.
+    async fn cleanup_saying(&self, trim: (bool, u32), delete: (bool, u32)) {
+        let said = || {
+            let config = self.settings().config();
+            let cleanup = config.cleanup();
+
+            (
+                (cleanup.trims(), cleanup.trim_after()),
+                (cleanup.deletes(), cleanup.delete_after()),
+            )
+        };
+
+        let waited = tokio::time::timeout(WAITING, async {
+            while said() != (trim, delete) {
+                tokio::time::sleep(LOOKING).await;
+            }
+        })
+        .await;
+
+        waited.unwrap_or_else(|_| {
+            panic!(
+                "the Cleanup never said {:?}: it said {:?}",
+                (trim, delete),
                 said()
             )
         });
@@ -2051,6 +2083,60 @@ async fn a_device_upgraded_with_no_strategy_wipes_nobodys() {
     }
 }
 
+/// And two devices upgraded, one whose `config.yaml` held a Cleanup block and
+/// one whose held none: both sweep that way, whichever was upgraded last. A
+/// file that held no block takes nothing up, and so does one saying only what
+/// the defaults say, so the later device wipes nobody's days.
+#[tokio::test]
+async fn a_device_upgraded_with_no_cleanup_wipes_nobodys() {
+    for set_first in [true, false] {
+        let set = tempfile::tempdir().unwrap();
+        std::fs::write(
+            set.path().join("config.yaml"),
+            "cleanup:\n  trim:\n    enabled: true\n    days: 7\n  delete:\n    enabled: true\n    \
+             days: 60\n",
+        )
+        .unwrap();
+
+        // The other device's file, holding the block the pane wrote on its
+        // behalf rather than one anybody chose.
+        let unset = tempfile::tempdir().unwrap();
+        std::fs::write(
+            unset.path().join("config.yaml"),
+            "cleanup:\n  trim:\n    enabled: true\n  delete:\n    enabled: false\n",
+        )
+        .unwrap();
+
+        let (a, b) = match set_first {
+            true => {
+                let a = Verkstead::standing(A, set).await;
+                (a, Verkstead::standing(B, unset).await)
+            }
+            false => {
+                let b = Verkstead::standing(B, unset).await;
+                (Verkstead::standing(A, set).await, b)
+            }
+        };
+
+        assert_eq!(
+            b.stamp_of(replicating::work_settings::THE_CLEANUP).await,
+            None,
+            "nothing taken up of a block saying only what the defaults say"
+        );
+
+        linked(&a, &b).await;
+        let _b_holding = b.holding();
+
+        // A pull of each other's on the membership moving, which a running
+        // server makes when a device is linked.
+        a.nudges.announce(Nudge::Devices);
+        b.nudges.announce(Nudge::Devices);
+
+        a.cleanup_saying((true, 7), (true, 60)).await;
+        b.cleanup_saying((true, 7), (true, 60)).await;
+    }
+}
+
 /// The tick made on A is what B's next wrap-up shares on Done; and with B
 /// switched off while A unticks, after B's start pull.
 #[tokio::test]
@@ -2116,6 +2202,45 @@ async fn a_rule_written_on_one_device_is_ignored_on_the_others() {
     );
 }
 
+/// And the days and switches set on A are what B's sweep works to, so that one
+/// archived Conversation is not trimmed on one device and kept on another —
+/// and B's own pane draws them on its next read.
+#[tokio::test]
+async fn a_cleanup_set_on_one_device_is_the_sweep_on_the_others() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _a_holding = a.holding();
+    let _b_holding = b.holding();
+
+    a.sets_cleanup((true, "7"), (true, "60")).await;
+    b.cleanup_saying((true, 7), (true, 60)).await;
+
+    let drawn = reading::<verkstead_render::SettingsView>(&b.workbench, "/api/ui/settings").await;
+    assert_eq!(drawn.cleanup.trim.days, 7);
+    assert!(drawn.cleanup.trim.days_configured);
+    assert!(drawn.cleanup.delete.enabled);
+    assert_eq!(drawn.cleanup.delete.days, 60);
+
+    // And a switch flipped on B reaches A, the pane on each device drawing the
+    // one block.
+    b.sets_cleanup((false, "7"), (true, "60")).await;
+    a.cleanup_saying((false, 7), (true, 60)).await;
+
+    // Both steps put back where nothing said would have them is the record
+    // written again rather than removed, so A hears it as a block and not as an
+    // absence.
+    b.sets_cleanup((true, ""), (false, "")).await;
+    a.cleanup_saying((true, 3), (false, 30)).await;
+
+    assert!(
+        a.stamp_of(replicating::work_settings::THE_CLEANUP)
+            .await
+            .is_some(),
+        "the record stands, put back rather than removed"
+    );
+}
+
 /// And the kind is served to a member on the records route like every kind
 /// beside it: a record per setting, each under the uuid that setting is kept
 /// under, carrying what somebody chose.
@@ -2126,12 +2251,13 @@ async fn the_work_settings_are_served_to_a_member() {
     a.picks_resolution("Rebase").await;
     a.ticks_sharing(true).await;
     a.writes_rules(&[("coderabbitai", "billing")]).await;
+    a.sets_cleanup((false, "5"), (true, "90")).await;
 
     let said: serde_json::Value =
         reading(&a.over_the_link, "/api/peer/v1/records/work_settings").await;
     let records: Vec<serde_json::Value> = serde_json::from_value(said.clone()).unwrap();
 
-    assert_eq!(records.len(), 3, "{said}");
+    assert_eq!(records.len(), 4, "{said}");
 
     let setting = |uuid: &str| {
         records
@@ -2158,10 +2284,17 @@ async fn the_work_settings_are_served_to_a_member() {
     assert_eq!(rules["fields"]["setting"], "ignored_comments");
     assert_eq!(rules["fields"]["rules"][0]["author"], "coderabbitai");
     assert_eq!(rules["fields"]["rules"][0]["body"], "billing");
+
+    let cleanup = setting(replicating::work_settings::THE_CLEANUP);
+    assert_eq!(cleanup["fields"]["setting"], "cleanup");
+    assert_eq!(cleanup["fields"]["cleanup"]["trim"]["enabled"], false);
+    assert_eq!(cleanup["fields"]["cleanup"]["trim"]["days"], 5);
+    assert_eq!(cleanup["fields"]["cleanup"]["delete"]["enabled"], true);
+    assert_eq!(cleanup["fields"]["cleanup"]["delete"]["days"], 90);
 }
 
 /// A settings save about another section, which sends `Keep` for every work
-/// setting, leaves all three records as they were, their stamps unmoved; and
+/// setting, leaves all four records as they were, their stamps unmoved; and
 /// so does each control's own save of what its record already holds.
 #[tokio::test]
 async fn a_save_about_another_section_leaves_the_work_settings_stamps() {
@@ -2170,6 +2303,7 @@ async fn a_save_about_another_section_leaves_the_work_settings_stamps() {
     a.picks_resolution("Rebase").await;
     a.ticks_sharing(true).await;
     a.writes_rules(&[("coderabbitai", "billing")]).await;
+    a.sets_cleanup((false, "5"), (true, "90")).await;
 
     let stamps = async || {
         (
@@ -2180,6 +2314,9 @@ async fn a_save_about_another_section_leaves_the_work_settings_stamps() {
             a.stamp_of(replicating::work_settings::THE_IGNORED_COMMENTS)
                 .await
                 .expect("a rule was written"),
+            a.stamp_of(replicating::work_settings::THE_CLEANUP)
+                .await
+                .expect("a Cleanup was written"),
         )
     };
 
@@ -2191,12 +2328,14 @@ async fn a_save_about_another_section_leaves_the_work_settings_stamps() {
     a.resolution_saying("Rebase").await;
     a.sharing_saying(true).await;
     a.rules_saying(&[("coderabbitai", "billing")]).await;
+    a.cleanup_saying((false, 5), (true, 90)).await;
 
     // And a control that saved what its record already says is no write
     // either: one request saves the whole page, and nothing of it changed.
     a.picks_resolution("Rebase").await;
     a.ticks_sharing(true).await;
     a.writes_rules(&[("coderabbitai", "billing")]).await;
+    a.sets_cleanup((false, "5"), (true, "90")).await;
     assert_eq!(stamps().await, stamped);
 }
 
@@ -2214,29 +2353,35 @@ async fn a_stale_page_saving_another_section_keeps_the_newer_work_settings() {
     b.picks_resolution("Rebase").await;
     b.ticks_sharing(true).await;
     b.writes_rules(&[("dependabot", "")]).await;
+    b.sets_cleanup((true, "7"), (false, "")).await;
     a.resolution_saying("Rebase").await;
     a.sharing_saying(true).await;
     a.rules_saying(&[("dependabot", "")]).await;
+    a.cleanup_saying((true, 7), (false, 30)).await;
 
     // A's own saves, which B's page was drawn before.
     a.picks_resolution("Merge").await;
     a.ticks_sharing(false).await;
     a.writes_rules(&[("coderabbitai", "billing")]).await;
+    a.sets_cleanup((false, "5"), (true, "90")).await;
     b.resolution_saying("Merge").await;
     b.sharing_saying(false).await;
     b.rules_saying(&[("coderabbitai", "billing")]).await;
+    b.cleanup_saying((false, 5), (true, 90)).await;
 
-    // B's Git section, which sends `Keep` whatever word, tick and list its page
-    // last drew.
+    // B's Git section, which sends `Keep` whatever word, tick, list and block
+    // its page last drew.
     b.saves_author(WORK, "Ada Lovelace", "ada@work.example")
         .await;
 
     b.resolution_saying("Merge").await;
     b.sharing_saying(false).await;
     b.rules_saying(&[("coderabbitai", "billing")]).await;
+    b.cleanup_saying((false, 5), (true, 90)).await;
     a.resolution_saying("Merge").await;
     a.sharing_saying(false).await;
     a.rules_saying(&[("coderabbitai", "billing")]).await;
+    a.cleanup_saying((false, 5), (true, 90)).await;
 }
 
 /// A server declared on A is on B's Attach menu — the settings read both

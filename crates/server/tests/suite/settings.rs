@@ -250,19 +250,15 @@ async fn clear_token(app: &Router) -> SettingsSaved {
     .await
 }
 
-/// The Cleanup as a save that is not about it sends it: both rows where nobody
-/// has put them, which is the trim on and the delete off, with neither duration
-/// typed.
+/// The Cleanup as a save that is not about it sends it: nothing at all, which
+/// is what leaves the record exactly where it is.
 ///
-/// One request writes the whole of `config.yaml`, so every save carries every
-/// section — the viewer's own sections do the same thing with what the last read
-/// told them, and these tests are about the other settings rather than about
-/// this one.
+/// Both steps are one Replicated record for the whole cluster, so only the
+/// Cleanup pane's own two presses speak for them — a section that sent the rows
+/// its page last read could write them back over days typed on another device
+/// since (ADR-0033).
 fn cleanup_unset() -> serde_json::Value {
-    serde_json::json!({
-        "trim": { "enabled": true, "days": "" },
-        "delete": { "enabled": false, "days": "" },
-    })
+    serde_json::json!("Keep")
 }
 
 /// And how much Verkstead runs at once as a save that is not about it sends it:
@@ -317,10 +313,10 @@ async fn save_cleanup(app: &Router, trim: (bool, &str), delete: (bool, &str)) ->
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
             "tokens": [],
-            "cleanup": {
+            "cleanup": { "Set": { "cleanup": {
                 "trim": { "enabled": trim.0, "days": trim.1 },
                 "delete": { "enabled": delete.0, "days": delete.1 },
-            },
+            } } },
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
             "share_on_done": "Keep",
@@ -1463,7 +1459,7 @@ async fn a_cleanup_nobody_has_configured_trims_and_never_deletes() {
     assert!(!cleanup.delete.days_configured);
 }
 
-/// And what a save of it says: the two rows go into the file the sweep reads,
+/// And what a save of it says: the two rows go into the record the sweep reads,
 /// and come back off it — including from a router started afresh on the same
 /// directory, which is what a restart is.
 #[tokio::test]
@@ -1479,11 +1475,12 @@ async fn the_cleanup_switches_and_durations_go_in_and_come_back() {
     assert_eq!(saved.settings.cleanup.delete.days, 90);
     assert!(saved.settings.cleanup.delete.days_configured);
 
-    // In the file the sweep reads, rather than only in the answer.
+    // In the database rather than in `config.yaml`: the block is one record for
+    // the whole cluster now, and the file holds no key for it at all.
     let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
     assert!(
-        written.contains("cleanup:") && written.contains("days: 90"),
-        "the switches and the durations are in config.yaml: {written}"
+        !written.contains("cleanup"),
+        "the Cleanup is a record rather than a key: {written}"
     );
 
     let read_back = settings(&app).await.cleanup;
@@ -1531,26 +1528,24 @@ async fn a_cleanup_duration_cleared_is_the_default_again() {
     assert!(!saved.settings.cleanup.delete.days_configured);
 }
 
-/// A save from another section carries the Cleanup as it stands, and that is
-/// what leaves it alone: one request writes the whole of `config.yaml`, so a
-/// section saying nothing about a setting would be a section that unset it.
+/// A save from another section says nothing about the Cleanup, and that is what
+/// leaves it alone: both steps are one record for the whole cluster, so a
+/// section that sent the rows its page last read could write them back over days
+/// typed on another device since.
 #[tokio::test]
-async fn a_save_carrying_the_cleanup_as_it_stands_leaves_it() {
+async fn a_save_from_another_section_says_nothing_about_the_cleanup() {
     let (_dir, app) = app().await;
 
     save_cleanup(&app, (false, "5"), (true, "90")).await;
 
-    // The Language support section's own save, which is about a size and carries
-    // the Cleanup exactly as the page last read it.
+    // The Language support section's own save, which is about a size and says
+    // nothing about the Cleanup at all.
     let saved = save(
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
             "tokens": [],
-            "cleanup": {
-                "trim": { "enabled": false, "days": "5" },
-                "delete": { "enabled": true, "days": "90" },
-            },
+            "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
             "conflict_resolution": "Keep",
             "share_on_done": "Keep",

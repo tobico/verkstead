@@ -56,7 +56,6 @@ import {
   heldAtOnce,
   heldAuthor,
   heldCeiling,
-  heldCleanup,
   heldPaths,
 } from "./held";
 import styles from "./PathEditor.module.css";
@@ -156,8 +155,11 @@ export function useWritingPaths() {
         // business with any of it.
         git_author: heldAuthor(standing),
         tokens: [],
-        // And what becomes of an archived Conversation — see [`heldCleanup`].
-        cleanup: heldCleanup(standing),
+        // And what becomes of an archived Conversation, left where it is: both
+        // steps are one record for the whole cluster, and a form that sent the
+        // rows it last read could write them back over days typed on another
+        // device — see [`CleanupEdit`].
+        cleanup: "Keep",
         // And how much Verkstead runs at once, likewise — see [`heldAtOnce`].
         at_once: heldAtOnce(standing),
         // And how a conflict is resolved, left where it is: it is one record

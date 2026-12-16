@@ -421,10 +421,7 @@ describe("changing the numbers", () => {
         ignored_comments: "Keep",
         mcp_servers: "Keep",
         instructions: "Keep",
-        cleanup: {
-          trim: { enabled: true, days: "5" },
-          delete: { enabled: true, days: "90" },
-        },
+        cleanup: "Keep",
         // And how a conflict is resolved, left where it is: it is one record for
         // the whole cluster, so only the Git pane's select speaks for it.
         conflict_resolution: "Keep",
@@ -640,13 +637,11 @@ describe("on a member's tab", () => {
         // And how a conflict is resolved left where it is, the hop or no hop: it
         // is one record for the whole cluster, so no tab speaks for it.
         conflict_resolution: "Keep",
-        // And its ceiling and its Cleanup as that member holds them, which is
-        // nothing typed into either.
+        // And its ceiling as that member holds it, which is nothing typed into
+        // it. The Cleanup is the cluster's rather than that member's, and left
+        // where it is.
         session_memory_ceiling: "",
-        cleanup: {
-          trim: { enabled: true, days: "" },
-          delete: { enabled: false, days: "" },
-        },
+        cleanup: "Keep",
         // And the records as actions still, the hop or no hop: the text every
         // session is given is one record for the whole cluster rather than a
         // key of anybody's file.

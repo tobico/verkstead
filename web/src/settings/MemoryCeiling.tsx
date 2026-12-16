@@ -62,7 +62,6 @@ import { keyOf, useDevice } from "../reaching";
 import {
   heldAtOnce,
   heldAuthor,
-  heldCleanup,
   heldPaths,
 } from "./held";
 import { useSettings } from "./PathEditor";
@@ -143,7 +142,11 @@ export function MemoryCeiling(): JSX.Element {
     // token field read as *clear this* is exactly what an empty list is here
     // to stop: a token is a Forge's now, and none named is none written.
     tokens: [],
-    cleanup: heldCleanup(told()),
+    // And what becomes of an archived Conversation, left where it is: both
+    // steps are one record for the whole cluster, and a form that sent the rows
+    // it last read could write them back over days typed on another device —
+    // see [`CleanupEdit`].
+    cleanup: "Keep",
     at_once: heldAtOnce(told()),
     // And how a conflict is resolved, left where it is: it is one record for
     // the whole cluster, and a form that sent the word it last read could

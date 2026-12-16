@@ -6,10 +6,14 @@
 //! **One kind, a record per setting**, and which setting a record is, is its
 //! uuid: a fixed constant per key, the same on every device, the way the
 //! Instructions' one record is — see [`THE_CONFLICT_RESOLUTION`], the first of
-//! them, [`SHARING_ON_DONE`] and [`THE_IGNORED_COMMENTS`]. One record per
-//! setting rather than one for all of them, so that a pick made on one device
-//! and a save made on another at the same moment lose nothing of each other:
-//! the merge is per record, and two settings are two records.
+//! them, [`SHARING_ON_DONE`], [`THE_IGNORED_COMMENTS`] and [`THE_CLEANUP`]. One
+//! record per setting rather than one for all of them, so that a pick made on
+//! one device and a save made on another at the same moment lose nothing of
+//! each other: the merge is per record, and two settings are two records.
+//!
+//! **A setting is what one pane saves**, which is why the Cleanup's two steps
+//! are one record rather than two: they are one pane, one form and one save,
+//! and a step's days mean nothing without whether that step is on.
 //!
 //! **And no record of this kind is ever removed.** Every one of these settings
 //! is *edited*: a strategy picked back to the merge, a switch unticked and the
@@ -47,7 +51,7 @@
 //! **Held in memory for the settings**, as the Instructions are and for their
 //! reason: a session's git and a sandbox are composed on blocking threads from
 //! the files alone, so every write here and every merge hands the value on to
-//! [`Settings::holding_conflict_resolution`] and the two beside it. From then
+//! [`Settings::holding_conflict_resolution`] and the three beside it. From then
 //! on nothing else has to be taught: every reader of a setting goes through
 //! [`Settings::config`], which lays the records over the file.
 
@@ -60,7 +64,7 @@ use verkstead_schema::Nudge;
 use super::Replicating;
 use crate::AppState;
 use crate::relaying::Read;
-use crate::settings::{IgnoreRule, Settings};
+use crate::settings::{Cleanup, IgnoreRule, Settings};
 use crate::store::ConflictResolution;
 use crate::store::replicated::{self, Kind, Written};
 
@@ -102,6 +106,12 @@ pub const SHARING_ON_DONE: &str = "3e8d0b27-6c94-4a1f-b5d2-9f30c7e84a16";
 /// halves of a list.
 pub const THE_IGNORED_COMMENTS: &str = "7a2b5f14-8e60-4d93-a1c7-0b46d9f2583e";
 
+/// And the one what becomes of an archived Conversation is kept under — both
+/// steps in the one record, which is what makes a sweep on every device work to
+/// the same answer: they are one pane and one save, and a step's days mean
+/// nothing without whether that step is on.
+pub const THE_CLEANUP: &str = "5c9e4d83-1f27-42ab-b0e6-8d73a1c54b29";
+
 /// What a record of this kind holds besides its own stamps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -134,6 +144,11 @@ pub enum Setting {
     /// they are read back in — the whole list, which is what one record of it
     /// means.
     IgnoredComments { rules: Vec<IgnoreRule> },
+
+    /// And what becomes of an archived Conversation: the trim that takes its
+    /// bulk and the delete that takes the whole of it, both steps together,
+    /// which is what one record of it means.
+    Cleanup { cleanup: Cleanup },
 }
 
 /// How a conflict is resolved as the record says it, or `None` where there is
@@ -191,6 +206,22 @@ pub async fn ignored_comments(pool: &SqlitePool) -> Result<Option<Vec<IgnoreRule
     })
 }
 
+/// And what becomes of an archived Conversation as the record says it, or
+/// `None` where there is no record — which is nobody of the cluster having
+/// chosen either step, and so the trim at three days and no delete that
+/// [`crate::settings::Cleanup`] falls back to.
+///
+/// A record this release cannot place is `None` too, and that is the safe half
+/// here as well: a device that cannot read the block trims what nobody opens
+/// twice and deletes nothing, rather than forgetting a Conversation on the word
+/// of a record it cannot read.
+pub async fn cleanup(pool: &SqlitePool) -> Result<Option<Cleanup>> {
+    Ok(match setting_at(pool, THE_CLEANUP).await? {
+        Some(Setting::Cleanup { cleanup }) => Some(cleanup),
+        _ => None,
+    })
+}
+
 /// The setting the live record `uuid` holds, where there is one this release
 /// can place.
 async fn setting_at(pool: &SqlitePool, uuid: &str) -> Result<Option<Setting>> {
@@ -214,6 +245,9 @@ const SHARING_TAKEN_UP: &str = "work_settings.share_on_done";
 /// And the ignore rules'.
 const RULES_TAKEN_UP: &str = "work_settings.ignored_comments";
 
+/// And the Cleanup's.
+const CLEANUP_TAKEN_UP: &str = "work_settings.cleanup";
+
 /// Take each of the work settings up out of `config.yaml` into the table,
 /// where it has not been already, and hold the records' values for the
 /// settings either way.
@@ -229,6 +263,7 @@ pub async fn taken_up(pool: &SqlitePool, settings: &Settings, device: &str) -> R
     resolution_taken_up(pool, settings, device).await?;
     sharing_taken_up(pool, settings, device).await?;
     rules_taken_up(pool, settings, device).await?;
+    cleanup_taken_up(pool, settings, device).await?;
 
     held(pool, settings).await
 }
@@ -368,12 +403,63 @@ async fn rules_taken_up(pool: &SqlitePool, settings: &Settings, device: &str) ->
     Ok(())
 }
 
+/// And what becomes of an archived Conversation, out of `cleanup:` — the whole
+/// block, both steps together.
+///
+/// The pane writes both steps' switches on every save whether or not anybody
+/// touched them, so what says a block was nobody's choice here is its saying
+/// only what the defaults say: the trim on, the delete off and neither duration
+/// typed — see [`Cleanup::says_only_the_defaults`]. The block is written down
+/// with both switches spelled out, which is what makes two blocks that say the
+/// same thing one value — see [`Cleanup::as_a_record_holds_it`].
+async fn cleanup_taken_up(pool: &SqlitePool, settings: &Settings, device: &str) -> Result<()> {
+    if settings.holds_cleanup() || replicated::taken_up_as(pool, CLEANUP_TAKEN_UP).await? {
+        return Ok(());
+    }
+
+    let settings_ = settings.clone();
+    let read = tokio::task::spawn_blocking(move || settings_.cleanup_as_written()).await?;
+
+    let Some((written, annex)) = read else {
+        return Ok(());
+    };
+
+    let kept = match annex {
+        false if !written.says_only_the_defaults() => vec![(
+            THE_CLEANUP.to_owned(),
+            Fields::Known(Setting::Cleanup {
+                cleanup: written.as_a_record_holds_it(),
+            }),
+        )],
+        _ => Vec::new(),
+    };
+
+    replicated::take_up_as_the_oldest_as::<WorkSettings>(pool, device, CLEANUP_TAKEN_UP, &kept)
+        .await
+        .context("taking the Cleanup up out of config.yaml")?;
+
+    if !kept.is_empty() {
+        tracing::info!(
+            "what becomes of an archived conversation is a record in the database now, out of \
+             config.yaml"
+        );
+    }
+
+    let settings = settings.clone();
+    tokio::task::spawn_blocking(move || settings.dropping_the_cleanup())
+        .await?
+        .context("taking the `cleanup:` block out of config.yaml")?;
+
+    Ok(())
+}
+
 /// Hand each record's value on to the settings, which is what every reader of
 /// a setting reads it out of.
 pub async fn held(pool: &SqlitePool, settings: &Settings) -> Result<()> {
     settings.holding_conflict_resolution(conflict_resolution(pool).await?);
     settings.holding_share_on_done(share_on_done(pool).await?.unwrap_or(false));
     settings.holding_ignored_comments(ignored_comments(pool).await?.unwrap_or_default());
+    settings.holding_cleanup(cleanup(pool).await?.unwrap_or_default());
 
     Ok(())
 }
@@ -477,6 +563,41 @@ pub async fn rules_saved(
     .await
 }
 
+/// And write `set` as what becomes of an archived Conversation, the whole block
+/// as the pane drew it — **only where it differs from the record's**, again for
+/// [`resolution_saved`]'s reason. `true` where it was written.
+///
+/// A block saying only what the defaults say where there is no record is no
+/// write, for the reason an unticked switch is none: the pane writes both
+/// switches whether or not anybody touched them, so that block is what a
+/// Verkstead nobody has set the Cleanup on looks like, and the record's absence
+/// is what says so. The same block where there *is* a record is the human having
+/// put both steps back, which is the record written again rather than removed.
+pub async fn cleanup_saved(
+    pool: &SqlitePool,
+    settings: &Settings,
+    device: &str,
+    set: &Cleanup,
+) -> Result<bool> {
+    taken_up(pool, settings, device).await?;
+
+    let set = set.as_a_record_holds_it();
+    let standing = cleanup(pool).await?;
+
+    if standing.as_ref() == Some(&set) || (standing.is_none() && set.says_only_the_defaults()) {
+        return Ok(false);
+    }
+
+    written_as(
+        pool,
+        settings,
+        device,
+        THE_CLEANUP,
+        Setting::Cleanup { cleanup: set },
+    )
+    .await
+}
+
 /// One setting written down under its own uuid, and held for the files after
 /// it — never as a removal, whatever the value is: see this module's own
 /// documentation.
@@ -498,6 +619,7 @@ async fn written_as(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::CleanupStep;
     use crate::store::replicated::Record;
 
     /// A database and settings files in one fresh Data Directory.
@@ -540,6 +662,15 @@ mod tests {
     /// A rule as the settings write one.
     fn rule(author: Option<&str>, body: Option<&str>) -> IgnoreRule {
         IgnoreRule::of(author.map(str::to_owned), body.map(str::to_owned))
+    }
+
+    /// And a Cleanup as the pane sends one: both switches written down, each
+    /// duration as it was typed.
+    fn cleanup_of(trim: (bool, &str), delete: (bool, &str)) -> Cleanup {
+        Cleanup::of(
+            CleanupStep::of(trim.0, Some(trim.1.to_owned())),
+            CleanupStep::of(delete.0, Some(delete.1.to_owned())),
+        )
     }
 
     /// An installation whose `config.yaml` named a strategy starts with that
@@ -630,7 +761,8 @@ mod tests {
         std::fs::write(
             settings.config_path(),
             "conflict_resolution: rebase\nshare_on_done: true\nignored_comments:\n  - author: \
-             coderabbitai\nkept_by:\n  device: a\n  fingerprint: f\n",
+             coderabbitai\ncleanup:\n  trim:\n    enabled: false\n  delete:\n    enabled: \
+             true\n    days: 90\nkept_by:\n  device: a\n  fingerprint: f\n",
         )
         .unwrap();
 
@@ -643,11 +775,14 @@ mod tests {
         );
         assert!(!settings.config().share_on_done());
         assert!(settings.config().ignored_comments().is_empty());
+        assert!(settings.config().cleanup().trims());
+        assert!(!settings.config().cleanup().deletes());
 
         let written = std::fs::read_to_string(settings.config_path()).unwrap();
         assert!(!written.contains("conflict_resolution"), "{written}");
         assert!(!written.contains("share_on_done"), "{written}");
         assert!(!written.contains("ignored_comments"), "{written}");
+        assert!(!written.contains("cleanup"), "{written}");
         assert!(written.contains("kept_by"), "{written}");
     }
 
@@ -783,6 +918,95 @@ mod tests {
         }
     }
 
+    /// And the Cleanup the same way: an installation whose file held a block
+    /// starts with both steps out of the database, the block gone from the
+    /// file, and one written back by hand afterwards ignored.
+    #[tokio::test]
+    async fn the_cleanup_in_config_yaml_is_taken_up_and_a_later_block_ignored() {
+        let (dir, pool, settings) = fresh().await;
+
+        std::fs::write(
+            settings.config_path(),
+            "cleanup:\n  trim:\n    enabled: false\n    days: 5\n  delete:\n    enabled: true\n    \
+             days: 90\nsession_memory_ceiling: 8G\n",
+        )
+        .unwrap();
+
+        taken_up(&pool, &settings, "this-device").await.unwrap();
+
+        assert_eq!(
+            cleanup(&pool).await.unwrap(),
+            Some(cleanup_of((false, "5"), (true, "90")))
+        );
+        assert_eq!(
+            stamp_of(&pool, THE_CLEANUP).await,
+            Some((0, "this-device".to_owned()))
+        );
+        assert!(!settings.config().cleanup().trims());
+        assert_eq!(settings.config().cleanup().trim_after(), 5);
+        assert!(settings.config().cleanup().deletes());
+        assert_eq!(settings.config().cleanup().delete_after(), 90);
+
+        // The block gone from the file rather than written back empty, which
+        // the next start would read as a block still there.
+        let written = std::fs::read_to_string(settings.config_path()).unwrap();
+        assert!(!written.contains("cleanup"), "{written}");
+        assert!(written.contains("session_memory_ceiling: 8G"), "{written}");
+
+        std::fs::write(
+            settings.config_path(),
+            "cleanup:\n  trim:\n    enabled: true\n    days: 1\n",
+        )
+        .unwrap();
+        assert_eq!(settings.config().cleanup().trim_after(), 5);
+
+        let restarted = Settings::in_data_dir(dir.path());
+        restarted.forgetting_the_cleanup();
+        taken_up(&pool, &restarted, "this-device").await.unwrap();
+
+        assert_eq!(restarted.config().cleanup().trim_after(), 5);
+        assert!(restarted.config().cleanup().deletes());
+    }
+
+    /// A file that never held the block takes nothing up, and neither does one
+    /// saying only what the defaults say — the pane writes both switches on
+    /// everybody's behalf, so that block is nobody's choice. Either way the key
+    /// is gone from the file rather than left as an empty mapping.
+    ///
+    /// Bar a bare `cleanup:` line, which is the one shape nothing writes and
+    /// nothing drops: a reader cannot tell it from no key at all, and it says
+    /// exactly what no key says.
+    #[tokio::test]
+    async fn only_a_cleanup_somebody_set_is_taken_up() {
+        for file in [
+            "",
+            "session_memory_ceiling: 8G\n",
+            "cleanup:\n",
+            "cleanup:\n  trim:\n    enabled: true\n  delete:\n    enabled: false\n",
+        ] {
+            let (_dir, pool, settings) = fresh().await;
+            std::fs::write(settings.config_path(), file).unwrap();
+
+            taken_up(&pool, &settings, "this-device").await.unwrap();
+
+            assert_eq!(stamp_of(&pool, THE_CLEANUP).await, None, "{file:?}");
+            assert!(
+                replicated::taken_up_as(&pool, CLEANUP_TAKEN_UP)
+                    .await
+                    .unwrap()
+            );
+            assert!(settings.config().cleanup().trims(), "{file:?}");
+            assert_eq!(settings.config().cleanup().trim_after(), 3, "{file:?}");
+            assert!(!settings.config().cleanup().deletes(), "{file:?}");
+
+            let written = std::fs::read_to_string(settings.config_path()).unwrap();
+            assert!(
+                !written.contains("cleanup") || written == "cleanup:\n",
+                "{written}"
+            );
+        }
+    }
+
     /// Each key is taken up under a marker of its own, so a device upgraded
     /// through the release that made the strategy a record takes the two
     /// settings after it up at the next start and leaves the strategy's record
@@ -793,7 +1017,8 @@ mod tests {
 
         std::fs::write(
             settings.config_path(),
-            "conflict_resolution: rebase\nshare_on_done: true\n",
+            "conflict_resolution: rebase\nshare_on_done: true\ncleanup:\n  delete:\n    enabled: \
+             true\n    days: 90\n",
         )
         .unwrap();
 
@@ -811,21 +1036,49 @@ mod tests {
 
         let stamped = stamp(&pool).await.unwrap();
 
-        // And the one that made the switch one, at the next start of the
-        // server on the same Data Directory.
+        // And the one that made the switch and the rules records, at the next
+        // start of the server on the same Data Directory — the Cleanup still
+        // being a key of the file at that release.
         let restarted = Settings::in_data_dir(dir.path());
         restarted.forgetting_the_conflict_resolution();
         restarted.forgetting_share_on_done();
         restarted.forgetting_the_ignored_comments();
-        taken_up(&pool, &restarted, "this-device").await.unwrap();
+        sharing_taken_up(&pool, &restarted, "this-device")
+            .await
+            .unwrap();
+        rules_taken_up(&pool, &restarted, "this-device")
+            .await
+            .unwrap();
+
+        assert_eq!(stamp(&pool).await, Some(stamped.clone()));
+        assert_eq!(share_on_done(&pool).await.unwrap(), Some(true));
+        assert!(
+            !replicated::taken_up_as(&pool, CLEANUP_TAKEN_UP)
+                .await
+                .unwrap()
+        );
+
+        let ticked = stamp_of(&pool, SHARING_ON_DONE).await.unwrap();
+
+        // And this one, which made the Cleanup a record, at the start after
+        // that: the two records already written are left exactly where they
+        // are.
+        let again = Settings::in_data_dir(dir.path());
+        again.forgetting_the_conflict_resolution();
+        again.forgetting_share_on_done();
+        again.forgetting_the_ignored_comments();
+        again.forgetting_the_cleanup();
+        taken_up(&pool, &again, "this-device").await.unwrap();
 
         assert_eq!(stamp(&pool).await, Some(stamped));
-        assert_eq!(share_on_done(&pool).await.unwrap(), Some(true));
-        assert!(restarted.config().share_on_done());
+        assert_eq!(stamp_of(&pool, SHARING_ON_DONE).await, Some(ticked));
+        assert!(again.config().share_on_done());
         assert_eq!(
-            restarted.config().conflict_resolution(),
+            again.config().conflict_resolution(),
             ConflictResolution::Rebase
         );
+        assert!(again.config().cleanup().deletes());
+        assert_eq!(again.config().cleanup().delete_after(), 90);
     }
 
     /// A save of the switch is a write only where the tick changed: the off
@@ -918,6 +1171,112 @@ mod tests {
                 .iter()
                 .all(|record| record.deleted_at.is_none())
         );
+    }
+
+    /// And a save of the Cleanup only where the block changed — the block
+    /// saying only what the defaults say where there is no record being no
+    /// write, and both steps put back being the record written again rather
+    /// than removed.
+    #[tokio::test]
+    async fn a_save_writes_only_a_changed_cleanup() {
+        let (_dir, pool, settings) = fresh().await;
+
+        assert!(
+            !cleanup_saved(
+                &pool,
+                &settings,
+                "this-device",
+                &cleanup_of((true, ""), (false, "")),
+            )
+            .await
+            .unwrap()
+        );
+        assert_eq!(records(&pool).await, 0, "no record made of the defaults");
+
+        let written = cleanup_of((false, "5"), (true, "90"));
+        assert!(
+            cleanup_saved(&pool, &settings, "this-device", &written)
+                .await
+                .unwrap()
+        );
+        let first = stamp_of(&pool, THE_CLEANUP).await.unwrap();
+        assert!(!settings.config().cleanup().trims());
+        assert_eq!(settings.config().cleanup().delete_after(), 90);
+
+        assert!(
+            !cleanup_saved(&pool, &settings, "this-device", &written)
+                .await
+                .unwrap()
+        );
+        assert_eq!(stamp_of(&pool, THE_CLEANUP).await.unwrap(), first);
+
+        // Both steps put back where nothing said would have them, which is a
+        // write rather than the record's removal.
+        assert!(
+            cleanup_saved(
+                &pool,
+                &settings,
+                "this-device",
+                &cleanup_of((true, ""), (false, "")),
+            )
+            .await
+            .unwrap()
+        );
+        assert!(settings.config().cleanup().trims());
+        assert_eq!(settings.config().cleanup().trim_after(), 3);
+        assert!(!settings.config().cleanup().deletes());
+        assert!(
+            replicated::records::<WorkSettings>(&pool)
+                .await
+                .unwrap()
+                .iter()
+                .all(|record| record.deleted_at.is_none())
+        );
+    }
+
+    /// A member's Cleanup merges in and wins by its stamp, and what this device
+    /// then holds is what its next sweep works to.
+    #[tokio::test]
+    async fn a_members_cleanup_wins_by_its_stamp_and_the_sweep_follows() {
+        let (_dir, pool, settings) = fresh().await;
+
+        taken_up(&pool, &settings, "this-device").await.unwrap();
+
+        let arriving = |updated_at, cleanup| Record {
+            uuid: THE_CLEANUP.to_owned(),
+            updated_at,
+            deleted_at: None,
+            written_by: "far-device".to_owned(),
+            fields: Fields::Known(Setting::Cleanup { cleanup }),
+        };
+
+        assert!(
+            replicated::merge::<WorkSettings>(
+                &pool,
+                &[arriving(10, cleanup_of((true, "7"), (true, "60")))],
+            )
+            .await
+            .unwrap()
+        );
+        held(&pool, &settings).await.unwrap();
+
+        assert_eq!(settings.config().cleanup().trim_after(), 7);
+        assert!(settings.config().cleanup().deletes());
+        assert_eq!(settings.config().cleanup().delete_after(), 60);
+
+        // An older write changes nothing, and the pull is idempotent.
+        assert!(
+            !replicated::merge::<WorkSettings>(
+                &pool,
+                &[arriving(9, cleanup_of((false, "1"), (false, "")))],
+            )
+            .await
+            .unwrap()
+        );
+        held(&pool, &settings).await.unwrap();
+
+        assert_eq!(settings.config().cleanup().trim_after(), 7);
+        assert!(settings.config().cleanup().deletes());
     }
 
     /// A rule constraining nothing is dropped as the record is read, however

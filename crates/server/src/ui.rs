@@ -36,29 +36,30 @@ use tokio_util::io::ReaderStream;
 use verkstead_render::{
     AdditionMade, AdditionRemoved, Adopted, AnswerAttached, AnswerAttachmentRemoved, AppControl,
     AskingDevice, AtOnceView, Attached, AttachmentRemoved, Author, AuthorEdit, AuthorEdited,
-    AuthorSaved, BaseBranchChoice, BranchRename, BriefEdit, CheckRollup, CleanupStepView,
-    CleanupView, ClonableRepo, Cloning, CommentedOn, CompanionAdded, CompanionBaseRecorded,
-    CompanionBranchRenamed, CompanionModeChoice, CompanionModeChosen, CompanionRemoved,
-    CompanionView, CompileCaching, ComponentsView, Confirming, ConflictResolution,
-    ConflictResolutionEdit, ConversationArchived, ConversationClosed, ConversationEntry,
-    ConversationMove, ConversationSteered, ConversationStopped, ConversationUnarchived,
-    ConversationView, Creation, Cursor, DevicesView, DiskUse, DroppedRow, Eviction, FileDeleted,
-    FileDeleting, FileListsView, FileMade, FileMaking, FileReading, FileRenamed, FileRenaming,
-    FileRootsView, FileStatusView, FileWrite, FileWritten, FolderListing, ForgeToken,
-    ForgeTokenEdit, ForgeVerified, GrillingStarted, HeaderEdit, IgnoreRule, IgnoredCommentsEdit,
-    InstallPress, InstructionsEdit, LanguageCleared, LanguageView, Locked, McpHeader, McpServer,
-    McpServerEdit, McpServersEdit, MemoryCeilingView, Merging, MissedOut, NewAdoption, NewAnnex,
-    NewCompanion, NewConversation, NewJoin, NewRank, OfferedPack, OpenTerminal, PackAttached,
-    PackRemoved, PairingView, Parked, PendingSteerView, Permitting, Picking, ProcessChoice,
-    ProcessEntry, ProcessPicked, ProfileEdit, ProfileEntry, ProvidedProcess, PushKey, Registration,
-    RemoteBanner, RemoteView, RepoChoice, RepoEntry, RepoSwitched, Resolved, Resumed, RoleChoice,
-    RuleField, RuleRefused, Running, ServeEdit, ServePress, ServerAttached, ServerField,
-    ServerRefused, ServerRemoved, SetReading, SetView, SettingsEdit, SettingsSaved, SettingsView,
-    ShareCommented, ShareOnDoneEdit, SharePublished, SharedCommit, SharedConversation,
-    ShowArchived, ShowingArchived, Standing, SteerCancelled, SteerForm, SteerOpened,
-    SteerPairingView, SteerSaved, SteerSubmission, StoreView, Submitted, Subscribed, Subscription,
-    TakenUp, TargetNamed, TargetRecorded, TerminalOpened, TimelineEvent, TokenEdit, TokenForge,
-    TokenSaved, TransferredTo, Transferring, UnreadableSet, Unsubscribe, UpdateNotice, Verified,
+    AuthorSaved, BaseBranchChoice, BranchRename, BriefEdit, CheckRollup, CleanupEdit,
+    CleanupStepView, CleanupView, ClonableRepo, Cloning, CommentedOn, CompanionAdded,
+    CompanionBaseRecorded, CompanionBranchRenamed, CompanionModeChoice, CompanionModeChosen,
+    CompanionRemoved, CompanionView, CompileCaching, ComponentsView, Confirming,
+    ConflictResolution, ConflictResolutionEdit, ConversationArchived, ConversationClosed,
+    ConversationEntry, ConversationMove, ConversationSteered, ConversationStopped,
+    ConversationUnarchived, ConversationView, Creation, Cursor, DevicesView, DiskUse, DroppedRow,
+    Eviction, FileDeleted, FileDeleting, FileListsView, FileMade, FileMaking, FileReading,
+    FileRenamed, FileRenaming, FileRootsView, FileStatusView, FileWrite, FileWritten,
+    FolderListing, ForgeToken, ForgeTokenEdit, ForgeVerified, GrillingStarted, HeaderEdit,
+    IgnoreRule, IgnoredCommentsEdit, InstallPress, InstructionsEdit, LanguageCleared, LanguageView,
+    Locked, McpHeader, McpServer, McpServerEdit, McpServersEdit, MemoryCeilingView, Merging,
+    MissedOut, NewAdoption, NewAnnex, NewCompanion, NewConversation, NewJoin, NewRank, OfferedPack,
+    OpenTerminal, PackAttached, PackRemoved, PairingView, Parked, PendingSteerView, Permitting,
+    Picking, ProcessChoice, ProcessEntry, ProcessPicked, ProfileEdit, ProfileEntry,
+    ProvidedProcess, PushKey, Registration, RemoteBanner, RemoteView, RepoChoice, RepoEntry,
+    RepoSwitched, Resolved, Resumed, RoleChoice, RuleField, RuleRefused, Running, ServeEdit,
+    ServePress, ServerAttached, ServerField, ServerRefused, ServerRemoved, SetReading, SetView,
+    SettingsEdit, SettingsSaved, SettingsView, ShareCommented, ShareOnDoneEdit, SharePublished,
+    SharedCommit, SharedConversation, ShowArchived, ShowingArchived, Standing, SteerCancelled,
+    SteerForm, SteerOpened, SteerPairingView, SteerSaved, SteerSubmission, StoreView, Submitted,
+    Subscribed, Subscription, TakenUp, TargetNamed, TargetRecorded, TerminalOpened, TimelineEvent,
+    TokenEdit, TokenForge, TokenSaved, TransferredTo, Transferring, UnreadableSet, Unsubscribe,
+    UpdateNotice, Verified,
 };
 use verkstead_schema::{ApiError, Nudge, Response};
 
@@ -7222,15 +7223,10 @@ async fn save_settings(
         settings.save_config(
             &Config::of(
                 author.clone(),
-                // And the Cleanup's two rows, each a switch and a duration as it
-                // was typed — an empty field is the default asked for back, and so
-                // is anything that is not a whole number of days. Nothing here is
-                // refused, a delete sooner than the trim included: the two clocks
-                // run from the archiving independently.
-                Cleanup::of(
-                    CleanupStep::of(edit.cleanup.trim.enabled, Some(edit.cleanup.trim.days)),
-                    CleanupStep::of(edit.cleanup.delete.enabled, Some(edit.cleanup.delete.days)),
-                ),
+                // And what becomes of an archived Conversation, which the file
+                // never holds: it is a record's, written below — see
+                // [`crate::settings::Settings::save_config`].
+                settings.config().cleanup().clone(),
                 // And how much Verkstead runs at once, as the two numbers were
                 // typed: an empty field is the default asked for back, and so is
                 // anything that is not a whole number of places. The page refuses
@@ -7455,6 +7451,28 @@ async fn save_settings(
                 .map_err(std::io::Error::other)?,
         };
 
+        // And what becomes of an archived Conversation, the same way again:
+        // both rows as the Cleanup pane drew them, that pane's two presses
+        // being the only forms that speak for them, so a save made from a page
+        // drawn before another device's did never writes the old days or the
+        // old switches back (ADR-0033). Nothing here is refused, a delete
+        // sooner than the trim included: the two clocks run from the archiving
+        // independently.
+        let cleanup_moved = match &edit.cleanup {
+            CleanupEdit::Keep => false,
+            CleanupEdit::Set { cleanup } => runtime
+                .block_on(crate::replicating::work_settings::cleanup_saved(
+                    &pool,
+                    &settings,
+                    &device,
+                    &Cleanup::of(
+                        CleanupStep::of(cleanup.trim.enabled, Some(cleanup.trim.days.clone())),
+                        CleanupStep::of(cleanup.delete.enabled, Some(cleanup.delete.days.clone())),
+                    ),
+                ))
+                .map_err(std::io::Error::other)?,
+        };
+
         // And the declarations this save wrote down, each with the header values
         // just written beside it — which is what is spoken to below. Read back
         // off the two files rather than built out of what came in, the way the
@@ -7501,7 +7519,7 @@ async fn save_settings(
             },
             trying,
             instructions_moved,
-            resolution_moved || sharing_moved || rules_moved,
+            resolution_moved || sharing_moved || rules_moved || cleanup_moved,
             servers_moved,
         ))
     })

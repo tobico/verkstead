@@ -61,7 +61,7 @@ import { Check, Nested } from "../Check";
 import { PaneSticky } from "../Panes";
 import { loadSettings, saveSettings } from "../api/client";
 import type {
-  CleanupEdit,
+  CleanupRows,
   CleanupStepView,
   CleanupView,
   SettingsSaved,
@@ -197,7 +197,7 @@ export function CleanupPane(props: {
   /// The two rows as they stand on the page, typed durations and all, which is
   /// what a duration's own Save sends: one request writes the whole of
   /// `config.yaml`, so the row this press is not about rides along as it is.
-  const rows = (): CleanupEdit => ({
+  const rows = (): CleanupRows => ({
     trim: { enabled: cleanup()?.trim.enabled ?? true, days: trimDays() },
     delete: { enabled: cleanup()?.delete.enabled ?? false, days: deleteDays() },
   });
@@ -209,7 +209,7 @@ export function CleanupPane(props: {
   /// and so whether the fields should let go of it and follow the server again.
   /// A tick's save carries the durations as they stand on the server, so it
   /// commits nothing anybody typed and leaves the boxes alone.
-  type Asked = { edit: CleanupEdit; committed: boolean };
+  type Asked = { edit: CleanupRows; committed: boolean };
 
   const save = useMutation(() => ({
     mutationFn: ({ edit }: Asked) => {
@@ -221,7 +221,10 @@ export function CleanupPane(props: {
         // blank token field read as *clear this* is exactly what `Keep` is
         // here to stop.
         tokens: [],
-        cleanup: edit,
+        // Both rows, which is what one save of them is: they are one record for
+        // the whole cluster, and this pane is the only form that speaks for it
+        // — see [`CleanupEdit`].
+        cleanup: { Set: { cleanup: edit } },
         // And how much Verkstead runs at once — see [`heldAtOnce`].
         at_once: heldAtOnce(told()),
         // And how a conflict is resolved, left where it is: it is one record
@@ -229,8 +232,6 @@ export function CleanupPane(props: {
         // could write it back over a pick made on another device — see
         // [`ConflictResolutionEdit`].
         conflict_resolution: "Keep",
-        // And whether Done shares the record to the pull request, as it
-        // stands, for the reason the values above it are sent.
         // And whether Done shares the record to the pull request, left where
         // it is for that reason again: a form that sent the tick it last read
         // could untick one made on another device — see [`ShareOnDoneEdit`].
@@ -275,7 +276,7 @@ export function CleanupPane(props: {
   /// A box ticked, which saves itself: the row it is on takes the new answer,
   /// the other rides along as it stands, and both durations go as the server
   /// last gave them — see this module's header.
-  const flip = (which: keyof CleanupEdit, enabled: boolean) => {
+  const flip = (which: keyof CleanupRows, enabled: boolean) => {
     const standing = heldCleanup(told());
 
     save.mutate({

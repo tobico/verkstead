@@ -115,14 +115,6 @@ const PATHS = {
 /// `config.yaml`, so a figure left out would be a figure cleared.
 const CEILING = { session_memory_ceiling: "20G" };
 
-/// And the Cleanup as a save puts it back: the switches where the read left
-/// them, and each duration as the string a form holds. Carried by every
-/// section for the reason the paths are — see [`heldCleanup`].
-const CLEANUP = {
-  trim: { enabled: true, days: "5" },
-  delete: { enabled: true, days: "90" },
-};
-
 /// And how much Verkstead runs at once as a save puts it back: both numbers as
 /// the strings a form holds and the tick they stand under where the read left
 /// it, carried by every section for that reason again — see [`heldAtOnce`].
@@ -558,7 +550,7 @@ describe("saving", () => {
         // form does says anything about them — see [`IgnoredCommentsEdit`].
         ignored_comments: "Keep",
         mcp_servers: "Keep",
-        cleanup: CLEANUP,
+        cleanup: "Keep",
         at_once: AT_ONCE,
         conflict_resolution: "Keep",
         // And whether Done shares the record to the pull request, left where it is
@@ -860,7 +852,7 @@ describe("replacing and clearing the token", () => {
         // form does says anything about them — see [`IgnoredCommentsEdit`].
         ignored_comments: "Keep",
         mcp_servers: "Keep",
-        cleanup: CLEANUP,
+        cleanup: "Keep",
         at_once: AT_ONCE,
         conflict_resolution: "Keep",
         // And whether Done shares the record to the pull request, left where it is
@@ -1321,7 +1313,7 @@ describe("sharing on Done", () => {
         // And everything else in the file as it stands, because one request
         // writes the whole of it — the resolution aside, which the select
         // beside this checkbox owns and which a tick says nothing about.
-        cleanup: CLEANUP,
+        cleanup: "Keep",
         at_once: AT_ONCE,
         conflict_resolution: "Keep",
         ...PATHS,
@@ -1445,7 +1437,7 @@ describe("how a conflict is resolved", () => {
         // And whether Done shares the record to the pull request, left where it is
         // for that reason again: only the Git pane's own checkbox speaks for it.
         share_on_done: "Keep",
-        cleanup: CLEANUP,
+        cleanup: "Keep",
         at_once: AT_ONCE,
         ...PATHS,
         ...CEILING,

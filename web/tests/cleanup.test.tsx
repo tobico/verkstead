@@ -397,9 +397,13 @@ describe("changing the cleanup", () => {
       expect(sent(fetching)).toEqual({
         ...REST,
         cleanup: {
-          trim: { enabled: false, days: "5" },
-          // The row this press was not about, exactly as the read left it.
-          delete: { enabled: true, days: "90" },
+          Set: {
+            cleanup: {
+              trim: { enabled: false, days: "5" },
+              // The row this press was not about, exactly as the read left it.
+              delete: { enabled: true, days: "90" },
+            },
+          },
         },
       }),
     );
@@ -430,10 +434,14 @@ describe("changing the cleanup", () => {
       expect(sent(fetching)).toEqual({
         ...REST,
         cleanup: {
-          // Five, which is what the server holds — not the `1` sitting unsaved
-          // in the box.
-          trim: { enabled: true, days: "5" },
-          delete: { enabled: false, days: "90" },
+          Set: {
+            cleanup: {
+              // Five, which is what the server holds — not the `1` sitting
+              // unsaved in the box.
+              trim: { enabled: true, days: "5" },
+              delete: { enabled: false, days: "90" },
+            },
+          },
         },
       }),
     );
@@ -456,7 +464,8 @@ describe("changing the cleanup", () => {
 
     await waitFor(() =>
       expect(
-        (sent(fetching) as { cleanup: { delete: unknown } }).cleanup.delete,
+        (sent(fetching) as { cleanup: { Set: { cleanup: { delete: unknown } } } })
+          .cleanup.Set.cleanup.delete,
       ).toEqual({ enabled: true, days: "" }),
     );
 
@@ -484,8 +493,12 @@ describe("changing the cleanup", () => {
       expect(sent(fetching)).toEqual({
         ...REST,
         cleanup: {
-          trim: { enabled: true, days: "2" },
-          delete: { enabled: true, days: "90" },
+          Set: {
+            cleanup: {
+              trim: { enabled: true, days: "2" },
+              delete: { enabled: true, days: "90" },
+            },
+          },
         },
       }),
     );
@@ -506,8 +519,11 @@ describe("changing the cleanup", () => {
 
     await waitFor(() =>
       expect(
-        (sent(fetching) as { cleanup: { trim: { days: string } } }).cleanup.trim
-          .days,
+        (
+          sent(fetching) as {
+            cleanup: { Set: { cleanup: { trim: { days: string } } } };
+          }
+        ).cleanup.Set.cleanup.trim.days,
       ).toBe(""),
     );
 
@@ -531,8 +547,11 @@ describe("changing the cleanup", () => {
 
     await waitFor(() =>
       expect(
-        (sent(fetching) as { cleanup: { delete: { days: string } } }).cleanup
-          .delete.days,
+        (
+          sent(fetching) as {
+            cleanup: { Set: { cleanup: { delete: { days: string } } } };
+          }
+        ).cleanup.Set.cleanup.delete.days,
       ).toBe("2"),
     );
 

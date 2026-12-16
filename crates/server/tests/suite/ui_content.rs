@@ -3409,10 +3409,10 @@ async fn the_viewers_own_tests_are_fed_from_here() {
             // this is the fixture of a Verkstead that has been told everything,
             // and `settings-unset.json` is the one holding the defaults the page
             // draws as placeholders.
-            "cleanup": {
+            "cleanup": { "Set": { "cleanup": {
                 "trim": { "enabled": true, "days": "5" },
                 "delete": { "enabled": true, "days": "90" },
-            },
+            } } },
             // And both limits somebody typed, for the reason the size above is
             // typed: this is the fixture of a Verkstead that has been told
             // everything, and `settings-unset.json` is the one holding the

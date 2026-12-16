@@ -51,7 +51,6 @@ import {
   heldAtOnce,
   heldAuthor,
   heldCeiling,
-  heldCleanup,
   heldPaths,
 } from "./held";
 import styles from "./Instructions.module.css";
@@ -152,8 +151,11 @@ export function InstructionsPane(props: {
         // blank token field read as *clear this* is exactly what `Keep` is
         // here to stop.
         tokens: [],
-        // And what becomes of an archived Conversation — see [`heldCleanup`].
-        cleanup: heldCleanup(told()),
+        // And what becomes of an archived Conversation, left where it is: both
+        // steps are one record for the whole cluster, and a form that sent the
+        // rows it last read could write them back over days typed on another
+        // device — see [`CleanupEdit`].
+        cleanup: "Keep",
         // And how much Verkstead runs at once, likewise — see [`heldAtOnce`].
         at_once: heldAtOnce(told()),
         // And how a conflict is resolved, left where it is: it is one record

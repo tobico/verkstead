@@ -65,10 +65,9 @@ const REST = {
   // The rules ride along as an action rather than a value: nothing this pane
   // does says anything about them — see [`IgnoredCommentsEdit`].
   ignored_comments: "Keep",
-  cleanup: {
-    trim: { enabled: true, days: "5" },
-    delete: { enabled: true, days: "90" },
-  },
+  // And the Cleanup left where it is: both steps are one record for the whole
+  // cluster, so only the Cleanup pane's own presses speak for them.
+  cleanup: "Keep",
   // And how much Verkstead runs at once, as the strings a form holds, with
   // the tick they stand under where the read left it — see [`heldAtOnce`].
   at_once: {
@@ -381,10 +380,6 @@ describe("the pane", () => {
         // The read this pane sent from is the one nobody has been to, so what
         // rides along is that file rather than the told one.
         git_author: UNSET.git_author,
-        cleanup: {
-          trim: { enabled: true, days: "" },
-          delete: { enabled: false, days: "" },
-        },
         at_once: {
           roadmap_stages: "",
           conversations: "",

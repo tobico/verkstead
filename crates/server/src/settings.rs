@@ -39,13 +39,6 @@
 //!     label: conda
 //!     env:
 //!       CONDA_PKGS_DIRS: "{stores}/conda"
-//! cleanup:
-//!   trim:
-//!     enabled: true
-//!     days: 3
-//!   delete:
-//!     enabled: false
-//!     days: 30
 //! at_once:
 //!   roadmap_stages: 3
 //!   conversations: 4
@@ -98,14 +91,15 @@
 //!
 //! **Nor are the work settings**, each a **Replicated record** of its own
 //! (ADR-0033): how a conflict is resolved, whether Done shares the record to
-//! the pull request, and the comments a review never addresses. Each key is
-//! taken up once and dropped the same way, under a marker of its own, and a
-//! key written back by hand is ignored — see
-//! [`crate::replicating::work_settings`],
+//! the pull request, the comments a review never addresses, and what becomes of
+//! an archived Conversation. Each key is taken up once and dropped the same
+//! way, under a marker of its own, and a key written back by hand is ignored —
+//! see [`crate::replicating::work_settings`],
 //! [`Settings::holding_conflict_resolution`],
-//! [`Settings::holding_share_on_done`] and
-//! [`Settings::holding_ignored_comments`]. What stays in this file is what is
-//! about this machine rather than about the work.
+//! [`Settings::holding_share_on_done`],
+//! [`Settings::holding_ignored_comments`] and [`Settings::holding_cleanup`].
+//! What stays in this file is what is about this machine rather than about the
+//! work.
 //!
 //! **Nothing here is ever an error.** A file that is not there, one that is
 //! empty, and one nothing can parse all come back as nothing configured: the
@@ -137,9 +131,10 @@
 //! from the settings page carries what it said into the map and leaves the key
 //! out of the file — see [`RustBuildCache`].
 //!
-//! `cleanup` is written that way as well, and it is the one section here whose
-//! two halves fall back the two different ways: the trim is on at three days
-//! with nothing said, because what it takes is what nobody opens twice, and the
+//! `cleanup` is read that way too — and it is **read and never written**, the
+//! whole block being a record now — and it is the one section here whose two
+//! halves fall back the two different ways: the trim is on at three days with
+//! nothing said, because what it takes is what nobody opens twice, and the
 //! delete is off at thirty, because it is the one thing in Verkstead that
 //! forgets — see [`Cleanup`], and [`crate::cleanup`] for the sweep that reads
 //! it on every pass.
@@ -304,6 +299,16 @@ struct Held {
     /// And whether the log has been told about an `ignored_comments:` key
     /// nothing reads any more.
     ignoring_rules_said: AtomicBool,
+
+    /// And what becomes of an archived Conversation, out of its one record —
+    /// see [`Settings::holding_cleanup`]. `None` until it first is, and the
+    /// block nothing said where there is no record, which is nobody anywhere
+    /// having chosen either step.
+    cleanup: RwLock<Option<Cleanup>>,
+
+    /// And whether the log has been told about a `cleanup:` block nothing
+    /// reads any more.
+    ignoring_cleanup_said: AtomicBool,
 
     /// And the live MCP server declarations out of their records, the same
     /// way — see [`Settings::holding_mcp_servers`]. `None` until they first
@@ -549,6 +554,44 @@ impl Settings {
             .is_some()
     }
 
+    /// Hold `cleanup` as what becomes of an archived Conversation: what its one
+    /// record says, both steps together, or the block nothing said where there
+    /// is no record — nobody of the cluster having chosen either step, which is
+    /// a trim at three days and no delete.
+    ///
+    /// Held and laid over the file the three above it are, and from then on a
+    /// `cleanup:` block written in by hand is ignored, the log saying so once.
+    pub fn holding_cleanup(&self, cleanup: Cleanup) {
+        *self
+            .held
+            .cleanup
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cleanup);
+    }
+
+    /// Forget the Cleanup held, as a new start of the server would.
+    #[cfg(test)]
+    pub(crate) fn forgetting_the_cleanup(&self) {
+        *self
+            .held
+            .cleanup
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.held
+            .ignoring_cleanup_said
+            .store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the Cleanup is held off its record yet — see
+    /// [`Settings::holding_cleanup`].
+    pub fn holds_cleanup(&self) -> bool {
+        self.held
+            .cleanup
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
     /// Hold `servers` as every MCP server declared: the live records of the
     /// database's table, each carrying its uuid, in the order they were first
     /// written down — for [`Settings::config`] to lay over whatever
@@ -783,6 +826,34 @@ impl Settings {
             config.ignored_comments = rules;
         }
 
+        // And the record's Cleanup over the file's, the same way — the block
+        // nothing said where there is no record, which is nobody of the cluster
+        // having chosen either step.
+        let cleanup = self
+            .held
+            .cleanup
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+
+        if let Some(cleanup) = cleanup {
+            if !config.cleanup.says_nothing()
+                && !self
+                    .held
+                    .ignoring_cleanup_said
+                    .swap(true, Ordering::Relaxed)
+            {
+                tracing::warn!(
+                    path = %path.display(),
+                    "config.yaml holds a `cleanup:` block, which is ignored: what becomes of an \
+                     archived conversation is kept in the database now, and is set on the \
+                     settings page",
+                );
+            }
+
+            config.cleanup = cleanup;
+        }
+
         // And the records' declarations over the file's, the same way.
         let servers = self
             .held
@@ -925,8 +996,9 @@ impl Settings {
     /// settings in it once they are held**, for the same reason — see
     /// [`Settings::holding_instructions`], [`Settings::holding_mcp_servers`],
     /// [`Settings::holding_conflict_resolution`],
-    /// [`Settings::holding_share_on_done`] and
-    /// [`Settings::holding_ignored_comments`].
+    /// [`Settings::holding_share_on_done`],
+    /// [`Settings::holding_ignored_comments`] and
+    /// [`Settings::holding_cleanup`].
     pub fn save_config(&self, config: &Config) -> std::io::Result<()> {
         let mut config = config.clone();
 
@@ -952,6 +1024,10 @@ impl Settings {
 
         if self.holds_ignored_comments() {
             config.ignored_comments = Vec::new();
+        }
+
+        if self.holds_cleanup() {
+            config.cleanup = Cleanup::default();
         }
 
         write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
@@ -1175,6 +1251,45 @@ impl Settings {
 
         let config = Config {
             ignored_comments: Vec::new(),
+            ..config
+        };
+
+        write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
+    }
+
+    /// And what `config.yaml` says becomes of an archived Conversation, as
+    /// written — the whole block, both steps together — and whether the file is
+    /// an Annex's. `None` where the file will not parse, which is the human's
+    /// to fix.
+    ///
+    /// The block as it stands rather than what each half falls back to: a file
+    /// that never held one takes nothing up, and neither does one saying only
+    /// what the defaults say, the pane having written both switches on
+    /// everybody's behalf — see [`Cleanup::says_only_the_defaults`].
+    pub(crate) fn cleanup_as_written(&self) -> Option<(Cleanup, bool)> {
+        Self::parsed(&self.config_path(), Config::read)
+            .map(|config| (config.cleanup, config.kept_by.is_some()))
+    }
+
+    /// Take the `cleanup:` block out of `config.yaml`, every other key as it
+    /// stands, once it is a record — see
+    /// [`crate::replicating::work_settings`]. Nothing is written where the file
+    /// holds none, and a file that will not parse is left for the human.
+    ///
+    /// The block goes *absent* rather than empty, which is what
+    /// [`Cleanup::says_nothing`] is on the field for: an empty mapping is a key
+    /// the next start reads as still there.
+    pub(crate) fn dropping_the_cleanup(&self) -> std::io::Result<()> {
+        let Some(config) = Self::parsed(&self.config_path(), Config::read) else {
+            return Ok(());
+        };
+
+        if config.cleanup.says_nothing() {
+            return Ok(());
+        }
+
+        let config = Config {
+            cleanup: Cleanup::default(),
             ..config
         };
 
@@ -2007,7 +2122,21 @@ pub struct Config {
     /// halves default the opposite ways about: a trim is on at three days
     /// because what it takes is what nobody opens twice, and a delete is off at
     /// thirty because it is the one thing here that forgets.
-    #[serde(default)]
+    ///
+    /// **Read, and never written again.** The block is one **Replicated
+    /// record** for the whole cluster now (ADR-0033), both steps together: the
+    /// key an installation from before wrote is taken up once and dropped, and
+    /// from then on what [`Settings::config`] lays here is the record's — see
+    /// [`crate::replicating::work_settings`]. Only a block somebody chose
+    /// something in is taken up: the pane writes both switches on every save,
+    /// so a block saying only what the defaults say is nobody's choice — see
+    /// [`Cleanup::says_only_the_defaults`].
+    ///
+    /// Skipped where it says nothing, unlike the other sections of this file:
+    /// a block emptied as it is taken up has to go *absent* rather than be
+    /// written back as an empty mapping, which the next start would read as a
+    /// key still there — see [`Cleanup::says_nothing`].
+    #[serde(default, skip_serializing_if = "Cleanup::says_nothing")]
     cleanup: Cleanup,
 
     /// And how much Verkstead runs at once: how many stages of one roadmap may be
@@ -2325,10 +2454,12 @@ impl Config {
             // is an installer's alone — see
             // [`Config::keeping_what_the_page_never_drew`], which keeps them.
             languages: Languages::default(),
-            // As the page set it: both switches written down, and each duration
-            // only where somebody typed one — see [`CleanupStep::of`], where an
-            // empty box is the default asked for back rather than a duration of
-            // nothing.
+            // And what becomes of an archived Conversation, which the file
+            // never holds once it is a record: what is handed in is what the
+            // record already says, and [`Settings::save_config`] takes it back
+            // out again. A save that is about the Cleanup writes the record
+            // instead — see
+            // [`crate::replicating::work_settings::cleanup_saved`].
             cleanup,
             // And how many stages of one roadmap run at once, where a number was
             // typed — an empty box is the default asked for back, exactly as it is
@@ -2909,12 +3040,19 @@ impl RustBuildCache {
 /// A delete sooner than a trim is not refused and is nothing to fix: the two
 /// clocks are independent, so the Conversation is simply deleted before it was
 /// ever trimmed, which is the reading of the two numbers a human typed.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+///
+/// **And the whole block is one Replicated record now** (ADR-0033), both steps
+/// together: they are one pane, one form and one save, and a step's days mean
+/// nothing without whether that step is on. The `cleanup:` key an installation
+/// from before wrote is taken up once and dropped, and from then on what
+/// [`Settings::config`] lays here is the record's — see
+/// [`crate::replicating::work_settings`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Cleanup {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "CleanupStep::says_nothing")]
     trim: CleanupStep,
 
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "CleanupStep::says_nothing")]
     delete: CleanupStep,
 }
 
@@ -2923,6 +3061,46 @@ impl Cleanup {
     /// are read down.
     pub fn of(trim: CleanupStep, delete: CleanupStep) -> Cleanup {
         Cleanup { trim, delete }
+    }
+
+    /// Whether the block says anything at all, which is what keeps an empty one
+    /// out of the file a save writes — see [`RustBuildCache::says_nothing`],
+    /// which is there for the same reason.
+    ///
+    /// It matters more here than it does there, the block having left this file
+    /// for a record of its own: a `cleanup:` serialised as an empty mapping
+    /// would be a key the next start read as still there, and so a block a
+    /// human's save on another device was ignored in favour of for good.
+    pub(crate) fn says_nothing(&self) -> bool {
+        self.trim.says_nothing() && self.delete.says_nothing()
+    }
+
+    /// The block with both switches written down, which is the shape a record
+    /// holds it in: an absent switch and one written where that switch already
+    /// sits say the same thing, and two blocks that say the same thing are one
+    /// value rather than two.
+    pub(crate) fn as_a_record_holds_it(&self) -> Cleanup {
+        Cleanup {
+            trim: CleanupStep {
+                enabled: Some(self.trims()),
+                days: self.trim.days,
+            },
+            delete: CleanupStep {
+                enabled: Some(self.deletes()),
+                days: self.delete.days,
+            },
+        }
+    }
+
+    /// Whether the block says only what nothing said would say: the trim on,
+    /// the delete off, and neither duration typed.
+    ///
+    /// Which is what a save nobody chose anything in looks like — the pane
+    /// writes both switches whether or not anybody touched them — and so what
+    /// takes nothing up and writes no record, the way the merge and the off
+    /// beside it do.
+    pub(crate) fn says_only_the_defaults(&self) -> bool {
+        self.as_a_record_holds_it() == Cleanup::default().as_a_record_holds_it()
     }
 
     /// Whether an archived Conversation has its bulk taken. Nothing configured
@@ -2974,7 +3152,7 @@ impl Cleanup {
 /// The days are a whole number of them and nothing else. A hand-edit that wrote
 /// prose there leaves the duration unmade rather than the file unread, which is
 /// this module's rule about everything it is told.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CleanupStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     enabled: Option<bool>,
@@ -2984,6 +3162,12 @@ pub struct CleanupStep {
 }
 
 impl CleanupStep {
+    /// Whether this step says anything at all — see [`Cleanup::says_nothing`],
+    /// which is what keeps an empty block out of the file a save writes.
+    fn says_nothing(&self) -> bool {
+        self.enabled.is_none() && self.days.is_none()
+    }
+
     /// What a settings page has just been told: the switch, and the days where
     /// a number was typed.
     ///

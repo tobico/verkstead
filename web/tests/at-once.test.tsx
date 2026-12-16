@@ -54,12 +54,9 @@ const REST = {
   // And the declared servers likewise, and for the same reason — see
   // [`McpServersEdit`].
   mcp_servers: "Keep",
-  // And the Cleanup as the read left it, each duration as the string a form
-  // holds — see [`heldCleanup`].
-  cleanup: {
-    trim: { enabled: true, days: "5" },
-    delete: { enabled: true, days: "90" },
-  },
+  // And the Cleanup left where it is: both steps are one record for the whole
+  // cluster, so only the Cleanup pane's own presses speak for them.
+  cleanup: "Keep",
   // And how a conflict is resolved, left where it is: it is one record for
   // the whole cluster, so only the Git pane's select speaks for it.
   conflict_resolution: "Keep",

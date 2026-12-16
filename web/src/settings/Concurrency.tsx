@@ -96,7 +96,7 @@ import type {
 } from "../api/types";
 import { Empty, ErrorLine, Note } from "../notices";
 import { keyOf, useDevice } from "../reaching";
-import { heldAuthor, heldCeiling, heldCleanup, heldPaths } from "./held";
+import { heldAuthor, heldCeiling, heldPaths } from "./held";
 import { useSettings } from "./PathEditor";
 import styles from "./Concurrency.module.css";
 
@@ -216,7 +216,11 @@ export function Concurrency(props: {
     // token field read as *clear this* is exactly what an empty list is here to
     // stop: a token is a Forge's now, and none named is none written.
     tokens: [],
-    cleanup: heldCleanup(told()),
+    // What becomes of an archived Conversation, left where it is: both steps
+    // are one record for the whole cluster, and a form that sent the rows it
+    // last read could write them back over days typed on another device — see
+    // [`CleanupEdit`].
+    cleanup: "Keep",
     // And how a conflict is resolved, left where it is: it is one record for
     // the whole cluster, and a form that sent the word it last read could
     // write it back over a pick made on another device — see

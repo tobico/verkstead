@@ -527,7 +527,22 @@ pub struct CleanupStepView {
     pub days_configured: bool,
 }
 
-/// And the Cleanup as the human has just set it.
+/// What is to become of the Cleanup on a save — see
+/// [`SettingsEdit::cleanup`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub enum CleanupEdit {
+    /// Leave both steps where they stand. What every form but the Cleanup
+    /// pane's own two presses sends.
+    Keep,
+
+    /// Stand them here, both at once. Nothing is written where it is where the
+    /// record already has them.
+    Set { cleanup: CleanupRows },
+}
+
+/// And the Cleanup as the human has just set it: both rows together, which is
+/// what one save of it is.
 ///
 /// The days are a string because that is what a form holds, and an empty one is
 /// *no duration configured* rather than a duration of nothing — which is what
@@ -536,7 +551,7 @@ pub struct CleanupStepView {
 /// here is refused over it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
-pub struct CleanupEdit {
+pub struct CleanupRows {
     pub trim: CleanupStepEdit,
     pub delete: CleanupStepEdit,
 }
@@ -956,9 +971,20 @@ pub struct SettingsEdit {
     /// save is about, and empty where it is about none.
     pub tokens: Vec<ForgeTokenEdit>,
 
-    /// And what the Cleanup is to do after an archiving, as values for that
-    /// reason again: two switches and two durations, and a save says where each
-    /// of them is to stand.
+    /// And what is to become of the Cleanup, an action for the reason the
+    /// strategy below it is one (ADR-0033): the two steps are one record for
+    /// the whole cluster, the newest write winning, so a section that rode them
+    /// along as values would write back whatever its page last read — over days
+    /// typed or a switch flipped on another device since. Only the Cleanup
+    /// pane's own two presses speak for them, and every other form sends
+    /// `Keep`.
+    ///
+    /// Both rows where it is sent, because they are one pane and one save:
+    /// a step's days mean nothing without whether that step is on.
+    ///
+    /// Nothing about them can be turned down: two switches have two answers
+    /// apiece, and a duration that is not a whole number of days is the default
+    /// asked for back rather than a refusal.
     pub cleanup: CleanupEdit,
 
     /// And how much Verkstead is to run at once, as values again: what is sent is
