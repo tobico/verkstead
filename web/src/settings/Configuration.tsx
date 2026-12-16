@@ -43,13 +43,15 @@
 //! component is never drawn — so no read goes out at all and a sleeping laptop
 //! is not something the page sits spinning on. A member that *was* reachable
 //! and refused the hop is the other case, and that one is said rather than
-//! hidden: the refusal is the hop's own wording, drawn by the part that asked
-//! for it, and the app does not go back for three more of them (see `retrying`
-//! in `api/client.ts`).
+//! hidden: the refusal is the hop's own wording, said once where the body would
+//! be rather than by every part that read it, and the app does not go back for
+//! three more of them (see `retrying` in `api/client.ts`). The waiting is one
+//! line in the same place, which over the hop is seconds of it.
 
-import { Show, type JSX } from "solid-js";
+import { Match, Show, Switch as Choose, type JSX } from "solid-js";
 
 import { APP_CONTROL } from "../appControl";
+import { Empty, ErrorLine } from "../notices";
 import { Concurrency } from "./Concurrency";
 import styles from "./Configuration.module.css";
 import { BuildCaches } from "./Languages";
@@ -77,58 +79,90 @@ export function Configuration(props: {
   const settings = useSettings();
 
   return (
-    <div class={styles.parts}>
-      {/* Whether Smart App Control is on, over the parts.
+    <Choose>
+      {/* One line where the body goes, while the read is in flight.
 
-          **Said where it was said, now under the name of the machine it is
-          about.** It is a reading of one Windows box rather than a setting, and
-          it is read long after the wizard said it — which is exactly what a tab
-          reached from a phone is for. A device whose reading says nothing draws
-          no line, which is every Mac and every Linux box and every Windows box
-          the setting is off on.
+          **Said once, by the tab rather than by each part.** Every part here
+          reads the one query, so a part that said it for itself said it again
+          after the part above it: a relayed read is seconds long — the hop
+          walks every address the device advertised at two seconds apiece — and
+          what stood there was four of this sentence under two headings with
+          nothing beneath them. The parts keep the branch all the same, because
+          each of them is mounted alone in its own tests and a part that drew
+          nothing until its read landed would be a part that said nothing about
+          why. */}
+      <Match when={settings.isPending}>
+        <Empty class={styles.instead}>Reading the settings…</Empty>
+      </Match>
 
-          Drawn as the warning it is, which is the shape the part below already
-          wears for a condition of its own. Read-only, and nothing beside it to
-          press: turning the setting off is the human's one-way decision in
-          Windows Security, and Verkstead never writes it. The words are the
-          wizard's — see `APP_CONTROL`. */}
-      <Show when={settings.data?.app_control}>
-        {(said) => (
-          <p class={styles.appControl}>
-            {APP_CONTROL[said()].said} {APP_CONTROL[said()].means}
-          </p>
-        )}
-      </Show>
+      {/* And one line where the hop refused, which on a member's tab is the
+          ordinary other answer: a device that was up when the strip was drawn
+          is a 502 by the time the tab is opened. The hop's own wording, asked
+          once — see `retrying` in `api/client.ts`. */}
+      <Match when={settings.isError}>
+        <ErrorLine class={styles.instead}>
+          The settings couldn't be read. {settings.error?.message}
+        </ErrorLine>
+      </Match>
 
-      {/* And whether this machine's disk has an sccache on it for a session to
-          be handed. A language's own cache is its plugin's, cluster-wide, and
-          stays on the Plugins page. */}
-      <BuildCaches />
+      <Match when={settings.data}>
+        <div class={styles.parts}>
+          {/* Whether Smart App Control is on, over the parts.
 
-      {/* And the paths bound into every sandbox on this machine, whichever of
-          the two sources said them — the installation's flags as the unit's
-          read-only word, and the settings' own, which are added and taken away
-          here. Each row says whether *this* machine's server can see what it
-          names, which is the one thing a human cannot check from a phone: see
-          `SandboxBinds.tsx`. The add field browses this device too, so a path
-          is tapped together out of the directories that are actually there. */}
-      <SandboxBinds />
+              **Said where it was said, now under the name of the machine it is
+              about.** It is a reading of one Windows box rather than a setting,
+              and it is read long after the wizard said it — which is exactly
+              what a tab reached from a phone is for. A device whose reading
+              says nothing draws no line, which is every Mac and every Linux
+              box and every Windows box the setting is off on.
 
-      {/* And how much memory one session on this machine may take before the
-          kernel ends it — the bound beside what a sandbox says a session may
-          reach, written back to this device's own `config.yaml` over the hop.
-          Nothing at all on a Mac's tab or a Windows device's, whose sandboxes
-          bound the first and not the second: see `MemoryCeiling.tsx`. */}
-      <MemoryCeiling />
+              Drawn as the warning it is, which is the shape the part below
+              already wears for a condition of its own. Read-only, and nothing
+              beside it to press: turning the setting off is the human's
+              one-way decision in Windows Security, and Verkstead never writes
+              it. The words are the wizard's — see `APP_CONTROL`. */}
+          <Show when={settings.data?.app_control}>
+            {(said) => (
+              <p class={styles.appControl}>
+                {APP_CONTROL[said()].said} {APP_CONTROL[said()].means}
+              </p>
+            )}
+          </Show>
 
-      {/* And how much of this machine Verkstead helps itself to beside it: how
-          many stages of one roadmap it works on this box together, and how many
-          Conversations take a place on it. The ceiling's kind of fact rather
-          than work policy, which is why they read together — and an Annex's are
-          its Keeper's, written into its file at every boot, so that tab draws
-          them with nothing to press: see `Concurrency.tsx`. */}
-      <Concurrency keeper={props.keeper} />
-    </div>
+          {/* And whether this machine's disk has an sccache on it for a session
+              to be handed. A language's own cache is its plugin's,
+              cluster-wide, and stays on the Plugins page. */}
+          <BuildCaches />
+
+          {/* And the paths bound into every sandbox on this machine, whichever
+              of the two sources said them — the installation's flags as the
+              unit's read-only word, and the settings' own, which are added and
+              taken away here. Each row says whether *this* machine's server can
+              see what it names, which is the one thing a human cannot check
+              from a phone: see `SandboxBinds.tsx`. The add field browses this
+              device too, so a path is tapped together out of the directories
+              that are actually there. */}
+          <SandboxBinds />
+
+          {/* And how much memory one session on this machine may take before the
+              kernel ends it — the bound beside what a sandbox says a session may
+              reach, written back to this device's own `config.yaml` over the
+              hop. Nothing at all on a Mac's tab or a Windows device's, whose
+              sandboxes bound the first and not the second: see
+              `MemoryCeiling.tsx`. */}
+          <MemoryCeiling />
+
+          {/* And how much of this machine Verkstead helps itself to beside it:
+              how many stages of one roadmap it works on this box together, and
+              how many Conversations take a place on it. The ceiling's kind of
+              fact rather than work policy, which is why they read together —
+              and an Annex's are its Keeper's, written into its file at every
+              boot, so that tab draws them with nothing to press: see
+              `Concurrency.tsx`. */}
+          <Concurrency keeper={props.keeper} />
+        </div>
+      </Match>
+    </Choose>
   );
 }
 

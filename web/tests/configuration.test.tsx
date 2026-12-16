@@ -334,11 +334,16 @@ function unreachable(container: ParentNode): string | null {
   );
 }
 
-/// And what a part says where the read did not come back, which is where the
-/// hop's own refusal is drawn.
-function refused(container: ParentNode): string | null {
-  return (
-    container.querySelector<HTMLElement>(`.${notice.error}`)?.textContent ?? null
+/// And what stands where a configuration would where the read did not come
+/// back, which is where the hop's own refusal is drawn: every error line on the
+/// page, because what is asked of a refused tab is that it says it once. The
+/// four parts each read the one query and each know how to say a read they are
+/// missing — mounted alone, in their own tests, that is the whole of what they
+/// can say — but on a tab they stand under one gate, so one refusal is one
+/// sentence and not four under two empty headings.
+function refused(container: ParentNode): string[] {
+  return [...container.querySelectorAll<HTMLElement>(`.${notice.error}`)].map(
+    (line) => line.textContent ?? "",
   );
 }
 
@@ -592,7 +597,9 @@ describe("a member that is not answering", () => {
     const { container } = mountPane(LAPTOP.device);
 
     await waitFor(() =>
-      expect(refused(container)).toBe(`The settings couldn't be read. ${why}`),
+      expect(refused(container)).toEqual([
+        `The settings couldn't be read. ${why}`,
+      ]),
     );
 
     expect(askedFor(fetching, THERE)).toBe(1);
@@ -608,7 +615,11 @@ describe("a member that is not answering", () => {
     );
     const { container } = mountPane(LAPTOP.device);
 
-    await waitFor(() => expect(refused(container)).toContain("knows no device"));
+    await waitFor(() =>
+      expect(refused(container)).toEqual([
+        expect.stringContaining("knows no device"),
+      ]),
+    );
 
     expect(askedFor(fetching, THERE)).toBe(1);
   });

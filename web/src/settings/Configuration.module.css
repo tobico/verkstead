@@ -43,3 +43,18 @@
   font-size: 0.9rem;
   color: var(--ink-soft);
 }
+
+/* And the line that stands where the body would while the read is in flight, or
+   where the hop refused it: the tab's one, rather than each part's — see
+   `Configuration.tsx`.
+
+   Set to the measure of `.unreachable` beside it, because the three of them are
+   one sentence standing in for a configuration and only the colour of the
+   middle one differs — the waiting is quiet and the refusal is the one colour
+   on the page that means something did not work, both of which `notices.module
+   .css` has already said. What is left to say here is the room above it, which
+   is `.parts`'s margin: the line sits where the first heading would. */
+.instead {
+  margin: 1.5rem 0 0;
+  font-size: 0.9rem;
+}
