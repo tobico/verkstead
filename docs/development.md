@@ -654,15 +654,9 @@ languages:
       - gleam.toml
     env:
       HEX_HOME: "{cache}/hex"
-cleanup:
-  trim:
-    enabled: true
-    days: 3
-  delete:
-    enabled: false
-    days: 30
-conflict_resolution: merge
-share_on_done: false
+at_once:
+  roadmap_stages: 3
+  conversations: 4
 sandbox_binds:
   - /var/cache/verkstead-node
   - /var/cache/verkstead-cargo
@@ -688,6 +682,21 @@ said its Authors as `authors:` in `config.yaml`: the first start takes them up
 into the database under the uuids they carried, so every Repo still resolves
 its Author, and takes the key out of the file. An `authors:` key written back
 in by hand afterwards is ignored, and the log says so.
+
+And the work settings are out of this file the same way
+([ADR-0033](adr/0033-a-setting-is-the-clusters-or-the-devices.md)): how a
+conflict is resolved, whether Done shares the record to the pull request, the
+comments Wrapping ignores, what becomes of an archived Conversation and whether
+a roadmap's stages run side by side are one replicated record apiece under a
+fixed uuid, served on `GET /api/peer/v1/records/work_settings`, so a save made
+on any device of the cluster is what every device's next read shows and what
+every device's server obeys. A `conflict_resolution:`, `share_on_done:`,
+`ignored_comments:` or `cleanup:` key a file from before held — and
+`stages_side_by_side:` inside the `at_once:` block — is taken up once, stamped
+older than any edit, and dropped from the file; a key written back in by hand
+afterwards is ignored, with a line in the log. What is left of `at_once:` is
+its two numbers, which are facts about this machine and stay here — and are the
+whole of what a Keeper writes into its Annex's `config.yaml` at a boot.
 
 In a cluster every device holds every Author: each serves its whole table of
 them on `GET /api/peer/v1/records/authors` behind the Member Gate, and pulls
@@ -745,10 +754,9 @@ $ curl -X POST -H 'Content-Type: application/json' \
            {"name":"node","enabled":true,"size":""},
            {"name":"python","enabled":true,"size":""},
            {"name":"dotnet","enabled":false,"size":""}],
-         "cleanup":{"trim":{"enabled":true,"days":""},
-           "delete":{"enabled":false,"days":""}},
-         "conflict_resolution":"Merge",
-         "share_on_done":false,
+         "cleanup":"Keep",
+         "conflict_resolution":"Keep",
+         "share_on_done":"Keep",
          "sandbox_binds":["/var/cache/verkstead-node"],
          "ignored_comments":"Keep","instructions":"Keep"}' \
     http://127.0.0.1:8422/api/ui/settings
@@ -789,6 +797,19 @@ fine-grained one GitHub named no scopes for at all. `"github_token"` is
 fields sends, and `"Clear"` to take it away. Both halves are about the Author
 whose uuid `"git_author"` carries; a `null` uuid is the first Author, made under
 a fresh uuid where there is none yet and the save says anything about it.
+
+**The replicated sections go up as actions rather than as values**, and that is
+the one thing to know about saving this page. One request carries the whole
+edit, so a form that rode a replicated setting along as whatever its page last
+read would write that value back over a save made on another device since the
+page was drawn. So `"instructions"`, `"mcp_servers"`, `"conflict_resolution"`,
+`"share_on_done"`, `"ignored_comments"`, `"cleanup"` and `"at_once"`'s
+`"stages_side_by_side"` are each `"Keep"` from every form but the one that draws
+them, and `{"Set":{…}}` from that one — the field under `Set` being `"text"`,
+`"servers"` (with `"removed"` beside it), `"resolution"`, `"on"`, `"rules"`,
+`"cleanup"` and `"on"` in turn. What comes back is still a value in each case: a
+read says where a setting stands, and only a save has to say whose business it
+is to move it.
 
 `"languages"` is one entry per **descriptor** the server loaded — the seven
 Verkstead ships and whatever `config.yaml` added — sent as values rather than as
@@ -832,10 +853,11 @@ is fetched from GitHub by the reader's own browser.
 `"share_on_done"` is whether a conversation's record is published and linked on
 its pull request when the work settles to Done, which is otherwise something the
 human presses for. It is one of the two settings here that are **off** with
-nothing configured — an absent key, an absent file and one nothing can parse all
-mean off — because what it turns on publishes a gist under the human's own account
+nothing configured — no record, nobody of the cluster having ticked it, means
+off — because what it turns on publishes a gist under the human's own account
 and comments on a pull request other people are reading. It is set from the Git
-pane, beside the token it is published with.
+pane, beside the token it is published with, and the record it is set in is the
+cluster's, so ticking it on one device ticks it everywhere.
 
 What it turns on is the wrap-up's own settle rather than the state: a steer into
 Done shares nothing. It fires once per conversation, gated on the row in
@@ -850,7 +872,7 @@ that takes its bulk — the full agent output, the transcripts and the session
 records, which is everything a share never carried — and a **delete** that takes
 the whole conversation. Each is a switch and a number of days, each clock counts
 from the archiving, and unarchiving stops both. The two default the opposite
-ways about, and an absent key, an absent file and one nothing can parse all say
+ways about, and no record — nobody of the cluster having been to the pane — says
 it: the trim is **on** at three days, because what it takes is what nobody opens
 twice, and the delete is **off** at thirty, because it is the one thing here
 that forgets. A duration that is not a whole number of days — an empty field
@@ -859,11 +881,13 @@ back; `"days_configured"` beside the number is what says which of the two is
 being shown, and the settings page draws the default as a placeholder. Nothing
 here is refused, a delete sooner than the trim included: the clocks are
 independent, so the conversation is simply deleted before it was ever trimmed.
-The sweep reads the file on every pass, an hour apart, so a switch flipped from
-a phone is in force on the next one without a restart. It reports what it did in
-the log and asks nothing of anybody — no timeline card, no notice — while
-announcing on the nudge stream that the record moved, so an open page stops
-drawing what has been taken. A pass that took something ends with a `VACUUM`,
+Both steps are one record for the whole cluster, so a sweep on every device
+works to the same two answers, and the sweep reads them afresh on every pass, an
+hour apart: a switch flipped from a phone, or from any other device, is in force
+on the next one without a restart. It reports what it did in the log and asks
+nothing of anybody — no timeline card, no notice — while announcing on the
+nudge stream that the record moved, so an open page stops drawing what has been
+taken. A pass that took something ends with a `VACUUM`,
 because SQLite frees the pages a delete emptied inside the file and leaves the
 file the size it was; a pass that found nothing does not. And it touches nothing
 outside Verkstead's own record: the git branch stays, and a published share
@@ -872,15 +896,19 @@ stays published.
 `"at_once"` is how much Verkstead runs at once, which is a tick and two numbers.
 `"stages_side_by_side"` is whether a roadmap's stages may run side by side at
 all, and it is the other of the two settings here that are **off** with nothing
-configured — an absent key, an absent file and one nothing can parse all mean
-off — because a fanned-out roadmap's branches are several GitHub stacks to put
+configured — no record, nobody of the cluster having ticked it, means off —
+because a fanned-out roadmap's branches are several GitHub stacks to put
 back into one sequence before they can merge, and that costs more than the
 fan-out buys ([ADR 0031](adr/0031-stages-in-sequence.md)). Off, every roadmap is
 driven one stage at a time: the ready set is the same one, declarations and all,
 and the lowest-numbered ready stage starts alone, so the branches form one chain
 and every join rebase moves nothing. A tick rather than a field, so there is no
 `"stages_side_by_side_configured"` beside it: off is both the answer nobody has
-given and an answer somebody chose, and there is no third state to draw.
+given and an answer somebody chose, and there is no third state to draw. The
+tick is one record for the whole cluster — whether the work fans out at all is a
+decision about the work — where the two numbers under it are each device's own,
+read and written on that device's tab
+([ADR-0033](adr/0033-a-setting-is-the-clusters-or-the-devices.md)).
 
 Then the two numbers, which are two limits and both in force.
 `"roadmap_stages"` is how many stages of one roadmap may be under way together,
@@ -913,17 +941,17 @@ over it and being counted from then on. Its own card, under the instructions.
 `"conflict_resolution"` is what a session sent at a pull request that will not
 merge is told to do about it: `"Merge"`, which merges the base branch into the
 work branch and pushes, or `"Rebase"`, which rebases the branch onto its base and
-force-pushes it with `--force-with-lease`. An absent key, an absent file and one
-nothing can parse all mean a merge — a rebase rewrites what reviewers have
+force-pushes it with `--force-with-lease`. No record — nobody of the cluster
+having picked — means a merge, because a rebase rewrites what reviewers have
 already read and breaks anything stacked on the branch, and nobody should meet
-that for never having found the settings page. In `config.yaml` the word is
-lowercase, as `merge` or `rebase`.
+that for never having found the settings page.
 
-That word is the whole of the answer, in every repo. One repo could once say
-otherwise, from its own pane on the settings page; an override no settings page
-draws would be a repo rebasing with nowhere to read why, so it is gone and the
-file is the only place this is asked. It is picked on the Git pane, under the
-author — a select of two words, saving on the pick.
+That word is the whole of the answer, in every repo of every device. One repo
+could once say otherwise, from its own pane on the settings page; an override no
+settings page draws would be a repo rebasing with nowhere to read why, so it is
+gone and the one record is the only place this is asked. It is picked on the Git
+pane, under the author — a select of two words, saving on the pick, on whichever
+device the human has open.
 
 The link is composed as a page is drawn rather than written down at the publish.
 What the record holds is the gist's own URL, so a share published before there

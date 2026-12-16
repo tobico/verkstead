@@ -24,4 +24,4 @@ Roadmap stage: [03: The work settings become the cluster's](docs/roadmaps/device
 - [x] 03: The Cleanup — [details](03-the-cleanup.md)
 - [x] 04: The side-by-side switch — [details](04-the-side-by-side-switch.md)
 - [x] 05: The Annex stops being copied to — [details](05-the-annex-stops-being-copied-to.md)
-- [ ] 06: The words — [details](06-the-words.md)
+- [x] 06: The words — [details](06-the-words.md)

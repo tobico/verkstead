@@ -195,8 +195,8 @@ export function CleanupPane(props: {
   const deleteDays = () => held(cleanup()?.delete, deleteTyped());
 
   /// The two rows as they stand on the page, typed durations and all, which is
-  /// what a duration's own Save sends: one request writes the whole of
-  /// `config.yaml`, so the row this press is not about rides along as it is.
+  /// what a duration's own Save sends: the two steps are one record, so the row
+  /// this press is not about rides along as it is.
   const rows = (): CleanupRows => ({
     trim: { enabled: cleanup()?.trim.enabled ?? true, days: trimDays() },
     delete: { enabled: cleanup()?.delete.enabled ?? false, days: deleteDays() },

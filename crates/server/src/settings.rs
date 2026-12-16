@@ -3353,6 +3353,15 @@ fn days_typed(days: String) -> Option<u32> {
 /// and nothing consults it while it is off. See
 /// [`crate::stages::RoadmapPlaces::now`], where the two are read together.
 ///
+/// **The switch is the one field here that is not this file's**: it is a
+/// **Replicated record** for the whole cluster (ADR-0033), its key taken up out
+/// of the `at_once:` block once and dropped, and what [`Settings::config`] lays
+/// here afterwards is the record's — see
+/// [`crate::replicating::work_settings`], and [`Config::working_as`] for what
+/// that leaves a Keeper to copy into its Annex. It is held in the struct
+/// because the block it was written in is read whole, and because the take-up
+/// is what has to find it.
+///
 /// A section rather than two keys on their own because the question both answer
 /// is *how much of this machine does Verkstead help itself to*, and the settings
 /// page draws it as one card for that reason.

@@ -2809,14 +2809,17 @@ Keeper takes its Annex out of the cluster with it.
 Keeper's start, terminated at its stop, never waited on — a workbench opens
 on the Keeper while the Annex is still coming up, and its rows read
 *unreachable* until it answers. It is reached through the **Annex Forward**,
-and it has no settings of its own: what is about the work rather than the
-machine — the at-once limit, Cleanup, the ignored comments, the conflict
-resolution and sharing on Done — is copied in from its Keeper at every boot.
-**Its Authors, the Instructions and the MCP servers are not copied**, nor
-anything of its `secrets.yaml`: it holds none of its own, and the Keeper's
-reach it as records, the way they reach any member, the tokens and the header
-values fetched as any member fetches them — so with one Author, a Repo there
-is that one's.
+and what is copied in from its Keeper at every boot is the at-once numbers
+and nothing else (ADR-0033): a Keeper and its Annex are two installs on one
+machine's hardware, so how much of it Verkstead helps itself to is one answer
+rather than two.
+**Its Authors, the Instructions, the MCP servers and the work settings are not
+copied**, nor anything of its `secrets.yaml`: it holds none of its own, and the
+Keeper's reach it as records, the way they reach any member — Cleanup, the
+ignored comments, the conflict resolution, sharing on Done and the side-by-side
+switch among them, each the cluster's rather than either machine's — the tokens
+and the header values fetched as any member fetches them, so with one Author, a
+Repo there is that one's.
 **And it never enters Onboarding Mode**: a kept Annex is told so in its
 config and skips the verdict, its objective being met by its Keeper's
 Profiles, which arrive as records it runs from a copy of.
@@ -2835,11 +2838,11 @@ container
 **Keeper**:
 The **Device** an **Annex** belongs to: the one that made it, boots and
 terminates it, links it by the **Keeper's Join**, forwards for it, copies its
-settings in, and re-pins it to its own release at every start. A device with
-no Annex is nobody's Keeper, and an Annex has exactly one. The relation
-travels with the roster — on the exchange and on every announcement — so every
-device draws it, and it is read off the record rather than off which machine
-the two share.
+own at-once numbers in, and re-pins it to its own release at every start. A
+device with no Annex is nobody's Keeper, and an Annex has exactly one. The
+relation travels with the roster — on the exchange and on every announcement —
+so every device draws it, and it is read off the record rather than off which
+machine the two share.
 _Avoid_: host (a word CONTEXT.md avoids for a device, two installs sharing one
 machine being the whole point here), parent, owner
 
@@ -2976,9 +2979,13 @@ device of it ([ADR-0028](docs/adr/0028-records-are-the-clusters.md)): a
 **deletion stamp**, set where it has been removed; and the Device Id that wrote
 it last — with the kind's own fields beside them. One facility with kinds on
 it, rather than a copy of the pattern per table: **Authors** first, then the
-**Agent Profiles** and their bindings, the **Instructions** text and the
-declared MCP servers. Kept in the database, never in `config.yaml`, which holds
-what Verkstead is told rather than what it finds.
+**Agent Profiles** and their bindings, the **Instructions** text, the declared
+MCP servers, and the work settings — how a conflict is resolved, whether
+Done shares the record to the pull request, the comments a review never
+addresses, what becomes of an archived Conversation and whether a roadmap's
+Stages run side by side, one kind with a record apiece under a fixed uuid
+(ADR-0033). Kept in the database, never in `config.yaml`, which holds what
+Verkstead is told rather than what it finds.
 **Two rules, each one function.** *The merge*: per record the newest
 `updated_at` wins, the writer's Device Id breaking a tie, and a removal is final
 — a record carrying a deletion stamp is never overwritten by an edit, and a
@@ -3947,8 +3954,12 @@ request, where the alternative is a session spun up to address it each time.
 **A skipped comment is written down as addressed**, which is what makes deleting
 a rule change what happens next rather than what happened — months of a bot's
 nagging would otherwise all come back as sessions on the poll after the rule
-went. And the rules are read off the file every poll, so one written on a phone
-takes effect on the next one.
+went. **The whole list is one Replicated record for the cluster**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)), the
+newest write winning whole: a rule written on one device is a rule every
+device's Wrapping skips by, and the `ignored_comments:` key a file from before
+held was taken up once and dropped. Read afresh every poll, so one written on a
+phone takes effect on the next one.
 **About agent work and nothing else.** A skipped comment still appears wherever
 the workbench lists what is on a pull request: a comment nobody is being sent to
 answer is still one the human wrote a rule about, and hiding it would leave them
@@ -5327,10 +5338,16 @@ is a tick on the Scheduling pane and is **off where nobody has said** (ADR-0031,
 **one Stage at a time**: the ready set is the same one — a Stage is ready when
 every Stage it stands on has settled — and the lowest-numbered ready Stage starts
 alone, so the roadmap's branches form one chain, every Stage is cut from the top
-of it, and every join rebase moves nothing. The limit — on each device's tab,
-rather than beside the tick — keeps its value and its meaning for when the tick
-goes back on, drawn there disabled and consulted by nothing while it is off: one
-is the way the roadmap is run rather than a limit somebody set. *Continue a
+of it, and every join rebase moves nothing. **One tick for the whole cluster**,
+a **Replicated record** like the Git pane's three
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)):
+whether the work fans out at all is a decision about how the work is done rather
+than about any one machine's capacity, so it is ticked on whichever device is
+open and every device's next start reads the same answer. The limit — on each
+device's tab, rather than beside the tick, being that machine's own — keeps its
+value and its meaning for when the tick goes back on, drawn there disabled and
+consulted by nothing while it is off: one is the way the roadmap is run rather
+than a limit somebody set. *Continue a
 roadmap* is clamped the same way, the press starting the one
 lowest-numbered ready Stage. **What declares is untouched by it** — the roadmap
 file keeps the true dependency record, so ticking the box fans the same roadmap
@@ -5661,10 +5678,10 @@ number on a member's tab is read out of that member's `config.yaml` and written
 back to it, so how many a laptop runs at once is set from a phone and is nothing
 to do with how many this machine runs. An **Annex**'s tab draws both numbers as
 its **Keeper**'s and lets nobody edit them there, with a line saying so: the
-pair are two devices on one machine's hardware, and a Keeper writes the block
-into its Annex's `config.yaml` at every boot, so an edit made on that tab would
-be written over at the next one ([ADR-0024](docs/adr/0024-the-annex.md), as
-ADR-0033 amends it).
+pair are two devices on one machine's hardware, and the two numbers are the
+whole of what a Keeper writes into its Annex's `config.yaml` at every boot, so
+an edit made on that tab would be written over at the next one
+([ADR-0024](docs/adr/0024-the-annex.md), as ADR-0033 amends it).
 _Avoid_: slot, seat, quota, capacity, concurrency limit, the roadmap's place
 (that is the other limit, counted off the record rather than off what runs)
 
@@ -6555,19 +6572,21 @@ having found a settings page. What it costs is said here rather than beside the
 choice — the page is a select of two words, and a paragraph under a control the
 human has already understood is one nobody reads twice.
 
-Said once for every Repo, in `config.yaml` beside the build cache — an absent
-key, an absent file and an unparseable one all mean merge — and that is the
-whole of the answer about any of them. A Repo could once be given one of its
-own, from its own settings pane; an override no settings page draws would be a
-Repo rebasing with nowhere to read why, so the file is where this is asked and
-the only place, and the **Git** section of the settings is where it is picked.
-**Becoming the cluster's, out of the file**
-([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): a
-**Replicated record** under ADR-0028's rules, the `conflict_resolution:` key
-taken up once and dropped the way the Instructions' was, so a save on any
-device is what every device's next resolution obeys and an absent record is
-what means merge. The `devices-section` roadmap lands it; what stands above is
-the setting as it is.
+Said once for every Repo of the whole cluster, as a **Replicated record** under
+ADR-0028's rules
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)) — an
+absent record meaning merge, as the absent key before it did — and that is the
+whole of the answer about any of them. A save on any device is what every
+device's next resolution obeys, so the **Git** section of the settings is where
+this is picked whichever device is open at it. A Repo could once be given one of
+its own, from its own settings pane; an override no settings page draws would be
+a Repo rebasing with nowhere to read why, so the record is where this is asked
+and the only place.
+**Out of `config.yaml`**, the way the **Instructions** text came out of it: the
+`conflict_resolution:` key a device from before held is taken up once and
+dropped from the file, stamped older than any edit so no device's old file beats
+a human's save, and a key written back in by hand afterwards is ignored, the log
+saying so.
 _Avoid_: merge strategy, conflict policy, force push setting
 
 **Rescue**:

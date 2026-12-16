@@ -16,12 +16,14 @@
 //! who said it could tell it from what they write themselves. See
 //! [`verkstead_said_it`].
 //!
-//! **Nor what the human said to ignore.** `config.yaml` holds a list of rules —
+//! **Nor what the human said to ignore.** The settings hold a list of rules —
 //! a regex over who said it, a regex over what it says, or both — and a comment
 //! any one of them matches is skipped exactly as the share's own is. See
-//! [`ignored`]. The rules are read off the file every time they are asked
-//! about, so one added on a phone takes effect on the next round without a
-//! restart.
+//! [`ignored`]. The whole list is one **Replicated record** for the cluster
+//! (ADR-0033) rather than a key of this device's `config.yaml` — see
+//! [`crate::replicating::work_settings`] — and it is read afresh every time it
+//! is asked about, so a rule added on a phone, or on any other device of the
+//! cluster, takes effect on the next round without a restart.
 //!
 //! The one difference from the share's drop is that **a skipped comment is
 //! written down as addressed**. The share's marker is Verkstead's own for as
