@@ -1212,6 +1212,17 @@ testers.runNixOSTest {
         default the sandbox probe reads further down. The Author goes back as
         read too: a `null` uuid, on a machine with no Author yet, is the save
         that makes the first.
+
+        **The settings that hold for the whole cluster are the exception**
+        (ADR-0033): how a conflict is resolved, whether Done shares the record
+        to the pull request, the comments a review never addresses, what becomes
+        of an archived Conversation and whether a roadmap's stages run side by
+        side are each a **Replicated record** rather than a key of this file,
+        and they reach this endpoint as an *action* — so every one of them is
+        sent as `Keep` here, beside the Instructions text and the declared MCP
+        servers that already were. A read and a save are two moments, and a
+        value read here and handed straight back could land on top of a newer
+        one written on another device.
         """
         stood = settings()
 
@@ -1220,13 +1231,10 @@ testers.runNixOSTest {
             # A token is a Forge's now, so what says *touch none of them* is
             # naming none rather than a word standing in for the one there was.
             "tokens": [],
-            "cleanup": {
-                which: {
-                    "enabled": step["enabled"],
-                    "days": str(step["days"]) if step["days_configured"] else "",
-                }
-                for which, step in stood["cleanup"].items()
-            },
+            # And what becomes of an archived Conversation, left where it is:
+            # both steps are one record for the whole cluster, and this helper
+            # has nothing to say about them.
+            "cleanup": "Keep",
             "at_once": {
                 **{
                     which: str(stood["at_once"][which])
@@ -1234,13 +1242,16 @@ testers.runNixOSTest {
                     else ""
                     for which in ("roadmap_stages", "conversations")
                 },
-                # The tick those two stand under, where the read left it: a
-                # switch has two answers and no empty state, so a save that said
-                # nothing about it would untick it.
-                "stages_side_by_side": stood["at_once"]["stages_side_by_side"],
+                # The tick those two numbers stand under, left where it is: the
+                # numbers are this machine's and go back as they were read, the
+                # tick is the cluster's and is the Scheduling pane's alone to
+                # send.
+                "stages_side_by_side": "Keep",
             },
-            "conflict_resolution": stood["conflict_resolution"],
-            "share_on_done": stood["share_on_done"],
+            # And the two the Git pane speaks for, left where they are for the
+            # reason above.
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [
                 f"{entry['repo']}={entry['path']}" if entry["repo"] else entry["path"]
                 for entry in stood["paths"]["binds"]

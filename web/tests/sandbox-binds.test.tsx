@@ -95,21 +95,23 @@ const REST = {
   // form does says anything about them — see [`IgnoredCommentsEdit`].
   ignored_comments: "Keep",
   mcp_servers: "Keep",
-  // And the Cleanup as the read left it, each duration as the string a form
-  // holds — see [`heldCleanup`].
-  cleanup: {
-    trim: { enabled: true, days: "5" },
-    delete: { enabled: true, days: "90" },
-  },
+  // And the Cleanup left where it is: both steps are one record for the whole
+  // cluster, so only the Cleanup pane's own presses speak for them.
+  cleanup: "Keep",
   // And how much Verkstead runs at once, as the strings a form holds, with
-  // the tick they stand under where the read left it — see [`heldAtOnce`].
+  // the tick they stand under left exactly where it is — see [`heldAtOnce`]:
+  // the numbers are this machine's and the tick is the cluster's.
   at_once: {
     roadmap_stages: "1",
     conversations: "2",
-    stages_side_by_side: true,
+    stages_side_by_side: "Keep",
   },
-  conflict_resolution: TOLD.conflict_resolution,
-  share_on_done: TOLD.share_on_done,
+  // And how a conflict is resolved, left where it is: it is one record for
+  // the whole cluster, so only the Git pane's select speaks for it.
+  conflict_resolution: "Keep",
+  // And whether Done shares the record to the pull request, left where it is
+  // for that reason again: only the Git pane's own checkbox speaks for it.
+  share_on_done: "Keep",
   // And the ceiling one session is bounded at, for that reason again — see
   // [`heldCeiling`].
   session_memory_ceiling: "20G",
@@ -701,20 +703,22 @@ describe("on a member's tab", () => {
         sandbox_binds: ["/srv/cache/npm"],
         git_author: UNSET.git_author,
         tokens: [],
-        // And its own resolution strategy, which is not this device's Rebase.
-        conflict_resolution: "Merge",
-        share_on_done: UNSET.share_on_done,
-        // And its Cleanup, its at-once numbers and its ceiling as that member
-        // holds them, which is nothing typed into any of them: a figure echoed
-        // from this device's file would be a choice nobody made over there.
-        cleanup: {
-          trim: { enabled: true, days: "" },
-          delete: { enabled: false, days: "" },
-        },
+        // And how a conflict is resolved left where it is, the hop or no hop: it
+        // is one record for the whole cluster, so no tab speaks for it.
+        conflict_resolution: "Keep",
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
+        // And its at-once numbers and its ceiling as that member holds them,
+        // which is nothing typed into any of them: a figure echoed from this
+        // device's file would be a choice nobody made over there. The Cleanup and
+        // the side-by-side tick are the cluster's rather than that member's, and
+        // left where they are.
+        cleanup: "Keep",
         at_once: {
           roadmap_stages: "",
           conversations: "",
-          stages_side_by_side: false,
+          stages_side_by_side: "Keep",
         },
         session_memory_ceiling: "",
         // And the records as actions still, the hop or no hop: the text every

@@ -423,19 +423,18 @@ describe("on a member's tab", () => {
         // The member's own binds, which are none — this device's two would be
         // this machine's sandbox written onto that machine's.
         sandbox_binds: [],
-        // And its own resolution strategy, which is not this device's Rebase.
-        conflict_resolution: "Merge",
-        // And its Cleanup and its at-once numbers as that member holds them,
-        // which is nothing typed into either: a figure echoed from this
-        // device's file would be a choice nobody made over there.
-        cleanup: {
-          trim: { enabled: true, days: "" },
-          delete: { enabled: false, days: "" },
-        },
+        // And how a conflict is resolved left where it is, the hop or no hop: it
+        // is one record for the whole cluster, so no tab speaks for it.
+        conflict_resolution: "Keep",
+        // And its at-once numbers as that member holds them, which is nothing
+        // typed into either: a figure echoed from this device's file would be a
+        // choice nobody made over there. The Cleanup and the side-by-side tick
+        // are the cluster's rather than that member's, and left where they are.
+        cleanup: "Keep",
         at_once: {
           roadmap_stages: "",
           conversations: "",
-          stages_side_by_side: false,
+          stages_side_by_side: "Keep",
         },
         // And the records as actions still, the hop or no hop: the text every
         // session is given is one record for the whole cluster rather than a

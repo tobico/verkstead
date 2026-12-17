@@ -54,14 +54,15 @@ const REST = {
   // And the declared servers likewise, and for the same reason — see
   // [`McpServersEdit`].
   mcp_servers: "Keep",
-  // And the Cleanup as the read left it, each duration as the string a form
-  // holds — see [`heldCleanup`].
-  cleanup: {
-    trim: { enabled: true, days: "5" },
-    delete: { enabled: true, days: "90" },
-  },
-  conflict_resolution: TOLD.conflict_resolution,
-  share_on_done: TOLD.share_on_done,
+  // And the Cleanup left where it is: both steps are one record for the whole
+  // cluster, so only the Cleanup pane's own presses speak for them.
+  cleanup: "Keep",
+  // And how a conflict is resolved, left where it is: it is one record for
+  // the whole cluster, so only the Git pane's select speaks for it.
+  conflict_resolution: "Keep",
+  // And whether Done shares the record to the pull request, left where it is
+  // for that reason again: only the Git pane's own checkbox speaks for it.
+  share_on_done: "Keep",
   sandbox_binds: ["/var/cache/verkstead-node", "/var/cache/verkstead-cargo"],
   // And the ceiling one session is bounded at, which every save carries: one
   // request writes the whole file, so a figure left out would be one cleared.
@@ -375,10 +376,12 @@ describe("running stages side by side", () => {
   });
 
   /// One press is the save: a tick is the whole answer, so there is nothing
-  /// half-written for a Save to wait for. What rides along is everything else in
-  /// the file as the read left it, this one request writing it whole — the
-  /// numbers among them, as the *server* holds them: they are set on each
-  /// device's tab, and a save that left them out would clear them.
+  /// half-written for a Save to wait for. The tick goes as this pane's own
+  /// answer, it being the one form that speaks for a record the whole cluster
+  /// reads; what rides along is everything else in the file as the read left
+  /// it, this one request writing it whole — the numbers among them, as the
+  /// *server* holds them: they are set on each device's tab, and a save that
+  /// left them out would clear them.
   it("saves itself the moment it is pressed", async () => {
     const fetching = theSettings(TOLD, json(answering(inSequence(TOLD))));
     mountPane();
@@ -392,7 +395,7 @@ describe("running stages side by side", () => {
         at_once: {
           roadmap_stages: "1",
           conversations: "2",
-          stages_side_by_side: false,
+          stages_side_by_side: { Set: { on: false } },
         },
       }),
     );
@@ -416,7 +419,7 @@ describe("running stages side by side", () => {
         at_once: {
           roadmap_stages: "",
           conversations: "",
-          stages_side_by_side: true,
+          stages_side_by_side: { Set: { on: true } },
         },
       }),
     );

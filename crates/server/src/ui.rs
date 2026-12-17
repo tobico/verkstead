@@ -36,29 +36,30 @@ use tokio_util::io::ReaderStream;
 use verkstead_render::{
     AdditionMade, AdditionRemoved, Adopted, AnswerAttached, AnswerAttachmentRemoved, AppControl,
     AskingDevice, AtOnceView, Attached, AttachmentRemoved, Author, AuthorEdit, AuthorEdited,
-    AuthorSaved, BaseBranchChoice, BranchRename, BriefEdit, CheckRollup, CleanupStepView,
-    CleanupView, ClonableRepo, Cloning, CommentedOn, CompanionAdded, CompanionBaseRecorded,
-    CompanionBranchRenamed, CompanionModeChoice, CompanionModeChosen, CompanionRemoved,
-    CompanionView, CompileCaching, ComponentsView, Confirming, ConflictResolution,
-    ConversationArchived, ConversationClosed, ConversationEntry, ConversationMove,
-    ConversationSteered, ConversationStopped, ConversationUnarchived, ConversationView, Creation,
-    Cursor, DevicesView, DiskUse, DroppedRow, Eviction, FileDeleted, FileDeleting, FileListsView,
-    FileMade, FileMaking, FileReading, FileRenamed, FileRenaming, FileRootsView, FileStatusView,
-    FileWrite, FileWritten, FolderListing, ForgeToken, ForgeTokenEdit, ForgeVerified,
-    GrillingStarted, HeaderEdit, IgnoreRule, IgnoredCommentsEdit, InstallPress, InstructionsEdit,
-    LanguageCleared, LanguageView, Locked, McpHeader, McpServer, McpServerEdit, McpServersEdit,
-    MemoryCeilingView, Merging, MissedOut, NewAdoption, NewAnnex, NewCompanion, NewConversation,
-    NewJoin, NewRank, OfferedPack, OpenTerminal, PackAttached, PackRemoved, PairingView, Parked,
-    PendingSteerView, Permitting, Picking, ProcessChoice, ProcessEntry, ProcessPicked, ProfileEdit,
-    ProfileEntry, ProvidedProcess, PushKey, Registration, RemoteBanner, RemoteView, RepoChoice,
-    RepoEntry, RepoSwitched, Resolved, Resumed, RoleChoice, RuleField, RuleRefused, Running,
-    ServeEdit, ServePress, ServerAttached, ServerField, ServerRefused, ServerRemoved, SetReading,
-    SetView, SettingsEdit, SettingsSaved, SettingsView, ShareCommented, SharePublished,
-    SharedCommit, SharedConversation, ShowArchived, ShowingArchived, Standing, SteerCancelled,
-    SteerForm, SteerOpened, SteerPairingView, SteerSaved, SteerSubmission, StoreView, Submitted,
-    Subscribed, Subscription, TakenUp, TargetNamed, TargetRecorded, TerminalOpened, TimelineEvent,
-    TokenEdit, TokenForge, TokenSaved, TransferredTo, Transferring, UnreadableSet, Unsubscribe,
-    UpdateNotice, Verified,
+    AuthorSaved, BaseBranchChoice, BranchRename, BriefEdit, CheckRollup, CleanupEdit,
+    CleanupStepView, CleanupView, ClonableRepo, Cloning, CommentedOn, CompanionAdded,
+    CompanionBaseRecorded, CompanionBranchRenamed, CompanionModeChoice, CompanionModeChosen,
+    CompanionRemoved, CompanionView, CompileCaching, ComponentsView, Confirming,
+    ConflictResolution, ConflictResolutionEdit, ConversationArchived, ConversationClosed,
+    ConversationEntry, ConversationMove, ConversationSteered, ConversationStopped,
+    ConversationUnarchived, ConversationView, Creation, Cursor, DevicesView, DiskUse, DroppedRow,
+    Eviction, FileDeleted, FileDeleting, FileListsView, FileMade, FileMaking, FileReading,
+    FileRenamed, FileRenaming, FileRootsView, FileStatusView, FileWrite, FileWritten,
+    FolderListing, ForgeToken, ForgeTokenEdit, ForgeVerified, GrillingStarted, HeaderEdit,
+    IgnoreRule, IgnoredCommentsEdit, InstallPress, InstructionsEdit, LanguageCleared, LanguageView,
+    Locked, McpHeader, McpServer, McpServerEdit, McpServersEdit, MemoryCeilingView, Merging,
+    MissedOut, NewAdoption, NewAnnex, NewCompanion, NewConversation, NewJoin, NewRank, OfferedPack,
+    OpenTerminal, PackAttached, PackRemoved, PairingView, Parked, PendingSteerView, Permitting,
+    Picking, ProcessChoice, ProcessEntry, ProcessPicked, ProfileEdit, ProfileEntry,
+    ProvidedProcess, PushKey, Registration, RemoteBanner, RemoteView, RepoChoice, RepoEntry,
+    RepoSwitched, Resolved, Resumed, RoleChoice, RuleField, RuleRefused, Running, ServeEdit,
+    ServePress, ServerAttached, ServerField, ServerRefused, ServerRemoved, SetReading, SetView,
+    SettingsEdit, SettingsSaved, SettingsView, ShareCommented, ShareOnDoneEdit, SharePublished,
+    SharedCommit, SharedConversation, ShowArchived, ShowingArchived, SideBySideEdit, Standing,
+    SteerCancelled, SteerForm, SteerOpened, SteerPairingView, SteerSaved, SteerSubmission,
+    StoreView, Submitted, Subscribed, Subscription, TakenUp, TargetNamed, TargetRecorded,
+    TerminalOpened, TimelineEvent, TokenEdit, TokenForge, TokenSaved, TransferredTo, Transferring,
+    UnreadableSet, Unsubscribe, UpdateNotice, Verified,
 };
 use verkstead_schema::{ApiError, Nudge, Response};
 
@@ -7020,6 +7021,19 @@ async fn save_settings(
         return unavailable("The settings couldn't be saved.");
     }
 
+    // And the five work settings the same way, whichever of them this save
+    // speaks for: the Git pane's select, its share-on-Done tick and its ignore
+    // rules, the Cleanup pane's two steps and the Scheduling pane's switch each
+    // write to a record of their own — see
+    // [`crate::replicating::work_settings::taken_up`].
+    if let Err(error) =
+        crate::replicating::work_settings::taken_up(&state.pool, &state.settings, &state.device)
+            .await
+    {
+        tracing::error!(error = ?error, "taking the work settings up into the database failed");
+        return unavailable("The settings couldn't be saved.");
+    }
+
     // A save that adds an Author beside the only one there is ends the one
     // Author's standing for every Repo that records none, so they are recorded
     // as it first — see [`recording_the_only_author`].
@@ -7094,20 +7108,18 @@ async fn save_settings(
         // turned the rules away would leave the human working out which half of
         // the page they are looking at.
         let (rules, refused) = match &edit.ignored_comments {
-            // Whatever is written down, carried through untouched — a pattern
-            // that will not compile included. The reading half keeps one of
-            // those and this half is not entitled to drop it: a save about the
-            // build cache has no business quietly rewriting a rule, and no
-            // business being refused over one either.
-            IgnoredCommentsEdit::Keep => {
-                (settings.config().ignored_comments().to_vec(), Vec::new())
-            }
+            // Nothing at all, which is what leaves the record exactly where it
+            // is — a pattern that will not compile included. The reading half
+            // keeps one of those and this half is not entitled to drop it: a
+            // save about the build cache has no business quietly rewriting a
+            // rule, and no business being refused over one either.
+            IgnoredCommentsEdit::Keep => (None, Vec::new()),
 
             IgnoredCommentsEdit::Set { rules } => {
                 let rules: Vec<_> = rules.iter().map(as_stored).collect();
                 let refused = refusals(&rules);
 
-                (rules, refused)
+                (Some(rules), refused)
             }
         };
 
@@ -7167,6 +7179,7 @@ async fn save_settings(
                 Vec::new(),
                 false,
                 false,
+                false,
             ));
         }
 
@@ -7212,15 +7225,10 @@ async fn save_settings(
         settings.save_config(
             &Config::of(
                 author.clone(),
-                // And the Cleanup's two rows, each a switch and a duration as it
-                // was typed — an empty field is the default asked for back, and so
-                // is anything that is not a whole number of days. Nothing here is
-                // refused, a delete sooner than the trim included: the two clocks
-                // run from the archiving independently.
-                Cleanup::of(
-                    CleanupStep::of(edit.cleanup.trim.enabled, Some(edit.cleanup.trim.days)),
-                    CleanupStep::of(edit.cleanup.delete.enabled, Some(edit.cleanup.delete.days)),
-                ),
+                // And what becomes of an archived Conversation, which the file
+                // never holds: it is a record's, written below — see
+                // [`crate::settings::Settings::save_config`].
+                settings.config().cleanup().clone(),
                 // And how much Verkstead runs at once, as the two numbers were
                 // typed: an empty field is the default asked for back, and so is
                 // anything that is not a whole number of places. The page refuses
@@ -7229,24 +7237,22 @@ async fn save_settings(
                 // starts nothing at all — and a save carrying one anyway
                 // configures nothing, which is that default again.
                 //
-                // And the switch they stand under as the page has it, which is a
-                // tick rather than a field: two answers and no empty state, so
-                // what is sent is what the file holds afterwards. Every pane
-                // sends it, each from what its own read said — one request
-                // writes the whole file, and a section that spoke for the
-                // numbers and not for the tick would untick it.
+                // And the switch they stand under, which the file never holds:
+                // it is a record's, written below — see
+                // [`crate::settings::Settings::save_config`], which takes that
+                // one key back out and leaves the two numbers.
                 AtOnce::of(
                     Some(edit.at_once.roadmap_stages),
                     Some(edit.at_once.conversations),
-                    edit.at_once.stages_side_by_side,
+                    settings.config().at_once().stages_side_by_side(),
                 ),
-                // And how a conflict is resolved, in every Repo there is, which
-                // is one of two words and never absent: there is no third state
-                // for a page to send.
-                stored(edit.conflict_resolution),
-                // And whether Done shares the record to the pull request, which is
-                // a switch: two answers, and the save says which of them this is.
-                edit.share_on_done,
+                // And how a conflict is resolved, which the file never holds:
+                // it is a record's, written below — see
+                // [`crate::settings::Settings::save_config`].
+                settings.config().conflict_resolution(),
+                // And the switch beside it, which the file never holds either:
+                // it is a record's, written below.
+                settings.config().share_on_done(),
                 // And the binds as values too: what is sent is what the file holds
                 // afterwards, so a row taken off the page is a row taken out of the
                 // file. Only the settings' own — the installation's are the unit's
@@ -7260,9 +7266,10 @@ async fn save_settings(
                 // sends an empty one, which takes a key out of a file where it reached no
                 // session anyway — see [`crate::settings::Config::session_memory_ceiling`].
                 Some(edit.session_memory_ceiling),
-                // And the rules, decided above: either what was already written down
-                // or the whole list the page sent, in the order it sent it.
-                rules,
+                // And the rules, which the file never holds: they are one
+                // record, written below — the list decided above is what goes
+                // into it.
+                settings.config().ignored_comments().to_vec(),
                 // And the declared servers, which the file never holds: they are
                 // records, written below — see
                 // [`crate::settings::Settings::save_config`].
@@ -7399,6 +7406,88 @@ async fn save_settings(
                 .map_err(std::io::Error::other)?,
         };
 
+        // And how a conflict is resolved, where this save was about it: the
+        // Git pane's select is the only form that speaks for the strategy, and
+        // every other sends `Keep` so that a page drawn before another
+        // device's pick never writes the old one back (ADR-0033). Nothing is
+        // written where it is what the record already says.
+        let resolution_moved = match edit.conflict_resolution {
+            ConflictResolutionEdit::Keep => false,
+            ConflictResolutionEdit::Set { resolution } => runtime
+                .block_on(crate::replicating::work_settings::resolution_saved(
+                    &pool,
+                    &settings,
+                    &device,
+                    stored(resolution),
+                ))
+                .map_err(std::io::Error::other)?,
+        };
+
+        // And whether Done shares the record, the same way: the Git pane's
+        // checkbox is the only form that speaks for the switch, and every
+        // other sends `Keep` so that a save made from a page drawn before
+        // another device's tick never unticks it (ADR-0033).
+        let sharing_moved = match edit.share_on_done {
+            ShareOnDoneEdit::Keep => false,
+            ShareOnDoneEdit::Set { on } => runtime
+                .block_on(crate::replicating::work_settings::sharing_saved(
+                    &pool, &settings, &device, on,
+                ))
+                .map_err(std::io::Error::other)?,
+        };
+
+        // And the comments a review never addresses, the same way again: the
+        // whole list as the Git pane's rows drew it, which is why a row taken
+        // off is a rule taken out of the record — and an empty list is the
+        // last rule removed rather than the record withdrawn. Every refusal
+        // the list could earn was earned above, before a byte of either file
+        // was written.
+        let rules_moved = match &rules {
+            None => false,
+            Some(rules) => runtime
+                .block_on(crate::replicating::work_settings::rules_saved(
+                    &pool, &settings, &device, rules,
+                ))
+                .map_err(std::io::Error::other)?,
+        };
+
+        // And what becomes of an archived Conversation, the same way again:
+        // both rows as the Cleanup pane drew them, that pane's two presses
+        // being the only forms that speak for them, so a save made from a page
+        // drawn before another device's did never writes the old days or the
+        // old switches back (ADR-0033). Nothing here is refused, a delete
+        // sooner than the trim included: the two clocks run from the archiving
+        // independently.
+        let cleanup_moved = match &edit.cleanup {
+            CleanupEdit::Keep => false,
+            CleanupEdit::Set { cleanup } => runtime
+                .block_on(crate::replicating::work_settings::cleanup_saved(
+                    &pool,
+                    &settings,
+                    &device,
+                    &Cleanup::of(
+                        CleanupStep::of(cleanup.trim.enabled, Some(cleanup.trim.days.clone())),
+                        CleanupStep::of(cleanup.delete.enabled, Some(cleanup.delete.days.clone())),
+                    ),
+                ))
+                .map_err(std::io::Error::other)?,
+        };
+
+        // And whether a roadmap's stages run side by side, the same way again:
+        // the Scheduling pane's own tick is the only form that speaks for the
+        // switch, and every other — the Concurrency part of a device's tab
+        // among them, whose whole business is the two numbers it stands over —
+        // sends `Keep`, so a save made from a page drawn before another
+        // device's tick never unticks it (ADR-0033).
+        let side_by_side_moved = match edit.at_once.stages_side_by_side {
+            SideBySideEdit::Keep => false,
+            SideBySideEdit::Set { on } => runtime
+                .block_on(crate::replicating::work_settings::side_by_side_saved(
+                    &pool, &settings, &device, on,
+                ))
+                .map_err(std::io::Error::other)?,
+        };
+
         // And the declarations this save wrote down, each with the header values
         // just written beside it — which is what is spoken to below. Read back
         // off the two files rather than built out of what came in, the way the
@@ -7445,13 +7534,14 @@ async fn save_settings(
             },
             trying,
             instructions_moved,
+            resolution_moved || sharing_moved || rules_moved || cleanup_moved || side_by_side_moved,
             servers_moved,
         ))
     })
     .await;
 
     match saved {
-        Ok(Ok((mut saved, trying, instructions_moved, servers_moved))) => {
+        Ok(Ok((mut saved, trying, instructions_moved, work_settings_moved, servers_moved))) => {
             // After the writing and never before it — see [`crate::mcp`]: a URL
             // is typed once beside a token that will not be shown again, and a
             // server that could not be reached this minute is still a
@@ -7470,6 +7560,15 @@ async fn save_settings(
             // And where it moved the Instructions, for the same reason.
             if instructions_moved {
                 state.nudges.announce(Nudge::Instructions);
+            }
+
+            // And where it moved a work setting, for the same reason: a pick,
+            // a tick or a rule made here is what every member's next pull of
+            // the work settings is to find (ADR-0033). One Nudge for the kind
+            // rather than one per setting — what a member does on hearing it
+            // is pull the table.
+            if work_settings_moved {
+                state.nudges.announce(Nudge::WorkSettings);
             }
 
             // And where it moved the declarations.

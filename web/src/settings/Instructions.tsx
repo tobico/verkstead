@@ -51,7 +51,6 @@ import {
   heldAtOnce,
   heldAuthor,
   heldCeiling,
-  heldCleanup,
   heldPaths,
 } from "./held";
 import styles from "./Instructions.module.css";
@@ -152,19 +151,29 @@ export function InstructionsPane(props: {
         // blank token field read as *clear this* is exactly what `Keep` is
         // here to stop.
         tokens: [],
-        // And what becomes of an archived Conversation — see [`heldCleanup`].
-        cleanup: heldCleanup(told()),
+        // And what becomes of an archived Conversation, left where it is: both
+        // steps are one record for the whole cluster, and a form that sent the
+        // rows it last read could write them back over days typed on another
+        // device — see [`CleanupEdit`].
+        cleanup: "Keep",
         // And how much Verkstead runs at once, likewise — see [`heldAtOnce`].
         at_once: heldAtOnce(told()),
-        conflict_resolution: told()?.conflict_resolution ?? "Merge",
-        share_on_done: told()?.share_on_done ?? false,
+        // And how a conflict is resolved, left where it is: it is one record
+        // for the whole cluster, and a form that sent the word it last read
+        // could write it back over a pick made on another device — see
+        // [`ConflictResolutionEdit`].
+        conflict_resolution: "Keep",
+        // And whether Done shares the record to the pull request, left where
+        // it is for that reason again: a form that sent the tick it last read
+        // could untick one made on another device — see [`ShareOnDoneEdit`].
+        share_on_done: "Keep",
         // And the paths as they stand — see [`heldPaths`].
         ...heldPaths(told()),
         // And the ceiling one session is bounded at — see [`heldCeiling`].
         session_memory_ceiling: heldCeiling(told()),
-        // And the ignore rules left exactly where they are. Alone among the
-        // settings they travel as an action rather than a value: this form has
-        // nothing to say about them, and one that spoke for them could have its
+        // And the ignore rules left exactly where they are, for the reason the
+        // tick above them is: they are one record for the whole cluster too, and
+        // this form has nothing to say about them — nor any business having its
         // own save refused over a pattern it never showed anybody — see
         // [`IgnoredCommentsEdit`].
         ignored_comments: "Keep",

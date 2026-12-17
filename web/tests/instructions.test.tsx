@@ -51,21 +51,23 @@ const REST = {
   // does says anything about them — see [`IgnoredCommentsEdit`].
   ignored_comments: "Keep",
   mcp_servers: "Keep",
-  // And the Cleanup as the read left it, each duration as the string a form
-  // holds — see [`heldCleanup`].
-  cleanup: {
-    trim: { enabled: true, days: "5" },
-    delete: { enabled: true, days: "90" },
-  },
+  // And the Cleanup left where it is: both steps are one record for the whole
+  // cluster, so only the Cleanup pane's own presses speak for them.
+  cleanup: "Keep",
   // And how much Verkstead runs at once, as the strings a form holds, with
-  // the tick they stand under where the read left it — see [`heldAtOnce`].
+  // the tick they stand under left exactly where it is — see [`heldAtOnce`]:
+  // the numbers are this machine's and the tick is the cluster's.
   at_once: {
     roadmap_stages: "1",
     conversations: "2",
-    stages_side_by_side: true,
+    stages_side_by_side: "Keep",
   },
-  conflict_resolution: TOLD.conflict_resolution,
-  share_on_done: TOLD.share_on_done,
+  // And how a conflict is resolved, left where it is: it is one record for
+  // the whole cluster, so only the Git pane's select speaks for it.
+  conflict_resolution: "Keep",
+  // And whether Done shares the record to the pull request, left where it is
+  // for that reason again: only the Git pane's own checkbox speaks for it.
+  share_on_done: "Keep",
   sandbox_binds: ["/var/cache/verkstead-node", "/var/cache/verkstead-cargo"],
   // And the ceiling one session is bounded at, which every save carries: one
   // request writes the whole file, so a figure left out would be one cleared.

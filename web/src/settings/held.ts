@@ -2,11 +2,16 @@
 //! of the human is not about them.
 //!
 //! One request writes the whole of `config.yaml`, so every section's save sends
-//! every value in it — the author, the share-on-Done switch and the sandbox
-//! binds. A section that left one out would be a section that
-//! emptied it: what is sent is what the file holds afterwards. The text every
-//! session is given is not among them: it is a record for the whole cluster
-//! rather than a key of the file, and every form but its own sends `Keep`.
+//! every value in it — the author, the limits and the sandbox binds. A section
+//! that left one out would be a section that emptied it: what is sent is what
+//! the file holds afterwards. The work settings are not among them: the text
+//! every session is given, how a conflict is resolved, whether Done shares the
+//! record, the comments a review never addresses, what becomes of an archived
+//! Conversation and whether a roadmap's stages run side by side are each a
+//! record for the whole cluster rather than a key of the file, and every form
+//! but the one that draws it sends `Keep`. That last is one field *inside* a
+//! section whose other two are values, the two at-once numbers being each
+//! machine's own — see [`heldAtOnce`].
 //!
 //! Only the settings' own go back. The installation's entries come back on every
 //! read labelled as the unit's word, they were never in this file, and sending
@@ -22,7 +27,7 @@
 import type {
   AtOnceEdit,
   Author,
-  CleanupEdit,
+  CleanupRows,
   CleanupStepEdit,
   CleanupStepView,
   SettingsView,
@@ -49,13 +54,28 @@ export function heldAuthor(told: SettingsView | undefined): Author {
 /// anything, which is what the moment before the read has landed is.
 export function heldConfig(told: SettingsView | undefined) {
   return {
-    // What becomes of an archived Conversation.
-    cleanup: heldCleanup(told),
+    // What becomes of an archived Conversation, left where it is: both steps
+    // are one record for the whole cluster, and a form that sent the rows it
+    // last read could write them back over days typed on another device — see
+    // [`CleanupEdit`]. Only the Cleanup pane's own two presses send rows.
+    cleanup: "Keep" as const,
     // And how much Verkstead runs at once — see [`heldAtOnce`].
     at_once: heldAtOnce(told),
-    // And how a conflicted pull request is resolved, which is one of two words
-    // and never absent: there is no third state for a form to send.
-    conflict_resolution: told?.conflict_resolution ?? "Merge",
+    // And how a conflicted pull request is resolved, left where it is: it is
+    // one record for the whole cluster too, and a form that sent the word it
+    // last read could write it back over a pick made on another device — see
+    // [`ConflictResolutionEdit`]. Only the Git pane's select sends a word.
+    conflict_resolution: "Keep" as const,
+    // And whether Done shares the record to the pull request, for that reason
+    // again: a form that sent the tick it last read could untick one made on
+    // another device — see [`ShareOnDoneEdit`]. Only the Git pane's checkbox
+    // sends an answer.
+    share_on_done: "Keep" as const,
+    // And the comments a review never addresses, for that reason and one of
+    // their own: they are a record too, and a form that spoke for them could
+    // have its own save turned down by a pattern it never showed anybody —
+    // see [`IgnoredCommentsEdit`]. Only the Git pane's rows send a list.
+    ignored_comments: "Keep" as const,
     // And the binds the settings hold, again for that reason — a list a form
     // left out would be a list it emptied. See [`heldPaths`].
     ...heldPaths(told),
@@ -79,10 +99,11 @@ export function heldConfig(told: SettingsView | undefined) {
 /// echoed it would be writing a choice into the file on behalf of somebody who
 /// never made it.
 ///
-/// And the tick the first of those numbers stands under where the read left it,
-/// which is off where the read has not landed: a switch has two answers and no
-/// empty state, so a section that sent nothing would be a section that unticked
-/// it. Off is what the server writes for a Verkstead nobody has told anything.
+/// And the tick the first of those numbers stands under left where it is: it
+/// is one record for the whole cluster, where the two numbers are each
+/// machine's own, so a section that sent the answer it last read could untick a
+/// tick made on another device — see [`SideBySideEdit`]. Only the Scheduling
+/// pane's own tick sends an answer.
 ///
 /// How many places are *taken* goes back nowhere. It is a reading rather than a
 /// setting, and there is nothing in the edit for it to be sent as.
@@ -94,7 +115,7 @@ export function heldAtOnce(told: SettingsView | undefined): AtOnceEdit {
     conversations: told?.at_once.conversations_configured
       ? String(told.at_once.conversations)
       : "",
-    stages_side_by_side: told?.at_once.stages_side_by_side ?? false,
+    stages_side_by_side: "Keep",
   };
 }
 
@@ -129,18 +150,21 @@ export function heldPaths(told: SettingsView | undefined): {
   };
 }
 
-/// And the Cleanup as it stands, ready to be sent by a section that is not
-/// about it.
+/// And the Cleanup as it stands, which is what the Cleanup pane's own tick
+/// sends: a box ticked has to say something about both rows, and what it says
+/// about the one it is not on is what the server last gave it.
+///
+/// No other section sends rows at all — both steps are one record for the whole
+/// cluster, and `heldConfig` sends `Keep` for them.
 ///
 /// A duration nobody typed goes back as the empty string rather than as the
 /// default it is being shown as: the days that come back are always a number,
-/// and a section that echoed one would be writing a choice into the file on
+/// and a tick that echoed one would be writing a choice into the record on
 /// behalf of somebody who never made it.
 ///
 /// The switches where the read left them, and the trim on where it has not
-/// landed — which is what the server writes for a Verkstead nobody has told
-/// anything.
-export function heldCleanup(told: SettingsView | undefined): CleanupEdit {
+/// landed — which is what a Verkstead nobody has told anything is in.
+export function heldCleanup(told: SettingsView | undefined): CleanupRows {
   return {
     trim: heldStep(told?.cleanup.trim, true),
     delete: heldStep(told?.cleanup.delete, false),

@@ -25,6 +25,13 @@
 //! work is done rather than about one machine's capacity, and a roadmap worked
 //! in sequence is worked in sequence on every device its stages land on.
 //!
+//! **Which is why it is one record for the whole cluster** (ADR-0033), ticked
+//! here and read by every device after a pull. So the tick travels as an
+//! action rather than as a value — see [`SideBySideEdit`] — and this pane's
+//! press is the only form that sends one: every other, the **Concurrency**
+//! part of a device's tab included, sends `Keep` beside the numbers it does
+//! speak for, so a page drawn before another device's tick never unticks it.
+//!
 //! **Its card says the mode alone** — *stages side by side* or *stages in
 //! sequence* — the count having become a number this pane no longer sets.
 //!
@@ -55,7 +62,6 @@ import {
   heldAtOnce,
   heldAuthor,
   heldCeiling,
-  heldCleanup,
   heldPaths,
 } from "./held";
 import styles from "./AtOnce.module.css";
@@ -156,10 +162,20 @@ export function AtOncePane(props: {
     // blank token field read as *clear this* is exactly what `Keep` is
     // here to stop.
     tokens: [],
-    // And what becomes of an archived Conversation — see [`heldCleanup`].
-    cleanup: heldCleanup(told()),
-    conflict_resolution: told()?.conflict_resolution ?? "Merge",
-    share_on_done: told()?.share_on_done ?? false,
+    // And what becomes of an archived Conversation, left where it is: both
+    // steps are one record for the whole cluster, and a form that sent the rows
+    // it last read could write them back over days typed on another device —
+    // see [`CleanupEdit`].
+    cleanup: "Keep",
+    // And how a conflict is resolved, left where it is: it is one record for
+    // the whole cluster, and a form that sent the word it last read could
+    // write it back over a pick made on another device — see
+    // [`ConflictResolutionEdit`].
+    conflict_resolution: "Keep",
+    // And whether Done shares the record to the pull request, left where it
+    // is for that reason again: a form that sent the tick it last read could
+    // untick one made on another device — see [`ShareOnDoneEdit`].
+    share_on_done: "Keep",
     // And the paths as they stand — see [`heldPaths`].
     ...heldPaths(told()),
     // And the ceiling one session is bounded at — see [`heldCeiling`].
@@ -168,9 +184,9 @@ export function AtOncePane(props: {
     // record for the whole cluster, and a form that sent the text it last
     // read could write it back over a newer one — see [`InstructionsEdit`].
     instructions: "Keep",
-    // And the ignore rules left exactly where they are. Alone among the
-    // settings they travel as an action rather than a value: this form has
-    // nothing to say about them, and one that spoke for them could have its
+    // And the ignore rules left exactly where they are, for the reason the
+    // tick above them is: they are one record for the whole cluster too, and
+    // this form has nothing to say about them — nor any business having its
     // own save refused over a pattern it never showed anybody — see
     // [`IgnoredCommentsEdit`].
     ignored_comments: "Keep",
@@ -179,10 +195,11 @@ export function AtOncePane(props: {
     // them could have its own save refused over a name somebody hand-edited
     // into the file weeks ago — see [`McpServersEdit`].
     mcp_servers: "Keep",
-    // And the numbers the tick is a switch over, as the *server* holds them —
-    // see [`heldAtOnce`]: they are set on each device's tab now, so this pane
-    // has nothing of its own to say about them and a save that left them out
-    // would clear them.
+    // And the section the tick is one field of: the two numbers as the
+    // *server* holds them — see [`heldAtOnce`], they are set on each device's
+    // tab now and a save that left them out would clear them — with the tick
+    // itself as this pane's own answer, it being the one form that speaks for
+    // it (ADR-0033).
     at_once,
   });
 
@@ -193,8 +210,11 @@ export function AtOncePane(props: {
   /// being a fresh read of it: a second read would learn nothing and could only
   /// disagree with what is on screen.
   const flipping = useMutation(() => ({
-    mutationFn: (stages_side_by_side: boolean) =>
-      saveSettings(null, beside({ ...heldAtOnce(told()), stages_side_by_side })),
+    mutationFn: (on: boolean) =>
+      saveSettings(
+        null,
+        beside({ ...heldAtOnce(told()), stages_side_by_side: { Set: { on } } }),
+      ),
     onSuccess: (saved: SettingsSaved) => {
       queries.setQueryData(["settings"], saved.settings);
     },

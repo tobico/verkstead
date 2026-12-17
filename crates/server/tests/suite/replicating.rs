@@ -1,6 +1,6 @@
 //! **Replicated records across a cluster**: every device holding every
-//! Author and the one Instructions text, each serving its whole table to its
-//! members and pulling theirs (ADR-0028).
+//! Author, the one Instructions text and the work settings, each serving its
+//! whole table to its members and pulling theirs (ADR-0028, ADR-0033).
 //!
 //! **Real Verksteads, real dials and real streams**, as `tests/suite/mirroring.rs`
 //! stands them up for the Profiles: each serves `GET
@@ -10,7 +10,9 @@
 //! moves. Every assertion reads a device's own `/api/ui/authors`, the list the
 //! Git switcher draws, and every Author is written the way the Git section
 //! writes one; the Instructions are read as a launch reads them, and saved as
-//! the settings page saves them.
+//! the settings page saves them, and so is how a conflict is resolved — read
+//! as a resolution session's dispatch reads it, and picked as the Git pane's
+//! select picks it.
 //!
 //! **A device switched off** is its Peer Listener stopped and its streams let
 //! go; **switched on** is a new server over the same Data Directory, which
@@ -139,6 +141,9 @@ impl Verkstead {
             .await
             .unwrap();
         replicating::mcp_servers::taken_up(&pool, &Settings::in_data_dir(dir.path()), id)
+            .await
+            .unwrap();
+        replicating::work_settings::taken_up(&pool, &Settings::in_data_dir(dir.path()), id)
             .await
             .unwrap();
 
@@ -316,17 +321,14 @@ impl Verkstead {
                         "email": email,
                     },
                     "tokens": [],
-                    "cleanup": {
-                        "trim": { "enabled": true, "days": "" },
-                        "delete": { "enabled": false, "days": "" },
-                    },
+                    "cleanup": "Keep",
                     "at_once": {
                         "roadmap_stages": "",
                         "conversations": "",
-                        "stages_side_by_side": false,
+                        "stages_side_by_side": "Keep",
                     },
-                    "conflict_resolution": "Merge",
-                    "share_on_done": false,
+                    "conflict_resolution": "Keep",
+                    "share_on_done": "Keep",
                     "sandbox_binds": [],
                     "session_memory_ceiling": "",
                     "ignored_comments": "Keep",
@@ -411,17 +413,14 @@ impl Verkstead {
                 &serde_json::json!({
                     "git_author": { "display_name": "", "name": "", "email": "" },
                     "tokens": [],
-                    "cleanup": {
-                        "trim": { "enabled": true, "days": "" },
-                        "delete": { "enabled": false, "days": "" },
-                    },
+                    "cleanup": "Keep",
                     "at_once": {
                         "roadmap_stages": "",
                         "conversations": "",
-                        "stages_side_by_side": false,
+                        "stages_side_by_side": "Keep",
                     },
-                    "conflict_resolution": "Merge",
-                    "share_on_done": false,
+                    "conflict_resolution": "Keep",
+                    "share_on_done": "Keep",
                     "sandbox_binds": [],
                     "session_memory_ceiling": "",
                     "ignored_comments": "Keep",
@@ -437,6 +436,165 @@ impl Verkstead {
             status.is_success(),
             "saving the Instructions: {status} {said}"
         );
+    }
+
+    /// How a conflict is resolved, picked the way the Git pane's select picks
+    /// it — every other section as a page that drew nothing sends it.
+    async fn picks_resolution(&self, word: &str) {
+        let (status, said) = pressing(
+            &self.workbench,
+            "/api/ui/settings",
+            Some(
+                &serde_json::json!({
+                    "git_author": { "display_name": "", "name": "", "email": "" },
+                    "tokens": [],
+                    "cleanup": "Keep",
+                    "at_once": {
+                        "roadmap_stages": "",
+                        "conversations": "",
+                        "stages_side_by_side": "Keep",
+                    },
+                    "conflict_resolution": { "Set": { "resolution": word } },
+                    "share_on_done": "Keep",
+                    "sandbox_binds": [],
+                    "session_memory_ceiling": "",
+                    "ignored_comments": "Keep",
+                    "mcp_servers": "Keep",
+                    "instructions": "Keep",
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+
+        assert!(status.is_success(), "picking a strategy: {status} {said}");
+    }
+
+    /// And whether Done shares the record, ticked the way the Git pane's
+    /// checkbox ticks it — every other section as a page that drew nothing
+    /// sends it.
+    async fn ticks_sharing(&self, on: bool) {
+        let (status, said) = self
+            .saves_settings(serde_json::json!({
+                "share_on_done": { "Set": { "on": on } },
+            }))
+            .await;
+
+        assert!(status.is_success(), "ticking the switch: {status} {said}");
+    }
+
+    /// And the comments a review never addresses, written the way the Git
+    /// pane's rows write them: the whole list, each row an `(author, body)`.
+    async fn writes_rules(&self, rules: &[(&str, &str)]) {
+        let rules: Vec<_> = rules
+            .iter()
+            .map(|(author, body)| serde_json::json!({ "author": author, "body": body }))
+            .collect();
+
+        let (status, said) = self
+            .saves_settings(serde_json::json!({
+                "ignored_comments": { "Set": { "rules": rules } },
+            }))
+            .await;
+
+        assert!(status.is_success(), "writing the rules: {status} {said}");
+    }
+
+    /// And what becomes of an archived Conversation, set the way the Cleanup
+    /// pane's two presses set it: both rows at once, each a switch and the days
+    /// as they were typed.
+    async fn sets_cleanup(&self, trim: (bool, &str), delete: (bool, &str)) {
+        let (status, said) = self
+            .saves_settings(serde_json::json!({
+                "cleanup": { "Set": { "cleanup": {
+                    "trim": { "enabled": trim.0, "days": trim.1 },
+                    "delete": { "enabled": delete.0, "days": delete.1 },
+                } } },
+            }))
+            .await;
+
+        assert!(status.is_success(), "setting the Cleanup: {status} {said}");
+    }
+
+    /// And whether a roadmap's stages run side by side, ticked the way the
+    /// Scheduling pane's own tick ticks it: the switch as this pane's answer,
+    /// with the two numbers beside it as that pane's read of *this machine's*
+    /// file left them — `heldAtOnce` in `web/src/settings/held.ts`, which
+    /// sends a number nobody typed as the empty string rather than as the
+    /// default it is drawn as.
+    async fn ticks_side_by_side(&self, on: bool) {
+        let typed = |number: Option<usize>| match number {
+            Some(number) => number.to_string(),
+            None => String::new(),
+        };
+
+        let (roadmap_stages, conversations) = {
+            let config = self.settings().config();
+            let at_once = config.at_once();
+
+            (
+                typed(at_once.roadmap_stages_configured()),
+                typed(at_once.conversations_configured()),
+            )
+        };
+
+        let (status, said) = self
+            .saves_settings(serde_json::json!({
+                "at_once": {
+                    "roadmap_stages": roadmap_stages,
+                    "conversations": conversations,
+                    "stages_side_by_side": { "Set": { "on": on } },
+                },
+            }))
+            .await;
+
+        assert!(status.is_success(), "ticking side by side: {status} {said}");
+    }
+
+    /// And both at-once numbers, saved the way the **Concurrency** part of a
+    /// device's tab saves them: the two fields, and the tick they stand under
+    /// as `Keep` — it being the cluster's rather than this machine's.
+    async fn sets_at_once(&self, roadmap_stages: &str, conversations: &str) {
+        let (status, said) = self
+            .saves_settings(serde_json::json!({
+                "at_once": {
+                    "roadmap_stages": roadmap_stages,
+                    "conversations": conversations,
+                    "stages_side_by_side": "Keep",
+                },
+            }))
+            .await;
+
+        assert!(status.is_success(), "setting the numbers: {status} {said}");
+    }
+
+    /// A settings save with `owned` over everything a page that drew nothing
+    /// sends — which is every work setting as `Keep`, so that what a test
+    /// names is the only thing its save speaks for.
+    async fn saves_settings(&self, owned: serde_json::Value) -> (StatusCode, String) {
+        let mut edit = serde_json::json!({
+            "git_author": { "display_name": "", "name": "", "email": "" },
+            "tokens": [],
+            "cleanup": "Keep",
+            "at_once": {
+                "roadmap_stages": "",
+                "conversations": "",
+                "stages_side_by_side": "Keep",
+            },
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
+            "sandbox_binds": [],
+            "session_memory_ceiling": "",
+            "ignored_comments": "Keep",
+            "mcp_servers": "Keep",
+            "instructions": "Keep",
+        });
+
+        for (key, value) in owned.as_object().expect("an object of owned keys") {
+            edit[key] = value.clone();
+        }
+
+        pressing(&self.workbench, "/api/ui/settings", Some(&edit.to_string())).await
     }
 
     /// The MCP servers section saved the way the settings page saves it: the
@@ -488,17 +646,14 @@ impl Verkstead {
                 &serde_json::json!({
                     "git_author": { "display_name": "", "name": "", "email": "" },
                     "tokens": [],
-                    "cleanup": {
-                        "trim": { "enabled": true, "days": "" },
-                        "delete": { "enabled": false, "days": "" },
-                    },
+                    "cleanup": "Keep",
                     "at_once": {
                         "roadmap_stages": "",
                         "conversations": "",
-                        "stages_side_by_side": false,
+                        "stages_side_by_side": "Keep",
                     },
-                    "conflict_resolution": "Merge",
-                    "share_on_done": false,
+                    "conflict_resolution": "Keep",
+                    "share_on_done": "Keep",
                     "sandbox_binds": [],
                     "session_memory_ceiling": "",
                     "ignored_comments": "Keep",
@@ -627,6 +782,157 @@ impl Verkstead {
                 self.settings().config().instructions()
             )
         });
+    }
+
+    /// How the next resolution session dispatched here is told to resolve a
+    /// conflict — what a dispatch reads, see `Settings::config` — once it is
+    /// `word`, or a panic saying what it was.
+    async fn resolution_saying(&self, word: &str) {
+        let said = || format!("{:?}", self.settings().config().conflict_resolution());
+
+        let waited = tokio::time::timeout(WAITING, async {
+            while said() != word {
+                tokio::time::sleep(LOOKING).await;
+            }
+        })
+        .await;
+
+        waited.unwrap_or_else(|_| {
+            panic!(
+                "the conflict resolution never said {word:?}: it said {:?}",
+                said()
+            )
+        });
+    }
+
+    /// Whether Done shares the record here — what a wrap-up reads, see
+    /// `Settings::config` — once it is `on`, or a panic saying what it was.
+    async fn sharing_saying(&self, on: bool) {
+        let waited = tokio::time::timeout(WAITING, async {
+            while self.settings().config().share_on_done() != on {
+                tokio::time::sleep(LOOKING).await;
+            }
+        })
+        .await;
+
+        waited.unwrap_or_else(|_| panic!("whether Done shares the record never said {on}"));
+    }
+
+    /// And the comments a review here never addresses — what the comment reader
+    /// reads — once they are `rules`, each as `(author, body)`, or a panic
+    /// saying what they were.
+    async fn rules_saying(&self, rules: &[(&str, &str)]) {
+        let said = || {
+            self.settings()
+                .config()
+                .ignored_comments()
+                .iter()
+                .map(|rule| {
+                    (
+                        rule.author().unwrap_or_default().to_owned(),
+                        rule.body().unwrap_or_default().to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let wanted: Vec<_> = rules
+            .iter()
+            .map(|(author, body)| ((*author).to_owned(), (*body).to_owned()))
+            .collect();
+
+        let waited = tokio::time::timeout(WAITING, async {
+            while said() != wanted {
+                tokio::time::sleep(LOOKING).await;
+            }
+        })
+        .await;
+
+        waited.unwrap_or_else(|_| {
+            panic!(
+                "the ignored comments never said {wanted:?}: they said {:?}",
+                said()
+            )
+        });
+    }
+
+    /// And what the next sweep here does to an archived Conversation — what
+    /// the sweep reads, see `Settings::config` — once it is `trim` and
+    /// `delete`, each a switch and a number of days, or a panic saying what it
+    /// was.
+    async fn cleanup_saying(&self, trim: (bool, u32), delete: (bool, u32)) {
+        let said = || {
+            let config = self.settings().config();
+            let cleanup = config.cleanup();
+
+            (
+                (cleanup.trims(), cleanup.trim_after()),
+                (cleanup.deletes(), cleanup.delete_after()),
+            )
+        };
+
+        let waited = tokio::time::timeout(WAITING, async {
+            while said() != (trim, delete) {
+                tokio::time::sleep(LOOKING).await;
+            }
+        })
+        .await;
+
+        waited.unwrap_or_else(|_| {
+            panic!(
+                "the Cleanup never said {:?}: it said {:?}",
+                (trim, delete),
+                said()
+            )
+        });
+    }
+
+    /// And how the next roadmap here is driven — what
+    /// `crate::continuing::begin` reads off the settings — once it is `on`, or
+    /// a panic saying what it was.
+    async fn side_by_side_saying(&self, on: bool) {
+        let said = || self.settings().config().at_once().stages_side_by_side();
+
+        let waited = tokio::time::timeout(WAITING, async {
+            while said() != on {
+                tokio::time::sleep(LOOKING).await;
+            }
+        })
+        .await;
+
+        waited.unwrap_or_else(|_| panic!("side by side never said {on}: it said {}", said()));
+    }
+
+    /// And the two at-once numbers this device holds, which are this machine's
+    /// own: what the Concurrency part of its tab draws and what a start on it
+    /// is held to.
+    fn at_once_saying(&self, roadmap_stages: usize, conversations: usize) {
+        let config = self.settings().config();
+        let at_once = config.at_once();
+
+        assert_eq!(
+            (at_once.roadmap_stages(), at_once.conversations()),
+            (roadmap_stages, conversations),
+        );
+    }
+
+    /// The stamp this device holds on the record `uuid`, where it holds one.
+    async fn stamp_of(&self, uuid: &str) -> Option<(i64, String)> {
+        sqlx::query_as(
+            "SELECT updated_at, written_by FROM replicated \
+             WHERE kind = 'work_settings' AND uuid = ?",
+        )
+        .bind(uuid)
+        .fetch_optional(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    /// And the one on the conflict resolution's record, which most of these
+    /// are about.
+    async fn resolution_stamp(&self) -> Option<(i64, String)> {
+        self.stamp_of(replicating::work_settings::THE_CONFLICT_RESOLUTION)
+            .await
     }
 
     /// The stamp this device holds on the Instructions' record, where it holds
@@ -998,6 +1304,33 @@ async fn pressing(app: &Router, path: &str, saying: Option<&str>) -> (StatusCode
     let asking = match saying {
         Some(body) => asking
             .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_owned())),
+        None => asking.body(Body::empty()),
+    };
+
+    let answered = app.clone().oneshot(asking.unwrap()).await.unwrap();
+
+    let status = answered.status();
+    let bytes = answered.into_body().collect().await.unwrap().to_bytes();
+
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// And one put to a member over the **Relay**, which is what a save made on a
+/// member's tab is.
+///
+/// The same press with a `Content-Length` on it, which a browser sends and
+/// `oneshot` does not: the Relay forwards a body only where the headers say
+/// there is one, there being no asking a stream whether it is empty — see
+/// `relaying::Streamed::of`. Without it the member is called with nothing and
+/// refuses the empty body, which is the harness rather than the hop.
+async fn relaying(app: &Router, path: &str, saying: Option<&str>) -> (StatusCode, String) {
+    let asking = Request::builder().method("POST").uri(path);
+
+    let asking = match saying {
+        Some(body) => asking
+            .header(CONTENT_TYPE, "application/json")
+            .header(axum::http::header::CONTENT_LENGTH, body.len())
             .body(Body::from(body.to_owned())),
         None => asking.body(Body::empty()),
     };
@@ -1782,6 +2115,649 @@ async fn a_stale_page_saving_another_section_keeps_a_newer_text() {
 
     b.instructions_saying("Say it at length.").await;
     a.instructions_saying("Say it at length.").await;
+}
+
+/// The strategy picked on A is what B's next resolution session is told after
+/// the Nudge; and with B switched off while A picks again, after B's start
+/// pull.
+#[tokio::test]
+async fn the_strategy_picked_on_one_device_resolves_the_other_devices_conflicts() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _b_holding = b.holding();
+
+    a.picks_resolution("Rebase").await;
+    b.resolution_saying("Rebase").await;
+
+    // And B's own settings pane draws it on its next read, off the same
+    // record: the select is not showing one device's pick and obeying
+    // another's.
+    let drawn = reading::<verkstead_render::SettingsView>(&b.workbench, "/api/ui/settings").await;
+    assert_eq!(format!("{:?}", drawn.conflict_resolution), "Rebase");
+
+    let dir = b.switched_off().await;
+    drop(_b_holding);
+
+    a.picks_resolution("Merge").await;
+
+    let b = Verkstead::standing(B, dir).await;
+    a.links(&b).await;
+
+    b.resolution_saying("Merge").await;
+}
+
+/// Two devices upgraded, one whose `config.yaml` named a strategy and one
+/// whose named none: both resolve that way, whichever was upgraded last — a
+/// file that said nothing takes nothing up, so the later device wipes nobody's
+/// pick.
+#[tokio::test]
+async fn a_device_upgraded_with_no_strategy_wipes_nobodys() {
+    for picked_first in [true, false] {
+        let picked = tempfile::tempdir().unwrap();
+        std::fs::write(
+            picked.path().join("config.yaml"),
+            "conflict_resolution: rebase\n",
+        )
+        .unwrap();
+
+        let (a, b) = match picked_first {
+            true => {
+                let a = Verkstead::standing(A, picked).await;
+                (a, Verkstead::answering(B).await)
+            }
+            false => {
+                let b = Verkstead::answering(B).await;
+                (Verkstead::standing(A, picked).await, b)
+            }
+        };
+
+        assert_eq!(
+            b.resolution_stamp().await,
+            None,
+            "nothing taken up of a file that named no strategy"
+        );
+
+        linked(&a, &b).await;
+        let _b_holding = b.holding();
+
+        // A pull of each other's on the membership moving, which a running
+        // server makes when a device is linked.
+        a.nudges.announce(Nudge::Devices);
+        b.nudges.announce(Nudge::Devices);
+
+        a.resolution_saying("Rebase").await;
+        b.resolution_saying("Rebase").await;
+    }
+}
+
+/// And two devices upgraded, one whose `config.yaml` held a Cleanup block and
+/// one whose held none: both sweep that way, whichever was upgraded last. A
+/// file that held no block takes nothing up, and so does one saying only what
+/// the defaults say, so the later device wipes nobody's days.
+#[tokio::test]
+async fn a_device_upgraded_with_no_cleanup_wipes_nobodys() {
+    for set_first in [true, false] {
+        let set = tempfile::tempdir().unwrap();
+        std::fs::write(
+            set.path().join("config.yaml"),
+            "cleanup:\n  trim:\n    enabled: true\n    days: 7\n  delete:\n    enabled: true\n    \
+             days: 60\n",
+        )
+        .unwrap();
+
+        // The other device's file, holding the block the pane wrote on its
+        // behalf rather than one anybody chose.
+        let unset = tempfile::tempdir().unwrap();
+        std::fs::write(
+            unset.path().join("config.yaml"),
+            "cleanup:\n  trim:\n    enabled: true\n  delete:\n    enabled: false\n",
+        )
+        .unwrap();
+
+        let (a, b) = match set_first {
+            true => {
+                let a = Verkstead::standing(A, set).await;
+                (a, Verkstead::standing(B, unset).await)
+            }
+            false => {
+                let b = Verkstead::standing(B, unset).await;
+                (Verkstead::standing(A, set).await, b)
+            }
+        };
+
+        assert_eq!(
+            b.stamp_of(replicating::work_settings::THE_CLEANUP).await,
+            None,
+            "nothing taken up of a block saying only what the defaults say"
+        );
+
+        linked(&a, &b).await;
+        let _b_holding = b.holding();
+
+        // A pull of each other's on the membership moving, which a running
+        // server makes when a device is linked.
+        a.nudges.announce(Nudge::Devices);
+        b.nudges.announce(Nudge::Devices);
+
+        a.cleanup_saying((true, 7), (true, 60)).await;
+        b.cleanup_saying((true, 7), (true, 60)).await;
+    }
+}
+
+/// The tick made on A is what B's next wrap-up shares on Done; and with B
+/// switched off while A unticks, after B's start pull.
+#[tokio::test]
+async fn the_tick_made_on_one_device_shares_on_done_on_the_others() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _b_holding = b.holding();
+
+    a.ticks_sharing(true).await;
+    b.sharing_saying(true).await;
+
+    // And B's own settings pane draws it on its next read, off the same
+    // record: the checkbox is not showing one device's tick and sharing on
+    // another's.
+    let drawn = reading::<verkstead_render::SettingsView>(&b.workbench, "/api/ui/settings").await;
+    assert!(drawn.share_on_done);
+
+    let dir = b.switched_off().await;
+    drop(_b_holding);
+
+    a.ticks_sharing(false).await;
+
+    let b = Verkstead::standing(B, dir).await;
+    a.links(&b).await;
+
+    b.sharing_saying(false).await;
+}
+
+/// And a rule written on A is a comment ignored on B, the last one taken off
+/// included — which is the record written empty rather than removed, so B
+/// hears the removal as a list and not as an absence.
+#[tokio::test]
+async fn a_rule_written_on_one_device_is_ignored_on_the_others() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _a_holding = a.holding();
+    let _b_holding = b.holding();
+
+    a.writes_rules(&[("coderabbitai", "billing")]).await;
+    b.rules_saying(&[("coderabbitai", "billing")]).await;
+
+    // And a second rule added on B reaches A, the pane on each device drawing
+    // the one list.
+    b.writes_rules(&[("coderabbitai", "billing"), ("", "^nit:")])
+        .await;
+    a.rules_saying(&[("coderabbitai", "billing"), ("", "^nit:")])
+        .await;
+
+    let drawn = reading::<verkstead_render::SettingsView>(&a.workbench, "/api/ui/settings").await;
+    assert_eq!(drawn.ignored_comments.len(), 2);
+
+    // And the last of them taken off on A is no rule on B.
+    a.writes_rules(&[]).await;
+    b.rules_saying(&[]).await;
+
+    assert!(
+        a.stamp_of(replicating::work_settings::THE_IGNORED_COMMENTS)
+            .await
+            .is_some(),
+        "the record stands, emptied rather than removed"
+    );
+}
+
+/// And the days and switches set on A are what B's sweep works to, so that one
+/// archived Conversation is not trimmed on one device and kept on another —
+/// and B's own pane draws them on its next read.
+#[tokio::test]
+async fn a_cleanup_set_on_one_device_is_the_sweep_on_the_others() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _a_holding = a.holding();
+    let _b_holding = b.holding();
+
+    a.sets_cleanup((true, "7"), (true, "60")).await;
+    b.cleanup_saying((true, 7), (true, 60)).await;
+
+    let drawn = reading::<verkstead_render::SettingsView>(&b.workbench, "/api/ui/settings").await;
+    assert_eq!(drawn.cleanup.trim.days, 7);
+    assert!(drawn.cleanup.trim.days_configured);
+    assert!(drawn.cleanup.delete.enabled);
+    assert_eq!(drawn.cleanup.delete.days, 60);
+
+    // And a switch flipped on B reaches A, the pane on each device drawing the
+    // one block.
+    b.sets_cleanup((false, "7"), (true, "60")).await;
+    a.cleanup_saying((false, 7), (true, 60)).await;
+
+    // Both steps put back where nothing said would have them is the record
+    // written again rather than removed, so A hears it as a block and not as an
+    // absence.
+    b.sets_cleanup((true, ""), (false, "")).await;
+    a.cleanup_saying((true, 3), (false, 30)).await;
+
+    assert!(
+        a.stamp_of(replicating::work_settings::THE_CLEANUP)
+            .await
+            .is_some(),
+        "the record stands, put back rather than removed"
+    );
+}
+
+/// And the tick made on A is how B drives its next roadmap — so a roadmap
+/// fanned out on one device fans out on every device its stages land on.
+///
+/// **And each device's two at-once numbers stay its own through all of it**,
+/// which is the seam this stage is about: the switch is a decision about how
+/// the work is done and the numbers are facts about one machine's hardware
+/// (ADR-0033), so a tick made anywhere moves neither device's.
+#[tokio::test]
+async fn a_tick_on_one_device_is_how_a_roadmap_is_worked_on_the_others() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _a_holding = a.holding();
+    let _b_holding = b.holding();
+
+    // Each machine told how much of itself Verkstead may have, on its own tab.
+    a.sets_at_once("5", "6").await;
+    b.sets_at_once("1", "2").await;
+
+    a.ticks_side_by_side(true).await;
+    b.side_by_side_saying(true).await;
+
+    let drawn = reading::<verkstead_render::SettingsView>(&b.workbench, "/api/ui/settings").await;
+    assert!(drawn.at_once.stages_side_by_side);
+
+    a.at_once_saying(5, 6);
+    b.at_once_saying(1, 2);
+
+    // And unticked on B, which reaches A: the record written again rather than
+    // removed, so A hears it as *in sequence* and not as an absence.
+    b.ticks_side_by_side(false).await;
+    a.side_by_side_saying(false).await;
+
+    assert!(
+        a.stamp_of(replicating::work_settings::STAGES_SIDE_BY_SIDE)
+            .await
+            .is_some(),
+        "the record stands, unticked rather than removed"
+    );
+
+    a.at_once_saying(5, 6);
+    b.at_once_saying(1, 2);
+}
+
+/// And a **Concurrency** save on a member's tab writes no record of the switch
+/// and moves no stamp — whichever device it was made from, and whichever
+/// member it was made about.
+///
+/// It is the one part of the page whose fields sit *inside* the section the
+/// switch is a field of, so it is the one that could most easily speak for it
+/// by accident: one request writes the whole of `config.yaml`, and the numbers
+/// it does speak for are in that same block. What stops it is the `Keep` in
+/// that one field.
+#[tokio::test]
+async fn a_concurrency_save_on_a_members_tab_writes_no_switch() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _a_holding = a.holding();
+    let _b_holding = b.holding();
+
+    a.ticks_side_by_side(true).await;
+    b.side_by_side_saying(true).await;
+
+    let stamped = a
+        .stamp_of(replicating::work_settings::STAGES_SIDE_BY_SIDE)
+        .await
+        .expect("a tick was made");
+
+    // B's own tab, and then B's tab as A's page draws it — the save going over
+    // the Relay to the same handler, which is what a member's tab is.
+    b.sets_at_once("1", "2").await;
+    let (status, said) = relaying(
+        &a.workbench,
+        &format!("/api/ui/members/{B}/settings"),
+        Some(
+            &serde_json::json!({
+                "git_author": { "display_name": "", "name": "", "email": "" },
+                "tokens": [],
+                "cleanup": "Keep",
+                "at_once": {
+                    "roadmap_stages": "4",
+                    "conversations": "5",
+                    "stages_side_by_side": "Keep",
+                },
+                "conflict_resolution": "Keep",
+                "share_on_done": "Keep",
+                "sandbox_binds": [],
+                "session_memory_ceiling": "",
+                "ignored_comments": "Keep",
+                "mcp_servers": "Keep",
+                "instructions": "Keep",
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+
+    assert!(status.is_success(), "a member's numbers: {status} {said}");
+
+    // The numbers landed on the member and nowhere else, and the tick stands on
+    // both devices with its one stamp exactly where it was.
+    b.at_once_saying(4, 5);
+    a.at_once_saying(3, 4);
+
+    a.side_by_side_saying(true).await;
+    b.side_by_side_saying(true).await;
+
+    assert_eq!(
+        a.stamp_of(replicating::work_settings::STAGES_SIDE_BY_SIDE)
+            .await,
+        Some(stamped.clone()),
+    );
+    assert_eq!(
+        b.stamp_of(replicating::work_settings::STAGES_SIDE_BY_SIDE)
+            .await,
+        Some(stamped),
+    );
+}
+
+/// And the kind is served to a member on the records route like every kind
+/// beside it: a record per setting, each under the uuid that setting is kept
+/// under, carrying what somebody chose.
+#[tokio::test]
+async fn the_work_settings_are_served_to_a_member() {
+    let a = Verkstead::answering(A).await;
+
+    a.picks_resolution("Rebase").await;
+    a.ticks_sharing(true).await;
+    a.writes_rules(&[("coderabbitai", "billing")]).await;
+    a.sets_cleanup((false, "5"), (true, "90")).await;
+    a.ticks_side_by_side(true).await;
+
+    let said: serde_json::Value =
+        reading(&a.over_the_link, "/api/peer/v1/records/work_settings").await;
+    let records: Vec<serde_json::Value> = serde_json::from_value(said.clone()).unwrap();
+
+    assert_eq!(records.len(), 5, "{said}");
+
+    let setting = |uuid: &str| {
+        records
+            .iter()
+            .find(|record| record["uuid"] == uuid)
+            .unwrap_or_else(|| panic!("a record under {uuid}: {said}"))
+            .clone()
+    };
+
+    for record in &records {
+        assert_eq!(record["written_by"], A, "{said}");
+        assert_eq!(record["deleted_at"], serde_json::Value::Null, "{said}");
+    }
+
+    let resolution = setting(replicating::work_settings::THE_CONFLICT_RESOLUTION);
+    assert_eq!(resolution["fields"]["setting"], "conflict_resolution");
+    assert_eq!(resolution["fields"]["resolution"], "rebase");
+
+    let sharing = setting(replicating::work_settings::SHARING_ON_DONE);
+    assert_eq!(sharing["fields"]["setting"], "share_on_done");
+    assert_eq!(sharing["fields"]["on"], true);
+
+    let rules = setting(replicating::work_settings::THE_IGNORED_COMMENTS);
+    assert_eq!(rules["fields"]["setting"], "ignored_comments");
+    assert_eq!(rules["fields"]["rules"][0]["author"], "coderabbitai");
+    assert_eq!(rules["fields"]["rules"][0]["body"], "billing");
+
+    let cleanup = setting(replicating::work_settings::THE_CLEANUP);
+    assert_eq!(cleanup["fields"]["setting"], "cleanup");
+    assert_eq!(cleanup["fields"]["cleanup"]["trim"]["enabled"], false);
+    assert_eq!(cleanup["fields"]["cleanup"]["trim"]["days"], 5);
+    assert_eq!(cleanup["fields"]["cleanup"]["delete"]["enabled"], true);
+    assert_eq!(cleanup["fields"]["cleanup"]["delete"]["days"], 90);
+
+    // The switch alone, with no number anywhere in it: the two it stands over
+    // are each machine's own and are no part of what travels.
+    let side_by_side = setting(replicating::work_settings::STAGES_SIDE_BY_SIDE);
+    assert_eq!(side_by_side["fields"]["setting"], "side_by_side");
+    assert_eq!(side_by_side["fields"]["on"], true);
+    assert_eq!(
+        side_by_side["fields"]["roadmap_stages"],
+        serde_json::Value::Null,
+        "{said}"
+    );
+}
+
+/// A settings save about another section, which sends `Keep` for every work
+/// setting, leaves all five records as they were, their stamps unmoved; and
+/// so does each control's own save of what its record already holds.
+#[tokio::test]
+async fn a_save_about_another_section_leaves_the_work_settings_stamps() {
+    let a = Verkstead::answering(A).await;
+
+    a.picks_resolution("Rebase").await;
+    a.ticks_sharing(true).await;
+    a.writes_rules(&[("coderabbitai", "billing")]).await;
+    a.sets_cleanup((false, "5"), (true, "90")).await;
+    a.ticks_side_by_side(true).await;
+
+    let stamps = async || {
+        (
+            a.resolution_stamp().await.expect("a strategy was written"),
+            a.stamp_of(replicating::work_settings::SHARING_ON_DONE)
+                .await
+                .expect("a tick was written"),
+            a.stamp_of(replicating::work_settings::THE_IGNORED_COMMENTS)
+                .await
+                .expect("a rule was written"),
+            a.stamp_of(replicating::work_settings::THE_CLEANUP)
+                .await
+                .expect("a Cleanup was written"),
+            a.stamp_of(replicating::work_settings::STAGES_SIDE_BY_SIDE)
+                .await
+                .expect("a tick was made"),
+        )
+    };
+
+    let stamped = stamps().await;
+
+    a.saves_author(WORK, "Ada Lovelace", "ada@work.example")
+        .await;
+    assert_eq!(stamps().await, stamped);
+    a.resolution_saying("Rebase").await;
+    a.sharing_saying(true).await;
+    a.rules_saying(&[("coderabbitai", "billing")]).await;
+    a.cleanup_saying((false, 5), (true, 90)).await;
+    a.side_by_side_saying(true).await;
+
+    // And a control that saved what its record already says is no write
+    // either: one request saves the whole page, and nothing of it changed.
+    a.picks_resolution("Rebase").await;
+    a.ticks_sharing(true).await;
+    a.writes_rules(&[("coderabbitai", "billing")]).await;
+    a.sets_cleanup((false, "5"), (true, "90")).await;
+    a.ticks_side_by_side(true).await;
+    assert_eq!(stamps().await, stamped);
+}
+
+/// A section's save from a page drawn before another device's pick arrived
+/// never writes the old strategy back: it sends `Keep`, so the newer pick
+/// stands on both devices. And the tick, the rules, the Cleanup and the
+/// side-by-side switch beside it, the same way.
+#[tokio::test]
+async fn a_stale_page_saving_another_section_keeps_the_newer_work_settings() {
+    let a = Verkstead::answering(A).await;
+    let b = Verkstead::answering(B).await;
+    linked(&a, &b).await;
+    let _a_holding = a.holding();
+    let _b_holding = b.holding();
+
+    b.picks_resolution("Rebase").await;
+    b.ticks_sharing(true).await;
+    b.writes_rules(&[("dependabot", "")]).await;
+    b.sets_cleanup((true, "7"), (false, "")).await;
+    b.ticks_side_by_side(true).await;
+    a.resolution_saying("Rebase").await;
+    a.sharing_saying(true).await;
+    a.rules_saying(&[("dependabot", "")]).await;
+    a.cleanup_saying((true, 7), (false, 30)).await;
+    a.side_by_side_saying(true).await;
+
+    // A's own saves, which B's page was drawn before.
+    a.picks_resolution("Merge").await;
+    a.ticks_sharing(false).await;
+    a.writes_rules(&[("coderabbitai", "billing")]).await;
+    a.sets_cleanup((false, "5"), (true, "90")).await;
+    a.ticks_side_by_side(false).await;
+    b.resolution_saying("Merge").await;
+    b.sharing_saying(false).await;
+    b.rules_saying(&[("coderabbitai", "billing")]).await;
+    b.cleanup_saying((false, 5), (true, 90)).await;
+    b.side_by_side_saying(false).await;
+
+    // B's Git section, which sends `Keep` whatever word, tick, list and block
+    // its page last drew.
+    b.saves_author(WORK, "Ada Lovelace", "ada@work.example")
+        .await;
+
+    // And B's Concurrency part, whose two fields sit inside the very section
+    // the switch is a field of: it speaks for those numbers and for nothing
+    // else, so the tick A made since stands here too.
+    b.sets_at_once("1", "2").await;
+
+    b.resolution_saying("Merge").await;
+    b.sharing_saying(false).await;
+    b.rules_saying(&[("coderabbitai", "billing")]).await;
+    b.cleanup_saying((false, 5), (true, 90)).await;
+    b.side_by_side_saying(false).await;
+    a.resolution_saying("Merge").await;
+    a.sharing_saying(false).await;
+    a.rules_saying(&[("coderabbitai", "billing")]).await;
+    a.cleanup_saying((false, 5), (true, 90)).await;
+    a.side_by_side_saying(false).await;
+}
+
+/// An **Annex** obeys a work setting saved on its Keeper, and one saved on any
+/// other device of the cluster, **with no boot in between** — which is what
+/// the Keeper's copy-in losing the five is standing on.
+///
+/// B here is A's Annex: its `config.yaml` names A as its **Keeper** and holds
+/// the five keys as the copy-in used to leave them, a Cleanup and a strategy
+/// of their own among them. It takes none of them up — they were never
+/// anybody's choice made here, only its Keeper's old copy — and it writes no
+/// record of its own at that start: every record it ends up holding was
+/// written by A or by C.
+///
+/// And its own machine's keys stand through all of it: its binds, its `PATH`,
+/// its Memory Ceiling, its two at-once numbers and the mark saying whose Annex
+/// it is are all still in its file, where the five keys are gone from it for
+/// good.
+#[tokio::test]
+async fn an_annex_obeys_a_work_setting_saved_on_its_keeper_and_on_any_other_device() {
+    // The Annex's Data Directory as the release before this one left it: its
+    // Keeper's copy of the five beside the keys that are its own machine's.
+    let kept = tempfile::tempdir().unwrap();
+    std::fs::write(
+        kept.path().join("config.yaml"),
+        format!(
+            "conflict_resolution: rebase\nshare_on_done: true\n\
+             ignored_comments:\n  - author: coderabbitai\n\
+             cleanup:\n  trim:\n    enabled: false\n  delete:\n    enabled: true\n    days: 90\n\
+             at_once:\n  roadmap_stages: 5\n  conversations: 6\n  stages_side_by_side: true\n\
+             sandbox_binds:\n  - /srv/data\n\
+             session_path:\n  - /home/verkstead/.local/bin\n\
+             session_memory_ceiling: 4G\n\
+             kept_by:\n  device: {A}\n  fingerprint: \"3F:0A\"\n"
+        ),
+    )
+    .unwrap();
+
+    let a = Verkstead::answering(A).await;
+    let annex = Verkstead::standing(B, kept).await;
+    let c = Verkstead::answering(C).await;
+
+    // Nothing of the Keeper's old copy taken up: an Annex's file was never
+    // anybody's choice made there.
+    for uuid in [
+        replicating::work_settings::THE_CONFLICT_RESOLUTION,
+        replicating::work_settings::SHARING_ON_DONE,
+        replicating::work_settings::THE_IGNORED_COMMENTS,
+        replicating::work_settings::THE_CLEANUP,
+        replicating::work_settings::STAGES_SIDE_BY_SIDE,
+    ] {
+        assert_eq!(
+            annex.stamp_of(uuid).await,
+            None,
+            "the Annex wrote a record of its own at its start"
+        );
+    }
+
+    // An Annex is a Member of the whole cluster, and its membership is its
+    // Keeper's — so it is linked to every device, not only to A.
+    linked(&a, &annex).await;
+    linked(&a, &c).await;
+    linked(&annex, &c).await;
+    let _a_holding = a.holding();
+    let _annex_holding = annex.holding();
+    let _c_holding = c.holding();
+
+    // What its Keeper saves, its own sessions and sweeps obey.
+    a.picks_resolution("Rebase").await;
+    a.sets_cleanup((true, "7"), (true, "60")).await;
+    annex.resolution_saying("Rebase").await;
+    annex.cleanup_saying((true, 7), (true, 60)).await;
+
+    // And so does what any other device of the cluster saves.
+    c.ticks_sharing(true).await;
+    c.writes_rules(&[("dependabot", "")]).await;
+    c.ticks_side_by_side(true).await;
+    annex.sharing_saying(true).await;
+    annex.rules_saying(&[("dependabot", "")]).await;
+    annex.side_by_side_saying(true).await;
+
+    // Every record it holds is somebody else's write: it has made none.
+    for uuid in [
+        replicating::work_settings::THE_CONFLICT_RESOLUTION,
+        replicating::work_settings::SHARING_ON_DONE,
+        replicating::work_settings::THE_IGNORED_COMMENTS,
+        replicating::work_settings::THE_CLEANUP,
+        replicating::work_settings::STAGES_SIDE_BY_SIDE,
+    ] {
+        let (_, written_by) = annex
+            .stamp_of(uuid)
+            .await
+            .unwrap_or_else(|| panic!("the Annex holds no record under {uuid}"));
+
+        assert_ne!(written_by, B, "the Annex wrote a record of its own");
+    }
+
+    // And its own machine's keys stand as they were, with the five gone from
+    // its file for good.
+    let written = std::fs::read_to_string(annex.settings().config_path()).unwrap();
+
+    for key in [
+        "conflict_resolution",
+        "share_on_done",
+        "ignored_comments",
+        "cleanup",
+        "stages_side_by_side",
+    ] {
+        assert!(
+            !written.contains(key),
+            "{key} is still in the file: {written}"
+        );
+    }
+
+    assert!(written.contains("/srv/data"), "{written}");
+    assert!(written.contains("/home/verkstead/.local/bin"), "{written}");
+    assert!(written.contains("session_memory_ceiling: 4G"), "{written}");
+    assert!(written.contains(&format!("device: {A}")), "{written}");
+    annex.at_once_saying(5, 6);
 }
 
 /// A server declared on A is on B's Attach menu — the settings read both

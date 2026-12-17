@@ -653,18 +653,17 @@ identity: DeviceIdentity, };
  * that worth writing down. A save carrying one anyway configures nothing, which
  * is the default again.
  *
- * And the switch those two stand under as a value rather than a string, a tick
- * having two answers and no empty state: a save says which of the two this is,
- * the way [`SettingsEdit::share_on_done`] does.
+ * And the switch those two stand under as an **action** rather than a value —
+ * see [`SideBySideEdit`]: the numbers are this machine's and the switch is the
+ * whole cluster's, so the one section carries both kinds of thing at once.
  */
 export type AtOnceEdit = { roadmap_stages: string, conversations: string, 
 /**
- * Whether a roadmap's stages may run side by side at all. Sent by every
- * section, as every value here is: one request writes the whole of
- * `config.yaml`, so a save that left the tick out would be a save that
- * unticked it.
+ * What is to become of whether a roadmap's stages may run side by side at
+ * all — `Keep` from every form but the Scheduling pane's own tick, see
+ * [`SideBySideEdit`].
  */
-stages_side_by_side: boolean, };
+stages_side_by_side: SideBySideEdit, };
 
 /**
  * How much Verkstead runs at once, as the settings page draws it.
@@ -1192,7 +1191,14 @@ branch: string,
 detaching: boolean, };
 
 /**
- * And the Cleanup as the human has just set it.
+ * What is to become of the Cleanup on a save — see
+ * [`SettingsEdit::cleanup`].
+ */
+export type CleanupEdit = "Keep" | { "Set": { cleanup: CleanupRows, } };
+
+/**
+ * And the Cleanup as the human has just set it: both rows together, which is
+ * what one save of it is.
  *
  * The days are a string because that is what a form holds, and an empty one is
  * *no duration configured* rather than a duration of nothing — which is what
@@ -1200,7 +1206,7 @@ detaching: boolean, };
  * is not a whole number of days: the page sends what was typed, and nothing
  * here is refused over it.
  */
-export type CleanupEdit = { trim: CleanupStepEdit, delete: CleanupStepEdit, };
+export type CleanupRows = { trim: CleanupStepEdit, delete: CleanupStepEdit, };
 
 /**
  * One row of it: the switch, and the days as they were typed.
@@ -1683,6 +1689,12 @@ moving: Moving | null, };
  * found later, and why merge is what nobody choosing anything gets.
  */
 export type ConflictResolution = "Merge" | "Rebase";
+
+/**
+ * What is to become of how a conflict is resolved on a save — see
+ * [`SettingsEdit::conflict_resolution`].
+ */
+export type ConflictResolutionEdit = "Keep" | { "Set": { resolution: ConflictResolution, } };
 
 /**
  * And what became of archiving one: putting a Closed Conversation away, so the
@@ -3952,7 +3964,10 @@ export type IgnoreRule = { author: string, body: string, };
  * the same reason: nothing about a rule is secret, but the rules are the one
  * thing a save can be refused over, and a section that is not about them
  * should not be able to have its own save turned down by a pattern it never
- * showed anybody.
+ * showed anybody. And an action for [`ShareOnDoneEdit`]'s reason besides: the
+ * rules are one record for the whole cluster (ADR-0033), so a form that sent
+ * the list it last read could write it back over a rule added on another
+ * device.
  */
 export type IgnoredCommentsEdit = "Keep" | { "Set": { rules: Array<IgnoreRule>, } };
 
@@ -4713,7 +4728,7 @@ name: string | null, };
  * the behaviour every kind used to get — so a new kind is safe to add and an
  * old page stays correct against a newer server.
  */
-export type Nudge = { "kind": "transcript", conversation: number, } | { "kind": "screen", conversation: number, } | { "kind": "commit", conversation: number, } | { "kind": "files", conversation: number, } | { "kind": "ports", conversation: number, } | { "kind": "terminals", conversation: number, } | { "kind": "forwards" } | { "kind": "set", conversation: number, } | { "kind": "liveness", conversation: number, } | { "kind": "conversation", conversation: number, } | { "kind": "conversations" } | { "kind": "repos" } | { "kind": "joins" } | { "kind": "devices" } | { "kind": "discovered" } | { "kind": "profiles" } | { "kind": "authors" } | { "kind": "instructions" } | { "kind": "mcp_servers" } | { "kind": "heirs" } | { "kind": "plugins" } | { "kind": "login", profile: string, } | { "kind": "logged_in", profile: string, } | { "kind": "everything" };
+export type Nudge = { "kind": "transcript", conversation: number, } | { "kind": "screen", conversation: number, } | { "kind": "commit", conversation: number, } | { "kind": "files", conversation: number, } | { "kind": "ports", conversation: number, } | { "kind": "terminals", conversation: number, } | { "kind": "forwards" } | { "kind": "set", conversation: number, } | { "kind": "liveness", conversation: number, } | { "kind": "conversation", conversation: number, } | { "kind": "conversations" } | { "kind": "repos" } | { "kind": "joins" } | { "kind": "devices" } | { "kind": "discovered" } | { "kind": "profiles" } | { "kind": "authors" } | { "kind": "instructions" } | { "kind": "work_settings" } | { "kind": "mcp_servers" } | { "kind": "heirs" } | { "kind": "plugins" } | { "kind": "login", profile: string, } | { "kind": "logged_in", profile: string, } | { "kind": "everything" };
 
 /**
  * One Nudge as it goes down a stream: what moved, and **whose news it is**.
@@ -4738,7 +4753,7 @@ export type Nudged = {
  * Device Id — absent for this device's own, which is every Nudge a
  * workbench has ever sent about its own work.
  */
-device?: string | null, } & ({ "kind": "transcript", conversation: number, } | { "kind": "screen", conversation: number, } | { "kind": "commit", conversation: number, } | { "kind": "files", conversation: number, } | { "kind": "ports", conversation: number, } | { "kind": "terminals", conversation: number, } | { "kind": "forwards" } | { "kind": "set", conversation: number, } | { "kind": "liveness", conversation: number, } | { "kind": "conversation", conversation: number, } | { "kind": "conversations" } | { "kind": "repos" } | { "kind": "joins" } | { "kind": "devices" } | { "kind": "discovered" } | { "kind": "profiles" } | { "kind": "authors" } | { "kind": "instructions" } | { "kind": "mcp_servers" } | { "kind": "heirs" } | { "kind": "plugins" } | { "kind": "login", profile: string, } | { "kind": "logged_in", profile: string, } | { "kind": "everything" });
+device?: string | null, } & ({ "kind": "transcript", conversation: number, } | { "kind": "screen", conversation: number, } | { "kind": "commit", conversation: number, } | { "kind": "files", conversation: number, } | { "kind": "ports", conversation: number, } | { "kind": "terminals", conversation: number, } | { "kind": "forwards" } | { "kind": "set", conversation: number, } | { "kind": "liveness", conversation: number, } | { "kind": "conversation", conversation: number, } | { "kind": "conversations" } | { "kind": "repos" } | { "kind": "joins" } | { "kind": "devices" } | { "kind": "discovered" } | { "kind": "profiles" } | { "kind": "authors" } | { "kind": "instructions" } | { "kind": "work_settings" } | { "kind": "mcp_servers" } | { "kind": "heirs" } | { "kind": "plugins" } | { "kind": "login", profile: string, } | { "kind": "logged_in", profile: string, } | { "kind": "everything" });
 
 /**
  * One Skill Pack the Attach menu offers: an enabled installed plugin's, loaded
@@ -7319,9 +7334,20 @@ export type SettingsEdit = { git_author: Author,
  */
 tokens: Array<ForgeTokenEdit>, 
 /**
- * And what the Cleanup is to do after an archiving, as values for that
- * reason again: two switches and two durations, and a save says where each
- * of them is to stand.
+ * And what is to become of the Cleanup, an action for the reason the
+ * strategy below it is one (ADR-0033): the two steps are one record for
+ * the whole cluster, the newest write winning, so a section that rode them
+ * along as values would write back whatever its page last read — over days
+ * typed or a switch flipped on another device since. Only the Cleanup
+ * pane's own two presses speak for them, and every other form sends
+ * `Keep`.
+ *
+ * Both rows where it is sent, because they are one pane and one save:
+ * a step's days mean nothing without whether that step is on.
+ *
+ * Nothing about them can be turned down: two switches have two answers
+ * apiece, and a duration that is not a whole number of days is the default
+ * asked for back rather than a refusal.
  */
 cleanup: CleanupEdit, 
 /**
@@ -7331,17 +7357,30 @@ cleanup: CleanupEdit,
  */
 at_once: AtOnceEdit, 
 /**
- * And how a conflicted pull request is resolved where its Repo says
- * nothing, as a value for the same reason: there are two answers and a save
- * says which of them this is to be.
+ * And what is to become of how a conflicted pull request is resolved
+ * where its Repo says nothing, which is an action for the Instructions'
+ * reason (ADR-0033): the strategy is one record for the whole cluster,
+ * the newest write winning, so a section that rode it along as a value
+ * would write back whatever its page last read — over a pick made on
+ * another device since. Only the Git pane's select speaks for it, and
+ * every other form sends `Keep`.
+ *
+ * Nothing about it can be turned down: there are two words and the save
+ * says which of them this is.
  */
-conflict_resolution: ConflictResolution, 
+conflict_resolution: ConflictResolutionEdit, 
 /**
- * And whether Done shares the record to the pull request, as a value for
- * that reason too — a switch has two answers and a save says which of them
- * this is to be.
+ * And what is to become of whether Done shares the record to the pull
+ * request, an action for the reason the strategy above it is one
+ * (ADR-0033): the switch is one record for the whole cluster, the newest
+ * write winning, so a section that rode it along as a value would untick
+ * a tick made on another device since. Only the Git pane's checkbox
+ * speaks for it, and every other form sends `Keep`.
+ *
+ * Nothing about it can be turned down either: a switch has two answers
+ * and the save says which of them this is.
  */
-share_on_done: boolean, 
+share_on_done: ShareOnDoneEdit, 
 /**
  * The Sandbox Configuration binds the settings own, as values again: what
  * is sent is what `config.yaml` holds afterwards, so a row taken off the
@@ -7376,16 +7415,19 @@ sandbox_binds: Array<string>,
  */
 session_memory_ceiling: string, 
 /**
- * And what is to become of the ignore rules, which is an action rather
- * than a value — the one other field here that is.
+ * And what is to become of the ignore rules, an action for two reasons
+ * now rather than one.
  *
- * The token's half is an action because it is write-only. This one is
- * because it is the only setting a save can be *refused* over: a pattern
- * that will not compile is turned down, and a section that rode the rules
- * along as values would have a language's switch refused over a
- * pattern somebody hand-edited into the file weeks ago. So a save that is
- * not about the rules says nothing about them, and the ones on disk are
- * left exactly where they are.
+ * The first is its own, and the token's half is an action for neither of
+ * them: the rules are the only setting a save can be *refused* over, so a
+ * section that rode them along as values would have a language's switch
+ * refused over a pattern somebody hand-edited into the file weeks ago.
+ * The second is the switch's above (ADR-0033): the rules are one record
+ * for the whole cluster, so a section that sent the list its page last
+ * read would write it back over a rule added on another device since.
+ *
+ * So a save that is not about the rules says nothing about them, and the
+ * ones the cluster holds are left exactly where they are.
  */
 ignored_comments: IgnoredCommentsEdit, 
 /**
@@ -7626,6 +7668,12 @@ running: Running, };
 export type ShareCommented = { "Commented": { share: ShareView, on: Array<CommentedOn>, missed: Array<MissedOut>, } } | { "NotPublished": { why: SharePublished, } } | "NoPullRequest";
 
 /**
+ * What is to become of whether Done shares the record to the pull request on
+ * a save — see [`SettingsEdit::share_on_done`].
+ */
+export type ShareOnDoneEdit = "Keep" | { "Set": { on: boolean, } };
+
+/**
  * What became of publishing a share: where it went, or why it did not go.
  *
  * A publish is Verkstead's own write to GitHub rather than a session's, and
@@ -7827,6 +7875,26 @@ any: boolean, };
  * as it prints it.
  */
 export type Shown = { "Painted": Screen } | { "Printed": string };
+
+/**
+ * What is to become of whether a roadmap's stages run side by side — see
+ * [`AtOnceEdit::stages_side_by_side`].
+ *
+ * An action where the two numbers beside it in the section are values
+ * (ADR-0033): the switch is one record for the whole cluster, the newest
+ * write winning, so a form that rode it along as a value would untick a tick
+ * made on another device since its page was drawn. Only the Scheduling pane's
+ * own tick speaks for it, and every other form sends `Keep` — the
+ * **Concurrency** part of a device's tab among them, whose whole business is
+ * the two numbers beside it.
+ *
+ * **Inside the section rather than beside it**, which is what tells the two
+ * kinds of thing apart here. The numbers are facts about one machine and a
+ * form drawn about that machine has every reason to go on speaking for them,
+ * so the section is still sent whole — with the one field in it saying *leave
+ * this where it is*.
+ */
+export type SideBySideEdit = "Keep" | { "Set": { on: boolean, } };
 
 /**
  * How big a Screen is, in characters.

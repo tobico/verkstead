@@ -3409,10 +3409,10 @@ async fn the_viewers_own_tests_are_fed_from_here() {
             // this is the fixture of a Verkstead that has been told everything,
             // and `settings-unset.json` is the one holding the defaults the page
             // draws as placeholders.
-            "cleanup": {
+            "cleanup": { "Set": { "cleanup": {
                 "trim": { "enabled": true, "days": "5" },
                 "delete": { "enabled": true, "days": "90" },
-            },
+            } } },
             // And both limits somebody typed, for the reason the size above is
             // typed: this is the fixture of a Verkstead that has been told
             // everything, and `settings-unset.json` is the one holding the
@@ -3428,18 +3428,18 @@ async fn the_viewers_own_tests_are_fed_from_here() {
             "at_once": {
                 "roadmap_stages": "1",
                 "conversations": "2",
-                "stages_side_by_side": true,
+                "stages_side_by_side": { "Set": { "on": true } },
             },
             // And a rebase configured, for the reason the size above is typed:
             // the fixture of a Verkstead that has been told everything carries
             // the answer somebody chose, and `settings-unset.json` is the one
             // nobody has chosen anything in.
-            "conflict_resolution": "Rebase",
+            "conflict_resolution": { "Set": { "resolution": "Rebase" } },
 
             // And the switch on, for that reason again — this is the
             // fixture of a Verkstead that has been told everything, and off is
             // what `settings-unset.json` already carries.
-            "share_on_done": true,
+            "share_on_done": { "Set": { "on": true } },
 
             // And the binds this Verkstead was told about, which come back
             // labelled as the settings' own — the router behind this fixture was

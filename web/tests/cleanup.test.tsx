@@ -65,14 +65,19 @@ const REST = {
   ignored_comments: "Keep",
   mcp_servers: "Keep",
   // And how much Verkstead runs at once, as the strings a form holds, with
-  // the tick they stand under where the read left it — see [`heldAtOnce`].
+  // the tick they stand under left exactly where it is — see [`heldAtOnce`]:
+  // the numbers are this machine's and the tick is the cluster's.
   at_once: {
     roadmap_stages: "1",
     conversations: "2",
-    stages_side_by_side: true,
+    stages_side_by_side: "Keep",
   },
-  conflict_resolution: TOLD.conflict_resolution,
-  share_on_done: TOLD.share_on_done,
+  // And how a conflict is resolved, left where it is: it is one record for
+  // the whole cluster, so only the Git pane's select speaks for it.
+  conflict_resolution: "Keep",
+  // And whether Done shares the record to the pull request, left where it is
+  // for that reason again: only the Git pane's own checkbox speaks for it.
+  share_on_done: "Keep",
   ...PATHS,
   ...CEILING,
   // And the text every session is given, likewise: what is sent is what the
@@ -393,9 +398,13 @@ describe("changing the cleanup", () => {
       expect(sent(fetching)).toEqual({
         ...REST,
         cleanup: {
-          trim: { enabled: false, days: "5" },
-          // The row this press was not about, exactly as the read left it.
-          delete: { enabled: true, days: "90" },
+          Set: {
+            cleanup: {
+              trim: { enabled: false, days: "5" },
+              // The row this press was not about, exactly as the read left it.
+              delete: { enabled: true, days: "90" },
+            },
+          },
         },
       }),
     );
@@ -426,10 +435,14 @@ describe("changing the cleanup", () => {
       expect(sent(fetching)).toEqual({
         ...REST,
         cleanup: {
-          // Five, which is what the server holds — not the `1` sitting unsaved
-          // in the box.
-          trim: { enabled: true, days: "5" },
-          delete: { enabled: false, days: "90" },
+          Set: {
+            cleanup: {
+              // Five, which is what the server holds — not the `1` sitting
+              // unsaved in the box.
+              trim: { enabled: true, days: "5" },
+              delete: { enabled: false, days: "90" },
+            },
+          },
         },
       }),
     );
@@ -452,7 +465,8 @@ describe("changing the cleanup", () => {
 
     await waitFor(() =>
       expect(
-        (sent(fetching) as { cleanup: { delete: unknown } }).cleanup.delete,
+        (sent(fetching) as { cleanup: { Set: { cleanup: { delete: unknown } } } })
+          .cleanup.Set.cleanup.delete,
       ).toEqual({ enabled: true, days: "" }),
     );
 
@@ -480,8 +494,12 @@ describe("changing the cleanup", () => {
       expect(sent(fetching)).toEqual({
         ...REST,
         cleanup: {
-          trim: { enabled: true, days: "2" },
-          delete: { enabled: true, days: "90" },
+          Set: {
+            cleanup: {
+              trim: { enabled: true, days: "2" },
+              delete: { enabled: true, days: "90" },
+            },
+          },
         },
       }),
     );
@@ -502,8 +520,11 @@ describe("changing the cleanup", () => {
 
     await waitFor(() =>
       expect(
-        (sent(fetching) as { cleanup: { trim: { days: string } } }).cleanup.trim
-          .days,
+        (
+          sent(fetching) as {
+            cleanup: { Set: { cleanup: { trim: { days: string } } } };
+          }
+        ).cleanup.Set.cleanup.trim.days,
       ).toBe(""),
     );
 
@@ -527,8 +548,11 @@ describe("changing the cleanup", () => {
 
     await waitFor(() =>
       expect(
-        (sent(fetching) as { cleanup: { delete: { days: string } } }).cleanup
-          .delete.days,
+        (
+          sent(fetching) as {
+            cleanup: { Set: { cleanup: { delete: { days: string } } } };
+          }
+        ).cleanup.Set.cleanup.delete.days,
       ).toBe("2"),
     );
 

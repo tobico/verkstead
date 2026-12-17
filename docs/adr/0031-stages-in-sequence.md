@@ -34,6 +34,12 @@ to run a roadmap.
 with, drawn as a tick — *Run stages side by side* — in the Scheduling pane's
 Concurrency part. Absent, false, or anything else that is not `true` runs every
 roadmap **one stage at a time**.
+*(Amended by [ADR-0033](0033-a-setting-is-the-clusters-or-the-devices.md): the
+switch is a **replicated record** for the whole cluster, the key taken up out of
+`config.yaml` once and dropped, and no record is what *absent* now means. The
+two limits it was written beside are each device's own, on that device's tab, so
+the tick stands in the Scheduling pane alone. Everything below holds as written,
+read against the record rather than the key.)*
 
 - **Off where nobody has said**, unlike every other default in that section. The
   others are the answer a human would have chosen anyway; this one is the answer

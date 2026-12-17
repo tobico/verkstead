@@ -115,21 +115,15 @@ const PATHS = {
 /// `config.yaml`, so a figure left out would be a figure cleared.
 const CEILING = { session_memory_ceiling: "20G" };
 
-/// And the Cleanup as a save puts it back: the switches where the read left
-/// them, and each duration as the string a form holds. Carried by every
-/// section for the reason the paths are — see [`heldCleanup`].
-const CLEANUP = {
-  trim: { enabled: true, days: "5" },
-  delete: { enabled: true, days: "90" },
-};
-
 /// And how much Verkstead runs at once as a save puts it back: both numbers as
-/// the strings a form holds and the tick they stand under where the read left
-/// it, carried by every section for that reason again — see [`heldAtOnce`].
+/// the strings a form holds, carried by every section for that reason again,
+/// and the tick they stand under left exactly where it is — see
+/// [`heldAtOnce`]: the numbers are this machine's and the tick is the
+/// cluster's.
 const AT_ONCE = {
   roadmap_stages: "1",
   conversations: "2",
-  stages_side_by_side: true,
+  stages_side_by_side: "Keep",
 };
 const PROFILES = profiles as ProfileEntry[];
 const REPOS = repos as RepoEntry[];
@@ -558,10 +552,12 @@ describe("saving", () => {
         // form does says anything about them — see [`IgnoredCommentsEdit`].
         ignored_comments: "Keep",
         mcp_servers: "Keep",
-        cleanup: CLEANUP,
+        cleanup: "Keep",
         at_once: AT_ONCE,
-        conflict_resolution: TOLD.conflict_resolution,
-        share_on_done: TOLD.share_on_done,
+        conflict_resolution: "Keep",
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
         ...PATHS,
         ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
@@ -858,10 +854,12 @@ describe("replacing and clearing the token", () => {
         // form does says anything about them — see [`IgnoredCommentsEdit`].
         ignored_comments: "Keep",
         mcp_servers: "Keep",
-        cleanup: CLEANUP,
+        cleanup: "Keep",
         at_once: AT_ONCE,
-        conflict_resolution: TOLD.conflict_resolution,
-        share_on_done: TOLD.share_on_done,
+        conflict_resolution: "Keep",
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
         ...PATHS,
         ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
@@ -1309,17 +1307,17 @@ describe("sharing on Done", () => {
         // not a submit.
         git_author: TOLD.git_author,
         tokens: [],
-        share_on_done: false,
+        share_on_done: { Set: { on: false } },
         // The rules ride along as an action rather than a value: a tick says
         // nothing about them — see [`ruleEdit`].
         ignored_comments: "Keep",
         mcp_servers: "Keep",
         // And everything else in the file as it stands, because one request
-        // writes the whole of it — the resolution the select beside it owns
-        // included.
-        cleanup: CLEANUP,
+        // writes the whole of it — the resolution aside, which the select
+        // beside this checkbox owns and which a tick says nothing about.
+        cleanup: "Keep",
         at_once: AT_ONCE,
-        conflict_resolution: TOLD.conflict_resolution,
+        conflict_resolution: "Keep",
         ...PATHS,
         ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
@@ -1433,11 +1431,15 @@ describe("how a conflict is resolved", () => {
         tokens: [],
         ignored_comments: "Keep",
         mcp_servers: "Keep",
-        conflict_resolution: "Merge",
+        // The one form of the page that speaks for the strategy, and it says
+        // so as an action: the strategy is one record for the whole cluster.
+        conflict_resolution: { Set: { resolution: "Merge" } },
         // And everything else in the file as it stands, the checkbox below it
         // included.
-        share_on_done: TOLD.share_on_done,
-        cleanup: CLEANUP,
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
+        cleanup: "Keep",
         at_once: AT_ONCE,
         ...PATHS,
         ...CEILING,
@@ -1468,7 +1470,7 @@ describe("how a conflict is resolved", () => {
       expect(
         (sent(fetching) as { conflict_resolution: unknown })
           .conflict_resolution,
-      ).toBe("Rebase"),
+      ).toEqual({ Set: { resolution: "Rebase" } }),
     );
 
     await waitFor(() => expect(thePicker().value).toBe("Rebase"));

@@ -62,7 +62,6 @@ import { keyOf, useDevice } from "../reaching";
 import {
   heldAtOnce,
   heldAuthor,
-  heldCleanup,
   heldPaths,
 } from "./held";
 import { useSettings } from "./PathEditor";
@@ -143,10 +142,21 @@ export function MemoryCeiling(): JSX.Element {
     // token field read as *clear this* is exactly what an empty list is here
     // to stop: a token is a Forge's now, and none named is none written.
     tokens: [],
-    cleanup: heldCleanup(told()),
+    // And what becomes of an archived Conversation, left where it is: both
+    // steps are one record for the whole cluster, and a form that sent the rows
+    // it last read could write them back over days typed on another device —
+    // see [`CleanupEdit`].
+    cleanup: "Keep",
     at_once: heldAtOnce(told()),
-    conflict_resolution: told()?.conflict_resolution ?? "Merge",
-    share_on_done: told()?.share_on_done ?? false,
+    // And how a conflict is resolved, left where it is: it is one record for
+    // the whole cluster, and a form that sent the word it last read could
+    // write it back over a pick made on another device — see
+    // [`ConflictResolutionEdit`].
+    conflict_resolution: "Keep",
+    // And whether Done shares the record to the pull request, left where it
+    // is for that reason again: a form that sent the tick it last read could
+    // untick one made on another device — see [`ShareOnDoneEdit`].
+    share_on_done: "Keep",
     ...heldPaths(told()),
     session_memory_ceiling,
     // And the text every session is given, left where it is: it is one record
@@ -154,9 +164,10 @@ export function MemoryCeiling(): JSX.Element {
     // write it back over a newer one saved on another device.
     instructions: "Keep",
     // And the ignore rules and the declared servers as actions rather than
-    // values, for the reason every other part sends them that way: a part that
-    // spoke for them could have its own save refused over something somebody
-    // hand-edited into the file weeks ago.
+    // values, for the reason every other part sends them that way: the rules
+    // are one record for the whole cluster, and a part that spoke for either
+    // could have its own save refused over something somebody hand-edited into
+    // the file weeks ago.
     ignored_comments: "Keep",
     mcp_servers: "Keep",
   });

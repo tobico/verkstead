@@ -7,7 +7,16 @@ a choice CONTEXT.md recorded under **Devices** and this reverses — amends
 rests on the settings page having "no device select, so nothing in the UI
 reaches an Annex's", which is the thing built here — and extends
 [ADR-0028](0028-records-are-the-clusters.md), whose facility was *shaped so
-another table can follow*: three more record kinds follow it here. The Peer
+another table can follow*: **one** more kind follows it here, `work_settings`,
+holding the five settings below as a record apiece under a fixed uuid — the
+granularity this left to the stage that built it, where it first read *three
+more record kinds*. A record per setting rather than per pane because the merge
+is per record and each control speaks for its own value alone: a strategy
+picked on one device at the moment a switch is ticked on another loses nothing
+of either. And one kind rather than five because a kind is a table, a route and
+a pull, where what parts these settings is only which value a record holds —
+the Cleanup's two steps being the one place a pane is the unit, since a step's
+days mean nothing without whether that step is on. The Peer
 Listener, the Member Gate, the Relay, the membership and the join flow all
 stand as ADR-0020 set them out; what changes is where a device is drawn and
 which settings belong to whom.

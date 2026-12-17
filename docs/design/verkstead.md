@@ -532,16 +532,23 @@ flowchart LR
   work to offer back at the moment they dropped it. *Refined 2026-12-01,
   building stages-in-sequence/01*: running a roadmap's stages side by side is a
   **choice, and off where nobody has made it** — a tick on the Scheduling pane,
-  `at_once.stages_side_by_side` in the file. Unticked, every roadmap is driven
-  one stage at a time: the ready set is the same one and the lowest-numbered
-  ready stage starts alone, so the roadmap's branches are one chain, every stage
-  cut from the top of it, and every join rebase moves nothing — which is what
-  putting a fanned-out roadmap back into sequence to merge it had been costing.
+  `at_once.stages_side_by_side` in the file (*revised 2026-12-16, building
+  devices-section/03-the-work-settings-become-the-clusters*: a **replicated
+  record** now, the cluster's rather than each device's — the key taken up out
+  of the file once and dropped, see
+  [ADR-0033](../adr/0033-a-setting-is-the-clusters-or-the-devices.md) — so the
+  tick is one tick wherever it is made, and the limit under it is the half of
+  that pair still said in a machine's own file, on that machine's tab).
+  Unticked, every roadmap is driven one stage at a time: the ready set is the
+  same one and the lowest-numbered ready stage starts alone, so the roadmap's
+  branches are one chain, every stage cut from the top of it, and every join
+  rebase moves nothing — which is what putting a fanned-out roadmap back into
+  sequence to merge it had been costing.
   The scheduler alone is what reads it: `ROADMAP.md` keeps the true dependency
   record either way, so the tick reaches roadmaps already in flight at their
   next start, and *Continue a roadmap* starts one stage while it is off. The
-  limit beside it keeps its value and its meaning for when it goes back on. See
-  [ADR-0031](../adr/0031-stages-in-sequence.md).
+  limit it stands over keeps its value and its meaning for when it goes back
+  on. See [ADR-0031](../adr/0031-stages-in-sequence.md).
 - **Stages always stack.** The next stage's branch stacks on the unmerged
   predecessor (`gh stack`), per the repo's stacked review process — *refined
   2026-08-21, building stage 04*: per the mechanism that repo **records**, in

@@ -39,28 +39,15 @@
 //!     label: conda
 //!     env:
 //!       CONDA_PKGS_DIRS: "{stores}/conda"
-//! cleanup:
-//!   trim:
-//!     enabled: true
-//!     days: 3
-//!   delete:
-//!     enabled: false
-//!     days: 30
 //! at_once:
 //!   roadmap_stages: 3
 //!   conversations: 4
-//!   stages_side_by_side: false
-//! conflict_resolution: merge
-//! share_on_done: false
 //! session_memory_ceiling: 8G
 //! sandbox_binds:
 //!   - /var/cache/verkstead-node
 //!   - verkstead=/var/cache/verkstead-cargo
 //! session_path:
 //!   - /home/you/.local/bin
-//! ignored_comments:
-//!   - author: coderabbitai
-//!     body: billing
 //! kept_by:
 //!   device: 86f1933fecb070cbee865fbb84819d14
 //!   fingerprint: "3F:0A:…"
@@ -101,6 +88,21 @@
 //! from the same move on — see [`crate::replicating::mcp_servers`] and
 //! [`Settings::holding_mcp_servers`].
 //!
+//! **Nor are the work settings**, each a **Replicated record** of its own
+//! (ADR-0033): how a conflict is resolved, whether Done shares the record to
+//! the pull request, the comments a review never addresses, what becomes of an
+//! archived Conversation, and whether a roadmap's stages run side by side.
+//! Each key is taken up once and dropped the same way, under a marker of its
+//! own, and a key written back by hand is ignored — see
+//! [`crate::replicating::work_settings`],
+//! [`Settings::holding_conflict_resolution`],
+//! [`Settings::holding_share_on_done`],
+//! [`Settings::holding_ignored_comments`], [`Settings::holding_cleanup`] and
+//! [`Settings::holding_stages_side_by_side`]. What stays in this file is what
+//! is about this machine rather than about the work — the two at-once numbers
+//! the last of those is a switch over among them, which is why that one key
+//! leaves the `at_once:` block and the block stays.
+//!
 //! **Nothing here is ever an error.** A file that is not there, one that is
 //! empty, and one nothing can parse all come back as nothing configured: the
 //! consequence of no token is `gh` inside saying it is not logged in, and of no
@@ -131,9 +133,10 @@
 //! from the settings page carries what it said into the map and leaves the key
 //! out of the file — see [`RustBuildCache`].
 //!
-//! `cleanup` is written that way as well, and it is the one section here whose
-//! two halves fall back the two different ways: the trim is on at three days
-//! with nothing said, because what it takes is what nobody opens twice, and the
+//! `cleanup` is read that way too — and it is **read and never written**, the
+//! whole block being a record now — and it is the one section here whose two
+//! halves fall back the two different ways: the trim is on at three days with
+//! nothing said, because what it takes is what nobody opens twice, and the
 //! delete is off at thirty, because it is the one thing in Verkstead that
 //! forgets — see [`Cleanup`], and [`crate::cleanup`] for the sweep that reads
 //! it on every pass.
@@ -154,19 +157,23 @@
 //! the settings page refuses one, and a hand-edit that wrote one is read as a key
 //! nobody set, which is the default again.
 //!
-//! **And `stages_side_by_side` in front of the first of the two**, which is a
-//! switch rather than a number: unset or false, a roadmap runs **one stage at a
-//! time** whatever its lines declare, and only `true` lets its stages run side
-//! by side at all. Off where nobody has said, unlike everything else in this
-//! section, because a fanned-out roadmap's branches are several stacks to put
-//! back into one sequence before they can merge and that costs more than the
-//! fan-out buys — ADR-0031. `roadmap_stages` keeps its value while the switch
-//! is off and nothing consults it; the switch is what says whether a roadmap
-//! has one place or that many.
+//! **And `stages_side_by_side` in front of the first of the two** — **read and
+//! never written**, being a record now, and the one key of this block that is
+//! not about this machine. It is a switch rather than a number: unset or
+//! false, a roadmap runs **one stage at a time** whatever its lines declare,
+//! and only `true` lets its stages run side by side at all. Off where nobody
+//! has said, unlike everything else in this section, because a fanned-out
+//! roadmap's branches are several stacks to put back into one sequence before
+//! they can merge and that costs more than the fan-out buys — ADR-0031.
+//! `roadmap_stages` keeps its value while the switch is off and nothing
+//! consults it; the switch is what says whether a roadmap has one place or
+//! that many — which is a decision about how the work is done and so the whole
+//! cluster's, where the number it bounds is one machine's capacity.
 //!
-//! `conflict_resolution` is written that way too, and the default it falls back
-//! to is the safe half of the choice: a conflicted pull request has its base
-//! merged in rather than its branch rebased and force-pushed. One Repo may say
+//! `conflict_resolution` is read that way too — and it is **read and never
+//! written**, being a record now: the default it falls back to is the safe
+//! half of the choice, a conflicted pull request having its base merged in
+//! rather than its branch rebased and force-pushed. One Repo may say
 //! otherwise — that override is a fact about the Repo and lives in the store
 //! beside it, not here.
 //!
@@ -181,12 +188,13 @@
 //! take is a fact about the machine it is taken from, and one number would be
 //! wrong on every other device of a cluster.
 //!
-//! And `share_on_done` is written that way and defaults the other way about:
-//! the three ways of saying nothing all mean **off**. The other defaults here
-//! are the answer a human would have chosen anyway; this one publishes a gist
-//! under their own account and comments on a pull request other people read,
-//! and neither is a thing to do to somebody who has never been to the settings
-//! page — see [`Config::share_on_done`].
+//! And `share_on_done` is read that way too — **read and never written**, being
+//! a record beside it — and it defaults the other way about: the three ways of
+//! saying nothing all mean **off**. The other defaults here are the answer a
+//! human would have chosen anyway; this one publishes a gist under their own
+//! account and comments on a pull request other people read, and neither is a
+//! thing to do to somebody who has never been to the settings page — see
+//! [`Config::share_on_done`].
 //!
 //! And `kept_by` is the one key here that says what this Verkstead *is* rather
 //! than how it works: an **Annex**, and which device is its **Keeper**
@@ -266,6 +274,58 @@ struct Held {
     /// And whether the log has been told about an `instructions:` key nothing
     /// reads any more.
     ignoring_instructions_said: AtomicBool,
+
+    /// And how a conflict is resolved, out of its record — see
+    /// [`Settings::holding_conflict_resolution`]. The outer `None` until it
+    /// first is, and the inner one where there is no record, which is nobody
+    /// anywhere having picked and so a merge.
+    conflict_resolution: RwLock<Option<Option<ConflictResolution>>>,
+
+    /// And whether the log has been told about a `conflict_resolution:` key
+    /// nothing reads any more.
+    ignoring_resolution_said: AtomicBool,
+
+    /// And whether Done shares the record to the pull request, out of its
+    /// record — see [`Settings::holding_share_on_done`]. `None` until it first
+    /// is, and `false` where there is no record, which is nobody anywhere
+    /// having ticked.
+    share_on_done: RwLock<Option<bool>>,
+
+    /// And whether the log has been told about a `share_on_done:` key nothing
+    /// reads any more.
+    ignoring_sharing_said: AtomicBool,
+
+    /// And the comments a review never addresses, out of their one record —
+    /// see [`Settings::holding_ignored_comments`]. `None` until they first
+    /// are, and an empty list where there is no record or the last rule was
+    /// taken off.
+    ignored_comments: RwLock<Option<Vec<IgnoreRule>>>,
+
+    /// And whether the log has been told about an `ignored_comments:` key
+    /// nothing reads any more.
+    ignoring_rules_said: AtomicBool,
+
+    /// And what becomes of an archived Conversation, out of its one record —
+    /// see [`Settings::holding_cleanup`]. `None` until it first is, and the
+    /// block nothing said where there is no record, which is nobody anywhere
+    /// having chosen either step.
+    cleanup: RwLock<Option<Cleanup>>,
+
+    /// And whether the log has been told about a `cleanup:` block nothing
+    /// reads any more.
+    ignoring_cleanup_said: AtomicBool,
+
+    /// And whether a roadmap's stages may run side by side, out of its own
+    /// record — see [`Settings::holding_stages_side_by_side`]. `None` until it
+    /// first is, and `false` where there is no record, which is nobody
+    /// anywhere having ticked.
+    side_by_side: RwLock<Option<bool>>,
+
+    /// And whether the log has been told about a `stages_side_by_side:` key
+    /// nothing reads any more. The two numbers beside it in that block are
+    /// read out of the file as they always were: they are facts about this
+    /// machine rather than work settings (ADR-0033).
+    ignoring_side_by_side_said: AtomicBool,
 
     /// And the live MCP server declarations out of their records, the same
     /// way — see [`Settings::holding_mcp_servers`]. `None` until they first
@@ -389,6 +449,202 @@ impl Settings {
     pub fn holds_instructions(&self) -> bool {
         self.held
             .instructions
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Hold `resolution` as how a conflicted pull request is resolved where
+    /// its Repo says nothing: what its record says, or `None` where there is
+    /// no record — nobody of the cluster having picked, which is a merge.
+    ///
+    /// Held for the reason the Instructions are, and laid over the file by
+    /// [`Settings::config`].
+    ///
+    /// **And from then on `config.yaml` is not read for it**: a
+    /// `conflict_resolution:` key written into the file by hand is ignored,
+    /// the log saying so once — see [`crate::replicating::work_settings`].
+    pub fn holding_conflict_resolution(&self, resolution: Option<ConflictResolution>) {
+        *self
+            .held
+            .conflict_resolution
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(resolution);
+    }
+
+    /// Forget the strategy held, as a new start of the server would.
+    #[cfg(test)]
+    pub(crate) fn forgetting_the_conflict_resolution(&self) {
+        *self
+            .held
+            .conflict_resolution
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.held
+            .ignoring_resolution_said
+            .store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the strategy is held off its record yet — see
+    /// [`Settings::holding_conflict_resolution`].
+    pub fn holds_conflict_resolution(&self) -> bool {
+        self.held
+            .conflict_resolution
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Hold `on` as whether Done shares the record to the pull request: what
+    /// its record says, or `false` where there is no record — nobody of the
+    /// cluster having ticked, which is off.
+    ///
+    /// Held and laid over the file the way the strategy above it is, and from
+    /// then on a `share_on_done:` key written in by hand is ignored, the log
+    /// saying so once.
+    pub fn holding_share_on_done(&self, on: bool) {
+        *self
+            .held
+            .share_on_done
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(on);
+    }
+
+    /// Forget the switch held, as a new start of the server would.
+    #[cfg(test)]
+    pub(crate) fn forgetting_share_on_done(&self) {
+        *self
+            .held
+            .share_on_done
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.held
+            .ignoring_sharing_said
+            .store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the switch is held off its record yet — see
+    /// [`Settings::holding_share_on_done`].
+    pub fn holds_share_on_done(&self) -> bool {
+        self.held
+            .share_on_done
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Hold `rules` as the comments a review is never to address: what their
+    /// one record says, or empty where there is no record — nobody of the
+    /// cluster having written one, which is no comment ignored.
+    ///
+    /// Held and laid over the file the two above it are, and from then on an
+    /// `ignored_comments:` key written in by hand is ignored, the log saying
+    /// so once.
+    pub fn holding_ignored_comments(&self, rules: Vec<IgnoreRule>) {
+        *self
+            .held
+            .ignored_comments
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(rules);
+    }
+
+    /// Forget the rules held, as a new start of the server would.
+    #[cfg(test)]
+    pub(crate) fn forgetting_the_ignored_comments(&self) {
+        *self
+            .held
+            .ignored_comments
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.held
+            .ignoring_rules_said
+            .store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the rules are held off their record yet — see
+    /// [`Settings::holding_ignored_comments`].
+    pub fn holds_ignored_comments(&self) -> bool {
+        self.held
+            .ignored_comments
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Hold `cleanup` as what becomes of an archived Conversation: what its one
+    /// record says, both steps together, or the block nothing said where there
+    /// is no record — nobody of the cluster having chosen either step, which is
+    /// a trim at three days and no delete.
+    ///
+    /// Held and laid over the file the three above it are, and from then on a
+    /// `cleanup:` block written in by hand is ignored, the log saying so once.
+    pub fn holding_cleanup(&self, cleanup: Cleanup) {
+        *self
+            .held
+            .cleanup
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cleanup);
+    }
+
+    /// Forget the Cleanup held, as a new start of the server would.
+    #[cfg(test)]
+    pub(crate) fn forgetting_the_cleanup(&self) {
+        *self
+            .held
+            .cleanup
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.held
+            .ignoring_cleanup_said
+            .store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the Cleanup is held off its record yet — see
+    /// [`Settings::holding_cleanup`].
+    pub fn holds_cleanup(&self) -> bool {
+        self.held
+            .cleanup
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Hold `on` as whether a roadmap's stages may run side by side: what its
+    /// one record says, or the off where there is no record — nobody of the
+    /// cluster having ticked, which is the cheaper of the two answers to be
+    /// handed by a Verkstead nobody has been to (ADR-0031).
+    ///
+    /// Held and laid over the file the four above it are, and from then on a
+    /// `stages_side_by_side:` key written into the `at_once:` block by hand is
+    /// ignored, the log saying so once. **The two numbers in that block are
+    /// untouched by this**: they are facts about this machine, read off this
+    /// machine's file and written back to it — see [`AtOnce`].
+    pub fn holding_stages_side_by_side(&self, on: bool) {
+        *self
+            .held
+            .side_by_side
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(on);
+    }
+
+    /// Forget the switch held, as a new start of the server would.
+    #[cfg(test)]
+    pub(crate) fn forgetting_stages_side_by_side(&self) {
+        *self
+            .held
+            .side_by_side
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.held
+            .ignoring_side_by_side_said
+            .store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the switch is held off its record yet — see
+    /// [`Settings::holding_stages_side_by_side`].
+    pub fn holds_stages_side_by_side(&self) -> bool {
+        self.held
+            .side_by_side
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_some()
@@ -550,6 +806,140 @@ impl Settings {
             config.instructions = prose_written(text);
         }
 
+        // And the record's strategy over the file's, the same way — the
+        // record's absence included, which is nobody of the cluster having
+        // picked and so the merge the getter falls back to.
+        let resolution = *self
+            .held
+            .conflict_resolution
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        if let Some(resolution) = resolution {
+            if config.conflict_resolution.is_some()
+                && !self
+                    .held
+                    .ignoring_resolution_said
+                    .swap(true, Ordering::Relaxed)
+            {
+                tracing::warn!(
+                    path = %path.display(),
+                    "config.yaml holds a `conflict_resolution:` key, which is ignored: how a \
+                     conflict is resolved is kept in the database now, and is picked on the \
+                     settings page",
+                );
+            }
+
+            config.conflict_resolution = resolution;
+        }
+
+        // And the record's switch over the file's, the same way — `false`
+        // where there is no record, which is the off a Verkstead nobody has
+        // been to the settings page of is in.
+        let sharing = *self
+            .held
+            .share_on_done
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        if let Some(on) = sharing {
+            if config.share_on_done.is_some()
+                && !self
+                    .held
+                    .ignoring_sharing_said
+                    .swap(true, Ordering::Relaxed)
+            {
+                tracing::warn!(
+                    path = %path.display(),
+                    "config.yaml holds a `share_on_done:` key, which is ignored: whether Done \
+                     shares the record is kept in the database now, and is ticked on the \
+                     settings page",
+                );
+            }
+
+            config.share_on_done = Some(on);
+        }
+
+        // And the record's rules over the file's, the same way — empty where
+        // there is no record, which is nobody having written one.
+        let rules = self
+            .held
+            .ignored_comments
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+
+        if let Some(rules) = rules {
+            if !config.ignored_comments.is_empty()
+                && !self.held.ignoring_rules_said.swap(true, Ordering::Relaxed)
+            {
+                tracing::warn!(
+                    path = %path.display(),
+                    "config.yaml holds an `ignored_comments:` key, which is ignored: the \
+                     comments a review never addresses are kept in the database now, and are \
+                     written on the settings page",
+                );
+            }
+
+            config.ignored_comments = rules;
+        }
+
+        // And the record's Cleanup over the file's, the same way — the block
+        // nothing said where there is no record, which is nobody of the cluster
+        // having chosen either step.
+        let cleanup = self
+            .held
+            .cleanup
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+
+        if let Some(cleanup) = cleanup {
+            if !config.cleanup.says_nothing()
+                && !self
+                    .held
+                    .ignoring_cleanup_said
+                    .swap(true, Ordering::Relaxed)
+            {
+                tracing::warn!(
+                    path = %path.display(),
+                    "config.yaml holds a `cleanup:` block, which is ignored: what becomes of an \
+                     archived conversation is kept in the database now, and is set on the \
+                     settings page",
+                );
+            }
+
+            config.cleanup = cleanup;
+        }
+
+        // And the record's switch over the file's, the same way — off where
+        // there is no record, which is nobody of the cluster having ticked.
+        // The two numbers it stands over are left exactly as the file has
+        // them: they are this machine's own (ADR-0033).
+        let side_by_side = *self
+            .held
+            .side_by_side
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        if let Some(on) = side_by_side {
+            if config.at_once.stages_side_by_side.is_some()
+                && !self
+                    .held
+                    .ignoring_side_by_side_said
+                    .swap(true, Ordering::Relaxed)
+            {
+                tracing::warn!(
+                    path = %path.display(),
+                    "config.yaml's `at_once:` block holds a `stages_side_by_side:` key, which \
+                     is ignored: whether a roadmap's stages run side by side is kept in the \
+                     database now, and is ticked on the settings page",
+                );
+            }
+
+            config.at_once.stages_side_by_side = Some(on);
+        }
+
         // And the records' declarations over the file's, the same way.
         let servers = self
             .held
@@ -688,9 +1078,16 @@ impl Settings {
     /// [`Settings::config`], and writing it into the file would be a second
     /// copy nothing reads.
     ///
-    /// **And never with the Instructions or the MCP servers in it once they
-    /// are held**, for the same reason — see [`Settings::holding_instructions`]
-    /// and [`Settings::holding_mcp_servers`].
+    /// **And never with the Instructions, the MCP servers or any of the work
+    /// settings in it once they are held**, for the same reason — see
+    /// [`Settings::holding_instructions`], [`Settings::holding_mcp_servers`],
+    /// [`Settings::holding_conflict_resolution`],
+    /// [`Settings::holding_share_on_done`],
+    /// [`Settings::holding_ignored_comments`],
+    /// [`Settings::holding_cleanup`] and
+    /// [`Settings::holding_stages_side_by_side`] — that last being one key of
+    /// the `at_once:` block rather than the block, the two numbers in it being
+    /// this machine's own.
     pub fn save_config(&self, config: &Config) -> std::io::Result<()> {
         let mut config = config.clone();
 
@@ -704,6 +1101,28 @@ impl Settings {
 
         if self.holds_mcp_servers() {
             config.mcp_servers = Vec::new();
+        }
+
+        if self.holds_conflict_resolution() {
+            config.conflict_resolution = None;
+        }
+
+        if self.holds_share_on_done() {
+            config.share_on_done = None;
+        }
+
+        if self.holds_ignored_comments() {
+            config.ignored_comments = Vec::new();
+        }
+
+        if self.holds_cleanup() {
+            config.cleanup = Cleanup::default();
+        }
+
+        // The one key of a block rather than the block: the two numbers beside
+        // the switch are this machine's own and go on being written here.
+        if self.holds_stages_side_by_side() {
+            config.at_once.stages_side_by_side = None;
         }
 
         write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
@@ -828,6 +1247,187 @@ impl Settings {
 
         let config = Config {
             instructions: None,
+            ..config
+        };
+
+        write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
+    }
+
+    /// How `config.yaml` says a conflict is resolved as written, for taking
+    /// it up into the database, and whether the file is an Annex's — or
+    /// `None` where the file will not parse, which is the human's to fix.
+    ///
+    /// The key as it stands rather than what it falls back to: a file that
+    /// never named a strategy takes nothing up, and so does one naming the
+    /// merge every form writes on everybody's behalf — see
+    /// [`crate::replicating::work_settings`].
+    pub(crate) fn conflict_resolution_as_written(
+        &self,
+    ) -> Option<(Option<ConflictResolution>, bool)> {
+        Self::parsed(&self.config_path(), Config::read)
+            .map(|config| (config.conflict_resolution, config.kept_by.is_some()))
+    }
+
+    /// Take the `conflict_resolution:` key out of `config.yaml`, every other
+    /// key as it stands, once the strategy is a record — see
+    /// [`crate::replicating::work_settings`]. Nothing is written where the
+    /// file holds none, and a file that will not parse is left for the human.
+    pub(crate) fn dropping_the_conflict_resolution(&self) -> std::io::Result<()> {
+        let Some(config) = Self::parsed(&self.config_path(), Config::read) else {
+            return Ok(());
+        };
+
+        if config.conflict_resolution.is_none() {
+            return Ok(());
+        }
+
+        let config = Config {
+            conflict_resolution: None,
+            ..config
+        };
+
+        write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
+    }
+
+    /// Whether `config.yaml` says Done shares the record as written, for
+    /// taking it up into the database, and whether the file is an Annex's — or
+    /// `None` where the file will not parse.
+    ///
+    /// The key as it stands rather than what it falls back to, and the default
+    /// here is the off every form wrote on everybody's behalf: a file holding
+    /// `false` takes nothing up — see [`crate::replicating::work_settings`].
+    pub(crate) fn share_on_done_as_written(&self) -> Option<(Option<bool>, bool)> {
+        Self::parsed(&self.config_path(), Config::read)
+            .map(|config| (config.share_on_done, config.kept_by.is_some()))
+    }
+
+    /// Take the `share_on_done:` key out of `config.yaml`, every other key as
+    /// it stands, once the switch is a record — see
+    /// [`crate::replicating::work_settings`].
+    pub(crate) fn dropping_share_on_done(&self) -> std::io::Result<()> {
+        let Some(config) = Self::parsed(&self.config_path(), Config::read) else {
+            return Ok(());
+        };
+
+        if config.share_on_done.is_none() {
+            return Ok(());
+        }
+
+        let config = Config {
+            share_on_done: None,
+            ..config
+        };
+
+        write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
+    }
+
+    /// And the comments `config.yaml` says a review never addresses, as
+    /// written — the whole list, with the rules the reading half drops already
+    /// dropped — and whether the file is an Annex's.
+    ///
+    /// No form has ever written a rule on anybody's behalf, so what says this
+    /// key was nobody's choice is its being empty.
+    pub(crate) fn ignored_comments_as_written(&self) -> Option<(Vec<IgnoreRule>, bool)> {
+        Self::parsed(&self.config_path(), Config::read)
+            .map(|config| (config.ignored_comments, config.kept_by.is_some()))
+    }
+
+    /// Take the `ignored_comments:` key out of `config.yaml`, every other key
+    /// as it stands, once the rules are a record — see
+    /// [`crate::replicating::work_settings`].
+    pub(crate) fn dropping_the_ignored_comments(&self) -> std::io::Result<()> {
+        let Some(config) = Self::parsed(&self.config_path(), Config::read) else {
+            return Ok(());
+        };
+
+        if config.ignored_comments.is_empty() {
+            return Ok(());
+        }
+
+        let config = Config {
+            ignored_comments: Vec::new(),
+            ..config
+        };
+
+        write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
+    }
+
+    /// And what `config.yaml` says becomes of an archived Conversation, as
+    /// written — the whole block, both steps together — and whether the file is
+    /// an Annex's. `None` where the file will not parse, which is the human's
+    /// to fix.
+    ///
+    /// The block as it stands rather than what each half falls back to: a file
+    /// that never held one takes nothing up, and neither does one saying only
+    /// what the defaults say, the pane having written both switches on
+    /// everybody's behalf — see [`Cleanup::says_only_the_defaults`].
+    pub(crate) fn cleanup_as_written(&self) -> Option<(Cleanup, bool)> {
+        Self::parsed(&self.config_path(), Config::read)
+            .map(|config| (config.cleanup, config.kept_by.is_some()))
+    }
+
+    /// Take the `cleanup:` block out of `config.yaml`, every other key as it
+    /// stands, once it is a record — see
+    /// [`crate::replicating::work_settings`]. Nothing is written where the file
+    /// holds none, and a file that will not parse is left for the human.
+    ///
+    /// The block goes *absent* rather than empty, which is what
+    /// [`Cleanup::says_nothing`] is on the field for: an empty mapping is a key
+    /// the next start reads as still there.
+    pub(crate) fn dropping_the_cleanup(&self) -> std::io::Result<()> {
+        let Some(config) = Self::parsed(&self.config_path(), Config::read) else {
+            return Ok(());
+        };
+
+        if config.cleanup.says_nothing() {
+            return Ok(());
+        }
+
+        let config = Config {
+            cleanup: Cleanup::default(),
+            ..config
+        };
+
+        write_atomically(&self.config_path(), &config.text()?, ORDINARY_MODE)
+    }
+
+    /// And whether `config.yaml`'s `at_once:` block says a roadmap's stages may
+    /// run side by side, as written — `None` inside the pair where the key is
+    /// not there at all — and whether the file is an Annex's. `None` outright
+    /// where the file will not parse, which is the human's to fix.
+    ///
+    /// The key as it stands rather than what it falls back to: a block that
+    /// never held it takes nothing up, and neither does one holding the `false`
+    /// every form wrote on everybody's behalf.
+    pub(crate) fn side_by_side_as_written(&self) -> Option<(Option<bool>, bool)> {
+        Self::parsed(&self.config_path(), Config::read)
+            .map(|config| (config.at_once.stages_side_by_side, config.kept_by.is_some()))
+    }
+
+    /// Take the `stages_side_by_side:` key out of the `at_once:` block in
+    /// `config.yaml`, every other key as it stands, once the switch is a
+    /// record — see [`crate::replicating::work_settings`]. Nothing is written
+    /// where the block holds none, and a file that will not parse is left for
+    /// the human.
+    ///
+    /// **The key alone, the block staying for the two numbers beside it**,
+    /// which are this machine's own and are read out of this file as they
+    /// always were. The key goes absent rather than empty, the field being an
+    /// `Option` the serializer skips — see [`AtOnce`].
+    pub(crate) fn dropping_the_side_by_side_switch(&self) -> std::io::Result<()> {
+        let Some(config) = Self::parsed(&self.config_path(), Config::read) else {
+            return Ok(());
+        };
+
+        if config.at_once.stages_side_by_side.is_none() {
+            return Ok(());
+        }
+
+        let config = Config {
+            at_once: AtOnce {
+                stages_side_by_side: None,
+                ..config.at_once
+            },
             ..config
         };
 
@@ -1660,7 +2260,21 @@ pub struct Config {
     /// halves default the opposite ways about: a trim is on at three days
     /// because what it takes is what nobody opens twice, and a delete is off at
     /// thirty because it is the one thing here that forgets.
-    #[serde(default)]
+    ///
+    /// **Read, and never written again.** The block is one **Replicated
+    /// record** for the whole cluster now (ADR-0033), both steps together: the
+    /// key an installation from before wrote is taken up once and dropped, and
+    /// from then on what [`Settings::config`] lays here is the record's — see
+    /// [`crate::replicating::work_settings`]. Only a block somebody chose
+    /// something in is taken up: the pane writes both switches on every save,
+    /// so a block saying only what the defaults say is nobody's choice — see
+    /// [`Cleanup::says_only_the_defaults`].
+    ///
+    /// Skipped where it says nothing, unlike the other sections of this file:
+    /// a block emptied as it is taken up has to go *absent* rather than be
+    /// written back as an empty mapping, which the next start would read as a
+    /// key still there — see [`Cleanup::says_nothing`].
+    #[serde(default, skip_serializing_if = "Cleanup::says_nothing")]
     cleanup: Cleanup,
 
     /// And how much Verkstead runs at once: how many stages of one roadmap may be
@@ -1682,7 +2296,7 @@ pub struct Config {
     /// in, which is what nobody choosing anything gets, or the branch rebased
     /// onto the base and force-pushed.
     ///
-    /// Written the way `rust_build_cache` is, and for the same reason: an absent
+    /// Read the way `rust_build_cache` is, and for the same reason: an absent
     /// key, an absent file and one nothing can parse all mean a merge. A human
     /// should never have a worse experience for not having checked the settings,
     /// and the worse experience here is a branch rewritten under whoever was
@@ -1690,17 +2304,31 @@ pub struct Config {
     ///
     /// One Repo can say otherwise — that override is a fact about the Repo and
     /// lives in the store beside it, and this is what it falls back to.
+    ///
+    /// **Read, and never written again.** The strategy is a **Replicated
+    /// record** for the whole cluster now (ADR-0033): the key an installation
+    /// from before wrote is taken up once and dropped, and from then on what
+    /// [`Settings::config`] lays here is the record's — see
+    /// [`crate::replicating::work_settings`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conflict_resolution: Option<ConflictResolution>,
 
     /// And whether a Conversation's record is shared to its pull request when
     /// the work settles to Done.
     ///
-    /// Written the way the two above it are and defaulting the other way about:
-    /// an absent key, an absent file and one nothing can parse all mean **off**.
+    /// Read the way the one above it is and defaulting the other way about: an
+    /// absent key, an absent file and one nothing can parse all mean **off**.
     /// What the switch turns on writes to GitHub under the human's own account,
     /// which is not something to start doing to somebody who has never been to
     /// the settings page.
+    ///
+    /// **Read, and never written again.** The switch is a **Replicated
+    /// record** for the whole cluster now (ADR-0033): the key an installation
+    /// from before wrote is taken up once and dropped, and from then on what
+    /// [`Settings::config`] lays here is the record's — see
+    /// [`crate::replicating::work_settings`]. Only a `true` is taken up: the
+    /// `false` every form wrote on everybody's behalf is the default, and a
+    /// record of it would say somebody had been to the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     share_on_done: Option<bool>,
 
@@ -1781,6 +2409,14 @@ pub struct Config {
     /// misread of this file could take work away rather than leave it undone.
     /// A pattern that will not compile is kept exactly as it was written and
     /// matches nothing, with a line in the log — see [`IgnoreRule::matches`].
+    ///
+    /// **Read here only to be taken up.** The rules are one **Replicated
+    /// record** for the whole cluster now (ADR-0033): this key is what a file
+    /// from before held, taken up into the database once and dropped — see
+    /// [`crate::replicating::work_settings`] — and after that the record's
+    /// list is laid over it by [`Settings::config`] and never written back by
+    /// [`Settings::save_config`]. Every rule a file holds is one somebody
+    /// wrote, so what takes nothing up here is an empty key.
     #[serde(
         default,
         deserialize_with = "rules_written",
@@ -1956,10 +2592,12 @@ impl Config {
             // is an installer's alone — see
             // [`Config::keeping_what_the_page_never_drew`], which keeps them.
             languages: Languages::default(),
-            // As the page set it: both switches written down, and each duration
-            // only where somebody typed one — see [`CleanupStep::of`], where an
-            // empty box is the default asked for back rather than a duration of
-            // nothing.
+            // And what becomes of an archived Conversation, which the file
+            // never holds once it is a record: what is handed in is what the
+            // record already says, and [`Settings::save_config`] takes it back
+            // out again. A save that is about the Cleanup writes the record
+            // instead — see
+            // [`crate::replicating::work_settings::cleanup_saved`].
             cleanup,
             // And how many stages of one roadmap run at once, where a number was
             // typed — an empty box is the default asked for back, exactly as it is
@@ -1967,12 +2605,16 @@ impl Config {
             // refuses it rather than sending it, there being nothing a roadmap
             // with no places could do.
             at_once,
-            // Written down as it stands rather than left out where it is the
-            // default, the way the build cache's switch is: what the page sends
-            // is where the setting is to sit, and a key that appeared only for
-            // one of the two answers would read as a file half-written.
+            // And the strategy, which the file never holds once it is a
+            // record: what is handed in is what the record already says, and
+            // [`Settings::save_config`] takes it back out again. A save that
+            // is about the strategy writes the record instead — see
+            // [`crate::replicating::work_settings::resolution_saved`].
             conflict_resolution: Some(conflict_resolution),
-            // And the switch beside it, for the reason above it.
+            // And the switch beside it, which the file never holds either: it
+            // is a record too, and a save that is about it writes that
+            // instead — see
+            // [`crate::replicating::work_settings::sharing_saved`].
             share_on_done: Some(share_on_done),
             sandbox_binds: entries_written(sandbox_binds),
             // And the ceiling as the field was left, where the page drew one: an
@@ -1990,11 +2632,14 @@ impl Config {
             // token, and for the same reason: a page told about one thing has no
             // business rewriting another.
             session_path: Vec::new(),
-            // Whole, and not put through the reading half's own drop above: what
-            // reaches here has already been through [`IgnoreRule::trouble`] at
-            // the endpoint, which refuses the rule the reading merely skips —
-            // and dropping one here would be a save that quietly wrote fewer
-            // rules than the page sent.
+            // And the rules, which the file never holds either: they are one
+            // record, written at the endpoint — see
+            // [`crate::replicating::work_settings::rules_saved`]. What is
+            // handed in here is what the record already says, and
+            // [`Settings::save_config`] takes it back out. A pattern that will
+            // not compile is still turned down before any of this is written,
+            // the endpoint putting every sent rule through
+            // [`IgnoreRule::trouble`] first.
             ignored_comments,
             // And the declared servers, whole and undropped, for the reason the
             // rules above are: what reaches here has already been through
@@ -2252,31 +2897,36 @@ impl Config {
         true
     }
 
-    /// The same config with everything about the work rather than the machine
-    /// as `keeper` says it — what a Keeper hands its Annex at every start, so a
-    /// change on the Keeper reaches the Annex's sessions at its next (see
+    /// The same config with the **two at-once numbers** as `keeper` says them
+    /// — what a Keeper hands its Annex at every start, so a change on the
+    /// Keeper reaches the Annex's sessions at its next (see
     /// [`crate::annex::booting`]).
     ///
-    /// **The Keeper's values, not a merge** (ADR-0024, *The Annex has no
-    /// settings of its own*): how much runs at once, the Cleanup, the comments Wrapping
-    /// ignores, how a conflict is resolved and whether the record is shared on
-    /// Done — each one as the Keeper's file has it. Everything about the Annex's own
-    /// machine stands as it was: its sandbox binds, `session_path`,
-    /// `languages` and `kept_by`.
+    /// **The numbers and nothing else** (ADR-0024, *The Annex has no settings
+    /// of its own*): `roadmap_stages` and `conversations`, which say how much
+    /// of a machine Verkstead helps itself to — and the machine an Annex runs
+    /// on is its Keeper's, so they are the Keeper's to say. Everything about
+    /// the Annex's own machine stands as it was: its sandbox binds,
+    /// `session_path`, `session_memory_ceiling`, `languages` and `kept_by`.
     ///
-    /// **And not the Authors, the Instructions or the MCP servers**: they are
-    /// records in the database rather than the file, and the Annex, a linked
-    /// Member, pulls them the way every member does (ADR-0028). An
-    /// `instructions:` or `mcp_servers:` key the Annex's file still holds is
-    /// the Keeper's old copy, which the Annex drops at its own start rather
-    /// than takes up.
+    /// **And nothing about the work.** The Cleanup, how a conflict is
+    /// resolved, whether the record is shared on Done, the comments Wrapping
+    /// ignores and whether a roadmap's stages run side by side are
+    /// **Replicated records** rather than keys of anybody's file (ADR-0033),
+    /// and the Annex, a linked Member, pulls them the way every member does —
+    /// so a save made on its Keeper, or on any other device of the cluster,
+    /// reaches it without a boot in between. Nor the Authors, the Instructions
+    /// or the MCP servers, records before them and for the same reason
+    /// (ADR-0028).
+    ///
+    /// A key for any of those the Annex's file still holds is the Keeper's old
+    /// copy from before it was a record: the Annex drops it at its own start
+    /// rather than taking it up, and a start of this one never writes it back
+    /// — a copy-in that did would leave the Annex's file disagreeing with its
+    /// own records for good.
     pub fn working_as(&self, keeper: &Config) -> Config {
         Config {
-            cleanup: keeper.cleanup.clone(),
-            at_once: keeper.at_once.clone(),
-            conflict_resolution: keeper.conflict_resolution,
-            share_on_done: keeper.share_on_done,
-            ignored_comments: keeper.ignored_comments.clone(),
+            at_once: self.at_once.clone().numbers_of(&keeper.at_once),
             ..self.clone()
         }
     }
@@ -2533,12 +3183,19 @@ impl RustBuildCache {
 /// A delete sooner than a trim is not refused and is nothing to fix: the two
 /// clocks are independent, so the Conversation is simply deleted before it was
 /// ever trimmed, which is the reading of the two numbers a human typed.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+///
+/// **And the whole block is one Replicated record now** (ADR-0033), both steps
+/// together: they are one pane, one form and one save, and a step's days mean
+/// nothing without whether that step is on. The `cleanup:` key an installation
+/// from before wrote is taken up once and dropped, and from then on what
+/// [`Settings::config`] lays here is the record's — see
+/// [`crate::replicating::work_settings`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Cleanup {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "CleanupStep::says_nothing")]
     trim: CleanupStep,
 
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "CleanupStep::says_nothing")]
     delete: CleanupStep,
 }
 
@@ -2547,6 +3204,46 @@ impl Cleanup {
     /// are read down.
     pub fn of(trim: CleanupStep, delete: CleanupStep) -> Cleanup {
         Cleanup { trim, delete }
+    }
+
+    /// Whether the block says anything at all, which is what keeps an empty one
+    /// out of the file a save writes — see [`RustBuildCache::says_nothing`],
+    /// which is there for the same reason.
+    ///
+    /// It matters more here than it does there, the block having left this file
+    /// for a record of its own: a `cleanup:` serialised as an empty mapping
+    /// would be a key the next start read as still there, and so a block a
+    /// human's save on another device was ignored in favour of for good.
+    pub(crate) fn says_nothing(&self) -> bool {
+        self.trim.says_nothing() && self.delete.says_nothing()
+    }
+
+    /// The block with both switches written down, which is the shape a record
+    /// holds it in: an absent switch and one written where that switch already
+    /// sits say the same thing, and two blocks that say the same thing are one
+    /// value rather than two.
+    pub(crate) fn as_a_record_holds_it(&self) -> Cleanup {
+        Cleanup {
+            trim: CleanupStep {
+                enabled: Some(self.trims()),
+                days: self.trim.days,
+            },
+            delete: CleanupStep {
+                enabled: Some(self.deletes()),
+                days: self.delete.days,
+            },
+        }
+    }
+
+    /// Whether the block says only what nothing said would say: the trim on,
+    /// the delete off, and neither duration typed.
+    ///
+    /// Which is what a save nobody chose anything in looks like — the pane
+    /// writes both switches whether or not anybody touched them — and so what
+    /// takes nothing up and writes no record, the way the merge and the off
+    /// beside it do.
+    pub(crate) fn says_only_the_defaults(&self) -> bool {
+        self.as_a_record_holds_it() == Cleanup::default().as_a_record_holds_it()
     }
 
     /// Whether an archived Conversation has its bulk taken. Nothing configured
@@ -2598,7 +3295,7 @@ impl Cleanup {
 /// The days are a whole number of them and nothing else. A hand-edit that wrote
 /// prose there leaves the duration unmade rather than the file unread, which is
 /// this module's rule about everything it is told.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CleanupStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     enabled: Option<bool>,
@@ -2608,6 +3305,12 @@ pub struct CleanupStep {
 }
 
 impl CleanupStep {
+    /// Whether this step says anything at all — see [`Cleanup::says_nothing`],
+    /// which is what keeps an empty block out of the file a save writes.
+    fn says_nothing(&self) -> bool {
+        self.enabled.is_none() && self.days.is_none()
+    }
+
     /// What a settings page has just been told: the switch, and the days where
     /// a number was typed.
     ///
@@ -2650,6 +3353,15 @@ fn days_typed(days: String) -> Option<u32> {
 /// and nothing consults it while it is off. See
 /// [`crate::stages::RoadmapPlaces::now`], where the two are read together.
 ///
+/// **The switch is the one field here that is not this file's**: it is a
+/// **Replicated record** for the whole cluster (ADR-0033), its key taken up out
+/// of the `at_once:` block once and dropped, and what [`Settings::config`] lays
+/// here afterwards is the record's — see
+/// [`crate::replicating::work_settings`], and [`Config::working_as`] for what
+/// that leaves a Keeper to copy into its Annex. It is held in the struct
+/// because the block it was written in is read whole, and because the take-up
+/// is what has to find it.
+///
 /// A section rather than two keys on their own because the question both answer
 /// is *how much of this machine does Verkstead help itself to*, and the settings
 /// page draws it as one card for that reason.
@@ -2686,9 +3398,12 @@ impl AtOnce {
     /// that is not a whole number of at least one — the page refuses those
     /// rather than sending them, and a save that carried one anyway is a save
     /// that configured nothing.
-    /// And the switch beside them as the page has it, which is a tick rather than
-    /// a field: two answers, and the save says which of the two this is — the
-    /// shape [`Config::share_on_done`] has, for the reason it has it.
+    /// And the switch beside them as the *server* holds it rather than as the
+    /// page sent it — the page sends no value for it at all now. It is a
+    /// record for the whole cluster (ADR-0033), so a save never writes it into
+    /// this file: [`Settings::save_config`] takes the one key back out, the two
+    /// numbers around it staying, and [`Settings::config`] lays the record's
+    /// answer over whatever is left.
     pub fn of(
         roadmap_stages: Option<String>,
         conversations: Option<String>,
@@ -2718,6 +3433,26 @@ impl AtOnce {
             // Nothing to tidy beside them: a switch has two answers, and every
             // other way of writing one down is nobody having said — which the
             // accessor below reads as off.
+            stages_side_by_side: self.stages_side_by_side,
+        }
+    }
+
+    /// And the same section with `keeper`'s two numbers in place of this one's
+    /// — what a Keeper hands its Annex at every boot, see
+    /// [`Config::working_as`], the machine the Annex runs on being the
+    /// Keeper's.
+    ///
+    /// **The switch beside them is left exactly as it was**, which on an Annex
+    /// is absent: it is the cluster's rather than either machine's (ADR-0033),
+    /// so the Keeper's answer reaches the Annex as a record it pulls and never
+    /// as a key written into its file. Copying the block whole would write the
+    /// one key the take-up has just dropped back into it at every boot, for a
+    /// file that disagreed with its own records and a log line at every read
+    /// saying the key was ignored.
+    fn numbers_of(self, keeper: &AtOnce) -> AtOnce {
+        AtOnce {
+            roadmap_stages: keeper.roadmap_stages,
+            conversations: keeper.conversations,
             stages_side_by_side: self.stages_side_by_side,
         }
     }
@@ -2761,6 +3496,13 @@ impl AtOnce {
     /// ADR-0031 — so the three ways of saying nothing here all mean the cheaper
     /// of the two. The numbers above are the answer a human would have chosen
     /// anyway; this is the answer they get before they have chosen.
+    ///
+    /// **And the whole cluster's rather than this machine's** (ADR-0033),
+    /// unlike the two numbers above it: ticked on one device, a roadmap fans
+    /// out on every device its stages land on. So what this reads is the
+    /// record laid over the file by [`Settings::config`], the key itself having
+    /// been taken up once and dropped — see
+    /// [`crate::replicating::work_settings`].
     ///
     /// Read afresh at the point of use rather than held from startup, the way
     /// those numbers are: a tick flipped from a phone decides what the next
@@ -6914,5 +7656,81 @@ mod tests {
         assert_eq!(ids, ["work", "home"], "in the order they were, none lost");
         assert_eq!(page.author("work").unwrap().name(), Some("T. Cohen"));
         assert_eq!(page.author("home").unwrap().name(), Some("Tobi"));
+    }
+
+    /// A Keeper's copy-in is the two at-once numbers and nothing else: the
+    /// Annex's file comes back with the Keeper's numbers and every key of its
+    /// own machine exactly as it was, and with no key for any of the five work
+    /// settings — whatever the Keeper's own reading of them says.
+    ///
+    /// The Keeper here holds a record for each of the five, which is what a
+    /// serve holds, so its own `config()` answers a strategy, a tick, a rule, a
+    /// Cleanup and the switch. None of them is the Annex's to be told: they are
+    /// the cluster's (ADR-0033), and the Annex pulls them as a linked member.
+    /// A copy-in that carried them would write back the five keys the Annex's
+    /// own take-up has just dropped, at every boot, for a file disagreeing with
+    /// its own records for good.
+    #[test]
+    fn a_keepers_copy_in_is_the_at_once_numbers_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = Settings::in_data_dir(dir.path());
+
+        std::fs::write(
+            keeper.config_path(),
+            "at_once:\n  roadmap_stages: 5\n  conversations: 6\nsession_memory_ceiling: 16G\n",
+        )
+        .unwrap();
+
+        // The Keeper's records, held as a serve holds them.
+        keeper.holding_conflict_resolution(Some(ConflictResolution::Rebase));
+        keeper.holding_share_on_done(true);
+        keeper
+            .holding_ignored_comments(vec![IgnoreRule::of(Some("coderabbitai".to_owned()), None)]);
+        keeper.holding_cleanup(Cleanup::of(
+            CleanupStep::of(false, None),
+            CleanupStep::of(true, Some("90".to_owned())),
+        ));
+        keeper.holding_stages_side_by_side(true);
+
+        // And the Annex's own file as its start leaves it: the five keys
+        // dropped by its take-up, its machine's own keys standing.
+        let annex = Config::read(
+            "sandbox_binds:\n- /srv/data\n\
+             session_path:\n- /home/verkstead/.local/bin\n\
+             session_memory_ceiling: 4G\n\
+             kept_by:\n  device: a\n  fingerprint: f\n",
+        )
+        .unwrap();
+
+        let copied = annex.working_as(&keeper.config());
+        let written = copied.text().unwrap();
+
+        // The numbers are the Keeper's.
+        assert_eq!(copied.at_once().roadmap_stages(), 5);
+        assert_eq!(copied.at_once().conversations(), 6);
+
+        // And none of the five is in the file, the switch inside that same
+        // block included.
+        for key in [
+            "conflict_resolution",
+            "share_on_done",
+            "ignored_comments",
+            "cleanup",
+            "stages_side_by_side",
+        ] {
+            assert!(!written.contains(key), "{key} was copied in: {written}");
+        }
+
+        // And the Annex's own machine stands as it was: its binds, its `PATH`,
+        // its Memory Ceiling — which is this device alone's (ADR-0032) and not
+        // the Keeper's 16G — and the mark saying whose Annex it is.
+        assert_eq!(copied.sandbox_binds(), ["/srv/data"]);
+        assert_eq!(copied.session_path(), ["/home/verkstead/.local/bin"]);
+        assert_eq!(copied.session_memory_ceiling_written(), Some("4G"));
+        assert_eq!(
+            copied.kept_by().map(|keeper| keeper.device()),
+            Some("a"),
+            "{written}"
+        );
     }
 }

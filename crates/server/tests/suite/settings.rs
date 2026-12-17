@@ -196,8 +196,8 @@ async fn save_author(app: &Router, name: &str, email: &str) -> SettingsSaved {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -218,8 +218,8 @@ async fn save_token(app: &Router, token: &str) -> SettingsSaved {
             "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": token } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -238,8 +238,8 @@ async fn clear_token(app: &Router) -> SettingsSaved {
             "tokens": [{ "forge": GITHUB, "token": "Clear" }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -250,41 +250,69 @@ async fn clear_token(app: &Router) -> SettingsSaved {
     .await
 }
 
-/// The Cleanup as a save that is not about it sends it: both rows where nobody
-/// has put them, which is the trim on and the delete off, with neither duration
-/// typed.
+/// The Cleanup as a save that is not about it sends it: nothing at all, which
+/// is what leaves the record exactly where it is.
 ///
-/// One request writes the whole of `config.yaml`, so every save carries every
-/// section — the viewer's own sections do the same thing with what the last read
-/// told them, and these tests are about the other settings rather than about
-/// this one.
+/// Both steps are one Replicated record for the whole cluster, so only the
+/// Cleanup pane's own two presses speak for them — a section that sent the rows
+/// its page last read could write them back over days typed on another device
+/// since (ADR-0033).
 fn cleanup_unset() -> serde_json::Value {
-    serde_json::json!({
-        "trim": { "enabled": true, "days": "" },
-        "delete": { "enabled": false, "days": "" },
-    })
+    serde_json::json!("Keep")
 }
 
 /// And how much Verkstead runs at once as a save that is not about it sends it:
-/// both fields empty and the tick off, which is nobody having said and the
-/// defaults asked for back — in sequence being the default the tick has.
+/// both fields empty, which is nobody having said and the defaults asked for
+/// back, and the tick left exactly where it stands.
+///
+/// The two numbers are this machine's and go back as values; the tick is one
+/// Replicated record for the whole cluster, so only the Scheduling pane's own
+/// press speaks for it and every other form sends `Keep` (ADR-0033).
 fn at_once_unset() -> serde_json::Value {
     serde_json::json!({
         "roadmap_stages": "",
         "conversations": "",
-        "stages_side_by_side": false,
+        "stages_side_by_side": "Keep",
     })
 }
 
 /// Save how much Verkstead runs at once and leave everything else alone, which
-/// is what a press on that pane sends: the field it was pressed from, the one
-/// beside it and the tick they stand under, because one request writes the whole
-/// of `config.yaml`.
-async fn save_at_once(
+/// is what a press on the **Concurrency** part of a device's tab sends: the
+/// field it was pressed from and the one beside it, because one request writes
+/// the whole of `config.yaml` — and the tick they stand under as `Keep`, that
+/// being the cluster's and set on the Scheduling pane.
+async fn save_at_once(app: &Router, roadmap_stages: &str, conversations: &str) -> SettingsSaved {
+    save(
+        app,
+        &serde_json::json!({
+            "git_author": { "display_name": "", "name": "", "email": "" },
+            "tokens": [],
+            "cleanup": cleanup_unset(),
+            "at_once": {
+                "roadmap_stages": roadmap_stages,
+                "conversations": conversations,
+                "stages_side_by_side": "Keep",
+            },
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
+            "sandbox_binds": [],
+            "session_memory_ceiling": "",
+            "ignored_comments": "Keep",
+            "mcp_servers": "Keep",
+            "instructions": "Keep",
+        }),
+    )
+    .await
+}
+
+/// And save the side-by-side tick, which is what a press on the **Scheduling**
+/// pane sends: the tick as its own answer, with the two numbers as that pane's
+/// read of this machine's file left them.
+async fn save_side_by_side(
     app: &Router,
     roadmap_stages: &str,
     conversations: &str,
-    stages_side_by_side: bool,
+    on: bool,
 ) -> SettingsSaved {
     save(
         app,
@@ -295,10 +323,10 @@ async fn save_at_once(
             "at_once": {
                 "roadmap_stages": roadmap_stages,
                 "conversations": conversations,
-                "stages_side_by_side": stages_side_by_side,
+                "stages_side_by_side": { "Set": { "on": on } },
             },
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -317,13 +345,13 @@ async fn save_cleanup(app: &Router, trim: (bool, &str), delete: (bool, &str)) ->
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
             "tokens": [],
-            "cleanup": {
+            "cleanup": { "Set": { "cleanup": {
                 "trim": { "enabled": trim.0, "days": trim.1 },
                 "delete": { "enabled": delete.0, "days": delete.1 },
-            },
+            } } },
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -503,8 +531,8 @@ async fn a_save_about_one_author_leaves_the_others_as_they_were() {
             "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_anewone" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -560,8 +588,8 @@ async fn a_save_under_a_new_uuid_adds_an_author_and_the_read_carries_every_one()
             "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_thehomeone" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -631,8 +659,8 @@ async fn the_token_appears_in_no_answer_this_endpoint_gives() {
             "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_averysecrettoken" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -892,8 +920,8 @@ async fn a_save_carrying_the_binds_as_they_stand_leaves_them() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": ["/var/cache/verkstead-node"],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -986,8 +1014,8 @@ async fn save_as_it_stands(app: &Router) -> SettingsSaved {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1463,7 +1491,7 @@ async fn a_cleanup_nobody_has_configured_trims_and_never_deletes() {
     assert!(!cleanup.delete.days_configured);
 }
 
-/// And what a save of it says: the two rows go into the file the sweep reads,
+/// And what a save of it says: the two rows go into the record the sweep reads,
 /// and come back off it — including from a router started afresh on the same
 /// directory, which is what a restart is.
 #[tokio::test]
@@ -1479,11 +1507,12 @@ async fn the_cleanup_switches_and_durations_go_in_and_come_back() {
     assert_eq!(saved.settings.cleanup.delete.days, 90);
     assert!(saved.settings.cleanup.delete.days_configured);
 
-    // In the file the sweep reads, rather than only in the answer.
+    // In the database rather than in `config.yaml`: the block is one record for
+    // the whole cluster now, and the file holds no key for it at all.
     let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
     assert!(
-        written.contains("cleanup:") && written.contains("days: 90"),
-        "the switches and the durations are in config.yaml: {written}"
+        !written.contains("cleanup"),
+        "the Cleanup is a record rather than a key: {written}"
     );
 
     let read_back = settings(&app).await.cleanup;
@@ -1531,29 +1560,27 @@ async fn a_cleanup_duration_cleared_is_the_default_again() {
     assert!(!saved.settings.cleanup.delete.days_configured);
 }
 
-/// A save from another section carries the Cleanup as it stands, and that is
-/// what leaves it alone: one request writes the whole of `config.yaml`, so a
-/// section saying nothing about a setting would be a section that unset it.
+/// A save from another section says nothing about the Cleanup, and that is what
+/// leaves it alone: both steps are one record for the whole cluster, so a
+/// section that sent the rows its page last read could write them back over days
+/// typed on another device since.
 #[tokio::test]
-async fn a_save_carrying_the_cleanup_as_it_stands_leaves_it() {
+async fn a_save_from_another_section_says_nothing_about_the_cleanup() {
     let (_dir, app) = app().await;
 
     save_cleanup(&app, (false, "5"), (true, "90")).await;
 
-    // The Language support section's own save, which is about a size and carries
-    // the Cleanup exactly as the page last read it.
+    // The Language support section's own save, which is about a size and says
+    // nothing about the Cleanup at all.
     let saved = save(
         &app,
         &serde_json::json!({
             "git_author": { "display_name": "", "name": "", "email": "" },
             "tokens": [],
-            "cleanup": {
-                "trim": { "enabled": false, "days": "5" },
-                "delete": { "enabled": true, "days": "90" },
-            },
+            "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1595,7 +1622,7 @@ async fn a_limit_nobody_has_configured_is_three_stages_and_four_conversations() 
 async fn the_limits_go_in_and_come_back() {
     let (dir, app) = app().await;
 
-    let saved = save_at_once(&app, "1", "2", false).await;
+    let saved = save_at_once(&app, "1", "2").await;
 
     assert_eq!(saved.settings.at_once.roadmap_stages, 1);
     assert!(saved.settings.at_once.roadmap_stages_configured);
@@ -1627,7 +1654,7 @@ async fn the_limits_go_in_and_come_back() {
 async fn the_servers_places_are_a_setting_apart_from_the_roadmaps() {
     let (_dir, app) = app().await;
 
-    let saved = save_at_once(&app, "", "1", false).await;
+    let saved = save_at_once(&app, "", "1").await;
 
     assert_eq!(saved.settings.at_once.conversations, 1);
     assert!(saved.settings.at_once.conversations_configured);
@@ -1645,10 +1672,10 @@ async fn the_servers_places_are_a_setting_apart_from_the_roadmaps() {
 async fn a_limit_cleared_is_the_default_again() {
     let (_dir, app) = app().await;
 
-    save_at_once(&app, "2", "2", false).await;
+    save_at_once(&app, "2", "2").await;
 
     for typed in ["", "  ", "none", "0"] {
-        let saved = save_at_once(&app, typed, typed, false).await;
+        let saved = save_at_once(&app, typed, typed).await;
 
         assert_eq!(
             saved.settings.at_once.roadmap_stages, 3,
@@ -1669,7 +1696,7 @@ async fn a_limit_cleared_is_the_default_again() {
 async fn a_save_carrying_the_limit_as_it_stands_leaves_it() {
     let (_dir, app) = app().await;
 
-    save_at_once(&app, "1", "2", false).await;
+    save_at_once(&app, "1", "2").await;
 
     let saved = save(
         &app,
@@ -1680,10 +1707,10 @@ async fn a_save_carrying_the_limit_as_it_stands_leaves_it() {
             "at_once": {
                 "roadmap_stages": "1",
                 "conversations": "2",
-                "stages_side_by_side": false,
+                "stages_side_by_side": "Keep",
             },
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1718,7 +1745,7 @@ async fn how_many_places_are_taken_rides_back_with_the_limit() {
 
     assert_eq!(settings(&app).await.at_once.places_taken, 0);
     assert_eq!(
-        save_at_once(&app, "", "1", false)
+        save_at_once(&app, "", "1")
             .await
             .settings
             .at_once
@@ -1742,18 +1769,21 @@ async fn running_stages_side_by_side_nobody_has_configured_is_off() {
     assert!(!settings(&app).await.at_once.stages_side_by_side);
 }
 
-/// And what a save of the tick says: it goes into the file the scheduler reads
-/// at every start and comes back off it — including from a router started afresh
-/// on the same directory, which is what a restart is.
+/// And what a save of the tick says: it goes into the record every device of
+/// the cluster reads and comes back off it — including from a router started
+/// afresh on the same directory, which is what a restart is. The `at_once:`
+/// block in the file never holds it.
 ///
 /// The number beside it keeps its value through the tick going on and off, which
 /// is what it is for: nothing consults it while the tick is off, and ticking the
-/// box again is the roadmap back at the limit it had.
+/// box again is the roadmap back at the limit it had. That number *is* in the
+/// file, being this machine's own — which is the whole seam this record is on
+/// one side of (ADR-0033).
 #[tokio::test]
 async fn running_stages_side_by_side_goes_in_and_comes_back() {
     let (dir, app) = app().await;
 
-    let saved = save_at_once(&app, "2", "", true).await;
+    let saved = save_side_by_side(&app, "2", "", true).await;
 
     assert!(saved.settings.at_once.stages_side_by_side);
     assert_eq!(
@@ -1761,12 +1791,16 @@ async fn running_stages_side_by_side_goes_in_and_comes_back() {
         "and the number beside it is the one somebody typed"
     );
 
-    // In the file the next start reads, rather than only in the answer, and in
-    // the words a human hand-editing it would write.
+    // Not in the file: the tick is a record for the whole cluster now, and the
+    // number it stands over is what the block is left holding.
     let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
     assert!(
-        written.contains("stages_side_by_side: true"),
-        "the tick is in config.yaml: {written}"
+        !written.contains("stages_side_by_side"),
+        "the tick is no key of config.yaml: {written}"
+    );
+    assert!(
+        written.contains("roadmap_stages: 2"),
+        "and the number beside it is: {written}"
     );
 
     assert!(settings(&app).await.at_once.stages_side_by_side);
@@ -1779,30 +1813,31 @@ async fn running_stages_side_by_side_goes_in_and_comes_back() {
     assert!(after.stages_side_by_side);
     assert_eq!(after.roadmap_stages, 2);
 
-    // And the tick off again, which is the mode the file says rather than a key
-    // left behind: the read says in sequence, and the number beside it is still
+    // And the tick off again, which is the record written again rather than
+    // withdrawn: the read says in sequence, and the number beside it is still
     // the one somebody typed.
-    let saved = save_at_once(&app, "2", "", false).await;
+    let saved = save_side_by_side(&app, "2", "", false).await;
 
     assert!(!saved.settings.at_once.stages_side_by_side);
     assert_eq!(saved.settings.at_once.roadmap_stages, 2);
 }
 
-/// A save from another section carries the tick as it stands, and that is what
-/// leaves it alone — the same contract both limits above are saved under,
-/// because one request writes the whole of `config.yaml`.
+/// A save from another section leaves the tick alone because it sends `Keep`
+/// for it, which is the contract every work setting travels under (ADR-0033) —
+/// and not the one both limits beside it are saved under, those being values a
+/// section carries as they stand.
 ///
 /// **The section here is the instructions one**, which has no control for the
-/// tick and so can only send it as the page read it. Main's version of this
-/// used the Language support section and its size, which is no longer a section
-/// of this page at all: a Language is a plugin, and its size is saved through
-/// its own pane — see `plugins/settings.rs`. The contract is the page's rather
-/// than any one section's, so it is read through a section that is still here.
+/// tick and so has nothing to say about it. Main's version of this used the
+/// Language support section and its size, which is no longer a section of this
+/// page at all: a Language is a plugin, and its size is saved through its own
+/// pane — see `plugins/settings.rs`. The contract is the page's rather than any
+/// one section's, so it is read through a section that is still here.
 #[tokio::test]
-async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
+async fn a_save_from_another_section_keeps_the_mode() {
     let (_dir, app) = app().await;
 
-    save_at_once(&app, "", "", true).await;
+    save_side_by_side(&app, "", "", true).await;
 
     let saved = save(
         &app,
@@ -1810,13 +1845,9 @@ async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
             "git_author": { "display_name": "", "name": "", "email": "" },
             "tokens": [],
             "cleanup": cleanup_unset(),
-            "at_once": {
-                "roadmap_stages": "",
-                "conversations": "",
-                "stages_side_by_side": true,
-            },
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "at_once": at_once_unset(),
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1830,6 +1861,18 @@ async fn a_save_carrying_the_mode_as_it_stands_leaves_it() {
         saved.settings.at_once.stages_side_by_side,
         "the tick stands"
     );
+
+    // And a press on the Concurrency part of a device's tab, whose whole
+    // business is the two numbers: it sends `Keep` for the tick, so a page
+    // drawn before this tick was made cannot untick it.
+    let saved = save_at_once(&app, "1", "2").await;
+
+    assert!(
+        saved.settings.at_once.stages_side_by_side,
+        "a save about the numbers is no save of the tick"
+    );
+    assert_eq!(saved.settings.at_once.roadmap_stages, 1);
+    assert_eq!(saved.settings.at_once.conversations, 2);
 }
 
 /// How a conflict is resolved where nobody has said: a merge, which is the half
@@ -1848,8 +1891,10 @@ async fn a_conflict_nobody_has_configured_is_merged() {
     );
 }
 
-/// And what a save of it says: the word goes into the file the next resolution
-/// session is dispatched out of, and comes back off it.
+/// And what a save of it says: the word is what the next resolution session is
+/// dispatched with, and comes back off the page's next read — and a server
+/// that has just come up on the same Data Directory says the same, the
+/// strategy being a record rather than a key of the file (ADR-0033).
 #[tokio::test]
 async fn how_a_conflict_is_resolved_goes_in_and_comes_back() {
     let (dir, app) = app().await;
@@ -1861,8 +1906,8 @@ async fn how_a_conflict_is_resolved_goes_in_and_comes_back() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Rebase",
-            "share_on_done": false,
+            "conflict_resolution": { "Set": { "resolution": "Rebase" } },
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1877,16 +1922,24 @@ async fn how_a_conflict_is_resolved_goes_in_and_comes_back() {
         ConflictResolution::Rebase
     );
 
-    // In the file rather than only in the answer, and as the word a human
-    // hand-editing it would write.
-    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
+    // And never in the file: it is a record in the database now, the
+    // cluster's rather than this device's.
+    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap_or_default();
     assert!(
-        written.contains("conflict_resolution: rebase"),
-        "the strategy is in config.yaml, in the file's own words: {written}"
+        !written.contains("conflict_resolution"),
+        "the strategy is not in config.yaml: {written}"
     );
 
     assert_eq!(
         settings(&app).await.conflict_resolution,
+        ConflictResolution::Rebase
+    );
+
+    // And to a server that has just come up on the same Data Directory, which
+    // is what the next resolution session reading this is dispatched out of.
+    let restarted = restarted(dir.path()).await;
+    assert_eq!(
+        settings(&restarted).await.conflict_resolution,
         ConflictResolution::Rebase
     );
 
@@ -1899,8 +1952,8 @@ async fn how_a_conflict_is_resolved_goes_in_and_comes_back() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": { "Set": { "resolution": "Merge" } },
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1929,9 +1982,10 @@ async fn sharing_on_done_nobody_has_configured_is_off() {
     assert!(!settings(&app).await.share_on_done);
 }
 
-/// And what a save of it says: the switch goes into the file the wrap-up reads,
-/// and comes back off it — including from a router started afresh on the same
-/// directory, which is what a restart is.
+/// And what a save of it says: the tick is what the next wrap-up reads, and it
+/// comes back off the page's next read — and a server that has just come up on
+/// the same Data Directory says the same, the switch being a record rather than
+/// a key of the file (ADR-0033).
 #[tokio::test]
 async fn sharing_on_done_goes_in_and_comes_back() {
     let (dir, app) = app().await;
@@ -1943,8 +1997,8 @@ async fn sharing_on_done_goes_in_and_comes_back() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": true,
+            "conflict_resolution": "Keep",
+            "share_on_done": { "Set": { "on": true } },
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -1956,12 +2010,12 @@ async fn sharing_on_done_goes_in_and_comes_back() {
 
     assert!(saved.settings.share_on_done);
 
-    // In the file rather than only in the answer, and in the words a human
-    // hand-editing it would write.
-    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
+    // And never in the file: it is a record in the database now, the cluster's
+    // rather than this device's.
+    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap_or_default();
     assert!(
-        written.contains("share_on_done: true"),
-        "the switch is in config.yaml: {written}"
+        !written.contains("share_on_done"),
+        "the switch is not in config.yaml: {written}"
     );
 
     assert!(settings(&app).await.share_on_done);
@@ -1970,13 +2024,34 @@ async fn sharing_on_done_goes_in_and_comes_back() {
     // is the whole of what surviving a restart means here.
     let restarted = restarted(dir.path()).await;
     assert!(settings(&restarted).await.share_on_done);
+
+    // And back off again, because a setting that could only be turned on would
+    // be a setting nobody could undo from a phone.
+    save(
+        &app,
+        &serde_json::json!({
+            "git_author": { "display_name": "", "name": "", "email": "" },
+            "tokens": [],
+            "cleanup": cleanup_unset(),
+            "at_once": at_once_unset(),
+            "conflict_resolution": "Keep",
+            "share_on_done": { "Set": { "on": false } },
+            "sandbox_binds": [],
+            "session_memory_ceiling": "",
+            "ignored_comments": "Keep",
+            "mcp_servers": "Keep",
+            "instructions": "Keep",
+        }),
+    )
+    .await;
+
+    assert!(!settings(&app).await.share_on_done);
 }
 
-/// A save from another section carries the switch as it stands, and that is
-/// what leaves it alone — the same contract the paths above are saved under,
-/// because one request writes the whole of `config.yaml`.
+/// A save from another section says nothing about the switch, and that is what
+/// leaves it alone: a page drawn before another device's tick never unticks it.
 #[tokio::test]
-async fn a_save_carrying_the_switch_as_it_stands_leaves_it() {
+async fn a_save_from_another_section_leaves_the_switch_alone() {
     let (_dir, app) = app().await;
 
     save(
@@ -1986,8 +2061,8 @@ async fn a_save_carrying_the_switch_as_it_stands_leaves_it() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": true,
+            "conflict_resolution": "Keep",
+            "share_on_done": { "Set": { "on": true } },
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -2006,8 +2081,8 @@ async fn a_save_carrying_the_switch_as_it_stands_leaves_it() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": true,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -2108,8 +2183,8 @@ async fn a_save_from_another_section_leaves_the_instructions() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -2180,8 +2255,8 @@ async fn a_save_leaves_an_installers_own_descriptor_exactly_as_the_file_had_it()
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -2234,8 +2309,8 @@ async fn save_instructions(app: &Router, instructions: &str) -> SettingsSaved {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -2292,8 +2367,8 @@ async fn save_paths(app: &Router, binds: &[&str]) -> SettingsSaved {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": binds,
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -2523,8 +2598,8 @@ async fn save_rules(app: &Router, rules: serde_json::Value) -> SettingsSaved {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": { "Set": { "rules": rules } },
@@ -2579,18 +2654,21 @@ async fn the_ignore_rules_go_in_and_come_back() {
     );
 }
 
-/// The file rather than the process, said as plainly as a test can say it: a
-/// second server over the same Data Directory reads what the first one wrote.
+/// The database rather than the process, said as plainly as a test can say it:
+/// a second server over the same Data Directory reads what the first one wrote.
+///
+/// And never the file: the rules are one record for the whole cluster now
+/// (ADR-0033).
 #[tokio::test]
-async fn the_rules_are_in_the_config_file_and_outlive_the_server() {
+async fn the_rules_are_in_the_record_and_outlive_the_server() {
     let (dir, app) = app().await;
 
     save_rules(&app, serde_json::json!([rule("coderabbitai", "billing")])).await;
 
-    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap();
+    let written = std::fs::read_to_string(dir.path().join("config.yaml")).unwrap_or_default();
 
-    assert!(written.contains("ignored_comments"), "{written}");
-    assert!(written.contains("coderabbitai"), "{written}");
+    assert!(!written.contains("ignored_comments"), "{written}");
+    assert!(!written.contains("coderabbitai"), "{written}");
 
     let restarted = app_over(dir.path()).await;
 
@@ -2688,8 +2766,8 @@ async fn a_refused_save_writes_nothing_at_all() {
             "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_thetoken" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": { "Set": { "rules": [rule("", "[oh")] } },
@@ -2841,8 +2919,8 @@ async fn save_servers_removing(
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -3107,8 +3185,8 @@ async fn a_save_refused_over_a_name_writes_nothing_at_all() {
             "tokens": [{ "forge": GITHUB, "token": { "Set": { "token": "ghp_thetoken" } } }],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -3318,8 +3396,8 @@ async fn a_header_value_appears_in_no_answer_this_endpoint_gives() {
             "tokens": [],
             "cleanup": cleanup_unset(),
             "at_once": at_once_unset(),
-            "conflict_resolution": "Merge",
-            "share_on_done": false,
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [],
             "session_memory_ceiling": "",
             "ignored_comments": "Keep",
@@ -4073,8 +4151,8 @@ mod trying {
                 "tokens": [],
                 "cleanup": super::cleanup_unset(),
                 "at_once": super::at_once_unset(),
-                "conflict_resolution": "Merge",
-                "share_on_done": false,
+                "conflict_resolution": "Keep",
+                "share_on_done": "Keep",
                 "sandbox_binds": [],
                 "session_memory_ceiling": "",
                 "ignored_comments": "Keep",

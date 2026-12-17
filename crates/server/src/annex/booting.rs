@@ -29,13 +29,18 @@
 //! up the dial finds nothing, and the first one that gets through is the
 //! answer.
 //!
-//! **And the Keeper's settings about the work handed in first**, at every
-//! start rather than at make alone: the Annex has no settings of its own, so
-//! its sessions are given the Keeper's at-once limit and Cleanup, and a
-//! change on the Keeper reaches them the next time the two start together —
-//! see [`InTheBox::working_as`]. Not its Authors, its Instructions or its MCP
-//! servers: those are records, which reach the Annex as a linked member pulls
-//! them, token copies and header values and all (ADR-0028).
+//! **And the Keeper's at-once numbers handed in first**, at every start rather
+//! than at make alone: the machine the Annex runs on is the Keeper's, so how
+//! much of it Verkstead helps itself to is the Keeper's to say, and a change
+//! there reaches the Annex's sessions the next time the two start together —
+//! see [`InTheBox::working_as`]. **And nothing else of the settings**: what is
+//! about the work rather than the machine — the Cleanup, how a conflict is
+//! resolved, whether Done shares the record, the comments Wrapping ignores and
+//! whether a roadmap's stages run side by side — is a record of the cluster's
+//! now (ADR-0033), and so are its Authors, its Instructions and its MCP
+//! servers before them (ADR-0028). Every one of them reaches the Annex as a
+//! linked member pulls them, token copies and header values and all, which is
+//! a save on any device of the cluster reaching it with no boot in between.
 //!
 //! **And pinned to the Keeper's own release before it is linked**, where its
 //! flake says another: the files written again, the Verkstead inputs alone
@@ -94,7 +99,7 @@ const SERVICE: &str = "verkstead";
 pub struct Annexed {
     annex: Arc<dyn Backend>,
 
-    /// The Keeper's own settings, whose keys about the work are handed to the
+    /// The Keeper's own settings, whose two at-once numbers are handed to the
     /// Annex at every start — see [`InTheBox::working_as`].
     keeper: Settings,
 
@@ -526,13 +531,14 @@ impl Annexed {
         }
     }
 
-    /// One try at the link: the Keeper's settings about the work handed in,
-    /// read off its files at this moment, the two addresses read off the box,
-    /// and the Keeper's Join run with them.
+    /// One try at the link: the Keeper's at-once numbers handed in, read off
+    /// its files at this moment, the two addresses read off the box, and the
+    /// Keeper's Join run with them.
     ///
-    /// Nothing of the Keeper's Authors is handed in: the Annex is a linked
-    /// Member, so they reach it as mirrors over the one list, token copies and
-    /// all (ADR-0025).
+    /// Nothing else of the Keeper's settings is handed in: its Authors, its
+    /// Instructions, its MCP servers and the five work settings are records,
+    /// so they reach the Annex as a linked Member, token copies and all
+    /// (ADR-0025, ADR-0028, ADR-0033).
     async fn link(
         &self,
         devices: &Devices,
@@ -736,13 +742,19 @@ impl InTheBox {
         format!("{DATA_DIR}/config.yaml")
     }
 
-    /// The Annex's sessions working as the Keeper's would (ADR-0024, *The
-    /// Annex has no settings of its own*): everything in `keeper`'s
-    /// `config.yaml` that is about the work rather than the machine written
-    /// into the Annex's — see [`Config::working_as`] for which keys those are —
-    /// every other key as it stands. Nothing of its `secrets.yaml`: the
-    /// Authors' tokens and the MCP servers' header values are copied to the
-    /// Annex as a member, like to any other (ADR-0028).
+    /// The Annex helping itself to as much of the machine as its Keeper does
+    /// (ADR-0024, *The Annex has no settings of its own*): the two at-once
+    /// numbers of `keeper`'s `config.yaml` written into the Annex's — see
+    /// [`Config::working_as`], which is the whole of what is copied — every
+    /// other key of the Annex's file as it stands. Nothing of either
+    /// `secrets.yaml`: the Authors' tokens and the MCP servers' header values
+    /// are copied to the Annex as a member, like to any other (ADR-0028).
+    ///
+    /// **And nothing about the work**, which is a record of the cluster's and
+    /// reaches the Annex as a linked member pulls it (ADR-0033). So a key for
+    /// one that the Annex's file still holds — the Keeper's old copy, from
+    /// before it was a record — is dropped at the Annex's own start and never
+    /// written back by this.
     ///
     /// **At every start rather than at make alone**, so a change on the Keeper
     /// reaches the Annex the next time the two start together. A file that
@@ -983,11 +995,12 @@ mod tests {
         );
     }
 
-    /// A Keeper with Instructions, an MCP server with an auth header and
-    /// Done sharing the record — the last the one key of its file it still
-    /// hands in, the first two being records now — and the Annex's
-    /// `config.yaml` as a start that copied it leaves it: a bind and its
-    /// Keeper of its own beside what was copied.
+    /// A Keeper with Instructions, an MCP server with an auth header, both
+    /// at-once numbers and a record for each of the five work settings — the
+    /// numbers being the whole of what it still hands in, everything beside
+    /// them being a record the Annex pulls — and the Annex's `config.yaml` as
+    /// a start that copied it leaves it: a bind and its Keeper of its own
+    /// beside the numbers.
     fn keeper_and_copied() -> (tempfile::TempDir, Settings, String) {
         let dir = tempfile::tempdir().unwrap();
         let keeper = Settings::in_data_dir(dir.path());
@@ -996,7 +1009,7 @@ mod tests {
             keeper.config_path(),
             "instructions: Say it plainly.\n\
              mcp_servers:\n- name: docs\n  url: https://docs.example.com/mcp\n  headers: [Authorization]\n\
-             share_on_done: true\n",
+             at_once:\n  roadmap_stages: 5\n  conversations: 6\n",
         )
         .unwrap();
         std::fs::write(
@@ -1004,6 +1017,12 @@ mod tests {
             "author_tokens:\n  work: ghp_keeper\nmcp_headers:\n  docs:\n    Authorization: Bearer abc\n",
         )
         .unwrap();
+
+        // And its records, held as a serve holds them, so its own reading of
+        // the five says what the cluster picked — none of which is the Annex's
+        // to be handed.
+        keeper.holding_share_on_done(true);
+        keeper.holding_stages_side_by_side(true);
 
         let annex =
             Config::read("sandbox_binds:\n- /srv/data\nkept_by:\n  device: a\n  fingerprint: f\n")
@@ -1017,10 +1036,23 @@ mod tests {
     /// `config.yaml` and writes nothing — and never so much as reads its
     /// `secrets.yaml`, whose header values and tokens are copied to it as a
     /// member.
+    ///
+    /// **And the work settings are no part of what the Keeper says.** Its
+    /// records tick two of the five and the Annex's file holds neither key, a
+    /// key for one having been dropped at the Annex's own start; the start
+    /// writes nothing all the same. A copy-in that carried them would write
+    /// those keys back into the file at every boot.
     #[test]
     fn a_start_with_nothing_changed_writes_nothing() {
         let (backend, wsl, _powershell) = made();
         let (_dir, keeper, config) = keeper_and_copied();
+
+        // What a copy-in puts in the Annex's file: the Keeper's two numbers,
+        // and no key of any work setting its records answer.
+        assert!(config.contains("roadmap_stages: 5"), "{config}");
+        assert!(config.contains("conversations: 6"), "{config}");
+        assert!(!config.contains("share_on_done"), "{config}");
+        assert!(!config.contains("stages_side_by_side"), "{config}");
 
         wsl.answers(1, &config, 0);
 
@@ -1037,7 +1069,7 @@ mod tests {
         );
     }
 
-    /// And one whose Keeper has changed since writes the Annex's
+    /// And one whose Keeper has changed its numbers since writes the Annex's
     /// `config.yaml` and hands it to the service, and leaves its
     /// `secrets.yaml` alone: the Keeper's `mcp_headers` are not handed in.
     #[test]
@@ -1045,7 +1077,7 @@ mod tests {
         let (backend, wsl, _powershell) = made();
         let (_dir, keeper, _config) = keeper_and_copied();
 
-        wsl.answers(1, "instructions: Say it at length.\n", 0);
+        wsl.answers(1, "at_once:\n  roadmap_stages: 2\n", 0);
 
         InTheBox(Arc::new(backend))
             .working_as(&keeper.config())

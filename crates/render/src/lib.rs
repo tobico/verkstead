@@ -119,14 +119,15 @@ pub use repos::{
 };
 pub use settings::{
     AtOnceEdit, AtOnceView, Author, AuthorEdit, AuthorEdited, AuthorEntry, AuthorRemoved,
-    AuthorSaved, AuthorToken, BindEntry, CleanupEdit, CleanupStepEdit, CleanupStepView,
-    CleanupView, CompileCaching, ConflictResolution, DiskUse, Eviction, ForgeToken, ForgeTokenEdit,
-    ForgeVerified, HeaderEdit, IgnoreRule, IgnoredCommentsEdit, InstructionsEdit, LanguageCleared,
-    LanguageView, McpHeader, McpHeaderEdit, McpHeaderValues, McpServer, McpServerEdit,
-    McpServersEdit, MemoryCeilingView, PathResolution, PathSource, PathsView, PointingRepo,
-    RuleField, RuleRefused, Running, ServerField, ServerRefused, ServerTried, SettingsEdit,
-    SettingsSaved, SettingsView, StoreView, TokenEdit, TokenForge, TokenSaved, Tried,
-    UnrepointedRepo, Unrepointing, Verified,
+    AuthorSaved, AuthorToken, BindEntry, CleanupEdit, CleanupRows, CleanupStepEdit,
+    CleanupStepView, CleanupView, CompileCaching, ConflictResolution, ConflictResolutionEdit,
+    DiskUse, Eviction, ForgeToken, ForgeTokenEdit, ForgeVerified, HeaderEdit, IgnoreRule,
+    IgnoredCommentsEdit, InstructionsEdit, LanguageCleared, LanguageView, McpHeader, McpHeaderEdit,
+    McpHeaderValues, McpServer, McpServerEdit, McpServersEdit, MemoryCeilingView, PathResolution,
+    PathSource, PathsView, PointingRepo, RuleField, RuleRefused, Running, ServerField,
+    ServerRefused, ServerTried, SettingsEdit, SettingsSaved, SettingsView, ShareOnDoneEdit,
+    SideBySideEdit, StoreView, TokenEdit, TokenForge, TokenSaved, Tried, UnrepointedRepo,
+    Unrepointing, Verified,
 };
 pub use sharing::{
     CommentedOn, MissedOut, SHARE_MARKER, ShareCommented, SharePublished, SharedCommit,

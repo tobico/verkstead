@@ -198,7 +198,9 @@ export function Git(): JSX.Element {
   /// The ignore rules and the declared MCP servers go as `Keep`, which are the
   /// two things a save can be refused over: this step has never drawn either,
   /// and a wizard turned down over a pattern or a name somebody hand-edited into
-  /// the file would be a wizard nobody could finish.
+  /// the file would be a wizard nobody could finish. The rules ride along in
+  /// [`heldConfig`] with the other work settings, being a record of the
+  /// cluster's besides.
   const edit = (): SettingsEdit => ({
     // Over the one Author there is, or none yet — the wizard asks for one, and
     // a save under no uuid is what makes it.
@@ -208,8 +210,6 @@ export function Git(): JSX.Element {
       email: authorEmail().trim(),
     },
     tokens: tokenEdit(),
-    share_on_done: told()?.share_on_done ?? false,
-    ignored_comments: "Keep",
     mcp_servers: "Keep",
     ...heldConfig(told()),
   });

@@ -8,8 +8,9 @@
 //! here is each kind's own: what its fields are, where it was kept before it
 //! was a record, and who holds it in memory. Authors are the first, the
 //! Agent Profiles with their bindings the second, the Instructions text the
-//! third, the declared MCP servers the fourth, the Heirs the fifth, and
-//! the installed Plugins the sixth.
+//! third, the declared MCP servers the fourth, the Heirs the fifth,
+//! the installed Plugins the sixth, and the work settings the seventh
+//! (ADR-0033).
 //!
 //! **Every device serves its whole table** of a kind on [`RECORDS`], behind
 //! the Member Gate — live records and removed ones, whoever wrote them — so a
@@ -36,6 +37,7 @@ pub mod instructions;
 pub mod mcp_servers;
 pub mod plugins;
 pub mod profiles;
+pub mod work_settings;
 
 use std::future::Future;
 
@@ -103,6 +105,7 @@ async fn served(State(state): State<AppState>, Path(kind): Path<String>) -> Resp
         crate::store::Profiles::NAME => table::<crate::store::Profiles>(&state).await,
         crate::store::Bindings::NAME => table::<crate::store::Bindings>(&state).await,
         instructions::Instructions::NAME => table::<instructions::Instructions>(&state).await,
+        work_settings::WorkSettings::NAME => table::<work_settings::WorkSettings>(&state).await,
         mcp_servers::McpServers::NAME => table::<mcp_servers::McpServers>(&state).await,
         crate::store::Heirs::NAME => table::<crate::store::Heirs>(&state).await,
         plugins::Plugins::NAME => table::<plugins::Plugins>(&state).await,
@@ -182,6 +185,7 @@ pub(crate) fn pulling(state: &AppState) {
         tokio::spawn(pulled::<crate::store::Profiles>(state.clone()));
         tokio::spawn(pulled::<crate::store::Bindings>(state.clone()));
         tokio::spawn(pulled::<instructions::Instructions>(state.clone()));
+        tokio::spawn(pulled::<work_settings::WorkSettings>(state.clone()));
         tokio::spawn(pulled::<crate::store::Heirs>(state.clone()));
         tokio::spawn(pulled::<mcp_servers::McpServers>(state.clone()));
         tokio::spawn(pulled::<plugins::Plugins>(state));

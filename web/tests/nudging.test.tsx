@@ -562,6 +562,9 @@ const ABOUT: Record<string, readonly string[]> = {
   // The Instructions text, which the settings page alone draws — a pane this
   // sweep never opens.
   instructions: [],
+  // And a work setting, which the settings page alone draws too — how a
+  // conflict is resolved, to begin with.
+  work_settings: [],
   // The declared MCP servers, which the settings page and the Attach menu
   // draw off the settings — neither among the panes this sweep opens — and
   // the open Conversation, whose chips say whether each name is still

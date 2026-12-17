@@ -527,7 +527,22 @@ pub struct CleanupStepView {
     pub days_configured: bool,
 }
 
-/// And the Cleanup as the human has just set it.
+/// What is to become of the Cleanup on a save — see
+/// [`SettingsEdit::cleanup`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub enum CleanupEdit {
+    /// Leave both steps where they stand. What every form but the Cleanup
+    /// pane's own two presses sends.
+    Keep,
+
+    /// Stand them here, both at once. Nothing is written where it is where the
+    /// record already has them.
+    Set { cleanup: CleanupRows },
+}
+
+/// And the Cleanup as the human has just set it: both rows together, which is
+/// what one save of it is.
 ///
 /// The days are a string because that is what a form holds, and an empty one is
 /// *no duration configured* rather than a duration of nothing — which is what
@@ -536,7 +551,7 @@ pub struct CleanupStepView {
 /// here is refused over it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
-pub struct CleanupEdit {
+pub struct CleanupRows {
     pub trim: CleanupStepEdit,
     pub delete: CleanupStepEdit,
 }
@@ -664,20 +679,47 @@ pub struct MemoryCeilingView {
 /// that worth writing down. A save carrying one anyway configures nothing, which
 /// is the default again.
 ///
-/// And the switch those two stand under as a value rather than a string, a tick
-/// having two answers and no empty state: a save says which of the two this is,
-/// the way [`SettingsEdit::share_on_done`] does.
+/// And the switch those two stand under as an **action** rather than a value —
+/// see [`SideBySideEdit`]: the numbers are this machine's and the switch is the
+/// whole cluster's, so the one section carries both kinds of thing at once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
 pub struct AtOnceEdit {
     pub roadmap_stages: String,
     pub conversations: String,
 
-    /// Whether a roadmap's stages may run side by side at all. Sent by every
-    /// section, as every value here is: one request writes the whole of
-    /// `config.yaml`, so a save that left the tick out would be a save that
-    /// unticked it.
-    pub stages_side_by_side: bool,
+    /// What is to become of whether a roadmap's stages may run side by side at
+    /// all — `Keep` from every form but the Scheduling pane's own tick, see
+    /// [`SideBySideEdit`].
+    pub stages_side_by_side: SideBySideEdit,
+}
+
+/// What is to become of whether a roadmap's stages run side by side — see
+/// [`AtOnceEdit::stages_side_by_side`].
+///
+/// An action where the two numbers beside it in the section are values
+/// (ADR-0033): the switch is one record for the whole cluster, the newest
+/// write winning, so a form that rode it along as a value would untick a tick
+/// made on another device since its page was drawn. Only the Scheduling pane's
+/// own tick speaks for it, and every other form sends `Keep` — the
+/// **Concurrency** part of a device's tab among them, whose whole business is
+/// the two numbers beside it.
+///
+/// **Inside the section rather than beside it**, which is what tells the two
+/// kinds of thing apart here. The numbers are facts about one machine and a
+/// form drawn about that machine has every reason to go on speaking for them,
+/// so the section is still sent whole — with the one field in it saying *leave
+/// this where it is*.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub enum SideBySideEdit {
+    /// Leave the switch where it stands. What every form but the Scheduling
+    /// pane's tick sends.
+    Keep,
+
+    /// Stand it here. Nothing is written where it is where the record already
+    /// has it.
+    Set { on: bool },
 }
 
 /// Who a session's commits are by: the Author the Git section is about, which
@@ -956,9 +998,20 @@ pub struct SettingsEdit {
     /// save is about, and empty where it is about none.
     pub tokens: Vec<ForgeTokenEdit>,
 
-    /// And what the Cleanup is to do after an archiving, as values for that
-    /// reason again: two switches and two durations, and a save says where each
-    /// of them is to stand.
+    /// And what is to become of the Cleanup, an action for the reason the
+    /// strategy below it is one (ADR-0033): the two steps are one record for
+    /// the whole cluster, the newest write winning, so a section that rode them
+    /// along as values would write back whatever its page last read — over days
+    /// typed or a switch flipped on another device since. Only the Cleanup
+    /// pane's own two presses speak for them, and every other form sends
+    /// `Keep`.
+    ///
+    /// Both rows where it is sent, because they are one pane and one save:
+    /// a step's days mean nothing without whether that step is on.
+    ///
+    /// Nothing about them can be turned down: two switches have two answers
+    /// apiece, and a duration that is not a whole number of days is the default
+    /// asked for back rather than a refusal.
     pub cleanup: CleanupEdit,
 
     /// And how much Verkstead is to run at once, as values again: what is sent is
@@ -966,15 +1019,28 @@ pub struct SettingsEdit {
     /// back.
     pub at_once: AtOnceEdit,
 
-    /// And how a conflicted pull request is resolved where its Repo says
-    /// nothing, as a value for the same reason: there are two answers and a save
-    /// says which of them this is to be.
-    pub conflict_resolution: ConflictResolution,
+    /// And what is to become of how a conflicted pull request is resolved
+    /// where its Repo says nothing, which is an action for the Instructions'
+    /// reason (ADR-0033): the strategy is one record for the whole cluster,
+    /// the newest write winning, so a section that rode it along as a value
+    /// would write back whatever its page last read — over a pick made on
+    /// another device since. Only the Git pane's select speaks for it, and
+    /// every other form sends `Keep`.
+    ///
+    /// Nothing about it can be turned down: there are two words and the save
+    /// says which of them this is.
+    pub conflict_resolution: ConflictResolutionEdit,
 
-    /// And whether Done shares the record to the pull request, as a value for
-    /// that reason too — a switch has two answers and a save says which of them
-    /// this is to be.
-    pub share_on_done: bool,
+    /// And what is to become of whether Done shares the record to the pull
+    /// request, an action for the reason the strategy above it is one
+    /// (ADR-0033): the switch is one record for the whole cluster, the newest
+    /// write winning, so a section that rode it along as a value would untick
+    /// a tick made on another device since. Only the Git pane's checkbox
+    /// speaks for it, and every other form sends `Keep`.
+    ///
+    /// Nothing about it can be turned down either: a switch has two answers
+    /// and the save says which of them this is.
+    pub share_on_done: ShareOnDoneEdit,
 
     /// The Sandbox Configuration binds the settings own, as values again: what
     /// is sent is what `config.yaml` holds afterwards, so a row taken off the
@@ -1007,16 +1073,19 @@ pub struct SettingsEdit {
     /// save clears is one that reached no session on that machine anyway.
     pub session_memory_ceiling: String,
 
-    /// And what is to become of the ignore rules, which is an action rather
-    /// than a value — the one other field here that is.
+    /// And what is to become of the ignore rules, an action for two reasons
+    /// now rather than one.
     ///
-    /// The token's half is an action because it is write-only. This one is
-    /// because it is the only setting a save can be *refused* over: a pattern
-    /// that will not compile is turned down, and a section that rode the rules
-    /// along as values would have a language's switch refused over a
-    /// pattern somebody hand-edited into the file weeks ago. So a save that is
-    /// not about the rules says nothing about them, and the ones on disk are
-    /// left exactly where they are.
+    /// The first is its own, and the token's half is an action for neither of
+    /// them: the rules are the only setting a save can be *refused* over, so a
+    /// section that rode them along as values would have a language's switch
+    /// refused over a pattern somebody hand-edited into the file weeks ago.
+    /// The second is the switch's above (ADR-0033): the rules are one record
+    /// for the whole cluster, so a section that sent the list its page last
+    /// read would write it back over a rule added on another device since.
+    ///
+    /// So a save that is not about the rules says nothing about them, and the
+    /// ones the cluster holds are left exactly where they are.
     pub ignored_comments: IgnoredCommentsEdit,
 
     /// And what is to become of the declared MCP servers, which is an action for
@@ -1042,6 +1111,34 @@ pub struct SettingsEdit {
     /// compile and nobody to ask about it, so a save carrying it cannot fail
     /// the way one carrying a rule can.
     pub instructions: InstructionsEdit,
+}
+
+/// What is to become of how a conflict is resolved on a save — see
+/// [`SettingsEdit::conflict_resolution`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub enum ConflictResolutionEdit {
+    /// Leave the strategy alone. What every form but the Git pane's select
+    /// sends.
+    Keep,
+
+    /// Make this the strategy, in every Repo that says nothing of its own.
+    /// Nothing is written where it is what the record already says.
+    Set { resolution: ConflictResolution },
+}
+
+/// What is to become of whether Done shares the record to the pull request on
+/// a save — see [`SettingsEdit::share_on_done`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
+pub enum ShareOnDoneEdit {
+    /// Leave the switch where it stands. What every form but the Git pane's
+    /// checkbox sends.
+    Keep,
+
+    /// Stand it here. Nothing is written where it is where the record already
+    /// has it.
+    Set { on: bool },
 }
 
 /// What is to become of the Instructions on a save — see
@@ -1203,7 +1300,10 @@ pub struct IgnoreRule {
 /// the same reason: nothing about a rule is secret, but the rules are the one
 /// thing a save can be refused over, and a section that is not about them
 /// should not be able to have its own save turned down by a pattern it never
-/// showed anybody.
+/// showed anybody. And an action for [`ShareOnDoneEdit`]'s reason besides: the
+/// rules are one record for the whole cluster (ADR-0033), so a form that sent
+/// the list it last read could write it back over a rule added on another
+/// device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS), ts(export_to = "types.ts"))]
 pub enum IgnoredCommentsEdit {
@@ -1213,7 +1313,9 @@ pub enum IgnoredCommentsEdit {
 
     /// Write these in place of whatever is there — the whole list, in the order
     /// it is to be read back in, so a row taken off the page is a rule taken
-    /// out of the file. An empty list is the human having removed the last one.
+    /// out of the record. An empty list is the human having removed the last
+    /// one, which is an empty list rather than an absence: the record is
+    /// edited and never removed.
     Set { rules: Vec<IgnoreRule> },
 }
 

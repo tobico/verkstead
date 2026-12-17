@@ -227,6 +227,24 @@ server's header names are in `config.yaml` and their values in
 values is one declared in the Annex and refused by its far end. What stays the Annex's is what
 is about its machine: its Repos, its Members, its sandbox binds.
 
+*(Amended by [ADR-0028](0028-records-are-the-clusters.md) and
+[ADR-0033](0033-a-setting-is-the-clusters-or-the-devices.md): **the copy-in is
+down to the at-once numbers, and everything else on that list arrives as a
+record.** The reason given above is the part that stopped being true — the
+settings page has a tab per device of the cluster now, so the UI does reach an
+Annex's. The Instructions and the MCP servers became replicated records under
+ADR-0028, their header values travelling as a member's do; Cleanup, the
+comments Wrapping ignores, how a conflict is resolved, whether the record is
+shared on Done and the side-by-side switch became them under ADR-0033, one kind
+with a record apiece. So an Annex is given all of them as any member is, and
+what its Keeper still writes into its `config.yaml` at every boot is
+`at_once`'s two numbers — the one thing a Keeper and its Annex genuinely share,
+being two installs on one machine's hardware, which is why its tab draws them
+as its Keeper's and offers no editing of them. Copying any of the rest in as
+well would write back a key the take-up had just dropped, for a file that
+disagreed with its own records at every boot. **Not its Authors** holds exactly
+as written, its *mirrors* being records too under ADR-0028.)*
+
 **The wizard row reads *Linux development (WSL)***, on the first step on
 Windows, unticked by default — it is a multi-gigabyte download and may need
 a restart. Ticked, the elevated step turns WSL on (`wsl --install

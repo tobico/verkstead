@@ -488,6 +488,15 @@ function standsFor(device: Device, moved: Nudge): readonly QueryKey[] | null {
     case "instructions":
       return [keyOf(device, "settings")];
 
+    // A work setting moved: one saved on this device, or a record of one
+    // pulled off a member. The settings page draws all five — how a conflict
+    // is resolved, whether Done shares the record to the pull request, the
+    // comments a review never addresses, what becomes of an archived
+    // Conversation, and whether a roadmap's stages run side by side — and
+    // nothing else does.
+    case "work_settings":
+      return [keyOf(device, "settings")];
+
     // The declared MCP servers moved: one declared, edited or removed on this
     // device, or a record of one pulled off a member. The settings page draws
     // them, and so does the Attach menu, off the same read.

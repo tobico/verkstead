@@ -61,7 +61,7 @@ import { Check, Nested } from "../Check";
 import { PaneSticky } from "../Panes";
 import { loadSettings, saveSettings } from "../api/client";
 import type {
-  CleanupEdit,
+  CleanupRows,
   CleanupStepView,
   CleanupView,
   SettingsSaved,
@@ -195,9 +195,9 @@ export function CleanupPane(props: {
   const deleteDays = () => held(cleanup()?.delete, deleteTyped());
 
   /// The two rows as they stand on the page, typed durations and all, which is
-  /// what a duration's own Save sends: one request writes the whole of
-  /// `config.yaml`, so the row this press is not about rides along as it is.
-  const rows = (): CleanupEdit => ({
+  /// what a duration's own Save sends: the two steps are one record, so the row
+  /// this press is not about rides along as it is.
+  const rows = (): CleanupRows => ({
     trim: { enabled: cleanup()?.trim.enabled ?? true, days: trimDays() },
     delete: { enabled: cleanup()?.delete.enabled ?? false, days: deleteDays() },
   });
@@ -209,7 +209,7 @@ export function CleanupPane(props: {
   /// and so whether the fields should let go of it and follow the server again.
   /// A tick's save carries the durations as they stand on the server, so it
   /// commits nothing anybody typed and leaves the boxes alone.
-  type Asked = { edit: CleanupEdit; committed: boolean };
+  type Asked = { edit: CleanupRows; committed: boolean };
 
   const save = useMutation(() => ({
     mutationFn: ({ edit }: Asked) => {
@@ -221,13 +221,21 @@ export function CleanupPane(props: {
         // blank token field read as *clear this* is exactly what `Keep` is
         // here to stop.
         tokens: [],
-        cleanup: edit,
+        // Both rows, which is what one save of them is: they are one record for
+        // the whole cluster, and this pane is the only form that speaks for it
+        // — see [`CleanupEdit`].
+        cleanup: { Set: { cleanup: edit } },
         // And how much Verkstead runs at once — see [`heldAtOnce`].
         at_once: heldAtOnce(told()),
-        // And how a conflict is resolved, and whether Done shares the record to
-        // the pull request, for that reason again.
-        conflict_resolution: told()?.conflict_resolution ?? "Merge",
-        share_on_done: told()?.share_on_done ?? false,
+        // And how a conflict is resolved, left where it is: it is one record
+        // for the whole cluster, and a form that sent the word it last read
+        // could write it back over a pick made on another device — see
+        // [`ConflictResolutionEdit`].
+        conflict_resolution: "Keep",
+        // And whether Done shares the record to the pull request, left where
+        // it is for that reason again: a form that sent the tick it last read
+        // could untick one made on another device — see [`ShareOnDoneEdit`].
+        share_on_done: "Keep",
         // And the paths as they stand — see [`heldPaths`].
         ...heldPaths(told()),
         // And the ceiling one session is bounded at — see [`heldCeiling`].
@@ -236,9 +244,9 @@ export function CleanupPane(props: {
         // record for the whole cluster, and a form that sent the text it last
         // read could write it back over a newer one — see [`InstructionsEdit`].
         instructions: "Keep",
-        // And the ignore rules left exactly where they are. Alone among the
-        // settings they travel as an action rather than a value: this form has
-        // nothing to say about them, and one that spoke for them could have its
+        // And the ignore rules left exactly where they are, for the reason the
+        // tick above them is: they are one record for the whole cluster too, and
+        // this form has nothing to say about them — nor any business having its
         // own save refused over a pattern it never showed anybody — see
         // [`IgnoredCommentsEdit`].
         ignored_comments: "Keep",
@@ -268,7 +276,7 @@ export function CleanupPane(props: {
   /// A box ticked, which saves itself: the row it is on takes the new answer,
   /// the other rides along as it stands, and both durations go as the server
   /// last gave them — see this module's header.
-  const flip = (which: keyof CleanupEdit, enabled: boolean) => {
+  const flip = (which: keyof CleanupRows, enabled: boolean) => {
     const standing = heldCleanup(told());
 
     save.mutate({
