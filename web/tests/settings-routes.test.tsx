@@ -22,6 +22,7 @@ import { panes } from "../src/settings/SettingsPage";
 import {
   SETTINGS,
   WORDS,
+  opensDevice,
   opensPlugin,
   opensProfile,
   pathTo,
@@ -68,11 +69,16 @@ describe("the settings page's own paths", () => {
   }
 
   /// And the ones named by an id: a Profile, which takes the word `new` in
-  /// the same segment, and a Plugin's settings, under the Plugins' word.
+  /// the same segment, a Plugin's settings, under the Plugins' word, and one
+  /// device's tab of the Devices pane, under that pane's word — a link
+  /// somebody kept to a tab has to reach the page whether or not the cluster
+  /// still holds that device, which is the pane's own question and not this
+  /// seam's.
   for (const opening of [
     opensProfile("44444444-4444-4444-8444-444444444444"),
     opensProfile("new"),
     opensPlugin("0b6f6b7e-5c3a-4d0e-9a51-2f7d8c1e4a90"),
+    opensDevice("aa00bb11cc22dd33ee44ff5566778899"),
   ] satisfies Opening[]) {
     it(`opens ${opening} at the path its card leads to`, () => {
       expect(at(pathTo(opening))).toBe(SETTLED);

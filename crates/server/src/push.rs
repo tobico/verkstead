@@ -539,13 +539,15 @@ impl Word {
 
     /// And where a tap goes: the pane the press is on.
     ///
-    /// The Remote access pane rather than a page of its own, because the modal
+    /// The Devices pane rather than a page of its own, because the modal
     /// is not a page — it is raised in whatever workbench is open, and the one
     /// this tap opens raises it off the Nudge it reads on arrival. So this is a
-    /// place to land rather than the thing being opened.
+    /// place to land rather than the thing being opened. And the member that
+    /// would not update is a device of that pane's list, which is where its
+    /// line is drawn.
     fn path(&self) -> &'static str {
         match self {
-            Word::ADeviceIsAsking { .. } | Word::NotUpdated { .. } => "/settings/remote",
+            Word::ADeviceIsAsking { .. } | Word::NotUpdated { .. } => "/settings/devices",
         }
     }
 
@@ -1139,7 +1141,7 @@ mod tests {
     /// whole of what the human is deciding about — and lands them on the pane
     /// the press is on rather than on a Conversation, there being none.
     #[test]
-    fn a_device_asking_to_link_is_named_and_lands_on_the_remote_access_pane() {
+    fn a_device_asking_to_link_is_named_and_lands_on_the_devices_pane() {
         let asking = Word::ADeviceIsAsking {
             name: "laptop".to_owned(),
         };
@@ -1149,7 +1151,7 @@ mod tests {
             "the device asking is what the title is for: {:?}",
             asking.title(),
         );
-        assert_eq!(asking.path(), "/settings/remote");
+        assert_eq!(asking.path(), "/settings/devices");
     }
 
     /// And a device that calls itself something enormous is cut to fit rather
@@ -1201,7 +1203,7 @@ mod tests {
             word.title(),
             "crow couldn't be updated: it came back on 0.2.2, not 0.3.0."
         );
-        assert_eq!(word.path(), "/settings/remote");
+        assert_eq!(word.path(), "/settings/devices");
     }
 
     /// And a long name, and a long reason from a member's updater, are each cut

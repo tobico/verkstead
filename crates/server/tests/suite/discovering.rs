@@ -1,10 +1,10 @@
 //! The **Discovered** list: the devices nobody has typed an address for, as the
-//! Remote access pane reads them off this one (ADR-0020, *Discovery*).
+//! Devices section reads them off this one (ADR-0020, *Discovery*).
 //!
 //! The other half of `tests/suite/advertising.rs`. That suite stands where the
 //! Verkstead on the next desk stands and reads what this device *says*; this one
 //! stands where the browser stands and reads what this device *heard* — over the
-//! workbench, which is what the pane can actually reach.
+//! workbench, which is what the card behind the ghost **+** can actually reach.
 //!
 //! **Two kinds of test, because there are two kinds of question.** Whether a
 //! device on the LAN turns into a row is about a real browse of a real

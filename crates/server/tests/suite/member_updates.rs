@@ -651,12 +651,12 @@ impl Notices {
         .ok()
     }
 
-    /// The one notice there is to be, as its title, landing on the Remote
-    /// access pane — and nothing after it.
+    /// The one notice there is to be, as its title, landing on the Devices
+    /// pane — and nothing after it.
     async fn one(&mut self) -> String {
         let notice = self.within(WAITING).await.expect("no notification came");
 
-        assert_eq!(notice["path"], "/settings/remote");
+        assert_eq!(notice["path"], "/settings/devices");
         self.none().await;
 
         notice["title"].as_str().unwrap().to_owned()

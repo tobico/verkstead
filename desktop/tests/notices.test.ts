@@ -147,7 +147,7 @@ describe("where a click opens", () => {
     for (const path of [
       "/conversations/7/events/12",
       "/conversations/7",
-      "/settings/remote",
+      "/settings/devices",
       "/devices/laptop/conversations/7",
     ]) {
       expect(opens({ path, title: "news" })).toBe(path);

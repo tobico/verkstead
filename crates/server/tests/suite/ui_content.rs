@@ -3865,10 +3865,10 @@ async fn the_viewers_own_tests_are_fed_from_here() {
         &get(&logged_out, "/api/ui/remote").await,
     );
 
-    // And what the third section of that same pane reads: this device, and how
-    // many others are linked to it. Two of them, because the row is drawn two
-    // ways — an ordinary machine, and a WSL, which is the one case the OS word
-    // exists for and the one the whole of cluster mode was written for.
+    // And what the Devices section reads: this device, and how
+    // many others are linked to it. Two of them, because the reading is drawn
+    // two ways — an ordinary machine, and a WSL, which is the one case the OS
+    // word exists for and the one the whole of cluster mode was written for.
     //
     // The machine is stated rather than read, for the reason the four above go
     // through a shell script: what platform the box writing these happens to be

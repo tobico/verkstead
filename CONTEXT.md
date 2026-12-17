@@ -2196,16 +2196,14 @@ _Avoid_: password, login, token, API key, session
 **Remote Access**:
 The settings section that puts this workbench in front of a phone: what this
 machine's Tailscale is doing, the checkbox that puts the tailnet name in front
-of the port Verkstead is listening on, the **Workbench Key** handed over as
-something a camera can read, and the **Devices** this workbench is one of. A
-card and a pane like every other section, and
+of the port Verkstead is listening on, and the **Workbench Key** handed over as
+something a camera can read. A card and a pane like every other section, and
 the answer to what used to be a `tailscale serve --bg 8422` somebody ran in a
 terminal. **The pane is the controls and nothing around them**: the box with the
-one line that is its own, the code, the link with its copy beside it,
-**Reset key** with the one line that is its own, and the Devices list. Which of
-the four states the machine is in is the card's line, with how many devices are
-linked after it; the pane says what the machine said only where
-somebody has something to do about it.
+one line that is its own, the code, the link with its copy beside it, and
+**Reset key** with the one line that is its own. Which of the four states the
+machine is in is the card's line, and nothing else is; the pane says what the
+machine said only where somebody has something to do about it.
 **Everything on it is read off the machine rather than configured**: two
 commands at the moment the pane opens, so a tailnet joined in a terminal and a
 serve set up by hand read here exactly as ones set up from this page would, and
@@ -2257,12 +2255,6 @@ nothing to do at the desk — pointing here and dismissed with *Got it*. The
 dismissal is the server's, read back on every load, because a banner drawn at a
 desk and pointing at a phone would otherwise meet the human again on the very
 device it sent them to.
-**Becoming the controls for reaching this machine alone**
-([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): the
-Devices list leaves for a section of its own, the linked count with it, and
-the pane keeps the Tailscale reading, the serve checkbox, the QR login link
-and the key. The `devices-section` roadmap lands it; what stands above is the
-pane as it is.
 _Avoid_: remote settings, tailnet settings, VPN, tunnel, exposing the workbench
 (it is served to a tailnet, never to the internet)
 
@@ -2359,46 +2351,74 @@ version, which is itself the sign that it wants updating.
 _Avoid_: device info, device metadata, machine details, the device's profile
 
 **Devices**:
-The list of every **Device** this workbench is one of, and the third section of
-the **Remote Access** pane. One row each: the OS icon, the name, the
-release it runs — in a colour of its own where that differs from this
-device's, and with a tag where a newer release exists — and the addresses
-under them — with *this device* on this
-machine's own row, where another's carries an Unlink; and **Update** on any
-row whose install can update itself
+Every **Device** this workbench is one of, as a settings section of its own: a
+card in the middle pane and a pane whose body is a strip of tabs, one apiece.
+This device's tab first, then the devices linked to it by name, each labelled
+with the hostname and the mark for its OS — the mark being what tells a Windows
+machine from the WSL on it — and under the strip the whole reading of the one
+showing: that mark again, the name, the release it runs — in a colour of its
+own where that differs from this device's, and tagged *update available* where
+a newer one exists — and the addresses under them, with *this device* beside the
+name on this machine's own tab, where every member's carries an **Unlink**; and
+**Update** on any tab whose install can update itself
 ([ADR-0027](docs/adr/0027-cluster-updates.md)).
 **What this device was installed as is read off its own executable at
 startup** — the AppImage's mount, a Mac bundle, the Windows install directory,
 the nix store, a checkout's `target/`, or anything else — and the desktop app's
-three artifacts are the kinds that update themselves. On this device's own row the
-other three draw a line saying how to update it by hand instead, with nothing
+three artifacts are the kinds that update themselves. On this device's own tab
+the other three draw a line saying how to update it by hand instead, with nothing
 to press: nothing is ever attempted on them.
-**A section of that pane rather than a settings section of its own**, because
-linking is how this machine is reached as much as the serve and the key are.
-There is no word of its own in the settings' openings, no card and no route: the
-pane grows a section and a reading. A section of its own was considered — the
-pane is long already and this list brings an Add, a Discovered list and a
-pending row with it — and was not taken.
-**It reads off the machine rather than out of the settings**, as the two
-sections beside it do and for their reason: nothing about a device is
+**A settings section of its own**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): a
+`devices` word in the settings' openings, a card third in the middle pane, and
+a route that deep-links a tab the way a Profile's does. The list grew inside
+the **Remote Access** pane, linking being how this machine is reached as much
+as the serve and the key are; what unmade that is the list itself — it took on
+the **Discovered** rows, the pending joins and a per-device Update, and each
+device's whole configuration is coming to the tabs — which is more than a
+section of somebody else's pane carries.
+**One shape always.** The strip is drawn where nothing is linked at all — one
+tab and the ghost **+** — because linking is reached from here on a device that
+has never linked, and a flat list that grew tabs at the second device would be
+two shapes for one thing. An **Annex** draws a tab like any member, wearing the
+mark saying whose it is and offering no Unlink
+([ADR-0024](docs/adr/0024-the-annex.md)), and a member the last dial could not
+reach keeps its tab, dimmed and reading
+*unreachable*: a machine with its lid shut is still one of this cluster, and the
+Unlink is most of what the press is for.
+**A pending join is a tab of its own** holding the waiting card, with this
+device's own fingerprint on it to compare by eye with the modal on the other
+machine. That comparison is made while walking over there, so a row the **+**
+card took away with it would have gone at exactly the moment it was wanted.
+Nothing has been agreed while such a tab stands, so it is no member and counts
+for nothing on the card.
+**And linking is behind the ghost + at the end of the strip**, which is not a
+device and so is not a tab somebody can be on. A press opens the app's one
+**Modal**, holding both halves of it — the **Discovered** list with an **Add**
+on each row, and the box for an address a browse cannot reach — and nothing
+draws either of them anywhere else. The browse goes up and down with the card:
+nothing is asked of the server while nobody is looking.
+**It reads off the machine rather than out of the settings**, as the **Remote
+Access** readings do and for their reason: nothing about a device is
 configured, so what it draws is the **Device Reading** answered fresh — the same
 answer a stranger reads off the **Peer Listener**, told to the browser instead,
 that listener presenting a certificate no browser has a reason to trust.
 **It is drawn whatever Tailscale is doing.** A machine that has never heard of
-a tailnet has an identity all the same, and a list that vanished on one would be
-a cluster feature that appeared to need Tailscale.
-**And the card above it says how many devices are linked** — *other* devices,
-this one being the row the list already holds — after whichever of its sentences
-the machine's Tailscale earned. **Counted off the rows themselves** rather than
-answered beside them: there is one membership, and a number that could disagree
-with the list would be two answers about it.
-**Becoming a section of its own**
-([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): a
-settings section with a tab per device — the reading, Update and Unlink, the
-whole Sandbox pane and the at-once numbers on each tab, a pending join as a
-tab of its own, and linking behind a ghost **+** — taking back the choice
-recorded above. The `devices-section` roadmap lands it; what stands above is
-the list as it is.
+a tailnet has an identity all the same, and a section that vanished on one would
+be a cluster feature that appeared to need Tailscale.
+**And the card says how many devices are linked** — *other* devices, this one
+being the tab the strip already holds, and nought said as a sentence rather than
+as a silence — with *update available* after it where any device of the cluster
+is behind the latest stable release, that being the one thing here somebody
+would want told without opening the pane. **Counted off the members the reading
+holds** rather than answered beside them: there is one membership, and a number
+that could disagree with the strip would be two answers about it.
+**Becoming each device's whole configuration**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): a tab
+takes that device's **Sandbox Configuration**, its **Memory Ceiling** and its
+at-once numbers with the reading, read and written from any device over the
+**Relay**. The `devices-section` roadmap lands it; what stands above is the
+section as it is.
 _Avoid_: linked devices pane, cluster list, machines, the device list (it is
 **Devices**, as **Repos** is)
 

@@ -2869,19 +2869,18 @@ install: InstallKind | null, };
 export type DeviceStanding = "Tickable" | "Permitted" | "WorkIsHere";
 
 /**
- * The **Devices** list, as the Remote access pane reads it off this machine.
+ * The **Devices** list, as the Devices pane reads it off this machine.
  *
  * The other side of [`DeviceIdentity`]: that one is what this device tells a
  * *peer* over the peer listener, and this is what it tells the browser over
  * the workbench. The same device described twice rather than two descriptions
- * of it — the identity is carried whole inside this, so the row the pane draws
+ * of it — the identity is carried whole inside this, so the tab the pane draws
  * and the answer a stranger reads cannot come to disagree about a name, an OS
  * or an address.
  *
  * **Read off the machine rather than out of the settings.** Nothing here is
- * configured, which is why the pane's Devices section reads this rather than
- * the settings query the rest of the page shares — the two sections beside it
- * are read the same way and for the same reason.
+ * configured, which is why the Devices section reads this rather than the
+ * settings query the rest of the page shares.
  */
 export type DevicesView = { 
 /**
@@ -2900,9 +2899,9 @@ this: DeviceIdentity,
  * machine as the pane is drawn, and a member was read off the far end at
  * the last exchange.
  *
- * **The count on the Remote access card comes off this**, rather than
- * being answered beside it: there is one membership, and a number that
- * could disagree with the rows would be two answers about it. An
+ * **The count on the Devices card comes off this**, rather than being
+ * answered beside it: there is one membership, and a number that could
+ * disagree with the tabs would be two answers about it. An
  * unreachable member counts like any other — it is linked, and a count
  * that left it out would say the cluster had shrunk.
  */

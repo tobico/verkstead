@@ -26,7 +26,7 @@ import { updateNotice } from "../api/client";
 import { useDevices } from "../devices";
 import { useReading } from "../freshness";
 import { ErrorLine } from "../notices";
-import { useThisUpdate, useUpdateAll } from "../settings/Remote";
+import { useThisUpdate, useUpdateAll } from "../settings/Devices";
 import styles from "./UpdateNotice.module.css";
 
 /// Where the human is told how to update: the README's own section, which is

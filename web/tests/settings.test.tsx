@@ -51,6 +51,7 @@ import type {
   ConflictResolution,
   ForgeToken,
   ConversationEntry,
+  DevicesView,
   Nudge,
   ProfileEntry,
   RepoEntry,
@@ -68,6 +69,7 @@ import { GitCard, GitPane } from "../src/settings/Git";
 import styles from "../src/settings/Git.module.css";
 import scopes from "../src/settings/scopes.module.css";
 import line from "../src/settings/SettingsCard.module.css";
+import devicesCard from "../src/settings/Devices.module.css";
 import instructions from "../src/settings/Instructions.module.css";
 import sandbox from "../src/settings/Sandbox.module.css";
 import {
@@ -84,6 +86,8 @@ import head from "../src/workbench/PaneHead.module.css";
 import { rowKey } from "../src/reaching";
 import notices from "../src/notices.module.css";
 import { SET_UP, drawn } from "./bench";
+import theDevices from "./fixtures/devices.json" with { type: "json" };
+import devicesLinked from "./fixtures/devices-linked.json" with { type: "json" };
 import { json, serving, whenever } from "./serving";
 import { stream, streaming } from "./streaming";
 import { listenForNudges } from "../src/nudge";
@@ -132,6 +136,15 @@ const PROFILES = profiles as ProfileEntry[];
 const REPOS = repos as RepoEntry[];
 const FIRST_REPO = REPOS[0]!;
 const SIDEBAR = conversations as ConversationEntry[];
+/// This Verkstead with nothing linked to it, which is what the Devices card is
+/// drawn off here: what its line says is `devices.test.tsx`'s subject.
+const THE_DEVICES = theDevices as DevicesView;
+
+/// And the same device in a cluster of three, for the one thing this file asks
+/// of the Devices *pane*: that a path naming a device opens that device's tab.
+/// Which tab holds what is `devices.test.tsx`'s subject; what is here is the
+/// seam between the path and the pane.
+const A_CLUSTER = devicesLinked as DevicesView;
 const UNSET = unset as SettingsView;
 const SAVED = saved as SettingsSaved;
 
@@ -1483,7 +1496,7 @@ describe("how a conflict is resolved", () => {
 /// The page the credentials head, on the routes the app really gives it: the
 /// settings pane in the middle, the conversations beside it, and a details pane
 /// for whatever the path names.
-function thePage(at = "/settings") {
+function thePage(at = "/settings", devices: DevicesView = THE_DEVICES) {
   const queries = client();
 
   serving(
@@ -1491,6 +1504,10 @@ function thePage(at = "/settings") {
     whenever("/api/ui/profiles", json(PROFILES)),
     whenever("/api/ui/repos", json(REPOS)),
     whenever("/api/ui/update", json("Current")),
+    // The Devices card is drawn off a read of its own, so the page needs one to
+    // draw it at all — what this file asks of it is where it stands, and what
+    // it says is `devices.test.tsx`'s.
+    whenever("/api/ui/devices", json(devices)),
     whenever("/api/ui/conversations", json(SIDEBAR)),
     whenever("/api/ui/conversations/archived", json(HIDING_ARCHIVED)),
     whenever("/api/ui/abandoned-roadmaps", json([])),
@@ -2148,22 +2165,35 @@ describe("the settings page", () => {
     ).toHaveLength(PROFILES.length);
   });
 
-  /// And the Sandbox straight under the Git section, where the Language
+  /// And the Sandbox under the Git section, where the Language
   /// support stood: the build caches and the binds are what a session runs
   /// inside beyond its own worktree, the other thing Verkstead itself was told
   /// rather than anything a Conversation is settled against. The Sandbox binds
   /// card that stood last, under the Repos, went into it, so there is one card
   /// for the two and nothing of them below the lists.
+  ///
+  /// **With the Devices card between them**, which is the slot the Sandbox
+  /// stood in: what Verkstead *is* — one machine, or one of a cluster — reads
+  /// before anything of what it was told (ADR-0033).
   it("draws the sandbox under the git section and above the repos", async () => {
     const { container } = thePage();
 
     const settings = panes(container)[1]!;
 
     const git = await drawn(settings, `.${styles.gitCard}`);
+    const devices = await drawn(settings, `.${devicesCard.devicesCard}`);
     const card = await drawn(settings, `.${sandbox.sandboxCard}`);
     const told = await drawn(settings, `.${instructions.instructionsCard}`);
     const repos = await drawn(settings, `.${repoList.reposCard}`);
 
+    expect(
+      git.compareDocumentPosition(devices) & Node.DOCUMENT_POSITION_FOLLOWING,
+      "the devices read third, straight under the git section",
+    ).toBeTruthy();
+    expect(
+      devices.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
+      "and the sandbox under them",
+    ).toBeTruthy();
     expect(
       git.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -2530,6 +2560,62 @@ describe("the path a details pane stands at", () => {
     expect(container.querySelector(`.${shell.panes}`)!.getAttribute("data-pane")).toBe(
       "details",
     );
+  });
+
+  /// The tabs on a strip, which is every button on it but the ghost **+** at
+  /// the end: that one turns to nothing, so it carries no `aria-pressed` and is
+  /// not one of them. What it opens is `devices.test.tsx`'s.
+  function theTabs(strip: Element): HTMLElement[] {
+    return [...strip.querySelectorAll("button")].filter((press) =>
+      press.hasAttribute("aria-pressed"),
+    );
+  }
+
+  /// A cold load of a device's tab opens the Devices pane with that tab
+  /// showing: `/settings/devices/<device-id>` is one pane asked about one of
+  /// the things on it, the way `/settings/plugins/<uuid>` is, and which tab is
+  /// showing is read off that path rather than held beside it. This is the seam
+  /// — that the page hands the pane what the path named — and which tab draws
+  /// what is `devices.test.tsx`'s.
+  it("opens the tab the path names on the devices pane", async () => {
+    const member = A_CLUSTER.members[0]!.identity;
+    const { container } = thePage(`/settings/devices/${member.device}`, A_CLUSTER);
+
+    const strip = await drawn(
+      panes(container)[2]!,
+      '[role="group"][aria-label="The devices of this cluster"]',
+    );
+
+    const tabs = theTabs(strip);
+
+    expect(tabs).toHaveLength(1 + A_CLUSTER.members.length);
+    expect(
+      tabs.map((tab) => tab.getAttribute("aria-pressed")),
+      "the member's own tab, which is the second: this device's leads",
+    ).toEqual(["false", "true", "false"]);
+    expect(tabs[1]!.textContent).toBe(member.name);
+  });
+
+  /// And a segment naming no device of this cluster opens this device's tab,
+  /// with the URL left exactly as it was: a URL is a record of what was picked
+  /// rather than a promise that it is still there, so nothing navigates to put
+  /// it right.
+  it("opens this device's tab where the path names no device", async () => {
+    const { container, history } = thePage("/settings/devices/nonsense", A_CLUSTER);
+
+    const strip = await drawn(
+      panes(container)[2]!,
+      '[role="group"][aria-label="The devices of this cluster"]',
+    );
+
+    const tabs = theTabs(strip);
+
+    expect(
+      tabs.map((tab) => tab.getAttribute("aria-pressed")),
+      "this device's own, which is the first",
+    ).toEqual(["true", "false", "false"]);
+    expect(tabs[0]!.textContent).toBe(A_CLUSTER.this.name);
+    expect(history.get()).toBe("/settings/devices/nonsense");
   });
 
   /// A segment that is no uuid anything is saved under still names a Profile's
