@@ -1342,6 +1342,11 @@ unit's own namespace is still the module's to widen: an entry outside it saves,
 is reported on the page as one the server cannot see, and does nothing until the
 installer widens the unit. The **Build Cache** is not one of these and is not
 configured here.
+**Becoming every device's to reach**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)):
+configured for any device from any device, on that device's tab of the
+**Devices** section over the Relay, the storage unchanged. The
+`devices-section` roadmap lands it; what stands above is the section as it is.
 _Avoid_: sandbox settings, mounts, extra paths
 
 **Memory Ceiling**:
@@ -1382,6 +1387,11 @@ counted against the brake.
 **Linux alone.** A Mac's seatbelt and a Windows local account bound what a
 session reaches and not what it takes, so a session on either has no ceiling and
 is never a **Memory Kill**.
+**Becoming part of the device's tab**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): set
+on that device's tab of the **Devices** section, from any device over the
+Relay, and still the device's own figure. The `devices-section` roadmap lands
+it.
 _Avoid_: quota, cap, OOM, out of memory, throttle; *limit* (that is the
 scheduler's word for how many run at once); and *memory* on its own, which is an
 **Agent Profile**'s switch and a **Memory sync**'s subject rather than this
@@ -2247,6 +2257,12 @@ nothing to do at the desk — pointing here and dismissed with *Got it*. The
 dismissal is the server's, read back on every load, because a banner drawn at a
 desk and pointing at a phone would otherwise meet the human again on the very
 device it sent them to.
+**Becoming the controls for reaching this machine alone**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): the
+Devices list leaves for a section of its own, the linked count with it, and
+the pane keeps the Tailscale reading, the serve checkbox, the QR login link
+and the key. The `devices-section` roadmap lands it; what stands above is the
+pane as it is.
 _Avoid_: remote settings, tailnet settings, VPN, tunnel, exposing the workbench
 (it is served to a tailnet, never to the internet)
 
@@ -2376,6 +2392,13 @@ this one being the row the list already holds — after whichever of its sentenc
 the machine's Tailscale earned. **Counted off the rows themselves** rather than
 answered beside them: there is one membership, and a number that could disagree
 with the list would be two answers about it.
+**Becoming a section of its own**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): a
+settings section with a tab per device — the reading, Update and Unlink, the
+whole Sandbox pane and the at-once numbers on each tab, a pending join as a
+tab of its own, and linking behind a ghost **+** — taking back the choice
+recorded above. The `devices-section` roadmap lands it; what stands above is
+the list as it is.
 _Avoid_: linked devices pane, cluster list, machines, the device list (it is
 **Devices**, as **Repos** is)
 
@@ -5602,6 +5625,14 @@ being no settle left to read it off — says on its Timeline which Stages won't
 start by themselves now and that *Continue a roadmap* starts them: the waiting it
 said a moment ago is no longer true. See ADR-0021, *What
 starts, and how many*.
+**Becoming part of the device's tab**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): how
+many is asked on that device's tab of the **Devices** section, beside its
+**Memory Ceiling**, both numbers with it — *how much of this machine does
+Verkstead help itself to* being the one question they answer — and still each
+device's own figure. An **Annex**'s tab draws them as its **Keeper**'s, which
+is what is copied into the box at every boot. The `devices-section` roadmap
+lands it.
 _Avoid_: slot, seat, quota, capacity, concurrency limit, the roadmap's place
 (that is the other limit, counted off the record rather than off what runs)
 
@@ -6498,6 +6529,13 @@ whole of the answer about any of them. A Repo could once be given one of its
 own, from its own settings pane; an override no settings page draws would be a
 Repo rebasing with nowhere to read why, so the file is where this is asked and
 the only place, and the **Git** section of the settings is where it is picked.
+**Becoming the cluster's, out of the file**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): a
+**Replicated record** under ADR-0028's rules, the `conflict_resolution:` key
+taken up once and dropped the way the Instructions' was, so a save on any
+device is what every device's next resolution obeys and an absent record is
+what means merge. The `devices-section` roadmap lands it; what stands above is
+the setting as it is.
 _Avoid_: merge strategy, conflict policy, force push setting
 
 **Rescue**:

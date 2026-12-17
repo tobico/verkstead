@@ -1247,10 +1247,6 @@ impl host::Host for Lent {
             return Ok(world::Waited::Gone(ended.badly()));
         }
 
-        // Waited on here alone from now on: what a `wait-any` left checking it
-        // would be a second check, and a second rescue.
-        watched.seeing = None;
-
         let evidence = match &watched.expected {
             Expected::Evidence(evidence) => evidence.clone(),
             Expected::Picked(_) => return self.wait_for_the_pick(session).await,
@@ -1261,6 +1257,12 @@ impl host::Host for Lent {
         let building = watched.building;
         let pace = self.state.sessions.pace();
 
+        // Written down before what it stands in for is let go of, so that a
+        // signal the session has already given is carried onto this entry rather
+        // than forgotten with the old one — see [`crate::done::Signals`]. The
+        // Activity reaches here the poll after its `wait-any` came back empty,
+        // and the signal the agent gave inside that gap was taken against the
+        // entry a `wait-any` was watching.
         let expecting = self.state.signals.expecting(
             conversation_id,
             event_id,
@@ -1269,6 +1271,10 @@ impl host::Host for Lent {
             building,
         );
         let signal = expecting.signal();
+
+        // Waited on here alone from now on: what a `wait-any` left checking it
+        // would be a second check, and a second rescue.
+        watched.seeing = None;
 
         let ended = tokio::select! {
             ended = watched.session.ended() => Some(ended),
