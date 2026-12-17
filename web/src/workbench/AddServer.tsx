@@ -94,7 +94,7 @@ function AddServer(props: {
   // read every reader of them makes, by the one key.
   const settings = useReading(() => ({
     queryKey: ["settings"],
-    queryFn: loadSettings,
+    queryFn: () => loadSettings(null),
     freshness: { reconcile: "id" } as const,
   }));
 
@@ -132,6 +132,7 @@ function AddServer(props: {
   const save = useMutation(() => ({
     mutationFn: () =>
       saveSettings(
+        null,
         savingServers(settings.data, {
           Set: {
             servers: [

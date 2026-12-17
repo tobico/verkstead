@@ -258,9 +258,12 @@ flowchart LR
   half was configuration the workbench could not draw and a second rule to read
   every entry by. The flag refuses one by name; an entry still in it in
   `config.yaml` reaches no session, draws no row and is dropped from the file by
-  the next save the Sandbox pane's binds make. It is the only path list left of
-  the two that were said this way (*revised 2026-09-06, onboarding stage 01*: the
-  watched paths were the other, and went). The two sets union, and each keeps
+  the next save the **Sandbox binds** part of that device's tab makes (*revised
+  2026-12-16, building devices-section/02-a-members-sandbox-over-the-relay*: it
+  was the Sandbox pane's, that section being gone — see the cards-and-panes
+  bullet below). It is the only path list left of the two that were said this
+  way (*revised 2026-09-06, onboarding stage 01*: the watched paths were the
+  other, and went). The two sets union, and each keeps
   its own answer to a bind that is not there: the flag's refuses startup, the
   setting's is skipped for that session with a line in the log. What makes the
   browser half safe is not that a bind stopped being a hole but that reaching
@@ -288,8 +291,12 @@ flowchart LR
   and is now about defaults rather than about who may configure it: this hole is
   one directory of Verkstead's own making, holding nothing but build output, so
   it can be opened for somebody who never asked and the only control over it is
-  the one that *takes it away*. Every bind on the Sandbox pane is somebody
-  else's directory, and is opened only because it was typed there.
+  the one that *takes it away*. Every bind in the **Sandbox binds** part of a
+  device's tab is somebody else's directory, and is opened only because it was
+  typed there (*revised 2026-12-16, building
+  devices-section/02-a-members-sandbox-over-the-relay*: it was the Sandbox
+  pane's list, and is that device's own now — see the cards-and-panes bullet
+  below).
 - **Companion repos** (*settled 2026-08-27, staging companion-repos — being
   built by that roadmap*): a conversation may add other registered repos to its
   sandbox, each read-only or read-write. Configured while the brief drafts — an
@@ -844,11 +851,18 @@ flowchart LR
   the installation passed — `--session-memory-ceiling SIZE`,
   `VERKSTEAD_SESSION_MEMORY_CEILING`, which the packaged module passes as 8 GB and
   a Keeper's generated flake may set to suit its Annex's RAM. The key is the
-  **Memory Ceiling** part of the settings page's Sandbox section, so a figure
-  changed from a phone applies to the next session and leaves whatever is running
-  alone; absent, empty or unreadable is the default rather than a refusal to
-  start, and the flag is the one half of the pair that refuses a figure it cannot
-  read.
+  **Memory Ceiling** part of that device's tab in the **Devices** section
+  (*revised 2026-12-16, building
+  devices-section/02-a-members-sandbox-over-the-relay*: it was the third part of
+  the settings page's Sandbox section, which is gone — see the cards-and-panes
+  bullet below, and
+  [ADR-0033](../adr/0033-a-setting-is-the-clusters-or-the-devices.md) — so the
+  figure of any device of the cluster is read and written from any other over
+  the relay, and an unreachable member's tab offers no field at all), so a
+  figure changed from a phone applies to the next session and leaves whatever
+  is running alone; absent, empty or unreadable is the default rather than a
+  refusal to start, and the flag is the one half of the pair that refuses a
+  figure it cannot read.
 
   **What the kernel did is read where the session is reaped**: `oom_kill` in that
   cgroup's `memory.events`, before the cgroup goes, a process killed for memory
@@ -1603,23 +1617,43 @@ Timeline events:
   default in its placeholder, and a line under it where a hand-edit wrote
   something that is not a size (*added 2026-12-04, building fix-oom*; drawn only
   where the platform has a ceiling, so a Mac and a Windows box show the two parts
-  above it and nothing else). And
-  **Instructions**, whose card says whether a text is configured and whose pane
+  above it and nothing else). **That section is gone whole** (*revised
+  2026-12-16, building devices-section/02-a-members-sandbox-over-the-relay*,
+  [ADR-0033](../adr/0033-a-setting-is-the-clusters-or-the-devices.md)): all
+  three parts, and the Smart App Control line that stood over them, are facts
+  about one machine, so each is drawn on that machine's tab in **Devices** —
+  read and written from any device of the cluster, a member's over the relay
+  into that member's own `config.yaml` — and a rump root section would have held
+  nothing cluster-wide. `/settings/sandbox` is no such page rather than a
+  redirect, the way the two slugs it swallowed are; and the warnings its card
+  carried — *No sccache*, *1 bind unseen* — are on the **Devices** card after
+  its count, with *Smart App Control enforcing* beside them and for this
+  device alone, a member's being on that member's tab.
+  And **Instructions**, whose card says whether a text is configured and whose pane
   holds the box that rewrites it, at `/settings/instructions` directly below
-  the Sandbox (*added 2026-09-18, building built-roots/03-instructions-text*).
+  the **Devices** card, which took the slot (*added 2026-09-18, building
+  built-roots/03-instructions-text*).
   The Sandbox binds card sat directly below the Repos until it was folded into
   the Sandbox (*revised 2026-09-06, onboarding stage 01*: it sat directly above
   them, because a watched path was what a Repo was registered from and a
   machine with none had nothing to put on that list). **How much runs at once**
-  is **Scheduling** now, at `/settings/scheduling`, its limits a
-  **Concurrency** part of the pane (*revised 2026-10-12, building
-  compose-page-ui-fixes*: `/settings/at-once` is no such page now). **Every bind is a row on the pane and a
+  is **Scheduling** now, at `/settings/scheduling`, holding the side-by-side
+  tick alone (*revised 2026-10-12, building
+  compose-page-ui-fixes*: `/settings/at-once` is no such page now; *revised
+  2026-12-16, building devices-section/02-a-members-sandbox-over-the-relay*: the
+  **Concurrency** part was this pane's, and is each device's tab's now, beside
+  that device's Memory Ceiling — the two numbers answer *how much of this
+  machine does Verkstead help itself to*, which is the ceiling's kind of fact
+  rather than work policy, while the tick is about how the work is done and is
+  the same answer on every device its stages land on. The pane keeps a line
+  pointing at where they went, and its card says the mode and no count).
+  **Every bind is a row on the pane and a
   row on that pane is every bind**, there being one kind of them (*revised
   2026-09-15, building settings-ui-tidy*: a bind written for a registered Repo
   was drawn on that Repo's own pane, under a **Sandbox configuration** heading,
   and one written for a name nothing held was drawn here as a stray saying so;
-  both went with the grammar that made them). The Sandbox card's count of binds
-  the server cannot see is what the warning on it is drawn from: a bind that has
+  both went with the grammar that made them). The count of binds the server
+  cannot see is what the warning on the card is drawn from: a bind that has
   quietly stopped resolving is what nobody goes looking for. **Every section's
   card is one line** — its name at the near end and how it stands at the far one
   in a few words, `3 binds`, cut with an ellipsis rather than

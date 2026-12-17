@@ -1,9 +1,8 @@
-/* How much Verkstead runs at once — see `AtOnce.tsx`.
+/* When Verkstead works a roadmap's stages side by side — see `AtOnce.tsx`.
 
-   Two halves in two panes, like the sections around it: the card carries both
-   the numbers, and the fields that change them stand in the details pane beside
-   it — the roadmap's limit, the server's, and under the server's what it is
-   measured against.
+   Two halves in two panes, like the sections around it: the card says which of
+   the two ways a roadmap is worked, and the switch that changes it stands in
+   the details pane beside it, over the line pointing at where the numbers went.
 
    What a card *is* is `CardButton.module.css`'s: the surface, the fill it takes
    while its pane is open, and what it does under the pointer. What is here is
@@ -14,127 +13,45 @@
   min-width: 0;
 }
 
-/* And the details pane: the line about what holds a place, then a field and a
-   press each. */
+/* And the details pane: what the two modes do, then the tick, then the way
+   through to the numbers. */
 .atOnce {
   margin-top: 0.85rem;
 }
 
-/* The Concurrency part of the Scheduling pane, headed as a part of a pane is
-   on the Git and Sandbox panes. */
-.part {
-  margin-top: 0.85rem;
-}
-
-.part h3 {
-  margin: 0;
-  font-size: 1rem;
-}
-
-/* The labels over the fields. Said as a child rather than as a descendant
-   because the tick above them carries a label of its own, which wraps its box
-   and is laid out by `Check.module.css` — a block rule reaching into it would
-   put the tick under its own words. */
-.atOnce > label,
-.atOnce fieldset > label {
-  display: block;
-  margin: 1.25rem 0 0.35rem;
-  font-size: 0.9rem;
-  color: var(--ink-soft);
-}
-
-/* And the roadmap's own, which hangs off the tick: the space above it is the
-   nested group's — see `Check.module.css`, which is where the indent it is read
-   by lives too. */
-.atOnce fieldset > label {
-  margin-top: 0;
-}
-
-/* The tick the roadmap's limit hangs off, with the air a label over a field
-   would have had above it. */
+/* The tick, with the air a label over a field would have had above it. */
 .mode {
   margin-top: 1.25rem;
 }
 
-/* And why that limit is greyed while the tick is off: the same quiet as the
-   line under the server's field, close enough to the group to read as being
-   about it. */
-.inSequence {
-  margin: 0.4rem 0 0;
+/* And the line pointing at the Devices section, where how many run at once is
+   set: set as quietly as the line under an Annex's name on its own tab, which
+   is the other place the viewer reaches one pane from inside another. */
+.elsewhere {
+  margin: 1.25rem 0 0;
   font-size: 0.85rem;
   color: var(--ink-soft);
 }
 
-/* The box and its press on one line: the value is a count, so a field the width
-   of the pane would say it was expecting prose. The same row the Cleanup's
-   durations stand in. */
-.field {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-}
-
-.field input {
-  width: 5rem;
+/* And the link in it, drawn as the Annex's way through to Components is: the
+   accent and nothing a button arrives with, so that it reads as the word it is
+   rather than as a press. */
+.through {
+  padding: 0;
   font: inherit;
-  font-family: ui-monospace, SFMono-Regular, monospace;
-  color: inherit;
-  background: var(--paper);
-  border: 1px solid var(--edge);
-  border-radius: 0.4rem;
-  padding: 0.5rem 0.6rem;
-}
-
-.field button {
-  padding: 0.5rem 1rem;
-  font: inherit;
-  font-weight: 600;
-  color: var(--paper);
-  background: var(--accent);
-  border: 1px solid var(--accent);
-  border-radius: 0.4rem;
+  color: var(--accent);
+  background: none;
+  border: 0;
   cursor: pointer;
 }
 
-.field button:disabled {
-  cursor: not-allowed;
-  opacity: 0.65;
-}
-
-.field input:disabled {
-  cursor: not-allowed;
-}
-
-/* And what the server's limit is measured against, under its field: the same
-   quiet as the card's lines, close enough to the box to read as being about it
-   rather than as a section of its own. */
-.taken {
-  margin: 0.4rem 0 0;
-  font-size: 0.85rem;
-  color: var(--ink-soft);
-}
-
-.taken .places {
-  font-family: ui-monospace, SFMono-Regular, monospace;
-  color: var(--ink);
+@media (hover: hover) {
+  .through:hover {
+    text-decoration: underline;
+  }
 }
 
 .failure {
   margin: 0.5rem 0 0;
   font-size: 0.9rem;
-}
-
-.field input:focus-visible {
-  border-color: var(--accent);
-}
-
-@media (hover: hover) {
-  .field input:not(:disabled):hover {
-    border-color: var(--ink-soft);
-  }
-
-  .field button:not(:disabled):hover {
-    background: var(--accent-deep);
-    border-color: var(--accent-deep);
-  }
 }

@@ -117,7 +117,7 @@ export function Git(): JSX.Element {
   // key, so the save's answer lands in one cache rather than two.
   const settings = useReading(() => ({
     queryKey: ["settings"],
-    queryFn: loadSettings,
+    queryFn: () => loadSettings(null),
     freshness: { reconcile: "id" },
   }));
 
@@ -215,7 +215,7 @@ export function Git(): JSX.Element {
   });
 
   const save = useMutation(() => ({
-    mutationFn: (written: SettingsEdit) => saveSettings(written),
+    mutationFn: (written: SettingsEdit) => saveSettings(null, written),
     onSuccess: (answer: SettingsSaved) => {
       // Taken from the answer rather than read again: what a save comes back
       // with *is* a fresh read of the two files, so a second read would learn

@@ -874,8 +874,9 @@ force, which directories they are and how each is held to the size, when they
 were last trimmed, and **Clear**, which empties that language's stores —
 sccache's too, for Rust. Ticked or not, since an off language still holds what
 it fetched. Clear is off, and refused by the server, while a session or a
-terminal runs. The Sandbox page's **Build caches** part keeps only what is no
-language's: whether the server can see an sccache.
+terminal runs. The **Build caches** part of a device's tab in the Devices
+section keeps only what is no language's: whether that device's server can see
+an sccache.
 
 ### Agent
 

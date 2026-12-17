@@ -6,10 +6,20 @@
 //! because linking two machines is how this one is reached as much as the
 //! serve and the key are. What has changed since is the list itself — it has
 //! grown the Discovered rows, the pending joins and a per-row Update — and
-//! what is coming to it, which is each device's whole Sandbox configuration on
-//! a tab of its own. That is more than a section of somebody else's pane
+//! what is arriving on it, which is each device's whole Sandbox configuration
+//! on a tab of its own. That is more than a section of somebody else's pane
 //! carries, so there is a `devices` word, a card and a route of its own now,
 //! and Remote Access is left with what is about reaching *this* machine.
+//!
+//! **And a tab is where that device is configured**, not only where it is read
+//! — see [`Configuration`](./Configuration.tsx), which is the body under the
+//! reading. What a sandbox holds and how much of the box Verkstead takes are
+//! facts about one machine, so they are drawn under the name of the machine
+//! they are true of and asked of that machine over the **Relay**: the tab
+//! provides the device and everything inside it reads it, so the read, the save
+//! and the browse address one device out of one account of which it is. The
+//! root **Sandbox** section those parts stood in is gone, whole: there is no
+//! card, no pane and no `sandbox` word, and a sandbox is configured here.
 //!
 //! **The card says how many devices are linked to this one** — *other*
 //! devices, this one being the tab the strip already holds, and nought said as
@@ -19,13 +29,22 @@
 //! any device of the cluster is behind the latest stable release: the one
 //! thing on this page somebody would want to be told without opening the pane.
 //!
-//! It reads nothing of the settings query the rest of the page shares, for the
-//! reason the Remote Access readings beside it read nothing of it either: a
-//! device is not configured. The name is the
-//! hostname, the word for the OS is the platform's own — *Linux (WSL)* where
-//! the kernel says so, which is the one case a hostname cannot tell apart — and
-//! the addresses are read off the machine's interfaces at the moment it
-//! answers.
+//! **And after both, what this device's own configuration is waiting on** — see
+//! [`waiting`]: *no sccache*, *1 bind unseen*, *Smart App Control enforcing*,
+//! which is what the Sandbox card said before that card went. A warning the
+//! open tab alone shows is one nobody opens the tab to find, so they are said
+//! where somebody scanning the settings meets them, drawn as the warnings they
+//! are. **This device's own and no member's**: that is read off the one
+//! settings query every section of this page shares, so the card asks nothing
+//! the page was not asking already — where a line about a member's would be a
+//! middle pane dialling every machine in the cluster each time it was drawn,
+//! and saying nothing about the sleeping ones.
+//!
+//! The membership itself is a reading rather than a setting, and the two are
+//! two reads: the name is the hostname, the word for the OS is the platform's
+//! own — *Linux (WSL)* where the kernel says so, which is the one case a
+//! hostname cannot tell apart — and the addresses are read off the machine's
+//! interfaces at the moment it answers.
 //!
 //! **A strip of tabs over a body** — see [`Cluster`]: this device's tab first,
 //! then a tab apiece for the devices linked to it, each labelled with the
@@ -33,9 +52,9 @@
 //! the one showing. One shape always, the strip being drawn as one tab where
 //! nothing is linked, because linking is reached from this pane on a device
 //! that has never linked. Which tab is showing is read off the path, the way
-//! the settings' own openings are, and the tab is where stage 02 of this
-//! roadmap puts each device's own configuration. What is read off this machine
-//! now is what a member last said of its own.
+//! the settings' own openings are, and under the reading stands that device's
+//! own configuration, whole. What is read off this machine on its own tab is
+//! what a member answers with on its.
 //!
 //! **Every member's tab carries an Unlink and this device's tab does not**,
 //! there being nothing to unlink this machine from itself. It is the second of
@@ -53,6 +72,13 @@
 //! Keeper reaches **Components**, by a link in the body: the row was pressed
 //! whole to open that pane, and a press on a tab is what turns to the tab.
 //!
+//! **And whose Annex a device is reaches the body with it**, which is the one
+//! fact down there that is the cluster's rather than that device's own file's:
+//! an Annex's at-once numbers are its Keeper's, written into its `config.yaml`
+//! at every boot (ADR-0033, amending ADR-0024), so its tab draws them with
+//! nothing to press and a line saying whose they are. Everything else on it is
+//! the Annex's own — see [`Concurrency`](./Concurrency.tsx).
+//!
 //! **A member the last dial could not reach is the same tab, its body dimmed,
 //! reading *unreachable*.** It is not taken off the strip and nothing about it
 //! is left out: a machine with its lid shut is still one of this cluster, and
@@ -60,7 +86,10 @@
 //! this device's own finding rather than anything the far end said, so it
 //! arrives beside the identity rather than in it — and its Unlink is drawn and
 //! works exactly as a live one's, the machine that is never coming back being
-//! most of what the press is for.
+//! most of what the press is for. **What such a tab has none of is the
+//! configuration**, that being the one thing on it that is not already in
+//! hand: a line stands where the body would, saying why, and nothing is asked
+//! of the device at all — see [`Unreachable`](./Configuration.tsx).
 //!
 //! **And a ghost + at the end of the strip, which is where linking is** — see
 //! [`Linking`], the one card both halves of it stand on. The **+** is not a
@@ -141,6 +170,7 @@ import { AnnexMark, keeperOf } from "../AnnexMark";
 import { Icon } from "../Icon";
 import { Modal } from "../Modal";
 import { PaneSticky } from "../Panes";
+import { ON_A_CARD } from "../appControl";
 import {
   addDevice,
   addFound,
@@ -158,12 +188,18 @@ import type {
   InstallKind,
   LinkedDevice,
   PendingJoin,
+  SettingsView,
 } from "../api/types";
 import { listed, osIcon, sessionsOn, useDevices } from "../devices";
 import { useReading } from "../freshness";
 import { Empty, ErrorLine, Note } from "../notices";
+import { Reaching, type Device } from "../reaching";
 import { PaneHead } from "../workbench/PaneHead";
+import { Configuration, Unreachable } from "./Configuration";
 import styles from "./Devices.module.css";
+import { cacheWarnings } from "./Languages";
+import { useSettings } from "./PathEditor";
+import { bindWarnings } from "./SandboxBinds";
 import { SettingsCard } from "./SettingsCard";
 
 /// How often an open pane says it is still looking, in milliseconds — see
@@ -251,6 +287,38 @@ function linked(count: number): string {
   return `${count} ${count === 1 ? "device" : "devices"} linked`;
 }
 
+/// What is waiting on the human about **this device's** own configuration, in
+/// the fewest words that name each — the line the card carries after the count.
+///
+/// **The Sandbox card said these, and there is no Sandbox card** (ADR-0033):
+/// every part of that section is a fact about one machine and has gone to that
+/// machine's tab, so the warnings went with them. A warning the open tab alone
+/// shows is one nobody opens the tab to find — *no sccache*, *1 bind unseen*
+/// and *Smart App Control enforcing* are exactly what somebody scanning the
+/// settings has to meet — so this card takes them over, it being where a device
+/// is now read.
+///
+/// **This device's own, and no member's.** The reading behind it is the one
+/// every section of this page shares, which is this machine's; a member's
+/// warnings are on that member's tab, because a card that said them would be a
+/// middle pane asking every device in the cluster over the hop each time it was
+/// drawn — and saying nothing for the sleeping ones.
+///
+/// The machine's own condition leads, it being about neither of the other two:
+/// what a session can do with what it builds, over what the caches and the
+/// binds hand it.
+function waiting(told: SettingsView | undefined): string[] {
+  if (told === undefined) {
+    return [];
+  }
+
+  return [
+    ...(told.app_control ? [ON_A_CARD[told.app_control]] : []),
+    ...cacheWarnings(told),
+    ...bindWarnings(told.paths),
+  ];
+}
+
 /// Whether any device of this cluster is behind the latest stable release,
 /// which is the tag the card carries after the count.
 ///
@@ -275,6 +343,11 @@ export function DevicesCard(props: {
 }): JSX.Element {
   const devices = useDevices();
 
+  // What this machine is configured as, which is what the warnings after the
+  // count are read off — the same reading every section of this page shares,
+  // so the card makes no read the page was not making already.
+  const settings = useSettings();
+
   return (
     <Choose>
       <Match when={devices.isPending}>
@@ -286,20 +359,29 @@ export function DevicesCard(props: {
         </ErrorLine>
       </Match>
       <Match when={devices.data}>
-        {(here) => (
-          <SettingsCard
-            class={styles.devicesCard}
-            title="Devices"
-            open={props.open}
-            press={props.press}
-            status={
-              <>
-                {linked(here().members.length)}
-                <Show when={behind(here())}> · update available</Show>
-              </>
-            }
-          />
-        )}
+        {(here) => {
+          const said = () => waiting(settings.data);
+
+          return (
+            <SettingsCard
+              class={styles.devicesCard}
+              title="Devices"
+              open={props.open}
+              press={props.press}
+              // Only what this device's configuration is waiting on: the count
+              // is the cluster as it stands and the release tag is a fact about
+              // it, neither of them anything to put right here.
+              warn={said().length > 0}
+              status={
+                <>
+                  {linked(here().members.length)}
+                  <Show when={behind(here())}> · update available</Show>
+                  <For each={said()}>{(what) => <> · {what}</>}</For>
+                </>
+              }
+            />
+          );
+        }}
       </Match>
     </Choose>
   );
@@ -857,6 +939,14 @@ function Confirm(props: {
 /// on it that is not a tab: it turns to nothing, so there is nothing for
 /// `aria-pressed` to say about it, and what it opens is the card both halves of
 /// linking stand on — see [`Linking`].
+///
+/// **The body under the strip is told which device it is**, by the one value
+/// the viewer's device dimension is made of — see `reaching.ts`. Everything
+/// drawn inside a tab reads that rather than being handed it, so the
+/// configuration under the reading asks the machine the tab is for, and the
+/// path field inside it browses that same machine, without either of them being
+/// told twice. This device's own tab provides `null`, which is what the read it
+/// has always made is keyed by.
 function Cluster(props: {
   of: DevicesView;
   /// Which device's tab the path names, or `null` where it names none.
@@ -913,6 +1003,16 @@ function Cluster(props: {
   /// And the join whose tab is showing, where it is one of those.
   const waiting = (): PendingJoin | undefined =>
     props.of.pending.find((join) => join.request === showing());
+
+  /// Which device the tab showing is about, as everything drawn inside it reads
+  /// it — see `reaching.ts`, which is the viewer's one account of that.
+  ///
+  /// **`null` is this device**, which is what its own tab provides and what
+  /// every key outside a tab keeps: the configuration under this device's tab
+  /// is read exactly as the root section read it. A join's tab is `null` too,
+  /// nothing having been agreed with the machine it was sent to — there is no
+  /// Device Id to reach and nothing on such a tab that reads one.
+  const reaching = (): Device => member()?.identity.device ?? null;
 
   /// One tab, drawn the same whichever of the reading's lists it came off —
   /// see [`Tab`].
@@ -997,80 +1097,112 @@ function Cluster(props: {
         </button>
       </div>
 
-      {/* Keyed on whatever the tab showing is about, the way the list this
-          replaced keyed its rows: the reading is merged by device id, so a
-          device whose reading did not change is the same object and the body
-          under the strip is left standing across a re-read. Unkeyed, the props
-          below would be getters called after a tab going away had already torn
-          the branch down. */}
-      <Choose
-        fallback={
-          <Reading
-            of={props.of.this}
-            here
-            differs={false}
-            newer={props.of.this_update_available !== null}
-            install={props.of.this_install}
-            progress={progress(props.of, props.restarting ?? false)}
-            update={
-              offeredUpdate(props.of) && !props.restarting
-                ? props.update
-                : undefined
-            }
-            unlinking={props.updating}
-            failed={props.of.this_update_trouble}
-            trouble={props.of.annex_trouble}
-            keeper={keeperOf(props.of, props.of.this)}
-          />
-        }
-      >
-        {/* This device's own fingerprint rather than the far end's, and that is
-            the whole point of it: the modal on the other machine draws the same
-            string, and the two are there for one person reading a phone and
-            another reading a screen to compare by eye. */}
-        <Match when={waiting()} keyed>
-          {(join: PendingJoin) => (
-            <Waiting on={join} fingerprint={props.of.this.fingerprint} />
-          )}
-        </Match>
+      {/* The body under the strip, told which device it is about: everything
+          drawn inside a tab reads that off the page rather than being handed
+          it, which is one account of which device the read, the save and the
+          browse all address — see [`reaching`] above and `reaching.ts`.
 
-        <Match when={member()} keyed>
-          {(one: LinkedDevice) => (
-            <Reading
-              of={one.identity}
-              unreachable={!one.reachable}
-              differs={differs(props.of, one.identity)}
-              newer={one.update_available}
-              install={
-                one.identity.kept_by === null
-                  ? (one.identity.install ?? undefined)
-                  : undefined
-              }
-              who={one.identity.name}
-              note={memberNote(props.of, one)}
-              progress={memberProgress(one)}
-              update={
-                props.updateMember && offeredMemberUpdate(one)
-                  ? () => props.updateMember?.(one)
-                  : undefined
-              }
-              trouble={one.trouble}
-              keeper={keeperOf(props.of, one.identity)}
-              components={
-                one.identity.kept_by === props.of.this.device
-                  ? props.components
-                  : undefined
-              }
-              unlink={
-                unlinkable(props.of, one.identity)
-                  ? () => props.unlink(one.identity)
-                  : undefined
-              }
-              unlinking={props.unlinking || props.telling}
-            />
-          )}
-        </Match>
-      </Choose>
+          Around the whole of the body rather than around the configuration
+          alone, so that a part arriving on a tab gets the device by being drawn
+          there. */}
+      <Reaching.Provider value={reaching}>
+        {/* Keyed on whatever the tab showing is about, the way the list this
+            replaced keyed its rows: the reading is merged by device id, so a
+            device whose reading did not change is the same object and the body
+            under the strip is left standing across a re-read. Unkeyed, the
+            props below would be getters called after a tab going away had
+            already torn the branch down. */}
+        <Choose
+          fallback={
+            <>
+              <Reading
+                of={props.of.this}
+                here
+                differs={false}
+                newer={props.of.this_update_available !== null}
+                install={props.of.this_install}
+                progress={progress(props.of, props.restarting ?? false)}
+                update={
+                  offeredUpdate(props.of) && !props.restarting
+                    ? props.update
+                    : undefined
+                }
+                unlinking={props.updating}
+                failed={props.of.this_update_trouble}
+                trouble={props.of.annex_trouble}
+                keeper={keeperOf(props.of, props.of.this)}
+              />
+
+              {/* And what this machine is configured as, read off this machine
+                  the way the root section read it. Whose Annex it is rides in
+                  beside it, which is the one fact of the body that is the
+                  cluster's rather than the file's: an Annex's at-once numbers
+                  are its Keeper's, written in at every boot. */}
+              <Configuration keeper={keeperOf(props.of, props.of.this)} />
+            </>
+          }
+        >
+          {/* This device's own fingerprint rather than the far end's, and that
+              is the whole point of it: the modal on the other machine draws the
+              same string, and the two are there for one person reading a phone
+              and another reading a screen to compare by eye. */}
+          <Match when={waiting()} keyed>
+            {(join: PendingJoin) => (
+              <Waiting on={join} fingerprint={props.of.this.fingerprint} />
+            )}
+          </Match>
+
+          <Match when={member()} keyed>
+            {(one: LinkedDevice) => (
+              <>
+                <Reading
+                  of={one.identity}
+                  unreachable={!one.reachable}
+                  differs={differs(props.of, one.identity)}
+                  newer={one.update_available}
+                  install={
+                    one.identity.kept_by === null
+                      ? (one.identity.install ?? undefined)
+                      : undefined
+                  }
+                  who={one.identity.name}
+                  note={memberNote(props.of, one)}
+                  progress={memberProgress(one)}
+                  update={
+                    props.updateMember && offeredMemberUpdate(one)
+                      ? () => props.updateMember?.(one)
+                      : undefined
+                  }
+                  trouble={one.trouble}
+                  keeper={keeperOf(props.of, one.identity)}
+                  components={
+                    one.identity.kept_by === props.of.this.device
+                      ? props.components
+                      : undefined
+                  }
+                  unlink={
+                    unlinkable(props.of, one.identity)
+                      ? () => props.unlink(one.identity)
+                      : undefined
+                  }
+                  unlinking={props.unlinking || props.telling}
+                />
+
+                {/* And that member's own configuration, asked of that member
+                    over the hop — or the line saying why there is none, where
+                    the last dial found nobody there. Nothing is read on such a
+                    tab: the component that would ask is never drawn. */}
+                <Show
+                  when={one.reachable}
+                  fallback={<Unreachable name={one.identity.name} />}
+                >
+                  <Configuration keeper={keeperOf(props.of, one.identity)} />
+                </Show>
+              </>
+            )}
+          </Match>
+        </Choose>
+      </Reaching.Provider>
     </>
   );
 }

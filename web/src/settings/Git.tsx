@@ -192,10 +192,15 @@ const TITLE = "Git";
 /// catch-up read on reconnect could never reach. There is no list in it for the
 /// key to match by — what the merge does here is leave the fields that did not
 /// change alone, and whatever is drawn from them with them.
+///
+/// **This device's own, whichever tab of the Devices section is open**: who a
+/// session commits as is the cluster's and has no device in it, so the call and
+/// the key are what they have always been — see `useSettings` in
+/// `PathEditor.tsx`, which is the read a device's tab makes of that device.
 function useGit() {
   return useReading(() => ({
     queryKey: ["settings"],
-    queryFn: loadSettings,
+    queryFn: () => loadSettings(null),
     freshness: { reconcile: "id" },
   }));
 }
@@ -722,7 +727,7 @@ export function GitPane(props: {
   };
 
   const save = useMutation(() => ({
-    mutationFn: (edit: SettingsEdit) => saveSettings(edit),
+    mutationFn: (edit: SettingsEdit) => saveSettings(null, edit),
     onSuccess: (saved: SettingsSaved) => {
       // A refusal is the whole save refused — neither file was touched — so
       // nothing here is spent and nothing is read back: what the human typed
@@ -831,7 +836,10 @@ export function GitPane(props: {
   /// rides along with it.
   const flipping = useMutation(() => ({
     mutationFn: (share_on_done: boolean) =>
-      saveSettings(beside({ share_on_done, conflict_resolution: resolution() })),
+      saveSettings(
+        null,
+        beside({ share_on_done, conflict_resolution: resolution() }),
+      ),
     onSuccess: (saved: SettingsSaved) =>
       queries.setQueryData(["settings"], saved.settings),
   }));
@@ -842,7 +850,10 @@ export function GitPane(props: {
   /// them could not make is said under the control that made it.
   const picking = useMutation(() => ({
     mutationFn: (conflict_resolution: ConflictResolution) =>
-      saveSettings(beside({ share_on_done: sharing(), conflict_resolution })),
+      saveSettings(
+        null,
+        beside({ share_on_done: sharing(), conflict_resolution }),
+      ),
     onSuccess: (saved: SettingsSaved) =>
       queries.setQueryData(["settings"], saved.settings),
   }));

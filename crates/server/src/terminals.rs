@@ -1738,7 +1738,7 @@ async fn follow(
     // And why it went, where the kernel is what ended it. A terminal runs under
     // the same **Memory Ceiling** a session does — a cgroup of its own, the
     // ceiling written on it, and the whole of it killed together — so a
-    // `bun test` typed in here is ended at the figure the Sandbox pane names, and
+    // `bun test` typed in here is ended at the figure this device's tab names, and
     // a tab that simply went would be the one place a human was watching and was
     // told nothing (ADR-0032).
     //

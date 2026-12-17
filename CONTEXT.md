@@ -1315,8 +1315,10 @@ and packaging are untouched. Evaluation blocks nothing today and is Windows
 deciding for itself whether to harden into enforcing, so a machine in it can
 cross into the broken state with nobody told. One read of the machine's
 code-integrity policy, said in three places: the onboarding wizard's machine
-step, the settings page's Sandbox section, and — enforcing only — what primes a
-Windows session, so an agent is told rather than discovering the block by eye.
+step; that machine's tab of the **Devices** section, read there from any device
+of the cluster, which is where a box that hardened after onboarding is met; and
+— enforcing only — what primes a Windows session, so an agent is told rather
+than discovering the block by eye.
 Turning it off is the human's one-way decision in Windows Security.
 **And on Linux what a session may take is bounded as well as what it may
 reach**, which is the **Memory Ceiling**: the filesystem is the boundary of
@@ -1328,25 +1330,27 @@ _Avoid_: container, jail, isolation, environment
 The extra writable binds a Sandbox gets beyond that surface — a package
 registry's, a cache Verkstead does not provide — as one set every Sandbox gets.
 Configured in two places, the installation *and* the workbench:
-`--sandbox-bind DIR`, and the same grammar in the Sandbox binds part of the
-settings page's Sandbox section. A bind could once name a Repo — `--sandbox-bind NAME=DIR`, given only to
+`--sandbox-bind DIR`, and the same grammar in the **Sandbox binds** part of that
+device's tab of the **Devices** section. **Every device's to reach**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): the
+binds of any device are configured from any device, the tab's read and its save
+going to that machine's own settings endpoint over the **Relay**, so a path
+added on a phone lands in that machine's `config.yaml` at once — the storage
+unchanged, these being the same `config.yaml` keys they always were. A member
+the last dial could not reach is asked nothing at all: its tab says the device
+cannot be reached and offers no binds to edit.
+A bind could once name a Repo — `--sandbox-bind NAME=DIR`, given only to
 sessions working in the Repo registered under that name — and that grammar is
 gone: the flag refuses one, and an entry still in it in `config.yaml` reaches no
-session and draws no row.
-The two sets union, and each keeps its
+session and draws no row. The two sets union, and each keeps its
 own answer to a bind that is not there — the installation's refuses startup, the
 settings' is skipped for that session with a line in the log, because a phone is
 no place to be told a typo cost every session its start. Every one of them is a
 directory of somebody else's and a hole in the boundary. On a nix install the
 unit's own namespace is still the module's to widen: an entry outside it saves,
-is reported on the page as one the server cannot see, and does nothing until the
-installer widens the unit. The **Build Cache** is not one of these and is not
-configured here.
-**Becoming every device's to reach**
-([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)):
-configured for any device from any device, on that device's tab of the
-**Devices** section over the Relay, the storage unchanged. The
-`devices-section` roadmap lands it; what stands above is the section as it is.
+is reported on that device's tab as one the server cannot see, and does nothing
+until the installer widens the unit. The **Build Cache** is not one of these and
+is not configured here.
 _Avoid_: sandbox settings, mounts, extra paths
 
 **Memory Ceiling**:
@@ -1370,10 +1374,16 @@ passes as the default and a **Keeper**'s generated flake may set for its
 cluster: what a session may take is a fact about the machine it is taken from,
 and one number would be wrong on every other device. Changed from a phone, it
 applies to the next session and leaves whatever is running alone.
-**Set in the settings page's Sandbox section**, as the third part of it beside
+**Set on that device's tab** of the **Devices** section
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)), under
 the build caches and the **Sandbox Configuration** binds — those two say what a
 session may reach and this says what it may take — and drawn there only on a
-device that has one. An absent key, an empty one and a figure nothing can read
+device that has one. From any device of the cluster, a member's figure read and
+written over the **Relay** against that machine's own `config.yaml`, and still
+the device's own figure rather than one the cluster shares. An unreachable
+member's tab offers no field: a ceiling is of no use to anybody until the
+machine it bounds is back.
+An absent key, an empty one and a figure nothing can read
 as a size are each the default rather than a refusal; the installation's own
 figure is the one half of the pair that refuses one it cannot read, a flag being
 said once by whoever set the machine up.
@@ -1386,12 +1396,7 @@ Conversation's run ended, so there is no **Notice**, no carry-on and nothing
 counted against the brake.
 **Linux alone.** A Mac's seatbelt and a Windows local account bound what a
 session reaches and not what it takes, so a session on either has no ceiling and
-is never a **Memory Kill**.
-**Becoming part of the device's tab**
-([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): set
-on that device's tab of the **Devices** section, from any device over the
-Relay, and still the device's own figure. The `devices-section` roadmap lands
-it.
+is never a **Memory Kill** — and a tab of either draws no field for one.
 _Avoid_: quota, cap, OOM, out of memory, throttle; *limit* (that is the
 scheduler's word for how many run at once); and *memory* on its own, which is an
 **Agent Profile**'s switch and a **Memory sync**'s subject rather than this
@@ -2398,11 +2403,12 @@ device and so is not a tab somebody can be on. A press opens the app's one
 on each row, and the box for an address a browse cannot reach — and nothing
 draws either of them anywhere else. The browse goes up and down with the card:
 nothing is asked of the server while nobody is looking.
-**It reads off the machine rather than out of the settings**, as the **Remote
-Access** readings do and for their reason: nothing about a device is
-configured, so what it draws is the **Device Reading** answered fresh — the same
-answer a stranger reads off the **Peer Listener**, told to the browser instead,
-that listener presenting a certificate no browser has a reason to trust.
+**The reading itself is read off the machine rather than out of the settings**,
+as the **Remote Access** readings do and for their reason: nothing of a device's
+identity is configured, so what it draws is the **Device Reading** answered
+fresh — the same answer a stranger reads off the **Peer Listener**, told to the
+browser instead, that listener presenting a certificate no browser has a reason
+to trust.
 **It is drawn whatever Tailscale is doing.** A machine that has never heard of
 a tailnet has an identity all the same, and a section that vanished on one would
 be a cluster feature that appeared to need Tailscale.
@@ -2410,15 +2416,28 @@ be a cluster feature that appeared to need Tailscale.
 being the tab the strip already holds, and nought said as a sentence rather than
 as a silence — with *update available* after it where any device of the cluster
 is behind the latest stable release, that being the one thing here somebody
-would want told without opening the pane. **Counted off the members the reading
+would want told without opening the pane, and *this device's* own warnings after
+that — *Smart App Control enforcing*, *No sccache*, *1 bind unseen* — which the
+Sandbox card said while there was one, a warning only an open tab shows being a
+warning nobody opens a tab to find. This device's alone: a member's are on that
+member's tab, a card that said them being a middle pane that asked every device
+of the cluster each time it was drawn. **Counted off the members the reading
 holds** rather than answered beside them: there is one membership, and a number
 that could disagree with the strip would be two answers about it.
-**Becoming each device's whole configuration**
-([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): a tab
-takes that device's **Sandbox Configuration**, its **Memory Ceiling** and its
-at-once numbers with the reading, read and written from any device over the
-**Relay**. The `devices-section` roadmap lands it; what stands above is the
-section as it is.
+**And a tab holds that device's whole configuration under the reading**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)):
+whether its Smart App Control is enforcing and whether its server can see an
+sccache, its **Sandbox Configuration** binds, its **Memory Ceiling** and its
+at-once numbers, each drawn only where that device has one — a Linux box no
+app-control line, a Mac and a Windows box no ceiling. Everything in it is a fact
+about one machine, which is why there is no section anywhere else saying any of
+it. **Read and written from any device of the cluster**: a member's tab asks
+that member's own settings endpoint over the **Relay**, so a path added or a
+figure typed on a phone lands in that machine's `config.yaml` at once. A member
+the last dial could not reach is asked nothing — its tab draws the identity the
+membership last held and the line saying the device cannot be reached, and
+offers nothing to edit — and a member that refused the hop says so where the
+refusal arrived rather than being asked again.
 _Avoid_: linked devices pane, cluster list, machines, the device list (it is
 **Devices**, as **Repos** is)
 
@@ -5322,14 +5341,16 @@ is a tick on the Scheduling pane and is **off where nobody has said** (ADR-0031,
 **one Stage at a time**: the ready set is the same one — a Stage is ready when
 every Stage it stands on has settled — and the lowest-numbered ready Stage starts
 alone, so the roadmap's branches form one chain, every Stage is cut from the top
-of it, and every join rebase moves nothing. The limit beside the tick keeps its
-value and its meaning for when the tick goes back on, and nothing consults it
-while it is off: one is the way the roadmap is run rather than a limit somebody
-set. *Continue a roadmap* is clamped the same way, the press starting the one
+of it, and every join rebase moves nothing. The limit — on each device's tab,
+rather than beside the tick — keeps its value and its meaning for when the tick
+goes back on, drawn there disabled and consulted by nothing while it is off: one
+is the way the roadmap is run rather than a limit somebody set. *Continue a
+roadmap* is clamped the same way, the press starting the one
 lowest-numbered ready Stage. **What declares is untouched by it** — the roadmap
 file keeps the true dependency record, so ticking the box fans the same roadmap
 out again from its next start, a roadmap already in flight included, the tick
-being read afresh at every start like the limits beside it. A Stage held back
+being read afresh at every start like the two limits themselves. A Stage held
+back
 because another Stage of its roadmap is under way is told that on its Timeline,
 in those words rather than in a limit's: it is not waiting on a number anybody
 could raise.
@@ -5589,8 +5610,11 @@ separately), queue (that is the waiting, not the chain)
 Room for one of the Conversations Verkstead runs at once, whatever roadmap or
 Process it belongs to: the second limit in front of a start, beside the
 roadmap's own, and **four of them where nobody has said otherwise**. How many is
-a setting on the Settings page beside the roadmap's limit, and the pane that
-sets it says how many were taken as it was read. There for the machine rather
+asked on that device's tab of the **Devices** section, beside its **Memory
+Ceiling** and with the roadmap's limit — *how much of this machine does
+Verkstead help itself to* being the one question the two numbers answer — and
+the tab says how many of that machine's places were taken as it was drawn.
+There for the machine rather
 than for the human — a Stage may be a heavy build and a test run, and the
 hardware is shared by everything the server runs — and four beside the roadmap's
 three so that one roadmap cannot take the whole server by default.
@@ -5645,14 +5669,16 @@ being no settle left to read it off — says on its Timeline which Stages won't
 start by themselves now and that *Continue a roadmap* starts them: the waiting it
 said a moment ago is no longer true. See ADR-0021, *What
 starts, and how many*.
-**Becoming part of the device's tab**
-([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): how
-many is asked on that device's tab of the **Devices** section, beside its
-**Memory Ceiling**, both numbers with it — *how much of this machine does
-Verkstead help itself to* being the one question they answer — and still each
-device's own figure. An **Annex**'s tab draws them as its **Keeper**'s, which
-is what is copied into the box at every boot. The `devices-section` roadmap
-lands it.
+**Each device's own figure, asked of that device over the Relay**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): the
+number on a member's tab is read out of that member's `config.yaml` and written
+back to it, so how many a laptop runs at once is set from a phone and is nothing
+to do with how many this machine runs. An **Annex**'s tab draws both numbers as
+its **Keeper**'s and lets nobody edit them there, with a line saying so: the
+pair are two devices on one machine's hardware, and a Keeper writes the block
+into its Annex's `config.yaml` at every boot, so an edit made on that tab would
+be written over at the next one ([ADR-0024](docs/adr/0024-the-annex.md), as
+ADR-0033 amends it).
 _Avoid_: slot, seat, quota, capacity, concurrency limit, the roadmap's place
 (that is the other limit, counted off the record rather than off what runs)
 

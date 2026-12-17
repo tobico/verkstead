@@ -2528,8 +2528,17 @@ export function finishOnboarding(): Promise<OnboardingView> {
 ///
 /// The token itself is not among it and cannot be asked for — what comes back is
 /// its last four characters and when it was saved. See [`saveSettings`].
-export function loadSettings(): Promise<SettingsView> {
-  return get<SettingsView>("/api/ui/settings");
+///
+/// **Of whichever device is asked**, which is what a device's tab in the
+/// Devices section reads its own configuration off (ADR-0033): the binds, the
+/// Memory Ceiling and whether Smart App Control is on are each a fact about one
+/// machine, so a member's tab asks that member over the hop rather than
+/// answering with this device's. Everything else in the payload is the
+/// cluster's work settings, which every device answers alike — so the page
+/// outside a tab goes on asking this one, `null` being what a page that never
+/// said is.
+export function loadSettings(device: Device): Promise<SettingsView> {
+  return get<SettingsView>(on(device, "/api/ui/settings"));
 }
 
 /// Write both settings files back, which the page does in one press.
@@ -2543,8 +2552,21 @@ export function loadSettings(): Promise<SettingsView> {
 /// and — where a token was set — what GitHub made of it. A refusal there is part
 /// of the answer rather than a failed save: the token is written down either
 /// way.
-export function saveSettings(edit: SettingsEdit): Promise<SettingsSaved> {
-  return post<SettingsSaved>("/api/ui/settings", edit);
+///
+/// **Written on whichever device is asked**, the way it is read (ADR-0033): a
+/// figure typed on a member's tab of the Devices section is written into *that*
+/// machine's `config.yaml` over the hop. One request writes the whole file, so
+/// an edit sent to a member has to have been built from that member's own
+/// reading — see `held.ts` — and the answer, being that file read back, is that
+/// member's reading and no other device's.
+///
+/// `null` is this device, which is what every form outside a tab sends, so the
+/// call is the call it has always been there.
+export function saveSettings(
+  device: Device,
+  edit: SettingsEdit,
+): Promise<SettingsSaved> {
+  return post<SettingsSaved>(on(device, "/api/ui/settings"), edit);
 }
 
 /// The cluster's one list of Authors, every record the device holds, whichever

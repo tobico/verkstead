@@ -7682,8 +7682,9 @@ fn stored(resolution: ConflictResolution) -> store::ConflictResolution {
 }
 
 /// How much memory one session of this device may take before the kernel ends
-/// it, as the Sandbox pane draws and sets it — or `None` on a platform that
-/// bounds what a session reaches and not what it takes (ADR-0032).
+/// it, as that device's tab in the Devices section draws and sets it — or
+/// `None` on a platform that bounds what a session reaches and not what it
+/// takes (ADR-0032).
 ///
 /// The figure as `config.yaml` holds it where somebody wrote one, and the
 /// device's own default otherwise, with the flag beside it saying which of the
@@ -7815,14 +7816,16 @@ fn as_told(
         paths: crate::paths::told(binds, settings),
 
         // And how much memory one session may take before the kernel ends it,
-        // which is the Sandbox section's own field — and `null` on a platform that
-        // bounds what a session reaches and not what it takes. This machine's own
-        // platform rather than a value passed in: the page is this device's page,
-        // and the ceiling is this device's figure. See [`memory_ceiling`].
+        // which is the Memory Ceiling field on this device's own tab — and
+        // `null` on a platform that bounds what a session reaches and not what
+        // it takes. This machine's own platform rather than a value passed in:
+        // this endpoint answers for the machine it runs on, whichever device's
+        // tab is asking, and the ceiling is that machine's figure. See
+        // [`memory_ceiling`].
         memory_ceiling: memory_ceiling(crate::platform::Platform::HERE, &config),
 
-        // And whether Smart App Control is on, which is the Sandbox section's
-        // standing line: the machine rather than a setting, read off the
+        // And whether Smart App Control is on, which is the line standing over
+        // this device's tab: the machine rather than a setting, read off the
         // machine the wizard probes and never written — see
         // [`crate::app_control`].
         app_control,
@@ -9291,12 +9294,12 @@ pub(crate) fn refused(status: StatusCode, error: ApiError) -> HttpResponse {
 mod tests {
     use super::*;
 
-    /// The memory ceiling as the Sandbox pane is handed it: the figure
+    /// The memory ceiling as a device's tab is handed it: the figure
     /// somebody wrote in the box, the device's own default in the placeholder,
     /// and the flag between them saying which of the two a save puts back
     /// (ADR-0032).
     #[test]
-    fn the_ceiling_the_pane_draws_is_the_figure_over_the_default() {
+    fn the_ceiling_the_tab_draws_is_the_figure_over_the_default() {
         let said_nothing = crate::settings::Config::read("").unwrap();
         let said_20g = crate::settings::Config::read("session_memory_ceiling: 20G\n").unwrap();
 

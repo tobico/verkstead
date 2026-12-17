@@ -692,7 +692,7 @@ impl Machine {
     }
 
     /// And whether Smart App Control is on, which the wizard's machine step and
-    /// the settings page's Sandbox section both say — see
+    /// this machine's own tab in the Devices section both say — see
     /// [`crate::app_control`], and [`crate::ui`], which is the second of them.
     ///
     /// Asked of the machine here rather than answered off something held, on

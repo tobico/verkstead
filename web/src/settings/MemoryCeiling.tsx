@@ -1,17 +1,29 @@
-//! The memory ceiling — the **Memory Ceiling** part of the settings page's
-//! Sandbox section: how much memory one session may take before the kernel ends
-//! it (ADR-0032).
+//! The memory ceiling — the **Memory Ceiling** part of a device's tab in the
+//! **Devices** section: how much memory one session on that machine may take
+//! before the kernel ends it (ADR-0032).
 //!
-//! **A part of the Sandbox section rather than a section of its own.** A sandbox
-//! says what a session may *reach*, and this is the second bound beside it:
-//! memory is the one thing a session exhausts without reaching anything at all.
-//! So it reads as one more fact about what a session runs inside, under the
-//! build caches and the binds — see `Sandbox.tsx`, which holds the three.
+//! **A part of the tab rather than a section of its own.** A sandbox says what
+//! a session may *reach*, and this is the second bound beside it: memory is the
+//! one thing a session exhausts without reaching anything at all. So it reads
+//! as one more fact about what a session runs inside — see `Configuration.tsx`,
+//! which is the body under a tab's reading and where it is drawn.
 //!
-//! **This device's figure rather than the cluster's.** What a session may take
-//! is a fact about the machine it is taken from, so what is typed here is
-//! written to this device's own `config.yaml` and nothing is mirrored anywhere:
-//! the same part on another device of the cluster is that device's own number.
+//! **The device's figure rather than the cluster's, and whichever device's tab
+//! it is on** (ADR-0033). What a session may take is a fact about the machine it
+//! is taken from, so nothing is mirrored anywhere: the same part on another tab
+//! is that device's own number, read of that device and written back to it over
+//! the **Relay**. Which device that is comes off the page it is drawn on rather
+//! than from a prop — see `reaching.ts` — so the read, the save and the answer
+//! the save comes back with all name one device out of one account of which it
+//! is.
+//!
+//! **And a save is built from that device's own reading.** One request writes
+//! the whole of `config.yaml`, so what rides along is every other value in
+//! *that* machine's file as that machine's read left it — see `held.ts`. A save
+//! that carried this device's binds and Cleanup to a member would be this
+//! machine's configuration written over that machine's, under cover of a
+//! ceiling nobody else touched.
+//!
 //! The field follows the server until somebody touches it, and the default
 //! stands in the placeholder rather than in the box, because a figure nobody
 //! chose should not look like a choice.
@@ -20,6 +32,8 @@
 //! Windows local account bound what a session reaches and not what it takes, so
 //! the server's reading is `memory_ceiling: null` on both and this part draws
 //! nothing at all — the way the Desktop section draws nothing outside the app.
+//! Which means a Mac's tab and a Windows device's tab draw no ceiling, however
+//! the machine the tab is read from is bounded.
 //!
 //! The one refusal here is the page's own: a figure nothing can read as a size
 //! is turned down rather than sent, the way the Scheduling pane turns down a
@@ -44,6 +58,7 @@ import type {
   SettingsView,
 } from "../api/types";
 import { Empty, ErrorLine, Note } from "../notices";
+import { keyOf, useDevice } from "../reaching";
 import {
   heldAtOnce,
   heldAuthor,
@@ -82,10 +97,15 @@ export function refused(typed: string): string | null {
   return "That isn't a size. Use a figure like 8G or 20 GB, or leave it empty for the default.";
 }
 
-/// The part as the Sandbox pane draws it: the heading, the line saying what the
+/// The part as a device's tab draws it: the heading, the line saying what the
 /// ceiling does, the field, and its press.
+///
+/// **Drawn inside the tab's `Reaching`**, which is what says whose ceiling this
+/// is. Nothing here is handed a device: the read, the save and the cache entry
+/// the answer lands on all come off that one value.
 export function MemoryCeiling(): JSX.Element {
   const queries = useQueryClient();
+  const device = useDevice();
   const settings = useSettings();
 
   // What has been typed, or `null` while nothing has — the field follows the
@@ -112,6 +132,11 @@ export function MemoryCeiling(): JSX.Element {
   /// One request writes the whole file, so a part that left a value out would be
   /// a part that emptied it — see `held.ts`, which is where the rest of it comes
   /// from.
+  ///
+  /// **As *that device's* read left it**, which is what `told()` is on a
+  /// member's tab: the binds, the Cleanup, the at-once block and the resolution
+  /// strategy all come off the reading the tab is drawn from, so a save on a
+  /// member writes back the file that member answered with.
   const beside = (session_memory_ceiling: string): SettingsEdit => ({
     git_author: heldAuthor(told()),
     // Untouched. This part has no business with the credentials, and a blank
@@ -137,9 +162,12 @@ export function MemoryCeiling(): JSX.Element {
   });
 
   const save = useMutation(() => ({
-    mutationFn: (figure: string) => saveSettings(beside(figure)),
+    mutationFn: (figure: string) => saveSettings(device(), beside(figure)),
     onSuccess: (saved: SettingsSaved) => {
-      queries.setQueryData(["settings"], saved.settings);
+      // Onto the reading for the device the save was made on, and no other:
+      // the answer is that machine's file read back, so a save on a member's
+      // tab must not land on the entry this device's own tab is drawn from.
+      queries.setQueryData(keyOf(device(), "settings"), saved.settings);
 
       // And the box back on what the file holds, so nothing is left in it
       // claiming to have been saved.

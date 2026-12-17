@@ -82,10 +82,15 @@ import { SettingsCard } from "./SettingsCard";
 
 /// The settings as they stand, read once for the two panes that draw them — the
 /// same read, by the same key, that every other section of this page makes.
+///
+/// **This device's own, whichever tab of the Devices section is open**: what
+/// this section draws is the cluster's work settings and has no device in it, so
+/// the call and the key are what they have always been — see `useSettings` in
+/// `PathEditor.tsx`, which is the read a device's tab makes of that device.
 function useSettings() {
   return useReading(() => ({
     queryKey: ["settings"],
-    queryFn: loadSettings,
+    queryFn: () => loadSettings(null),
     freshness: { reconcile: "id" },
   }));
 }
@@ -210,7 +215,7 @@ export function CleanupPane(props: {
     mutationFn: ({ edit }: Asked) => {
       const author = heldAuthor(told());
 
-      return saveSettings({
+      return saveSettings(null, {
         git_author: author,
         // Untouched. This form has no business with the credentials, and a
         // blank token field read as *clear this* is exactly what `Keep` is

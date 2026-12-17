@@ -102,6 +102,11 @@ describe("the settings page's own paths", () => {
   /// such page rather than a redirect, the way `/profiles` and `/repos` were
   /// retired when those pages folded into this one. A link somebody kept is a
   /// record of what was picked rather than a promise that it is still there.
+  ///
+  /// **And `sandbox` itself is one of them now** (ADR-0033): every part of that
+  /// pane is a fact about one machine, so each is drawn on that machine's tab
+  /// of the Devices section and there is no root section to open. A link kept
+  /// to it reaches no page rather than an empty pane.
   for (const word of [
     "build-cache",
     "github",
@@ -109,6 +114,7 @@ describe("the settings page's own paths", () => {
     "paths",
     "languages",
     "sandbox-binds",
+    "sandbox",
     "at-once",
   ]) {
     it(`refuses /${word}, which a section has moved off`, () => {

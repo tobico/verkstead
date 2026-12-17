@@ -1,5 +1,5 @@
-//! The **Build caches** part of the settings page's Sandbox section, and the
-//! one thing in it: whether the server can see an sccache.
+//! The **Build caches** part of a device's tab in the **Devices** section, and
+//! the one thing in it: whether that device's server can see an sccache.
 //!
 //! **No language has a row here.** Every language is a Language plugin's —
 //! the seven Verkstead ships are six built-in plugins, and an installer's own
@@ -11,37 +11,34 @@
 //!
 //! What this part keeps is the one thing that is not a language's (Set 1784,
 //! Q3): the line saying there is no sccache where the server can see one,
-//! drawn on the Sandbox card as well — see `Sandbox.tsx` — because whoever
-//! needs to read it is precisely whoever is not editing.
+//! drawn on the **Devices** card as well — see `Devices.tsx`, which says this
+//! device's own — because whoever needs to read it is precisely whoever is not
+//! editing.
 //!
 //! The card and the part read the one query, which is the one the credentials
 //! above them read: one payload holds both files, and a read apiece would be
 //! two opinions about what is saved.
+//!
+//! **And the part itself is on a device's tab** (ADR-0033), whether sccache is
+//! there to be handed to a session being a fact about one machine's disk — see
+//! `Configuration.tsx`, which is the body of a tab and where this stands. That
+//! is the whole of what this part had to learn: the shared read is of whichever
+//! device the page around it is about — see `useSettings` in `PathEditor.tsx` —
+//! so the part asks the machine whose tab it is on without being told which
+//! that is. A copy of that read lived here and keyed this device's own, which
+//! on a member's tab would have drawn this machine's answer under that
+//! machine's name.
 
 import { Match, Show, Switch as Choose, type JSX } from "solid-js";
 
-import { loadSettings } from "../api/client";
 import type { LanguageView, SettingsView } from "../api/types";
-import { useReading } from "../freshness";
 import { Empty, ErrorLine, Note } from "../notices";
 import styles from "./Languages.module.css";
+import { useSettings } from "./PathEditor";
 
 /// What the section is called, wherever it names itself: the card's heading and
 /// the pane's head.
 const TITLE = "Build Caches";
-
-/// The settings as they stand, read once for the two panes that draw them.
-///
-/// The same read the credentials are drawn from, by the same key: one payload
-/// holds both files, and two queries over it would be two opinions about what is
-/// saved.
-function useSettings() {
-  return useReading(() => ({
-    queryKey: ["settings"],
-    queryFn: loadSettings,
-    freshness: { reconcile: "id" },
-  }));
-}
 
 /// What is said where a session's compiling is not cached, which the server has
 /// already decided.
@@ -99,15 +96,16 @@ function warnedAny(told: SettingsView | undefined): boolean {
   return (told?.languages ?? []).some(warned);
 }
 
-/// What the Sandbox card says about the build caches where something is waiting
-/// on the human — compiles nothing caches — or nothing at all where nothing is.
-/// See `Sandbox.tsx`, which is the card.
+/// What the Devices card says about this device's build caches where something
+/// is waiting on the human — compiles nothing caches — or nothing at all where
+/// nothing is. See `Devices.tsx`, which is the card, and `bindWarnings` in
+/// `SandboxBinds.tsx`, which is the one beside it.
 export function cacheWarnings(told: SettingsView): string[] {
   return warnedAny(told) ? ["No sccache"] : [];
 }
 
-/// And the part itself: the Build caches part of the Sandbox pane, under its
-/// own heading — see `Sandbox.tsx`, which is the pane.
+/// And the part itself: the Build caches part of a device's tab, under its
+/// own heading — see `Configuration.tsx`, which is the body it stands in.
 export function BuildCaches(): JSX.Element {
   const settings = useSettings();
 

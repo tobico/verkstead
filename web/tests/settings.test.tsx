@@ -71,7 +71,6 @@ import scopes from "../src/settings/scopes.module.css";
 import line from "../src/settings/SettingsCard.module.css";
 import devicesCard from "../src/settings/Devices.module.css";
 import instructions from "../src/settings/Instructions.module.css";
-import sandbox from "../src/settings/Sandbox.module.css";
 import {
   SettingsPage,
   panes as settingsPanes,
@@ -2147,7 +2146,7 @@ describe("the settings page", () => {
   /// One page for everything the human configures: what Verkstead itself was
   /// told, and the two things a Conversation is settled against — in the reading
   /// order a fresh install needs them in.
-  it("holds the credentials, the sandbox, the profiles and the repos", async () => {
+  it("holds the credentials, the devices, the profiles and the repos", async () => {
     const { container } = thePage();
 
     const settings = panes(container)[1]!;
@@ -2155,7 +2154,7 @@ describe("the settings page", () => {
     // The repo names are on the New conversation menu as well as on this list,
     // so each list is waited for inside the pane it belongs to.
     await drawn(settings, `.${styles.gitCard}`);
-    await drawn(settings, `.${sandbox.sandboxCard}`);
+    await drawn(settings, `.${devicesCard.devicesCard}`);
     await drawn(settings, `.${profileList.profiles} .${profileList.profile}`);
     await drawn(settings, `.${repoList.reposCard}`);
 
@@ -2165,24 +2164,23 @@ describe("the settings page", () => {
     ).toHaveLength(PROFILES.length);
   });
 
-  /// And the Sandbox under the Git section, where the Language
-  /// support stood: the build caches and the binds are what a session runs
-  /// inside beyond its own worktree, the other thing Verkstead itself was told
-  /// rather than anything a Conversation is settled against. The Sandbox binds
-  /// card that stood last, under the Repos, went into it, so there is one card
-  /// for the two and nothing of them below the lists.
+  /// And the Devices under the Git section, where the Sandbox stood and the
+  /// Language support before it: what Verkstead *is* — one machine, or one of a
+  /// cluster — reads before anything of what it was told (ADR-0033), and what
+  /// each of those machines is configured as is on its tab.
   ///
-  /// **With the Devices card between them**, which is the slot the Sandbox
-  /// stood in: what Verkstead *is* — one machine, or one of a cluster — reads
-  /// before anything of what it was told (ADR-0033).
-  it("draws the sandbox under the git section and above the repos", async () => {
+  /// **And no Sandbox card at all**, which is the other half of that: the build
+  /// caches, the binds and the app-control line are each a fact about one
+  /// machine, so the section they stood in is gone whole rather than left as a
+  /// rump — and nothing of it is drawn twice. The instructions read straight
+  /// under the devices now.
+  it("draws the devices under the git section and above the repos, with no sandbox card", async () => {
     const { container } = thePage();
 
     const settings = panes(container)[1]!;
 
     const git = await drawn(settings, `.${styles.gitCard}`);
     const devices = await drawn(settings, `.${devicesCard.devicesCard}`);
-    const card = await drawn(settings, `.${sandbox.sandboxCard}`);
     const told = await drawn(settings, `.${instructions.instructionsCard}`);
     const repos = await drawn(settings, `.${repoList.reposCard}`);
 
@@ -2191,20 +2189,20 @@ describe("the settings page", () => {
       "the devices read third, straight under the git section",
     ).toBeTruthy();
     expect(
-      devices.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
-      "and the sandbox under them",
+      devices.compareDocumentPosition(told) & Node.DOCUMENT_POSITION_FOLLOWING,
+      "the instructions read next, under them",
     ).toBeTruthy();
     expect(
-      git.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
+      devices.compareDocumentPosition(repos) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    expect(settings.querySelectorAll(`.${devicesCard.devicesCard}`)).toHaveLength(1);
+
+    // And nothing of the section that stood between them: the pane's parts are
+    // on the tabs, so a card for them here would be the second place each is
+    // drawn.
     expect(
-      card.compareDocumentPosition(told) & Node.DOCUMENT_POSITION_FOLLOWING,
-      "the instructions read next, under it",
-    ).toBeTruthy();
-    expect(
-      card.compareDocumentPosition(repos) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(settings.querySelectorAll(`.${sandbox.sandboxCard}`)).toHaveLength(1);
+      [...settings.querySelectorAll("h2")].map((title) => title.textContent),
+    ).not.toContain("Sandbox");
   });
 
   /// The gear is what opened this pane, so it reads as the open one — which is
@@ -2300,15 +2298,21 @@ describe("the path a details pane stands at", () => {
     await waitFor(() => expect(history.get()).toBe("/"));
   });
 
-  /// The sandbox — the build caches and the binds — is the other pane a word
-  /// names, and it opens the way the git section does.
-  it("opens the sandbox at /settings/sandbox, replacing", async () => {
+  /// The devices — this machine and every other in its cluster, each with its
+  /// own configuration on its tab — is the other pane a word names, and it opens
+  /// the way the git section does. It took the Sandbox's slot on the page and
+  /// the Sandbox's own word is gone, so this is the press that used to be that
+  /// card's.
+  it("opens the devices at /settings/devices, replacing", async () => {
     const { container, history } = thePage();
 
-    const face = await drawn<HTMLElement>(container, `.${sandbox.sandboxCard}`);
+    const face = await drawn<HTMLElement>(
+      container,
+      `.${devicesCard.devicesCard}`,
+    );
     fireEvent.click(face);
 
-    await waitFor(() => expect(history.get()).toBe("/settings/sandbox"));
+    await waitFor(() => expect(history.get()).toBe("/settings/devices"));
 
     history.back();
     await waitFor(() => expect(history.get()).toBe("/"));
@@ -2343,17 +2347,28 @@ describe("the path a details pane stands at", () => {
     expect(face.classList).toContain(card.open);
   });
 
-  /// Both parts in the one details pane: the build caches' line and the field
-  /// that adds a bind, under the one card that reads as open.
-  it("draws the caches and the binds in the details pane, and reads the sandbox card as open", async () => {
-    const { container } = thePage("/settings/sandbox");
+  /// Every part of the sandbox in the details pane, under this device's own tab:
+  /// the build caches' line, the field that adds a bind and the ceiling's box,
+  /// with the Devices card reading as open. They were one pane of their own at
+  /// `/settings/sandbox`, and the card that opened it is gone — so this is where
+  /// the page as a whole says they are drawn once and here.
+  it("draws the caches, the binds and the ceiling on the tab, and reads the devices card as open", async () => {
+    const { container } = thePage("/settings/devices");
 
     await waitFor(() => screen.getByText(/build cache is in its plugin's settings/));
     await waitFor(() => screen.getByLabelText("Add a path"));
+    await waitFor(() => screen.getByLabelText("How much one session may take"));
 
-    const face = await drawn<HTMLElement>(container, `.${sandbox.sandboxCard}`);
+    const face = await drawn<HTMLElement>(
+      container,
+      `.${devicesCard.devicesCard}`,
+    );
     expect(face.getAttribute("aria-pressed")).toBe("true");
     expect(face.classList).toContain(card.open);
+
+    // And each of them once: the middle pane draws no part of the old section
+    // beside the tab that now holds it.
+    expect(screen.getAllByLabelText("Add a path")).toHaveLength(1);
   });
 
   it("draws the form in the details pane, and reads the card as open", async () => {
@@ -2639,7 +2654,7 @@ describe("the path a details pane stands at", () => {
 describe("where a settings details pane stands", () => {
   it("puts an id behind a segment of its own, and a word beside it", () => {
     expect(pathTo("git")).toBe("/settings/git");
-    expect(pathTo("sandbox")).toBe("/settings/sandbox");
+    expect(pathTo("devices")).toBe("/settings/devices");
     expect(pathTo("instructions")).toBe("/settings/instructions");
     expect(pathTo(opensProfile("77777777-7777-4777-8777-777777777777"))).toBe(
       "/settings/profiles/77777777-7777-4777-8777-777777777777",
@@ -2651,7 +2666,7 @@ describe("where a settings details pane stands", () => {
   it("reads back everything it writes", () => {
     for (const opening of [
       "git",
-      "sandbox",
+      "devices",
       "instructions",
       "repos",
       opensProfile("77777777-7777-4777-8777-777777777777"),
@@ -2696,6 +2711,10 @@ describe("where a settings details pane stands", () => {
     ["/settings/repos/new"],
     ["/settings/repos/nonsense"],
     ["/settings/repos/7/extra"],
+    // And the word the Sandbox stood at, retired beside them: every part of
+    // that pane is drawn on the tab of the machine it is a fact about, so there
+    // is no root section for a path to open (ADR-0033).
+    ["/settings/sandbox"],
     ["/conversations/3/events/7"],
     ["/"],
   ])("opens nothing at %s", (path) => {
