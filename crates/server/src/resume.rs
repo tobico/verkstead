@@ -934,6 +934,36 @@ enum MidTurn {
 /// same reading the launch makes a moment later to decide that it is the
 /// planning that runs. And where no session ever ran, so nothing was cut off,
 /// [`cut_off`] says nothing.
+///
+/// **And a session the kernel killed for its memory was part way through its
+/// step, whatever the Worktree holds** (ADR-0032). A clean Worktree is the
+/// backlog's evidence that the step landed, and a memory kill is the one ending
+/// where it is no evidence at all: what takes the box is a build or a test suite
+/// run to *find something out*, and a session measuring before it writes a line
+/// is killed with nothing standing. Read as between steps, that kill launched a
+/// fresh session primed for the step from the top, which never heard about the
+/// ceiling, ran the same suite and was killed again, until the brake stopped it
+/// three sessions later with nothing learned. So where the newest session's
+/// ending names a ceiling and there is a backlog to have been in the middle of,
+/// it is the cut-off it is, and the carry-on names the ceiling to the session it
+/// resumes. The driver that hands a kill on has already asked whether the step
+/// landed: see [`crate::runner`], which hands it to [`crate::memory_kills`] only
+/// over a step that did not.
+///
+/// **And the one kill this reading gets wrong is the one that landed its step
+/// on the way out.** A session that got its commit in and was killed as it
+/// exited leaves a clean Worktree, a backlog with the next box still open, and
+/// a ceiling on its newest ending row — which is what the paragraph above
+/// reads as part way through. The driver never does that to itself, asking
+/// whether the step landed before it hands a kill on and moving to the next
+/// step over one that did, so what it takes is the server going down in the
+/// window between that kill and the next step's launch. The agent is then
+/// resumed and told to carry on with a step it has already committed while the
+/// driver waits for the next one's landing, and the run stops saying the
+/// session did not finish it — a press away rather than anything lost. Telling
+/// the two apart wants a fact nothing writes down: whether the killed session's
+/// step had landed, which is a column on the ending row rather than a question
+/// to ask here.
 async fn mid_turn(
     state: &AppState,
     conversation_id: i64,
@@ -947,10 +977,21 @@ async fn mid_turn(
                 return MidTurn::PartWayThrough;
             }
 
-            match crate::runner::stage_to_plan(state, conversation_id, worktree, base).await {
-                true => MidTurn::PartWayThrough,
-                false => MidTurn::BetweenSteps,
+            if crate::runner::stage_to_plan(state, conversation_id, worktree, base).await {
+                return MidTurn::PartWayThrough;
             }
+
+            // A backlog to have been part way through, for the reason
+            // [`crate::runner::mid_step`] asks it first: without one the reading
+            // that follows may launch nothing, and a row nothing spends is spent
+            // by whatever runs next.
+            if crate::runner::anything_to_work(worktree).await
+                && memory_killed(state, conversation_id).await.is_some()
+            {
+                return MidTurn::PartWayThrough;
+            }
+
+            MidTurn::BetweenSteps
         }
 
         Direction::Inline | Direction::Roadmap => MidTurn::AtTheLaunch,

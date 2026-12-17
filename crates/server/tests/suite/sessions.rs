@@ -20318,7 +20318,17 @@ async fn ran_out_of_memory(database: &Path, event: i64) {
 /// rather than the note whole: a prompt printed into a terminal is wrapped at
 /// that terminal's width, and what the assertion is about is a sentence rather
 /// than where the wrap fell.
-fn a_task_that_runs_out_at(gate: &Path) -> String {
+///
+/// `writing` is whether the task arm leaves anything in the Worktree before the
+/// gate. Without it the session is one still measuring when the kernel took it,
+/// which is the kill a clean Worktree used to hide.
+fn a_task_that_runs_out_at(gate: &Path, writing: bool) -> String {
+    let leaving = if writing {
+        "printf 'a limiter\\n' >> limiter.md"
+    } else {
+        ":"
+    };
+
     format!(
         r#"
 entry=$(printf '%s' "$PWD" | tr -c 'a-zA-Z0-9' '-')
@@ -20350,7 +20360,7 @@ case "$3" in
         ;;
     *)
         printf 'working 01-count\r\n'
-        printf 'a limiter\n' >> limiter.md
+        {leaving}
         while [ ! -f {gate} ]; do sleep 0.05; done
         exit 1
         ;;
@@ -20380,8 +20390,12 @@ esac
 async fn a_session_killed_for_its_memory_is_carried_on_rather_than_stopping_the_run() {
     let spill = tempfile::tempdir().unwrap();
     let gate = spill.path().join("gone");
-    let fixture =
-        grilling_spilling(spill, &a_task_that_runs_out_at(&gate), gh_pull_request()).await;
+    let fixture = grilling_spilling(
+        spill,
+        &a_task_that_runs_out_at(&gate, true),
+        gh_pull_request(),
+    )
+    .await;
 
     fixture
         .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
@@ -20451,6 +20465,71 @@ async fn a_session_killed_for_its_memory_is_carried_on_rather_than_stopping_the_
         taken.lock().unwrap().is_empty(),
         "so nothing reached a phone either, there being nothing anybody is being \
          asked",
+    );
+}
+
+/// **A session killed for its memory before it wrote anything is carried on
+/// too**, rather than replaced by a fresh one for the step (ADR-0032).
+///
+/// A clean Worktree is what says a step landed, and the kill is the one ending
+/// where it says nothing: what takes the box is a test suite run to measure
+/// something, before a line of the step is written. Read as between steps, the
+/// kill started the step again from the top in a session never told about the
+/// ceiling, which ran the same suite and was killed the same way until the brake
+/// pulled up. So the session carried on is the one the kernel killed, and it is
+/// told the ceiling it passed.
+#[tokio::test]
+async fn a_session_killed_for_its_memory_before_it_wrote_anything_is_carried_on() {
+    let spill = tempfile::tempdir().unwrap();
+    let gate = spill.path().join("gone");
+    let fixture = grilling_spilling(
+        spill,
+        &a_task_that_runs_out_at(&gate, false),
+        gh_pull_request(),
+    )
+    .await;
+
+    fixture
+        .until(|view| output(view).filter(|output| output.lines > 0).map(|o| o.id))
+        .await;
+
+    let set = fixture.ask(PROPOSING).await;
+    assert_eq!(fixture.pick(set, "task-list").await, Submitted::Accepted);
+
+    // The task session, standing at the gate with nothing of the step in the
+    // Worktree: still finding out, which is where a kill for memory lands.
+    let working = fixture.attachable(2).await;
+    fixture.printed(working, "working 01-count").await;
+
+    ran_out_of_memory(&fixture.database, working).await;
+
+    std::fs::write(&gate, "").unwrap();
+
+    let carried = fixture
+        .until(|view| {
+            outputs(view)
+                .get(2)
+                .filter(|output| output.lines > 1)
+                .map(|output| output.id)
+        })
+        .await;
+
+    let said = fixture.capture(carried).await.replace("\r\n", "\n");
+
+    assert!(
+        said.contains("carried on"),
+        "the harness was told to resume the session the kernel killed, a clean \
+         Worktree being no evidence that its step landed: {said:?}",
+    );
+    assert!(
+        !said.contains("working 01-count"),
+        "and not primed as a fresh session for the step it was already part way \
+         through: {said:?}",
+    );
+    assert!(
+        said.contains("ceiling=1"),
+        "and it was told the ceiling it passed, which is what stops it running the \
+         same thing again: {said:?}",
     );
 }
 
