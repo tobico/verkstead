@@ -146,6 +146,12 @@ pub struct Wsl {
     /// Where NixOS-WSL's releases are downloaded from: GitHub, but for a suite.
     releases: String,
 
+    /// WSL's own settings, `%UserProfile%\.wslconfig`, read for whether it
+    /// forwards the box's loopback to the Keeper's — see
+    /// [`Backend::addresses`]. None where there is no profile to look in, which
+    /// is WSL's default: forwarded.
+    wslconfig: Option<PathBuf>,
+
     /// What keeps the distro up after [`Backend::boot`]: WSL stops a distro a
     /// few seconds after the last process started through `wsl.exe` ends, so a
     /// booted one is one with a process of the Keeper's held in it.
@@ -173,7 +179,18 @@ impl Wsl {
             powershell: powershell.into(),
             disk: local.join("Verkstead").join("wsl"),
             releases: RELEASES.to_owned(),
+            wslconfig: std::env::var_os("USERPROFILE")
+                .map(|profile| PathBuf::from(profile).join(".wslconfig")),
             held: Mutex::new(None),
+        }
+    }
+
+    /// The same, reading WSL's settings from `wslconfig` — a suite's own file,
+    /// so that what the developer's `.wslconfig` says never reaches a test.
+    pub fn configured_by(self, wslconfig: impl Into<PathBuf>) -> Wsl {
+        Wsl {
+            wslconfig: Some(wslconfig.into()),
+            ..self
         }
     }
 
@@ -276,6 +293,16 @@ impl Wsl {
         }
 
         Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
+    }
+
+    /// Whether WSL forwards the box's loopback to the Keeper's, which it does
+    /// unless `.wslconfig` turns it off. A file that is not there, or that
+    /// will not be read, is WSL's default.
+    fn forwards_loopback(&self) -> bool {
+        self.wslconfig
+            .as_deref()
+            .and_then(|wslconfig| std::fs::read(wslconfig).ok())
+            .is_none_or(|read| localhost_forwarding(&decoded(&read)))
     }
 }
 
@@ -576,9 +603,19 @@ impl Backend for Wsl {
         let (annex, keeper) = match networking {
             Networking::Mirrored => (loopback, loopback),
             Networking::Nat => {
-                let shown = self.inside_text(&["ip", "-4", "-o", "addr", "show", "dev", "eth0"])?;
-                let annex = interface_address(&shown)
-                    .with_context(|| format!("eth0 has no IPv4 address: {}", shown.trim()))?;
+                // The Annex at the loopback WSL forwards rather than at eth0's
+                // address, wherever WSL forwards one: a VPN's firewall on the
+                // Keeper can refuse connections into WSL's network, and the
+                // forwarded loopback is not on that network at all (ADR-0024).
+                let annex = if self.forwards_loopback() {
+                    loopback
+                } else {
+                    let shown =
+                        self.inside_text(&["ip", "-4", "-o", "addr", "show", "dev", "eth0"])?;
+
+                    interface_address(&shown)
+                        .with_context(|| format!("eth0 has no IPv4 address: {}", shown.trim()))?
+                };
 
                 let routes = self.inside_text(&["ip", "route", "show", "default"])?;
                 let gateway = default_gateway(&routes)
@@ -728,6 +765,36 @@ fn networking(said: &str) -> Networking {
     } else {
         Networking::Nat
     }
+}
+
+/// Whether a `.wslconfig` leaves WSL forwarding the box's loopback to the
+/// Keeper's: on unless its `[wsl2]` section says `localhostForwarding=false`,
+/// as WSL reads it.
+fn localhost_forwarding(wslconfig: &str) -> bool {
+    let mut section = String::new();
+    let mut forwarding = true;
+
+    for line in wslconfig.lines() {
+        let line = line.split(['#', ';']).next().unwrap_or_default().trim();
+
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|line| line.strip_suffix(']'))
+        {
+            section = name.trim().to_ascii_lowercase();
+            continue;
+        }
+
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+
+        if section == "wsl2" && key.trim().eq_ignore_ascii_case("localhostForwarding") {
+            forwarding = !value.trim().eq_ignore_ascii_case("false");
+        }
+    }
+
+    forwarding
 }
 
 /// The address `ip -4 -o addr show` gives an interface.
@@ -971,7 +1038,9 @@ pub(crate) mod tests {
         let wsl = Stub::new();
         let powershell = Stub::new();
 
-        let backend = Wsl::at(&wsl.program, &powershell.program).on(wsl.dir.path().join("disk"));
+        let backend = Wsl::at(&wsl.program, &powershell.program)
+            .on(wsl.dir.path().join("disk"))
+            .configured_by(wsl.dir.path().join(".wslconfig"));
 
         (backend, wsl, powershell)
     }
@@ -1219,9 +1288,51 @@ pub(crate) mod tests {
         assert!(wsl.calls().is_empty(), "nothing asked of WSL");
     }
 
+    /// Under NAT the Keeper reaches the Annex at the loopback WSL forwards,
+    /// which a VPN's firewall on the Keeper does not stand in front of, and
+    /// the Annex reaches its Keeper at the default gateway.
     #[test]
-    fn under_nat_the_addresses_are_eth0s_and_the_default_gateway() {
+    fn under_nat_the_annex_is_the_forwarded_loopback_and_the_keeper_the_gateway() {
         let (backend, wsl, _powershell) = stubbed();
+        wsl.answers(1, "default via 172.24.80.1 dev eth0 proto kernel \n", 0);
+
+        let addresses = backend.addresses(Networking::Nat, 8423).unwrap();
+
+        assert_eq!(addresses.annex, "127.0.0.1:8425".parse().unwrap());
+        assert_eq!(addresses.keeper_at, "172.24.80.1:8423".parse().unwrap());
+        assert_eq!(
+            wsl.calls(),
+            vec![inside("root", &["ip", "route", "show", "default"])],
+            "eth0 is not asked"
+        );
+    }
+
+    /// A `.wslconfig` that says nothing of forwarding leaves it on.
+    #[test]
+    fn a_wslconfig_silent_on_forwarding_leaves_the_annex_at_the_loopback() {
+        let (backend, wsl, _powershell) = stubbed();
+        std::fs::write(
+            wsl.dir.path().join(".wslconfig"),
+            "[wsl2]\nmemory=8GB\n[experimental]\nlocalhostForwarding=false\n",
+        )
+        .unwrap();
+        wsl.answers(1, "default via 172.24.80.1 dev eth0 proto kernel \n", 0);
+
+        let addresses = backend.addresses(Networking::Nat, 8423).unwrap();
+
+        assert_eq!(addresses.annex, "127.0.0.1:8425".parse().unwrap());
+    }
+
+    /// Where `.wslconfig` turns the forwarding off there is no loopback to
+    /// reach the Annex at, and eth0's address is the road left.
+    #[test]
+    fn under_nat_without_forwarding_the_addresses_are_eth0s_and_the_default_gateway() {
+        let (backend, wsl, _powershell) = stubbed();
+        std::fs::write(
+            wsl.dir.path().join(".wslconfig"),
+            "[wsl2]\r\nmemory=8GB\r\nLocalhostForwarding = False # in a comment\r\n",
+        )
+        .unwrap();
         wsl.answers(
             1,
             "2: eth0    inet 172.24.80.2/20 brd 172.24.95.255 scope global eth0\\       \
@@ -1257,6 +1368,11 @@ pub(crate) mod tests {
     #[test]
     fn an_eth0_with_no_address_is_refused_with_what_it_said() {
         let (backend, wsl, _powershell) = stubbed();
+        std::fs::write(
+            wsl.dir.path().join(".wslconfig"),
+            "[wsl2]\nlocalhostForwarding=false\n",
+        )
+        .unwrap();
         wsl.answers(1, "", 0);
 
         let refused = backend.addresses(Networking::Nat, 8423).unwrap_err();
