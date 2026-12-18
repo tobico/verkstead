@@ -2885,8 +2885,9 @@ a third device records it at an address it can reach. An Annex is never
 advertised over mDNS and never discovered: its address is its Keeper's.
 **The Annex listens on ports of its own** — peer 8425, workbench 8426 — so
 that WSL's mirrored networking, where it shares the Keeper's loopback, cannot
-collide them with the Keeper's; the forward points at the loopback there and
-at the Annex's NAT address otherwise.
+collide them with the Keeper's; the forward points at the loopback there, at
+the loopback WSL forwards to the Keeper under NAT, and at the Annex's NAT
+address only where that forwarding is turned off.
 **The Keeper and its Annex dial each other directly**, never at what they
 advertise of each other: the Keeper at the address the forward points at, the
 Annex at the address its `kept_by` names — so a laptop changing networks or
