@@ -9,6 +9,9 @@ made, runs each of them, tags that commit, publishes the Release, and records
 what it published where the flake reads it. This page describes that file
 rather than a procedure to follow.
 
+The same file has a second mode, which builds all of that and releases none of
+it — see [a preview build](#a-preview-build).
+
 ## Coining one
 
 In the Actions tab, **Release** → **Run workflow**, and type the version
@@ -177,6 +180,76 @@ committing it first, and a red check would then have left that commit on
 straight to `main`** with no pull request — see
 [the git workflow](agents/git-workflow.md#exception-the-release-commits) for
 why both are exceptions and what makes them safe.
+
+## A preview build
+
+The other way to start a run, and the one that writes nothing at all. Tick
+**preview** instead of typing a version, and the workflow builds everything the
+order above builds — from **the head of the branch the run is pointed at** —
+and leaves it as the run's own artifacts: no checks, no version bump, no tag,
+no Release, no manifest. It is for holding a branch in your hands as the files
+somebody actually installs, the three desktop apps and the five CLI binaries,
+before any of it is released.
+
+In the Actions tab, **Release** → **Run workflow**, choose the branch, tick
+**preview**, and leave the version empty. Or from a terminal:
+
+```console
+$ gh workflow run release.yml --ref my-branch -f preview=true
+```
+
+**A version and the tick are exclusive**, and the first step of **Prepare**
+refuses a run given both — a preview releases nothing, so there is no version
+for it to carry — or neither, saying which of the two it was handed.
+
+Four parts of the order above are what a preview leaves out. **Tests** does not
+run: a preview ships nothing for a check to stand in front of, CI runs on every
+pull request already, and a branch worth previewing is often one whose checks
+are deliberately still red. **Prepare** checks out the dispatched ref rather
+than `main`, makes neither bump and pushes nothing. **Publish** and
+**Manifest** do not run. The eight legs in between build and assert exactly as
+a release's do, bar the three steps of the Mac's leg below.
+
+The run is named for the branch and the commit, which is the only place either
+is written down — the artifacts carry a release's names. Fetch them with
+`gh run download <run-id>`, or from the **Artifacts** box at the foot of the
+run's summary page.
+
+**The Mac app is signed ad-hoc and not notarized.** `desktop/scripts/pack.mjs`
+signs ad-hoc when it is handed no certificate and a preview hands it none, so
+that leg skips exactly three steps: the gate that refuses a release missing
+[the five secrets](#the-macs-signing-secrets), the half of its seal assertion
+that reads the Developer ID and the hardened runtime, and Gatekeeper's own
+assessment of the dmg and the zip. The bare `codesign --verify --strict` still
+runs over the app and the sidecar, an ad-hoc seal verifying like any other, and
+so does every functional assertion the leg makes. Two things follow for
+whoever installs one.
+
+**Fetch the dmg with `gh run download` rather than with a browser.** The
+`com.apple.quarantine` flag Gatekeeper reads is put on the file by whatever did
+the downloading; `gh` puts on nothing, and a browser puts it on. And where a
+release's quarantined download is opened after one question naming Verkstead —
+which is the whole of what notarizing buys — a quarantined dmg that is ad-hoc
+signed and unnotarized is refused as damaged, with nothing in the dialog to
+click past. This is the opposite of
+[what a release is checked with](#after-the-run), where downloading in a
+browser is the point. One already fetched in a browser is opened by taking the
+flag off it: `xattr -dr com.apple.quarantine Verkstead-universal.dmg`, and the
+same over `Verkstead.app` once it is in `/Applications`.
+
+**A preview carries the last release's version number, and installing one
+replaces a real install.** Nothing bumps anything, so `verkstead --version` and
+**Installed apps** read whatever the branch's `Cargo.toml` and
+`desktop/package.json` say, which is the number the last release wrote there;
+the run's name is what says which commit you are holding.
+And the app is the same `appId`, installs to the same place and reads the same
+update feed, so a preview installed over a release takes that install's place
+rather than sitting beside it, and electron-updater offers nothing back until a
+Release newer than the number the preview reports exists. The way back is the
+next release, or reinstalling from `releases/latest` by hand.
+
+The Linux and Windows apps are no different on a preview from a release's:
+neither is signed either way, so nothing about those two legs changes.
 
 ## The update metadata
 
