@@ -39,6 +39,13 @@ name: CI
 # that ships is the run that tests: red here and the release stops having
 # written nothing. Calling it keeps one statement of what the checks are — a
 # second copy in `release.yml` would be a copy that drifts.
+#
+# **A release, and not that file's other mode.** A preview build ships nothing,
+# so it skips this job: there is no Release for a red check to stand in front
+# of, the branch being previewed has had these checks on its pull request
+# already, and one worth holding in your hands is quite often one whose checks
+# are deliberately still red. So is a run given neither a version nor the
+# preview box, which `release.yml` refuses rather than tests.
 on:
   push:
     branches: [main]
