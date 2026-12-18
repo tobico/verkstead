@@ -137,9 +137,18 @@ jobs:
   # check to stand in front of; CI already runs on every pull request; and the
   # branch somebody wants to hold in their hands is quite often one whose checks
   # are deliberately still red.
+  #
+  # **And so does a run given neither a version nor the box.** That is the one
+  # refusal `prepare`'s first step is slow to make: the step sits behind this
+  # job, so a run that forgot the version would wait the whole suite out to be
+  # told what it got wrong — and a suite that went red would skip `prepare`
+  # altogether and leave it told nothing but that some test failed. Naming the
+  # empty version here is what buys that refusal back, and it costs a release
+  # nothing: a release carries a version by definition, which is the whole of
+  # what the step below refuses a run without.
   tests:
     name: Tests
-    if: ${{ !inputs.preview }}
+    if: ${{ !inputs.preview && inputs.version != '' }}
     uses: ./.github/workflows/ci.yml
 
   # The version, written down and landed. `v0.1.1` shipped a binary reporting
@@ -194,7 +203,10 @@ jobs:
       #
       # Here rather than in a job of its own, which is where the version's own
       # shape is checked and for the same reason: a job would sit in front of
-      # `tests` and change the shape of every release run to catch a typo.
+      # `tests` and change the shape of every release run to catch a typo. What
+      # pays for that is `tests`' own condition — the suite is skipped for a run
+      # carrying no version, as it is for a preview — so neither mistake waits
+      # on anything before it is refused.
       - name: This run is a release or a preview, and says which
         run: |
           if [ -n "$VERSION" ] && [ "$PREVIEW" = true ]; then

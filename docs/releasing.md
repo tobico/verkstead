@@ -200,7 +200,9 @@ $ gh workflow run release.yml --ref my-branch -f preview=true
 
 **A version and the tick are exclusive**, and the first step of **Prepare**
 refuses a run given both — a preview releases nothing, so there is no version
-for it to carry — or neither, saying which of the two it was handed.
+for it to carry — or neither, saying which of the two it was handed. **Tests**
+is skipped for either of those, so the refusal arrives in seconds rather than
+from behind the suite.
 
 Four parts of the order above are what a preview leaves out. **Tests** does not
 run: a preview ships nothing for a check to stand in front of, CI runs on every
