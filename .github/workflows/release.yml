@@ -26,10 +26,36 @@
 # ahead of its last release, which is where it was going anyway: re-running
 # with the same version finds the bump already made and carries on.
 #
+# And the same file, with the preview box ticked instead of a version typed, is
+# a **preview build**: everything above that builds, built from the head of the
+# branch the run was pointed at, with every leg's own assertions over what it
+# made — and nothing at all that writes. No checks, no version bump, no tag, no
+# Release, no manifest. What it leaves is the eight artifacts, on the run, for
+# somebody to download and install by hand. It is how a branch is tried as the
+# files a person actually installs, before anything is released; the jobs a
+# preview does not want sit behind conditions rather than in a second workflow
+# that would drift from this one. `docs/releasing.md` says what a downloaded
+# preview is, and what it is not.
+#
 # Pinned throughout, as `ci.yml` is: actions to released versions, runners to
 # images rather than `-latest`, and Rust to the patch version the flake's
 # `rustToolchain` pins.
 name: Release
+
+# What the run is called in the Actions list. For a release it is the tag being
+# made, and for a preview it is the one thing a downloaded artifact cannot tell
+# you about itself: which branch it was built from, and at which commit. A
+# preview bumps nothing, so every file it produces reports the last release's
+# version — this line is where the two are told apart, and the sha is whole
+# because what it is for is being pasted after `git show`.
+#
+# Folded at one indentation rather than hanging the operators under the
+# condition: a more-indented line in a `>-` scalar keeps its newline, which
+# would leave them inside the expression.
+run-name: >-
+  ${{ inputs.preview
+  && format('Preview build of {0} at {1}', github.ref_name, github.sha)
+  || format('Release v{0}', inputs.version) }}
 
 # By hand and by hand only. Nothing here is triggered by a push: a tag used to
 # start this workflow, and now this workflow makes the tag, so listening for
@@ -39,6 +65,11 @@ name: Release
 # spell one, because that is the number a person has in mind. Everything that
 # wants the other spelling derives it — see `TAG` below.
 #
+# The preview box is the other way to start a run, and the two are exclusive:
+# a preview has no version to carry, and a version is the thing a preview is
+# refusing to write. So a run given both, or neither, is a mistake rather than
+# a choice, and `prepare`'s first step refuses it by name.
+#
 # The note is the one thing a release says in words of its own. It is put above
 # the generated notes, and is for what somebody installing over the last
 # Release has to do by hand: `docs/releasing.md` says when one is needed. Left
@@ -47,9 +78,15 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: The version to release, without a leading v (0.1.2, or 0.1.0-rc.1)
-        required: true
+        description: The version to release, without a leading v (0.1.2, or 0.1.0-rc.1); empty for a preview build
+        required: false
+        default: ''
         type: string
+      preview:
+        description: Build everything, release nothing, from the branch this run is pointed at
+        required: false
+        default: false
+        type: boolean
       note:
         description: A line put above the generated notes, for what an upgrader has to do by hand (empty for none)
         required: false
@@ -72,6 +109,11 @@ permissions:
 # through the environment and never `${{ inputs.version }}` inside a script: an
 # expression is substituted into the shell's source text before the shell sees
 # it, and a variable is not.
+#
+# A preview types no version, so on one `VERSION` is empty and `TAG` is a bare
+# `v` — harmlessly, every step that reads either being one a preview skips: the
+# version's own two checks and the two bumps in `prepare`, and the whole of
+# `publish` and `manifest`.
 env:
   VERSION: ${{ inputs.version }}
   TAG: v${{ inputs.version }}
@@ -90,8 +132,14 @@ jobs:
   # bumped tree instead would mean committing the bump first, and a red check
   # would then have left that commit on `main` — which is the one thing this
   # ordering is for.
+  #
+  # **A preview skips it.** A preview ships nothing, so there is nothing for a
+  # check to stand in front of; CI already runs on every pull request; and the
+  # branch somebody wants to hold in their hands is quite often one whose checks
+  # are deliberately still red.
   tests:
     name: Tests
+    if: ${{ !inputs.preview }}
     uses: ./.github/workflows/ci.yml
 
   # The version, written down and landed. `v0.1.1` shipped a binary reporting
@@ -106,35 +154,84 @@ jobs:
   # commit this job made as the tree it builds — see the `ref` on each
   # checkout. What ships is therefore the commit `main` has, rather than a
   # tree that resembles it.
+  #
+  # **On a preview this job writes nothing**, and is still the job every leg
+  # takes its commit from: it checks out the ref the run was pointed at, skips
+  # the version's checks and both bumps and the push, and hands that branch's
+  # head down as `sha`. So nothing downstream has a word to say about which
+  # kind of run it is on.
   prepare:
     name: Prepare
     needs: tests
+    # A skipped job skips everything that needs it, so without this a preview
+    # would stop here. `cancelled()` is in it to keep the implicit `success()`
+    # out — naming a status function is what replaces it — and the two results
+    # are spelled out rather than left to `always()`, so that a **failed**
+    # `tests` on a release still stops the run dead.
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || needs.tests.result == 'skipped') }}
     runs-on: ubuntu-24.04
     # The first of the three jobs that write: the bump is a commit on `main`,
     # the exception to the review process that `docs/agents/git-workflow.md`
-    # records alongside the manifest's.
+    # records alongside the manifest's. A preview holds the same token and
+    # writes nothing with it — a `permissions` block cannot be conditional, and
+    # what keeps a preview off `main` is that the step which pushes is skipped.
     permissions:
       contents: write
     outputs:
       # The commit every build leg checks out and `publish` tags. Named here
       # rather than left to be `main`, because `main` is a moving branch and
       # eight legs reading it separately could read two different commits.
-      sha: ${{ steps.bump.outputs.sha }}
+      #
+      # One of the two steps below sets it and the other is skipped, and a
+      # skipped step's outputs are empty, so the `||` is which of them ran.
+      sha: ${{ steps.bump.outputs.sha || steps.head.outputs.sha }}
     steps:
+      # The two inputs, before the checkout, because this is the one refusal
+      # that costs nothing at all. A version and the preview box are exclusive:
+      # a preview has no version to carry, and a version is the thing a preview
+      # is refusing to write. So both, or neither, is a slip at the button
+      # rather than a choice, and the message says which of the two it got.
+      #
+      # Here rather than in a job of its own, which is where the version's own
+      # shape is checked and for the same reason: a job would sit in front of
+      # `tests` and change the shape of every release run to catch a typo.
+      - name: This run is a release or a preview, and says which
+        run: |
+          if [ -n "$VERSION" ] && [ "$PREVIEW" = true ]; then
+            echo "::error::This run was given both the version $VERSION and the preview box. A preview releases nothing, so it carries no version: tick the box or type a number, not both."
+            exit 1
+          fi
+          if [ -z "$VERSION" ] && [ "$PREVIEW" != true ]; then
+            echo "::error::This run was given neither a version nor the preview box. Type the version to release, or tick preview to build the branch and release nothing."
+            exit 1
+          fi
+          if [ "$PREVIEW" = true ]; then
+            echo "A preview build of $GITHUB_REF_NAME. Nothing will be written."
+          else
+            echo "A release of $TAG."
+          fi
+        env:
+          PREVIEW: ${{ inputs.preview }}
+
       # `main`, not the ref the run was started against. `workflow_dispatch`
       # offers every branch and tag in the same list, and a release built from
       # anything but `main` would publish a Release whose manifest commit lands
       # on a `main` that does not contain the code.
+      #
+      # A preview is the other way round: the branch the dispatch was pointed
+      # at is the whole point of one, and it writes nothing anywhere for that
+      # choice to be wrong about.
       - uses: actions/checkout@v7.0.1
         with:
-          ref: main
+          ref: ${{ inputs.preview && github.ref || 'main' }}
 
       # Typed by a human at the moment they press the button, which is the one
-      # input this workflow has and so the one thing about a run that can be a
+      # input a release has and so the one thing about a run that can be a
       # typo. Semver's own shape, and no leading `v`: the `v` belongs to the
       # tag, this workflow adds it, and a version typed with one would reach
       # `Cargo.toml` as `v0.1.2` and every url as `vv0.1.2`.
       - name: The version is one a release can carry
+        if: ${{ !inputs.preview }}
         run: |
           if ! printf '%s' "$VERSION" |
             grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'; then
@@ -152,6 +249,7 @@ jobs:
       # which case there is nothing to re-run, or it does not, in which case
       # the tag is wreckage to be deleted by hand before trying again.
       - name: Nothing carries this tag yet
+        if: ${{ !inputs.preview }}
         run: |
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null 2>&1; then
             echo "::error::$TAG already exists. Release a new version, or delete the tag if the run that made it published nothing."
@@ -177,7 +275,14 @@ jobs:
       # is what keeps it to those crates: no dependency moves in a release.
       # The runner's own cargo does both — nothing is compiled here, so there
       # is no toolchain to pin to the flake's.
+      #
+      # **A preview bumps nothing**, which is the whole of why it carries the
+      # last release's number: what it builds is the tree as the branch reads
+      # it. Stamping a marker into the build without committing it was
+      # considered and left alone — more moving parts, and the compiled binary
+      # drops a pre-release suffix anyway.
       - name: Bump the workspace version
+        if: ${{ !inputs.preview }}
         run: |
           crate="${VERSION%%-*}"
           awk -v v="$crate" '
@@ -198,6 +303,7 @@ jobs:
       # disagreement this catches is the human-visible one — `verkstead
       # --version` is that crate's binary talking.
       - name: Cargo reads the version this release carries
+        if: ${{ !inputs.preview }}
         run: |
           want="${VERSION%%-*}"
           got=$(cargo pkgid -p verkstead-cli | sed 's/.*@//')
@@ -226,6 +332,7 @@ jobs:
       # pin to the flake's — and the answer read back out of the file
       # afterwards, which is what the step above does with `cargo pkgid`.
       - name: Bump the desktop app's version
+        if: ${{ !inputs.preview }}
         run: |
           node -e '
             const { readFileSync, writeFileSync } = require("node:fs");
@@ -263,6 +370,7 @@ jobs:
       # the retry the same release rather than a new one.
       - name: Land the bump on main
         id: bump
+        if: ${{ !inputs.preview }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email \
@@ -277,6 +385,25 @@ jobs:
           sha=$(git rev-parse HEAD)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Everything below is built from $sha."
+
+      # And the preview's half of it, which is the same output and none of the
+      # writing: the head of the branch that was checked out above, handed down
+      # as the commit the eight legs build. Read with `git rev-parse` rather
+      # than taken from `github.sha` so that it is the tree this job actually
+      # has, which is the same guarantee the step above gives a release.
+      #
+      # This is the last point at which a preview could write anything, and it
+      # is where the two modes stop differing: everything below is handed one
+      # commit and builds it.
+      - name: This build writes nothing
+        id: head
+        if: ${{ inputs.preview }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "A preview of $GITHUB_REF_NAME at $sha, carrying the version the branch reads:"
+          grep -m1 '^version = ' Cargo.toml
+          echo "Nothing is bumped, tagged, released or committed. Everything below is built from $sha and left on this run."
 
   # The viewer, built once. `rust-embed` reads `web/dist` at compile time, so
   # every build leg needs it on disk before cargo runs — but what vite writes
@@ -1453,7 +1580,16 @@ jobs:
       #
       # Repository secrets rather than an environment's, so that a throwaway
       # workflow on another branch can be handed the same certificate.
+      #
+      # **A preview is the case this is not about.** It publishes nothing, so
+      # there is no update for Squirrel.Mac to refuse and no download for
+      # Gatekeeper to meet; its app is signed ad-hoc deliberately, the pack is
+      # handed none of the five below, and this gate is one of exactly three
+      # steps in this leg a preview skips. The other two are the Developer ID
+      # half of the seal and Gatekeeper's own assessment; every functional
+      # assertion in between is run over the ad-hoc app unchanged.
       - name: The Developer ID certificate and the notary's key are in the secrets
+        if: ${{ !inputs.preview }}
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -1478,6 +1614,21 @@ jobs:
           done
           exit "$missing"
 
+      # **A preview is handed none of the five**, which is the whole of how its
+      # app comes out ad-hoc: `desktop/scripts/pack.mjs` reads an empty variable
+      # as an absent one, so with no `CSC_LINK` it signs ad-hoc and says so in
+      # its log, and with no key it does not notarize. Each one is emptied by
+      # its own expression rather than by one `if` over the step, because the
+      # other way round — `inputs.preview && '' || secrets.X` — hands back the
+      # secret on a preview: an empty string is falsy, so the `&&` falls
+      # through to the `||`. Hence the negation, with the empty string as the
+      # fallback that a false `&&` lands on.
+      #
+      # The two guards in the script below are the other half of it. Left
+      # ungated they would write an empty `.p12` and point `CSC_LINK` at it,
+      # which is a certificate electron-builder would try to import rather than
+      # the absence the pack reads as ad-hoc. On a release they are both true —
+      # the gate above has already refused a run missing any of the five.
       - name: Pack the app
         working-directory: desktop
         env:
@@ -1496,24 +1647,28 @@ jobs:
           # which matches the secret exactly, does not hide it. So the secret
           # arrives under a name of this step's, is decoded into the runner's
           # temp beside the `.p8`, and `CSC_LINK` names that file.
-          CERTIFICATE: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          CERTIFICATE: ${{ !inputs.preview && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ !inputs.preview && secrets.CSC_KEY_PASSWORD || '' }}
           # And the App Store Connect key electron-builder notarizes with, by
           # its own names — except the `.p8` itself, which it takes as a path
           # to a file rather than as the key. So the secret arrives under a
           # name of this step's and is written to the runner's temp, which the
           # runner empties after the job, and `APPLE_API_KEY` names that file.
-          NOTARY_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          NOTARY_KEY: ${{ !inputs.preview && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_KEY_ID: ${{ !inputs.preview && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ !inputs.preview && secrets.APPLE_API_ISSUER || '' }}
         run: |
-          CSC_LINK="$RUNNER_TEMP/certificate.p12"
-          printf '%s' "$CERTIFICATE" | base64 --decode > "$CSC_LINK"
-          export CSC_LINK
+          if [ -n "$CERTIFICATE" ]; then
+            CSC_LINK="$RUNNER_TEMP/certificate.p12"
+            printf '%s' "$CERTIFICATE" | base64 --decode > "$CSC_LINK"
+            export CSC_LINK
+          fi
 
-          APPLE_API_KEY="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
-          printf '%s\n' "$NOTARY_KEY" > "$APPLE_API_KEY"
-          export APPLE_API_KEY
+          if [ -n "$NOTARY_KEY" ]; then
+            APPLE_API_KEY="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
+            printf '%s\n' "$NOTARY_KEY" > "$APPLE_API_KEY"
+            export APPLE_API_KEY
+          fi
 
           chmod +x "$ARM64" "$X64"
           pnpm run pack "$ARM64" "$X64"
@@ -1597,6 +1752,15 @@ jobs:
       # and everything electron-builder knows to be in it, and the sidecar is an
       # extra resource that arrived from another job.
       #
+      # **A preview is asserted here too.** An ad-hoc seal verifies like any
+      # other, and the Mach-O an Apple silicon Mac refuses as "damaged" is one
+      # whose seal broke in the packing whatever identity made it — which is
+      # exactly what this reads. What a preview skips is the step below.
+      - name: The signature survived the packing
+        run: |
+          codesign --verify --strict --verbose=2 "$APP"
+          codesign --verify --strict "$APP/Contents/Resources/cli/verkstead"
+
       # **And that the seal is a Developer ID's, under the hardened runtime**,
       # over both again: notarization refuses anything less, Squirrel.Mac
       # refuses an ad-hoc update, and the sidecar is the binary every session
@@ -1604,11 +1768,14 @@ jobs:
       # ad-hoc is one Apple's notary sends back. `codesign -dv` prints an
       # `Authority=` line per certificate in the chain, the leaf's first, and
       # the runtime among its `flags=`; it prints them to standard error.
-      - name: The signature survived the packing
+      #
+      # Which is a question about an identity, and a preview was handed none on
+      # purpose: it is the second of the three steps in this leg a preview
+      # skips, and it would fail on the first `Authority=` line of an app it is
+      # meant to pass.
+      - name: And the seal is a Developer ID's, under the hardened runtime
+        if: ${{ !inputs.preview }}
         run: |
-          codesign --verify --strict --verbose=2 "$APP"
-          codesign --verify --strict "$APP/Contents/Resources/cli/verkstead"
-
           for signed in "$APP" "$APP/Contents/Resources/cli/verkstead"; do
             shown=$(codesign -dv --verbose=2 "$signed" 2>&1)
             printf '%s\n' "$shown" | grep -E '^(Authority|Identifier|TeamIdentifier|CodeDirectory)'
@@ -1640,7 +1807,14 @@ jobs:
       # of an app it accepts. A runner is online, so `spctl` could take the
       # ticket from Apple instead of from the bundle — which is why `stapler`
       # is asked as well: a Mac offline at first launch has only the staple.
+      #
+      # The third and last of the steps a preview skips, and the one whose
+      # absence a tester feels: nothing here has assessed what Gatekeeper will
+      # make of a preview's dmg, because the answer is that it refuses it —
+      # ad-hoc, unnotarized, and quarantined if a browser did the downloading.
+      # `docs/releasing.md` says how to fetch one so that it opens.
       - name: Gatekeeper accepts the app out of the dmg and out of the zip
+        if: ${{ !inputs.preview }}
         run: |
           rm -rf "$EXTRACTED"
           mkdir -p "$EXTRACTED"
@@ -3055,9 +3229,15 @@ jobs:
   # `releases/latest`, the flake's urls and every link anybody saves are keyed
   # by — so it is made at the last moment at which everything it names is known
   # to exist, and after it there is only the Release it was made for.
+  #
+  # **And a preview does not run it at all**, which is the definition of one.
+  # Everything it needs has run, so there is nothing to say about skipped
+  # dependencies here: the eight artifacts are on the run, and this is the job
+  # that would have turned them into a tag and a Release.
   publish:
     name: Publish
     needs: [prepare, build, desktop-linux, desktop-macos, desktop-windows]
+    if: ${{ !inputs.preview }}
     runs-on: ubuntu-24.04
     # The second of the three jobs that write. Pushing a tag and creating a
     # Release are both writes to the repository's contents, and it is granted
@@ -3269,9 +3449,15 @@ jobs:
   # It runs after `publish` rather than beside it because the assets it hashes
   # are the published ones — see the hashing step for why that distinction is
   # the point of the job.
+  #
+  # A preview skips it, as it skips `publish`: there is no Release for a
+  # manifest to describe. Said here as well as there rather than left to the
+  # `needs` — a skipped `publish` would skip this job anyway, and a job that
+  # states which runs it are not its own is one nobody has to work that out for.
   manifest:
     name: Manifest
     needs: publish
+    if: ${{ !inputs.preview }}
     runs-on: ubuntu-24.04
     # The third and last job that writes: the manifest is a commit on `main`.
     permissions:
