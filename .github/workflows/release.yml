@@ -27,15 +27,15 @@
 # with the same version finds the bump already made and carries on.
 #
 # And the same file, with the preview box ticked instead of a version typed, is
-# a **preview build**: everything above that builds, built from the head of the
-# branch the run was pointed at, with every leg's own assertions over what it
-# made — and nothing at all that writes. No checks, no version bump, no tag, no
-# Release, no manifest. What it leaves is the eight artifacts, on the run, for
-# somebody to download and install by hand. It is how a branch is tried as the
-# files a person actually installs, before anything is released; the jobs a
-# preview does not want sit behind conditions rather than in a second workflow
-# that would drift from this one. `docs/releasing.md` says what a downloaded
-# preview is, and what it is not.
+# a **preview build**: everything above that builds, built from the commit the
+# branch the run was pointed at was on, with every leg's own assertions over
+# what it made — and nothing at all that writes. No checks, no version bump,
+# no tag, no Release, no manifest. What it leaves is the eight artifacts, on
+# the run, for somebody to download and install by hand. It is how a branch is
+# tried as the files a person actually installs, before anything is released;
+# the jobs a preview does not want sit behind conditions rather than in a
+# second workflow that would drift from this one. `docs/releasing.md` says what
+# a downloaded preview is, and what it is not.
 #
 # Pinned throughout, as `ci.yml` is: actions to released versions, runners to
 # images rather than `-latest`, and Rust to the patch version the flake's
@@ -48,6 +48,13 @@ name: Release
 # preview bumps nothing, so every file it produces reports the last release's
 # version — this line is where the two are told apart, and the sha is whole
 # because what it is for is being pasted after `git show`.
+#
+# `github.sha` is the branch head as the button was pressed, and a preview is
+# checked out at that commit rather than at whatever the branch has reached by
+# the time the job starts — see `prepare`'s checkout. Named here and built
+# there, so the two cannot disagree: this line is the only place a preview's
+# commit is written down, and a run name pointing at a commit the run did not
+# build is the one way a preview misleads whoever downloaded it.
 #
 # Folded at one indentation rather than hanging the operators under the
 # condition: a more-indented line in a `>-` scalar keeps its newline, which
@@ -165,10 +172,10 @@ jobs:
   # tree that resembles it.
   #
   # **On a preview this job writes nothing**, and is still the job every leg
-  # takes its commit from: it checks out the ref the run was pointed at, skips
-  # the version's checks and both bumps and the push, and hands that branch's
-  # head down as `sha`. So nothing downstream has a word to say about which
-  # kind of run it is on.
+  # takes its commit from: it checks out the commit the run was dispatched
+  # against, skips the version's checks and both bumps and the push, and hands
+  # that commit down as `sha`. So nothing downstream has a word to say about
+  # which kind of run it is on.
   prepare:
     name: Prepare
     needs: tests
@@ -233,9 +240,17 @@ jobs:
       # A preview is the other way round: the branch the dispatch was pointed
       # at is the whole point of one, and it writes nothing anywhere for that
       # choice to be wrong about.
+      #
+      # **By sha rather than by branch, though**, which is the same commit a
+      # second later and a different one if anybody pushed in between.
+      # `run-name` has already said `github.sha` — the head as the button was
+      # pressed — and that line is the only record of which commit a preview's
+      # artifacts came from, so the build is pinned to the commit the name
+      # claims rather than the name left to describe whatever the branch has
+      # reached by now.
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.preview && github.ref || 'main' }}
+          ref: ${{ inputs.preview && github.sha || 'main' }}
 
       # Typed by a human at the moment they press the button, which is the one
       # input a release has and so the one thing about a run that can be a
@@ -399,10 +414,11 @@ jobs:
           echo "Everything below is built from $sha."
 
       # And the preview's half of it, which is the same output and none of the
-      # writing: the head of the branch that was checked out above, handed down
-      # as the commit the eight legs build. Read with `git rev-parse` rather
-      # than taken from `github.sha` so that it is the tree this job actually
-      # has, which is the same guarantee the step above gives a release.
+      # writing: the commit that was checked out above, handed down as the tree
+      # the eight legs build. Read with `git rev-parse` rather than repeated
+      # from `github.sha` so that it is what this job actually has — the same
+      # guarantee the step above gives a release, and the one that says the
+      # pinned checkout did what the run name claims.
       #
       # This is the last point at which a preview could write anything, and it
       # is where the two modes stop differing: everything below is handed one

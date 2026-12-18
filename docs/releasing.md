@@ -185,11 +185,11 @@ why both are exceptions and what makes them safe.
 
 The other way to start a run, and the one that writes nothing at all. Tick
 **preview** instead of typing a version, and the workflow builds everything the
-order above builds — from **the head of the branch the run is pointed at** —
-and leaves it as the run's own artifacts: no checks, no version bump, no tag,
-no Release, no manifest. It is for holding a branch in your hands as the files
-somebody actually installs, the three desktop apps and the five CLI binaries,
-before any of it is released.
+order above builds — from **the commit the branch the run is pointed at was on
+when you pressed the button** — and leaves it as the run's own artifacts: no
+checks, no version bump, no tag, no Release, no manifest. It is for holding a
+branch in your hands as the files somebody actually installs, the three desktop
+apps and the five CLI binaries, before any of it is released.
 
 In the Actions tab, **Release** → **Run workflow**, choose the branch, tick
 **preview**, and leave the version empty. Or from a terminal:
@@ -207,8 +207,8 @@ from behind the suite.
 Four parts of the order above are what a preview leaves out. **Tests** does not
 run: a preview ships nothing for a check to stand in front of, CI runs on every
 pull request already, and a branch worth previewing is often one whose checks
-are deliberately still red. **Prepare** checks out the dispatched ref rather
-than `main`, makes neither bump and pushes nothing. **Publish** and
+are deliberately still red. **Prepare** checks out that dispatched commit
+rather than `main`, makes neither bump and pushes nothing. **Publish** and
 **Manifest** do not run. The eight legs in between build and assert exactly as
 a release's do, bar the three steps of the Mac's leg below.
 
