@@ -205,6 +205,26 @@ pub async fn newest_agent(
     Ok(row.map(|(word,)| super::AgentType::read(&word)))
 }
 
+/// The Timeline Event the Conversation's newest session printed into, which is
+/// what says whether a particular one is still the last to have run. `None` where
+/// none ever has.
+pub async fn newest_session(pool: &sqlx::SqlitePool, conversation_id: i64) -> Result<Option<i64>> {
+    let (newest,): (Option<i64>,) = sqlx::query_as(
+        "SELECT MAX(a.event_id)
+         FROM session_agents a
+         JOIN timeline_events e ON e.id = a.event_id
+         WHERE e.conversation_id = ?",
+    )
+    .bind(conversation_id)
+    .fetch_one(pool)
+    .await
+    .with_context(|| {
+        format!("reading which session of Conversation {conversation_id} is the newest")
+    })?;
+
+    Ok(newest)
+}
+
 /// One row of the join below: the Event, the Profile's name, the model, the
 /// word the agent was written down as, and the release it was on — every one
 /// of them nullable but the Event, each for a reason [`RanUnder`]'s own fields

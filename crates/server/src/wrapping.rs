@@ -1026,6 +1026,11 @@ pub(crate) struct WrapUps {
 struct WrapUpsHeld {
     running: std::collections::HashMap<i64, usize>,
     given_up: std::collections::HashMap<i64, GaveUp>,
+
+    /// The batch session the kernel last killed on each, until a launch or a
+    /// look at what was left behind has asked after it: see
+    /// [`crate::responding::killed`].
+    killed: std::collections::HashMap<i64, crate::responding::Killed>,
 }
 
 /// Counts a running wrap-up for as long as it is held.
@@ -1071,6 +1076,27 @@ impl WrapUps {
     /// Whether a stop is held for `conversation_id`'s wrap-up to answer.
     pub(crate) fn given_up(&self, conversation_id: i64) -> bool {
         self.lock().given_up.contains_key(&conversation_id)
+    }
+
+    /// Keep the batch session the kernel killed on `conversation_id`, for the
+    /// wrap-up that carries on from it.
+    pub(crate) fn batch_killed(&self, conversation_id: i64, killed: crate::responding::Killed) {
+        self.lock().killed.insert(conversation_id, killed);
+    }
+
+    /// Take the one kept for `conversation_id`, which the asking spends.
+    pub(crate) fn killed_batch(&self, conversation_id: i64) -> Option<crate::responding::Killed> {
+        self.lock().killed.remove(&conversation_id)
+    }
+
+    /// Whether the Question Sets of the one kept for `conversation_id` are to be
+    /// left standing for the launch that carries it on: once and no more, so that
+    /// a round which launched nothing leaves the next to close them.
+    pub(crate) fn leaves_standing(&self, conversation_id: i64) -> bool {
+        self.lock()
+            .killed
+            .get_mut(&conversation_id)
+            .is_some_and(|killed| !std::mem::replace(&mut killed.looked, true))
     }
 
     /// Woken the next time a stop is handed over.

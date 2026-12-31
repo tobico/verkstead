@@ -17358,6 +17358,296 @@ async fn a_batch_of_comments_is_proposed_about_and_then_fixed_in_the_same_sessio
     );
 }
 
+/// A backlog whose batch sessions run out of memory: the first writes its prompt
+/// down and waits at `gate` to be killed. The one carried on from it says what it
+/// was primed with, waits at `carried` and lands a fix, and any other batch
+/// session writes its prompt down and does nothing.
+fn a_backlog_then_a_batch_that_runs_out_at(
+    reviews: &Path,
+    batches: &Path,
+    gate: &Path,
+    carried: &Path,
+) -> String {
+    format!(
+        r#"
+{CLAUDES_LOG}
+if [ "$3" = --resume ]; then
+    printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Taking the comments up."}}]}}}}' >> "$log"
+    printf 'carried on\r\n'
+    printf 'ceiling=%s\r\n' "$(printf '%s' "$2" | grep -c 'memory ceiling of 8 GB')"
+    printf 'answers=%s\r\n' "$(printf '%s' "$2" | grep -c 'verkstead answers')"
+    while [ ! -f {carried} ]; do sleep 0.05; done
+    printf 'a fix\n' >> fixes.md
+    git add -A
+    git commit --quiet -m 'fix: rename the window field'
+    : > /tmp/verkstead/done
+    sleep 300
+fi
+case "$2" in
+*reviewing/SKILL.md*)
+    printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {reviews}
+{REVIEW_AND_FIND_NOTHING}
+    ;;
+*responding/SKILL.md*)
+    printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Reading what was said."}}]}}}}' > "$log"
+    printf 'model=%s\n%s\n=====\n' "$1" "$2" >> {batches}
+    printf 'reading what was said\r\n'
+    if [ ! -f {gate} ]; then
+        while [ ! -f {gate} ]; do sleep 0.05; done
+        exit 1
+    fi
+    : > /tmp/verkstead/done
+    sleep 300
+    ;;
+*)
+{A_BACKLOG_OF_ONE}
+    ;;
+esac
+"#,
+        reviews = quoted(reviews),
+        batches = quoted(batches),
+        gate = quoted(gate),
+        carried = quoted(carried),
+    )
+}
+
+/// The batch session, once it is reading and all three comments are marked
+/// addressed for it — a moment after it is there, being marked once it is.
+async fn reading_all_three(fixture: &Grilling) -> i64 {
+    let reading = outputs(&fixture.view().await)
+        .last()
+        .expect("the batch session is on the Timeline")
+        .id;
+    fixture.printed(reading, "reading what was said").await;
+
+    let deadline = Instant::now() + *PATIENCE;
+    while addressed(fixture).await.len() < 3 {
+        assert!(
+            Instant::now() < deadline,
+            "the three comments were never marked addressed",
+        );
+        pause(Duration::from_millis(25)).await;
+    }
+
+    reading
+}
+
+/// The session that took up what the one printing into `killed` was answering.
+async fn taken_up_after(fixture: &Grilling, killed: i64) -> i64 {
+    let deadline = Instant::now() + *PATIENCE;
+
+    loop {
+        let view = fixture.view().await;
+
+        if let Some(output) = outputs(&view)
+            .into_iter()
+            .find(|output| output.id > killed && output.lines > 0)
+        {
+            return output.id;
+        }
+
+        assert!(
+            Instant::now() < deadline,
+            "nobody took up what the killed session was answering, with the comments \
+             settled: {}, and said: {:?}",
+            comments_settled(fixture).await,
+            notices(&view),
+        );
+        pause(Duration::from_millis(50)).await;
+    }
+}
+
+/// **A batch session killed for its memory takes nobody's comments with it**
+/// (ADR-0032): it is carried on over the very comments it was reading.
+///
+/// They are written down as addressed as the session is dispatched, and the kill
+/// carries the Conversation on in a wrap-up of its own, which reads that record.
+/// Left standing, it says somebody saw to what was said when nobody did, and the
+/// wrap-up settles the comments and reaches Done over them.
+///
+/// And each is answered the once: one session takes them up, and nothing is
+/// dispatched about them after it.
+#[tokio::test]
+async fn a_batch_session_killed_for_its_memory_is_carried_on_over_the_same_comments() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let batches = spill.path().join("batch-prompts");
+    let gate = spill.path().join("gone");
+    let carried = spill.path().join("carried");
+
+    let gh = gh_about_once(checks_unanswerable(), &reviews, THREE_COMMENTS, "");
+
+    let fixture = grilling_spilling(
+        spill,
+        &a_backlog_then_a_batch_that_runs_out_at(&reviews, &batches, &gate, &carried),
+        gh,
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+    until_asking(&fixture, &batches).await;
+
+    let killed = reading_all_three(&fixture).await;
+
+    ran_out_of_memory(&fixture.database, killed).await;
+    std::fs::write(&gate, "").unwrap();
+
+    let after = taken_up_after(&fixture, killed).await;
+
+    fixture.printed(after, "ceiling=1").await;
+    assert!(
+        !comments_settled(&fixture).await,
+        "and nothing settles what it has not answered yet",
+    );
+
+    std::fs::write(&carried, "").unwrap();
+    fixture.until(|view| (fixes(view) == 1).then_some(())).await;
+
+    let deadline = Instant::now() + *PATIENCE;
+    while !comments_settled(&fixture).await {
+        assert!(
+            Instant::now() < deadline,
+            "the comments were answered and never settled",
+        );
+        pause(Duration::from_millis(25)).await;
+    }
+
+    // Several polls, in which a second session about them would be dispatched.
+    pause(paced(Duration::from_secs(1))).await;
+
+    let view = fixture.view().await;
+    assert_eq!(
+        outputs(&view)
+            .iter()
+            .filter(|output| output.id >= killed)
+            .count(),
+        2,
+        "the killed session and the one carried on from it, and no more",
+    );
+    assert_eq!(
+        prompts(&std::fs::read_to_string(&batches).unwrap()).len(),
+        1,
+        "with nothing dispatched afresh about what was said",
+    );
+}
+
+/// And one killed idling on what it asked comes back to its own questions, which
+/// stand for the human across it rather than going off and stopping the run.
+#[tokio::test]
+async fn a_batch_session_killed_for_its_memory_on_its_ask_is_carried_on_with_it_open() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let batches = spill.path().join("batch-prompts");
+    let gate = spill.path().join("gone");
+    let carried = spill.path().join("carried");
+
+    let gh = gh_about_once(checks_unanswerable(), &reviews, THREE_COMMENTS, "");
+
+    let fixture = grilling_spilling(
+        spill,
+        &a_backlog_then_a_batch_that_runs_out_at(&reviews, &batches, &gate, &carried),
+        gh,
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+    until_asking(&fixture, &batches).await;
+    let killed = reading_all_three(&fixture).await;
+    let set = fixture.ask(ANSWERING_THE_COMMENTS).await;
+
+    ran_out_of_memory(&fixture.database, killed).await;
+    std::fs::write(&gate, "").unwrap();
+
+    let after = taken_up_after(&fixture, killed).await;
+    fixture.printed(after, "answers=1").await;
+
+    // Several polls, in which a Set nobody was behind would be closed.
+    pause(paced(Duration::from_secs(1))).await;
+
+    let view = fixture.view().await;
+    let standing = sets(&view)
+        .into_iter()
+        .find(|asked| asked.set_id == set)
+        .expect("the Set the killed session asked is on the Timeline")
+        .standing
+        .clone();
+
+    assert!(
+        matches!(standing, verkstead_render::Standing::Waiting(_)),
+        "the questions are still the human's to answer: {standing:?}",
+    );
+
+    let pool = open_database(&fixture.database).await.unwrap();
+    let stopped = verkstead_store::stopped(&pool, fixture.id).await.unwrap();
+    pool.close().await;
+    assert!(
+        stopped.is_none(),
+        "and the run has not stopped: {stopped:?}"
+    );
+}
+
+/// And where somebody has said something more since, what starts is a batch of
+/// its own about all of it: the killed session resumed would never be told of the
+/// new comment, and nobody else would answer it.
+#[tokio::test]
+async fn a_comment_left_as_a_batch_session_is_killed_is_answered_with_the_rest() {
+    let spill = tempfile::tempdir().unwrap();
+    let reviews = spill.path().join("review-prompts");
+    let batches = spill.path().join("batch-prompts");
+    let gate = spill.path().join("gone");
+    let carried = spill.path().join("carried");
+
+    // The fourth is there from the moment the killed session goes.
+    let (reviewed, gone) = (reviews.clone(), gate.clone());
+    let gh = answering(move |asked| match asked.asking {
+        Asking::Checks => checks_unanswerable().said(),
+        Asking::Comments => Said::About(PullRequest {
+            comments: match (reviewed.exists(), gone.exists()) {
+                (false, _) => Vec::new(),
+                (true, false) => entries_of(THREE_COMMENTS),
+                (true, true) => entries_of(&format!(
+                    "{THREE_COMMENTS},\n{}",
+                    r#"{"id":"IC_4","author":{"login":"tobico"},"body":"One more thing.","createdAt":"2026-08-21T09:01:00Z"}"#,
+                )),
+            },
+            ..the_pull_request()
+        }),
+        _ => usually(asked),
+    });
+
+    let fixture = grilling_spilling(
+        spill,
+        &a_backlog_then_a_batch_that_runs_out_at(&reviews, &batches, &gate, &carried),
+        gh,
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+    until_asking(&fixture, &batches).await;
+    let killed = reading_all_three(&fixture).await;
+
+    ran_out_of_memory(&fixture.database, killed).await;
+    std::fs::write(&gate, "").unwrap();
+
+    taken_up_after(&fixture, killed).await;
+    until_written_saying(&batches, "One more thing.").await;
+
+    let deadline = Instant::now() + *PATIENCE;
+    while !comments_settled(&fixture).await {
+        assert!(Instant::now() < deadline, "what was said never settled");
+        pause(Duration::from_millis(25)).await;
+    }
+
+    let told = std::fs::read_to_string(&batches).unwrap();
+    let told = prompts(&told);
+    assert_eq!(told.len(), 2, "one fresh session about all four: {told:?}");
+    assert!(
+        told[1].contains("Rename the window field.") && told[1].contains("One more thing."),
+        "the killed one's comments and the new one: {}",
+        told[1],
+    );
+}
+
 /// A batch with nothing in it worth doing asks nothing at all.
 ///
 /// A question the commits since have answered, or somebody saying this reads

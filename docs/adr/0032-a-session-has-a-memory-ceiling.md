@@ -171,6 +171,16 @@ turned down.
   that fixing had been tried twice, which was not what had happened. What stops a
   run of kills is the count above, in the words that say so.
 
+- **A wrap-up's batch session is carried on over the comments it was answering**
+  (*refined 2026-12-31*). They are written down as addressed as the session is
+  dispatched, so a kill that left them written down lost them: the wrap-up that
+  carried on found nothing unanswered and settled over what nobody had seen to.
+  They go back to being unread before the Conversation is carried on, the third
+  kill's stop included. The batch dispatched about them next is the killed
+  session resumed, with any Question Set it was idling on still open, and a
+  fresh one where something more has been said since: a resumed session is sent
+  the note rather than the comments, and would never hear of the new one.
+
 - **The ceiling is the device's own, and read at every spawn.** A key in
   `config.yaml`, read where each session is launched the way the build cache's
   size is, so a figure changed from a phone applies to the next session with

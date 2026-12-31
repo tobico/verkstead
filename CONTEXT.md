@@ -1424,6 +1424,10 @@ Every other carry-on is told nothing about why it stopped, and this one is told
 because what it is mid-turn in is the thing that killed it — told, it narrows
 the work or says it cannot be done here; not told, it runs the same thing again,
 which is what the loop this answers was made of.
+**A batch session's comments go back to being unread as it is killed**, being
+written down as addressed from the moment it was dispatched: the killed session
+is resumed over the same ones, and a fresh batch answers them where something
+more has been said since.
 **And three in a row stop the Conversation for the human instead.** Consecutive
 kills are counted against the Conversation: the first two carry on, and the
 third is **Stopped** with **Verkstead** as who stopped it, so it carries the

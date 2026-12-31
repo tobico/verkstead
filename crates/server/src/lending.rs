@@ -97,6 +97,10 @@ pub(crate) struct Lent {
     /// last asked after, and when that was — see [`Lent::head_of`].
     heads: HashMap<(i64, i64), (std::time::Instant, Option<String>)>,
 
+    /// The newest session launched here, where that is a batch session — see
+    /// [`crate::responding::Dispatched`].
+    batch: Option<crate::responding::Dispatched>,
+
     /// Whether the newest session launched here was building — see
     /// [`Lent::building`] — so that what it asked and left standing is
     /// answered into the next session's prompt rather than closed by a stop.
@@ -262,6 +266,7 @@ impl Lent {
             writing: None,
             counted: Vec::new(),
             heads: HashMap::new(),
+            batch: None,
             folding: false,
             brought: Brought::Settle,
             waiting: Vec::new(),
@@ -667,16 +672,21 @@ impl Lent {
             };
         }
 
-        // The go a killed session was counted as is given back first, the
-        // carry-on starting a wrap-up that reads the count.
+        // What a killed session was counted as is given back first, and what one
+        // was answering goes back to being unread, the carry-on starting a
+        // wrap-up that reads both.
         if let Some(event_id) = event_id
             && self.writing == Some(event_id)
-            && !self.counted.is_empty()
+            && (!self.counted.is_empty() || self.batch.is_some())
             && crate::memory_kills::passed(&state.pool, conversation_id, event_id)
                 .await
                 .is_some()
         {
             crate::fixes::given_back(state, conversation_id, &self.counted).await;
+
+            if let Some(batch) = &self.batch {
+                crate::responding::killed(state, conversation_id, batch).await;
+            }
         }
 
         if let Some(event_id) = event_id
@@ -1070,6 +1080,18 @@ impl host::Host for Lent {
             self.stranded = picked.stranded;
         }
 
+        // And a batch session the kernel killed, for the same reason and as
+        // late: carried on where this launch is about the very same comments.
+        let batch = (skill == crate::responding::RESPONDING).then(|| prompt.clone());
+
+        if let Some(told) = &batch {
+            let picked =
+                crate::responding::standing_for_a_launch(&state, conversation_id, told).await;
+
+            self.held = picked.held;
+            self.stranded = picked.stranded;
+        }
+
         // Read back every time rather than held: where an agent is about to be
         // let loose is the one thing that must not be guessed at.
         let conversation = match store::load_conversation(&state.pool, conversation_id).await {
@@ -1275,6 +1297,11 @@ impl host::Host for Lent {
 
                 self.folding = building.is_some();
                 self.counted.clear();
+                self.batch = batch.map(|told| crate::responding::Dispatched {
+                    event_id: session.event_id,
+                    told,
+                    marked: Vec::new(),
+                });
 
                 let held = matches!(self.turn, Turn::Try).then_some(turn).flatten();
 
@@ -1929,7 +1956,7 @@ impl host::Host for Lent {
             Err(why) => return Ok(Err(why)),
         };
 
-        Ok(store::record_addressed_comments(
+        let marked = store::record_addressed_comments(
             &self.state.pool,
             conversation_id,
             repo.id,
@@ -1939,7 +1966,15 @@ impl host::Host for Lent {
         .map_err(|error| {
             tracing::error!(error = ?error, conversation_id, repo = repo.name, "marking comments addressed failed");
             "The comments couldn't be marked addressed.".to_owned()
-        }))
+        });
+
+        if marked.is_ok()
+            && let Some(batch) = &mut self.batch
+        {
+            batch.marked.push((repo.id, comments));
+        }
+
+        Ok(marked)
     }
 
     async fn pushed_head(
