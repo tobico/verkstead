@@ -161,6 +161,16 @@ turned down.
   down** for what it costs where it is wrong: an account spent overnight on one
   command, with a Timeline full of Notices nobody was woken for.
 
+- **A wrap-up's fix session is the same** (*refined 2026-12-31*). One killed over a
+  failing check or a conflict is carried on and told the ceiling like any other,
+  where the next launch is about the same feedback, and the wrap-up that
+  dispatched it ends as its replacement starts, so there is never a second one
+  beside it. **And the kill is not counted as a go at the check**: a fix that was
+  written and never pushed because its test suite took the box is no evidence
+  that the check can't be fixed, and counted as one it stopped the run saying
+  that fixing had been tried twice, which was not what had happened. What stops a
+  run of kills is the count above, in the words that say so.
+
 - **The ceiling is the device's own, and read at every spawn.** A key in
   `config.yaml`, read where each session is launched the way the build cache's
   size is, so a figure changed from a phone applies to the next session with

@@ -31,11 +31,11 @@ use verkstead_store::{
     create_profile, end_session, fill_target, leave_memo, lock_set, lock_set_saying, nothing_else,
     open_database, open_pending_steer, permit_device, pick_direction, record_addressed_comments,
     record_backlog, record_check_rollup, record_commit, record_conflict_fix_attempt,
-    record_delivery, record_fix_attempt, record_merging, record_pull_request, record_share,
-    record_share_comment, record_standing, register_repo, save_brief, save_pending_steer,
-    set_grilling_pairing, set_process, set_target, settle_wrap_up, skip_review, stamp_unseen,
-    start_capture, start_conversation, start_in, stop, submit_response, suggest_preview, tell,
-    transition, trim_conversation, unarchive_conversation,
+    record_delivery, record_fix_attempt, record_fix_session, record_merging, record_pull_request,
+    record_share, record_share_comment, record_standing, register_repo, save_brief,
+    save_pending_steer, set_grilling_pairing, set_process, set_target, settle_wrap_up, skip_review,
+    stamp_unseen, start_capture, start_conversation, start_in, stop, submit_response,
+    suggest_preview, tell, transition, trim_conversation, unarchive_conversation,
 };
 
 /// The device every Conversation started here is ranked by, named the way a
@@ -503,10 +503,13 @@ pub async fn owning(pool: &SqlitePool, branch: &str) -> Worked {
         .await
         .unwrap();
     settle_wrap_up(pool, id, WaitingOn::Review).await.unwrap();
-    record_fix_attempt(pool, id, repo, 41, "build")
+    record_fix_attempt(pool, id, repo, 41, "build", None)
         .await
         .unwrap();
     record_conflict_fix_attempt(pool, id, repo).await.unwrap();
+    record_fix_session(pool, event, repo, "a digest of its prompt")
+        .await
+        .unwrap();
     record_addressed_comments(pool, id, repo, &["IC_kwDO".to_owned()])
         .await
         .unwrap();

@@ -403,6 +403,11 @@ const CARRIED: &[Carried] = &[
         found: Found::ByEvent,
         ids: &[("event_id", Holds::Event)],
     },
+    Carried {
+        table: "fix_sessions",
+        found: Found::ByEvent,
+        ids: &[("event_id", Holds::Event), ("repo_id", Holds::Repo)],
+    },
     // The summary a commit card is drawn from, and the companion rows a Steer
     // asked for — both keyed by the Event rather than by the Conversation.
     Carried {

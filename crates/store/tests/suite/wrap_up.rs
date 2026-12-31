@@ -12,11 +12,12 @@ use std::path::Path;
 use sqlx::SqlitePool;
 use verkstead_store::{
     Ask, Event, Finished, Locking, Recorded, Settlements, State, Steer, Steering, Submission,
-    WAITED_ON, WaitingOn, addressed_comments, ask, batch_over, finish_wrap_up, fix_attempts,
-    forget_addressed_comments, forget_every_addressed_comment, forget_fix_attempts,
-    implement_again, last_batch_proposal, last_proposal, load_conversation, load_response,
-    lock_set, most_fix_attempts, open_database, pick_direction, pull_requests,
-    record_addressed_comments, record_another_pull_request, record_fix_attempt,
+    WAITED_ON, WaitingOn, addressed_comments, ask, batch_over, conflict_fix_attempts,
+    finish_wrap_up, fix_attempts, forget_addressed_comments, forget_every_addressed_comment,
+    forget_fix_attempts, give_back_conflict_fix_attempt, give_back_fix_attempt, implement_again,
+    last_batch_proposal, last_proposal, load_conversation, load_response, lock_set,
+    most_fix_attempts, open_database, pick_direction, pull_requests, record_addressed_comments,
+    record_another_pull_request, record_conflict_fix_attempt, record_fix_attempt,
     record_pull_request, register_repo, review_over, save_brief, settle_wrap_up,
     start_conversation, start_in, steer_conversation, submit_response, timeline, unsettle_wrap_up,
     wrap_up_settled,
@@ -485,30 +486,111 @@ async fn fix_attempts_are_counted_against_the_check_rather_than_the_conversation
     let repo = own(&pool, id).await;
 
     assert_eq!(
-        fix_attempts(&pool, id, repo, OWN, "Rust").await.unwrap(),
+        fix_attempts(&pool, id, repo, OWN, "Rust", None)
+            .await
+            .unwrap(),
         0,
         "nothing has been tried about a check that has only just gone red",
     );
 
     assert_eq!(
-        record_fix_attempt(&pool, id, repo, OWN, "Rust")
+        record_fix_attempt(&pool, id, repo, OWN, "Rust", None)
             .await
             .unwrap(),
         1,
     );
     assert_eq!(
-        record_fix_attempt(&pool, id, repo, OWN, "Rust")
+        record_fix_attempt(&pool, id, repo, OWN, "Rust", None)
             .await
             .unwrap(),
         2,
     );
 
-    assert_eq!(fix_attempts(&pool, id, repo, OWN, "Rust").await.unwrap(), 2);
     assert_eq!(
-        fix_attempts(&pool, id, repo, OWN, "Viewer").await.unwrap(),
+        fix_attempts(&pool, id, repo, OWN, "Rust", None)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        fix_attempts(&pool, id, repo, OWN, "Viewer", None)
+            .await
+            .unwrap(),
         0,
         "and the job beside it has spent nothing",
     );
+}
+
+/// What is counted is the sessions in a row that pushed nothing, so a branch that
+/// has moved since the last of them starts the count again. A head nobody could
+/// read concludes nothing, and the count stands.
+#[tokio::test]
+async fn fix_attempts_start_again_once_the_branch_has_moved() {
+    let (_dir, pool) = fresh_pool().await;
+    let id = wrapping(&pool).await;
+    let repo = own(&pool, id).await;
+
+    for (head, counted) in [
+        (Some("aaa"), 1),
+        (Some("aaa"), 2),
+        (None, 3),
+        (Some("bbb"), 1),
+        (Some("bbb"), 2),
+    ] {
+        assert_eq!(
+            record_fix_attempt(&pool, id, repo, OWN, "Rust", head)
+                .await
+                .unwrap(),
+            counted,
+            "counted at {head:?}",
+        );
+    }
+
+    for (head, spent) in [(Some("bbb"), 2), (None, 2), (Some("ccc"), 0)] {
+        assert_eq!(
+            fix_attempts(&pool, id, repo, OWN, "Rust", head)
+                .await
+                .unwrap(),
+            spent,
+            "read at {head:?}",
+        );
+        assert_eq!(
+            most_fix_attempts(&pool, id, repo, OWN, head).await.unwrap(),
+            spent,
+            "and the most of them at {head:?}",
+        );
+    }
+}
+
+/// A go given back is one the check has in hand again, and there is never less
+/// than nothing spent.
+#[tokio::test]
+async fn a_go_given_back_is_not_counted() {
+    let (_dir, pool) = fresh_pool().await;
+    let id = wrapping(&pool).await;
+    let repo = own(&pool, id).await;
+
+    record_fix_attempt(&pool, id, repo, OWN, "Rust", None)
+        .await
+        .unwrap();
+    record_conflict_fix_attempt(&pool, id, repo).await.unwrap();
+
+    for _ in 0..2 {
+        give_back_fix_attempt(&pool, id, repo, OWN, "Rust")
+            .await
+            .unwrap();
+        give_back_conflict_fix_attempt(&pool, id, repo)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            fix_attempts(&pool, id, repo, OWN, "Rust", None)
+                .await
+                .unwrap(),
+            0,
+        );
+        assert_eq!(conflict_fix_attempts(&pool, id, repo).await.unwrap(), 0);
+    }
 }
 
 /// And per pull request beside that: the same check name red on two of a
@@ -522,20 +604,20 @@ async fn fix_attempts_are_counted_against_the_pull_request_the_check_is_red_on()
     let beside = beside(&pool, id).await;
 
     assert_eq!(
-        record_fix_attempt(&pool, id, own, OWN, "Rust")
+        record_fix_attempt(&pool, id, own, OWN, "Rust", None)
             .await
             .unwrap(),
         1
     );
     assert_eq!(
-        record_fix_attempt(&pool, id, own, OWN, "Rust")
+        record_fix_attempt(&pool, id, own, OWN, "Rust", None)
             .await
             .unwrap(),
         2
     );
 
     assert_eq!(
-        fix_attempts(&pool, id, beside, BESIDE, "Rust")
+        fix_attempts(&pool, id, beside, BESIDE, "Rust", None)
             .await
             .unwrap(),
         0,
@@ -543,14 +625,16 @@ async fn fix_attempts_are_counted_against_the_pull_request_the_check_is_red_on()
     );
 
     assert_eq!(
-        record_fix_attempt(&pool, id, beside, BESIDE, "Rust")
+        record_fix_attempt(&pool, id, beside, BESIDE, "Rust", None)
             .await
             .unwrap(),
         1,
         "and it counts from the first of its own two",
     );
     assert_eq!(
-        fix_attempts(&pool, id, own, OWN, "Rust").await.unwrap(),
+        fix_attempts(&pool, id, own, OWN, "Rust", None)
+            .await
+            .unwrap(),
         2,
         "while what the other pull request has spent is left where it was",
     );
@@ -570,7 +654,7 @@ async fn what_a_check_has_already_been_given_survives_a_restart() {
 
         let repo = own(&pool, id).await;
 
-        record_fix_attempt(&pool, id, repo, OWN, "Rust")
+        record_fix_attempt(&pool, id, repo, OWN, "Rust", None)
             .await
             .unwrap();
         settle_wrap_up(
@@ -592,7 +676,7 @@ async fn what_a_check_has_already_been_given_survives_a_restart() {
     let repo = own(&restarted, id).await;
 
     assert_eq!(
-        fix_attempts(&restarted, id, repo, OWN, "Rust")
+        fix_attempts(&restarted, id, repo, OWN, "Rust", None)
             .await
             .unwrap(),
         1,
@@ -617,28 +701,35 @@ async fn resuming_gives_every_check_its_attempts_back() {
     let own = own(&pool, id).await;
     let beside = beside(&pool, id).await;
 
-    record_fix_attempt(&pool, id, own, OWN, "Rust")
+    record_fix_attempt(&pool, id, own, OWN, "Rust", None)
         .await
         .unwrap();
-    record_fix_attempt(&pool, id, own, OWN, "Rust")
+    record_fix_attempt(&pool, id, own, OWN, "Rust", None)
         .await
         .unwrap();
-    record_fix_attempt(&pool, id, own, OWN, "Viewer")
+    record_fix_attempt(&pool, id, own, OWN, "Viewer", None)
         .await
         .unwrap();
-    record_fix_attempt(&pool, id, beside, BESIDE, "Rust")
+    record_fix_attempt(&pool, id, beside, BESIDE, "Rust", None)
         .await
         .unwrap();
 
     forget_fix_attempts(&pool, id).await.unwrap();
 
-    assert_eq!(fix_attempts(&pool, id, own, OWN, "Rust").await.unwrap(), 0);
     assert_eq!(
-        fix_attempts(&pool, id, own, OWN, "Viewer").await.unwrap(),
+        fix_attempts(&pool, id, own, OWN, "Rust", None)
+            .await
+            .unwrap(),
         0
     );
     assert_eq!(
-        fix_attempts(&pool, id, beside, BESIDE, "Rust")
+        fix_attempts(&pool, id, own, OWN, "Viewer", None)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        fix_attempts(&pool, id, beside, BESIDE, "Rust", None)
             .await
             .unwrap(),
         0,
@@ -829,7 +920,7 @@ async fn a_second_round_forgets_what_the_round_before_it_settled() {
     for waiting_on in waiting_on(&pool, id).await {
         settle_wrap_up(&pool, id, waiting_on).await.unwrap();
     }
-    record_fix_attempt(&pool, id, own(&pool, id).await, OWN, "build")
+    record_fix_attempt(&pool, id, own(&pool, id).await, OWN, "build", None)
         .await
         .unwrap();
     record_addressed_comments(&pool, id, own(&pool, id).await, &["IC_1".to_owned()])
@@ -878,7 +969,7 @@ async fn a_second_round_forgets_what_the_round_before_it_settled() {
         "the new round waits on all of it again"
     );
     assert_eq!(
-        fix_attempts(&pool, id, own(&pool, id).await, OWN, "build")
+        fix_attempts(&pool, id, own(&pool, id).await, OWN, "build", None)
             .await
             .unwrap(),
         0,
@@ -1132,13 +1223,13 @@ async fn one_check_name_red_across_a_stack_has_two_goes_on_each_pull_request() {
     let above = ABOVE[0];
 
     assert_eq!(
-        record_fix_attempt(&pool, id, repo_id, OWN, "Rust")
+        record_fix_attempt(&pool, id, repo_id, OWN, "Rust", None)
             .await
             .unwrap(),
         1,
     );
     assert_eq!(
-        record_fix_attempt(&pool, id, repo_id, OWN, "Rust")
+        record_fix_attempt(&pool, id, repo_id, OWN, "Rust", None)
             .await
             .unwrap(),
         2,
@@ -1146,14 +1237,14 @@ async fn one_check_name_red_across_a_stack_has_two_goes_on_each_pull_request() {
     );
 
     assert_eq!(
-        fix_attempts(&pool, id, repo_id, above, "Rust")
+        fix_attempts(&pool, id, repo_id, above, "Rust", None)
             .await
             .unwrap(),
         0,
         "and `Rust` on the branch above it has had nothing tried about it",
     );
     assert_eq!(
-        record_fix_attempt(&pool, id, repo_id, above, "Rust")
+        record_fix_attempt(&pool, id, repo_id, above, "Rust", None)
             .await
             .unwrap(),
         1,
@@ -1161,12 +1252,16 @@ async fn one_check_name_red_across_a_stack_has_two_goes_on_each_pull_request() {
     );
 
     assert_eq!(
-        most_fix_attempts(&pool, id, repo_id, OWN).await.unwrap(),
+        most_fix_attempts(&pool, id, repo_id, OWN, None)
+            .await
+            .unwrap(),
         2,
         "what the bottom has spent is where it was left",
     );
     assert_eq!(
-        most_fix_attempts(&pool, id, repo_id, above).await.unwrap(),
+        most_fix_attempts(&pool, id, repo_id, above, None)
+            .await
+            .unwrap(),
         1,
         "and the one above it has a go still coming, which is what keeps the run \
          from being stopped over it",

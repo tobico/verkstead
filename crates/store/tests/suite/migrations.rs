@@ -1726,7 +1726,9 @@ async fn every_fix_session_counted_before_this_was_the_conversations_own_reposit
         .unwrap();
 
     assert_eq!(
-        fix_attempts(&pool, id, repo, 41, "Rust").await.unwrap(),
+        fix_attempts(&pool, id, repo, 41, "Rust", None)
+            .await
+            .unwrap(),
         1,
         "the go it has already had is still spent",
     );
@@ -1738,12 +1740,14 @@ async fn every_fix_session_counted_before_this_was_the_conversations_own_reposit
         .id;
 
     assert_eq!(
-        fix_attempts(&pool, id, beside, 7, "Rust").await.unwrap(),
+        fix_attempts(&pool, id, beside, 7, "Rust", None)
+            .await
+            .unwrap(),
         0,
         "and the same check name on another pull request starts from its own two",
     );
     assert_eq!(
-        record_fix_attempt(&pool, id, beside, 7, "Rust")
+        record_fix_attempt(&pool, id, beside, 7, "Rust", None)
             .await
             .unwrap(),
         1,
@@ -1828,7 +1832,9 @@ async fn every_settled_suite_of_before_is_the_conversations_own_pull_requests() 
         .unwrap();
 
     assert_eq!(
-        fix_attempts(&pool, id, repo, 41, "Rust").await.unwrap(),
+        fix_attempts(&pool, id, repo, 41, "Rust", None)
+            .await
+            .unwrap(),
         1,
         "what a check had been given is where the first run left it",
     );
@@ -2045,12 +2051,16 @@ async fn a_wrap_up_of_before_is_still_waiting_on_what_it_was() {
     );
 
     assert_eq!(
-        fix_attempts(&pool, id, repo, 41, "Rust").await.unwrap(),
+        fix_attempts(&pool, id, repo, 41, "Rust", None)
+            .await
+            .unwrap(),
         1,
         "the go this check has already had is still spent",
     );
     assert_eq!(
-        fix_attempts(&pool, id, beside, 7, "Rust").await.unwrap(),
+        fix_attempts(&pool, id, beside, 7, "Rust", None)
+            .await
+            .unwrap(),
         2,
         "and the same check name on the other pull request keeps its own count",
     );
@@ -2121,7 +2131,7 @@ async fn the_rebuilt_wrap_up_tables_hold_a_stack_and_are_rewritten_once() {
     .unwrap();
 
     assert_eq!(
-        record_fix_attempt(&pool, id, repo, 42, "Rust")
+        record_fix_attempt(&pool, id, repo, 42, "Rust", None)
             .await
             .unwrap(),
         1,
@@ -2129,7 +2139,9 @@ async fn the_rebuilt_wrap_up_tables_hold_a_stack_and_are_rewritten_once() {
          old key had no room for",
     );
     assert_eq!(
-        fix_attempts(&pool, id, repo, 41, "Rust").await.unwrap(),
+        fix_attempts(&pool, id, repo, 41, "Rust", None)
+            .await
+            .unwrap(),
         1,
         "and what the one below it had spent is left where it was",
     );
@@ -2164,7 +2176,9 @@ async fn the_rebuilt_wrap_up_tables_hold_a_stack_and_are_rewritten_once() {
         .unwrap();
 
     assert_eq!(
-        fix_attempts(&pool, id, repo, 41, "Rust").await.unwrap(),
+        fix_attempts(&pool, id, repo, 41, "Rust", None)
+            .await
+            .unwrap(),
         1,
         "a database opened twice is rewritten once",
     );

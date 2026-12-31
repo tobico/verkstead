@@ -476,7 +476,7 @@ async fn a_steer_into_grilling_forgets_the_round_before_it() {
     )
     .await
     .unwrap();
-    record_fix_attempt(&pool, id, repo, 41, "Rust")
+    record_fix_attempt(&pool, id, repo, 41, "Rust", None)
         .await
         .unwrap();
 
@@ -492,7 +492,12 @@ async fn a_steer_into_grilling_forgets_the_round_before_it() {
         }],
         "a wrap-up steered into wrapping up is the same round, looked at again",
     );
-    assert_eq!(fix_attempts(&pool, id, repo, 41, "Rust").await.unwrap(), 1);
+    assert_eq!(
+        fix_attempts(&pool, id, repo, 41, "Rust", None)
+            .await
+            .unwrap(),
+        1
+    );
 
     steer_conversation(&pool, id, into(State::named("grilling")))
         .await
@@ -502,7 +507,12 @@ async fn a_steer_into_grilling_forgets_the_round_before_it() {
         wrap_up_settled(&pool, id).await.unwrap().is_empty(),
         "and the round that starts here waits on all of it from nothing",
     );
-    assert_eq!(fix_attempts(&pool, id, repo, 41, "Rust").await.unwrap(), 0);
+    assert_eq!(
+        fix_attempts(&pool, id, repo, 41, "Rust", None)
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 /// A steer into Wrapping puts the review back to waiting, whatever state it was

@@ -224,7 +224,7 @@ async fn braked(
 /// one answer: the figure, or nothing. See [`store::session_ending`], which is
 /// asked with the Conversation in hand rather than the Event alone, for the
 /// reason every read of that table is.
-async fn passed(pool: &SqlitePool, conversation_id: i64, event_id: i64) -> Option<u64> {
+pub(crate) async fn passed(pool: &SqlitePool, conversation_id: i64, event_id: i64) -> Option<u64> {
     match store::session_ending(pool, conversation_id, event_id).await {
         Ok(ended) => ended.and_then(|ended| ended.memory_killed),
 
