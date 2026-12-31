@@ -95,6 +95,114 @@ async fn resizing_a_terminal_is_something_the_session_on_it_is_told() {
     let _ = child.wait().await;
 }
 
+/// A session ended is everything on its terminal ended, not only the process
+/// that was started on it.
+///
+/// The shape a sandbox has part way through starting, held still: something
+/// under the process the server knows of, in its group, that neither dies with
+/// it nor minds being hung up. Left running it holds the terminal open, and
+/// whoever is reading that waits for as long as it lives.
+#[tokio::test]
+async fn ending_a_session_ends_what_is_under_it_and_closes_the_terminal() {
+    let mut terminal = Terminal::open().expect("this machine has pseudo-terminals");
+
+    let mut child = terminal
+        .spawn(&shell(
+            "trap '' HUP; sleep 120 & printf 'under %s.\\n' $!; wait",
+        ))
+        .expect("a shell to run on it");
+
+    until(&terminal, |said| {
+        said.contains("under ") && said.contains('.')
+    })
+    .await;
+
+    child.start_kill().expect("the session to be ended");
+
+    closed(&terminal).await;
+
+    let _ = child.wait().await;
+}
+
+/// And the same of a session let go of rather than ended.
+#[tokio::test]
+async fn letting_go_of_a_session_ends_what_is_under_it_too() {
+    let mut terminal = Terminal::open().expect("this machine has pseudo-terminals");
+
+    let child = terminal
+        .spawn(&shell(
+            "trap '' HUP; sleep 120 & printf 'under %s.\\n' $!; wait",
+        ))
+        .expect("a shell to run on it");
+
+    until(&terminal, |said| {
+        said.contains("under ") && said.contains('.')
+    })
+    .await;
+
+    drop(child);
+
+    closed(&terminal).await;
+}
+
+/// And of a real sandbox, ended at one moment after another of its start: the
+/// inner `bwrap` is there before it has asked to die with the outer one, and
+/// ending the outer one alone in between leaves it running — see
+/// [`verkstead_server::terminal::Child`].
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_sandbox_ended_as_it_starts_leaves_nothing_on_the_terminal() {
+    for step in 0..200u64 {
+        let mut terminal = Terminal::open().expect("this machine has pseudo-terminals");
+
+        let mut sandbox = Rendering::running("bwrap");
+        sandbox.args([
+            "--die-with-parent",
+            "--unshare-all",
+            "--share-net",
+            "--ro-bind",
+            "/",
+            "/",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            SH,
+            "-c",
+            "while :; do sleep 1; done",
+        ]);
+
+        let mut child = terminal.spawn(&sandbox).expect("a sandbox to run on it");
+
+        tokio::time::sleep(Duration::from_micros(step * 50)).await;
+
+        child.start_kill().expect("the sandbox to be ended");
+
+        closed(&terminal).await;
+
+        let _ = child.wait().await;
+    }
+}
+
+/// Read the terminal until its far end has closed, which is nothing left
+/// running on it — or give up.
+async fn closed(terminal: &Terminal) {
+    let mut buffer = [0u8; 4096];
+
+    let closing = async {
+        while terminal
+            .read(&mut buffer)
+            .await
+            .expect("the terminal to be readable")
+            > 0
+        {}
+    };
+
+    tokio::time::timeout(PATIENCE, closing)
+        .await
+        .expect("nothing should be left holding the terminal open");
+}
+
 /// The probe as a terminal is given one: a shell running `script`.
 ///
 /// A rendering carries the whole of the environment a process is handed — see

@@ -6133,7 +6133,7 @@ async fn ending(state: &AppState, id: i64) -> Result<ConversationClosed> {
         return Ok(ConversationClosed::NoSuchConversation);
     };
 
-    state.sessions.end(id).await;
+    state.sessions.end_launching_too(id).await;
 
     // And the Conversation's own terminals beside it, for the same reason and in
     // the same place: a human's shell standing in the Worktree git is about to

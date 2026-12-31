@@ -49,6 +49,9 @@ const AT_ONCE: &str = "You pressed **Force stop**, so what was running was ended
 /// where it lands. Where none is, there is nothing to see out and the stop is
 /// written now.
 ///
+/// One being launched is one running: the launch has already asked whether it
+/// may, so a stop written now would have a session come up behind it.
+///
 /// The session is what is asked about rather than the register of drivers, and
 /// deliberately: a run between steps has a driver and no session, and what Stop
 /// promises there is a Conversation that has already stopped rather than one
@@ -63,7 +66,7 @@ pub(crate) async fn stop(state: &AppState, conversation_id: i64) -> Result<Conve
         Standing::Refused(refusal) => return Ok(refusal),
     };
 
-    if !state.sessions.working().contains(&conversation_id) {
+    if !state.sessions.working_or_underway(conversation_id) {
         by_hand(state, conversation_id, &standing, NOTHING_RUNNING).await?;
 
         return Ok(ConversationStopped::Stopped);
@@ -104,7 +107,7 @@ pub(crate) async fn force(state: &AppState, conversation_id: i64) -> Result<Conv
 
     by_hand(state, conversation_id, &standing, AT_ONCE).await?;
 
-    state.sessions.end(conversation_id).await;
+    state.sessions.end_launching_too(conversation_id).await;
 
     tracing::info!(
         conversation_id,

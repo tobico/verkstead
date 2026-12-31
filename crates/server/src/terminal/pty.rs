@@ -4,7 +4,7 @@
 
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 
 use rustix::fs::{Mode, OFlags};
 use rustix::pty::OpenptFlags;
@@ -16,14 +16,73 @@ use tokio::process::Command;
 use super::{COLUMNS, ROWS};
 use crate::sandbox::Rendering;
 
-/// The child a session is, which on a platform with `fork` is the runtime's
-/// own: a process started this way is an ordinary child of the server, reaped
-/// by the runtime, and killed on drop because [`Terminal::spawn`] asks for it.
+/// The child a session is: the runtime's own, reaped by the runtime, and ended
+/// as the process group it leads rather than as the one process.
 ///
-/// The Windows arm has one of Verkstead's own instead — there is no `Command`
-/// there that can attach a pseudoconsole — and what the two have in common is
-/// what is asked of them: see [`super`].
-pub use tokio::process::Child;
+/// **The group, because the process is only what the session is wrapped in.** A
+/// sandbox on Linux is two of `bwrap` with the session under the second, and
+/// what ties the second to the first is `--die-with-parent` — which the second
+/// asks for some way into its own start. The first killed before then leaves
+/// the second running with nobody waiting for it, holding this terminal open,
+/// and the relay reading a terminal that never closes. What was started here
+/// took a session of its own before it ran anything — see [`Terminal::spawn`] —
+/// so everything the sandbox is made of is in the one group from its first
+/// instruction, and a signal to it misses nothing that is part way through
+/// starting. The namespace's first process goes with it, and so everything
+/// inside goes too, whatever group it has moved itself to.
+///
+/// The Windows arm ends a Job for the same reason, and what the two have in
+/// common is what is asked of them: see [`super`].
+pub struct Child(tokio::process::Child);
+
+impl Child {
+    /// The process id, which is the group's too — or `None` once it has been
+    /// reaped.
+    pub fn id(&self) -> Option<u32> {
+        self.0.id()
+    }
+
+    /// Wait for the session to end, and say how it did.
+    pub async fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.0.wait().await
+    }
+
+    /// End the session and everything it is wrapped in. Asked for rather than
+    /// waited on: what says it is over is [`Child::wait`].
+    ///
+    /// One that has been reaped is already ended, and its number may be somebody
+    /// else's by now, so there is nothing to signal. Until it is reaped the
+    /// number is held for it, exited or not.
+    pub fn start_kill(&mut self) -> io::Result<()> {
+        let group = self
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .and_then(rustix::process::Pid::from_raw);
+
+        let Some(group) = group else {
+            return Ok(());
+        };
+
+        match rustix::process::kill_process_group(group, rustix::process::Signal::KILL) {
+            // A Mac refuses a group holding nothing but a zombie, which is one
+            // that has already gone.
+            Ok(()) | Err(rustix::io::Errno::SRCH | rustix::io::Errno::PERM) => {}
+            Err(error) => return Err(error.into()),
+        }
+
+        // And the process itself, which reports what the group's answer above
+        // was read past.
+        self.0.start_kill()
+    }
+}
+
+/// And ended where it is let go of unreaped — see [`Terminal::spawn`]. The
+/// runtime reaps what is left.
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = self.start_kill();
+    }
+}
 
 /// One session's terminal: the end Verkstead holds.
 ///
@@ -85,7 +144,9 @@ impl Terminal {
     ///
     /// Killed on drop, said here rather than by either caller: a child left
     /// behind by a panicking task is one nothing would ever reap, and it is the
-    /// same promise the Windows arm keeps with the Job its child is in.
+    /// same promise the Windows arm keeps with the Job its child is in. By
+    /// [`Child`] for the whole group, and by the runtime for the moment before
+    /// there is one.
     pub fn spawn(&mut self, rendering: &Rendering) -> io::Result<Child> {
         let Some(inside) = self.inside.take() else {
             return Err(io::Error::other(
@@ -131,7 +192,7 @@ impl Terminal {
         // been, or there is nothing to hand it to.
         drop(inside);
 
-        child
+        child.map(Child)
     }
 
     /// Which process group is in the foreground of this terminal, as this
