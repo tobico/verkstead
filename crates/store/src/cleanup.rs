@@ -119,6 +119,8 @@ const EVENT_KEYED: &[&str] = &[
     "session_agents",
     "session_releases",
     "session_endings",
+    // And what it was sent to fix, where it was a fix session.
+    "fix_sessions",
     // And the summary a commit card is drawn from. The commit itself names the
     // Conversation as well and goes with the rest of those.
     "commit_summaries",

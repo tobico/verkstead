@@ -1537,6 +1537,86 @@ pub(crate) fn forged(
     format!("{}\n\n{said}", prompt.trim_end())
 }
 
+/// The same prompt again, with what the last few fix sessions in this repository
+/// came to under it, newest first.
+///
+/// What a fix session is otherwise told is the feedback alone, and the feedback
+/// reads the same the second time: so without this the second one works it out
+/// from the top, does what the first did, and goes the way the first went. Two
+/// things are said of each — how it ended, and in its own words what it was
+/// doing as it went — and one thing is asked: to look at what is already in the
+/// worktree before writing any of it again.
+///
+/// `prompt` as it stands where there were none, which is every first fix.
+pub(crate) fn tried(prompt: &str, tried: &[crate::fixes::Tried]) -> String {
+    if tried.is_empty() {
+        return prompt.to_owned();
+    }
+
+    let mut said = format!(
+        "{}\n\n# What has already been tried here\n\nThis is not the first fix session in this \
+         repository. The ones before it are below, newest first, with how each ended and the \
+         last of what it said. **Start from what they left rather than from the top**: run \
+         `git status`, `git diff` and `git log` in the worktree the feedback names, because a \
+         session that stopped early leaves its fix there uncommitted. Where what is there is \
+         right, check it, commit it and push it. Where something was tried and did not work, \
+         do something else.\n",
+        prompt.trim_end(),
+    );
+
+    if let Some(ceiling) = tried
+        .iter()
+        .find_map(|tried| tried.ended.and_then(|ended| ended.memory_killed))
+    {
+        said.push_str(&format!(
+            "\n**Mind the memory.** A session here is ended by the kernel, with everything it \
+             has started, once it passes {ceiling}. It has happened to one of these, so run \
+             the tests narrower, in parts or with fewer workers, and commit and push a fix you \
+             believe in before you run anything large.\n",
+            ceiling = crate::sandbox::ceiling::said(ceiling),
+        ));
+    }
+
+    for (index, session) in tried.iter().enumerate() {
+        let which = match index {
+            0 => "The last one".to_owned(),
+            1 => "The one before it".to_owned(),
+            _ => "And the one before that".to_owned(),
+        };
+
+        let ended = match session.ended {
+            Some(store::Ended {
+                memory_killed: Some(ceiling),
+                ..
+            }) => format!(
+                "The kernel ended it for passing the memory ceiling of {}.",
+                crate::sandbox::ceiling::said(ceiling),
+            ),
+            Some(store::Ended {
+                code: Some(code), ..
+            }) => format!("It exited with code {code} without saying it was done."),
+            Some(_) => "Something killed it before it said it was done.".to_owned(),
+            None => "Verkstead ended it: it said it was done, or the work was stopped while it \
+                     was running."
+                .to_owned(),
+        };
+
+        said.push_str(&format!("\n## {which}\n\n{ended}\n"));
+
+        if !session.said.trim().is_empty() {
+            let quoted: Vec<String> = session
+                .said
+                .lines()
+                .map(|line| format!("> {line}").trim_end().to_owned())
+                .collect();
+
+            said.push_str(&format!("\n{}\n", quoted.join("\n")));
+        }
+    }
+
+    said
+}
+
 /// The same prompt again, with the devices of the cluster named under it, and
 /// which of them this session may move its work onto (ADR-0020, *The agent's
 /// call*; ADR-0029, *Consent stays off by default, and is told*).
@@ -3900,6 +3980,54 @@ mod tests {
             addressing.contains("--force-with-lease"),
             "and a rebase is force-pushed with a lease, having rewritten the \
              branch: {addressing}"
+        );
+    }
+
+    /// A first fix session is told nothing of any before it, there being none.
+    #[test]
+    fn a_first_fix_session_is_told_of_none_before_it() {
+        assert_eq!(tried("Fix it.\n", &[]), "Fix it.\n");
+    }
+
+    /// And the one after it is told how the last ended, what it said and where
+    /// to look for what it left — with the ceiling named where the kernel ended
+    /// it, a session never told of one running the same suite into it again.
+    #[test]
+    fn a_later_fix_session_is_told_what_the_ones_before_it_came_to() {
+        let killed = store::Ended {
+            code: None,
+            lived: std::time::Duration::from_secs(300),
+            printed: true,
+            memory_killed: Some(16 * 1024 * 1024 * 1024),
+        };
+
+        let told = tried(
+            "Fix it.\n",
+            &[
+                crate::fixes::Tried {
+                    ended: Some(killed),
+                    said: "The version is pinned.\n\nRunning the suite.".to_owned(),
+                },
+                crate::fixes::Tried {
+                    ended: None,
+                    said: String::new(),
+                },
+            ],
+        );
+
+        assert!(told.starts_with("Fix it.\n\n# What has already been tried here\n"));
+        assert!(told.contains("`git status`"), "{told}");
+        assert!(told.contains("**Mind the memory.**"), "{told}");
+        assert!(
+            told.contains(
+                "## The last one\n\nThe kernel ended it for passing the memory ceiling of 16 GB.\n\n\
+                 > The version is pinned.\n>\n> Running the suite.\n"
+            ),
+            "{told}"
+        );
+        assert!(
+            told.contains("## The one before it\n\nVerkstead ended it"),
+            "{told}"
         );
     }
 

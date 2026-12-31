@@ -420,7 +420,13 @@ flowchart LR
 - **Wrap-up phase, per PR.** After a PR opens: the agent re-reviews the PR in
   a fresh context and raises a question set for any issues it finds;
   meanwhile Verkstead monitors the CI run and dispatches fix sessions on
-  failure — **two fix attempts, then a blocking ask**. Nothing is dispatched
+  failure — **until two in a row push nothing, then a blocking ask** (*refined
+  2026-12-31*: it was two fix attempts whatever came of them, which stopped a
+  check that was being got somewhere with). A session the kernel ended for its
+  memory is not one of the two: it is carried on, under the memory kills' own
+  brake ([ADR-0032](../adr/0032-a-session-has-a-memory-ceiling.md)). And each
+  is told how the last few in that repository ended and what they last said, so
+  that it starts from what they left. Nothing is dispatched
   and nothing is stopped while nobody has read the branch yet (*refined
   2026-12-05, fixing main's CI*): the review is started beside the watchers
   rather than in front of them, so a suite already red when the PR opened could

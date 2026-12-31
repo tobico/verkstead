@@ -118,6 +118,7 @@ pub(crate) async fn apply(pool: &SqlitePool) -> Result<()> {
     standings_that_named_no_pull_request(pool).await?;
     settlements_that_were_one_per_repository(pool).await?;
     fix_attempts_that_were_one_per_repository(pool).await?;
+    fix_attempts_that_named_no_head(pool).await?;
     pull_requests_that_named_no_base_branch(pool).await?;
     stages_that_never_said_which_one_they_were(pool).await?;
     memos_left_before_there_were_titles(pool).await?;
@@ -2688,6 +2689,38 @@ async fn fix_attempts_that_were_one_per_repository(pool: &SqlitePool) -> Result<
     tx.commit()
         .await
         .context("attributing the fix sessions counted before this to a pull request")
+}
+
+/// Give every counted fix session somewhere to say which commit the branch was at
+/// when it was dispatched.
+///
+/// The count is of sessions in a row that pushed nothing, which is a question
+/// about where the branch was as each went — see [`super::fix_attempts`]. A row
+/// already there says nothing about that and is left saying nothing, which reads
+/// as the count it always was.
+///
+/// After the two rebuilds above it, each of which makes the table over in a shape
+/// from before the column.
+///
+/// Safe to run twice: after the first run the column is there.
+async fn fix_attempts_that_named_no_head(pool: &SqlitePool) -> Result<()> {
+    let there: Option<(String,)> =
+        sqlx::query_as("SELECT name FROM pragma_table_info('check_fix_attempts') WHERE name = ?")
+            .bind("head")
+            .fetch_optional(pool)
+            .await
+            .context("looking for the commit a counted fix session was dispatched at")?;
+
+    if there.is_some() {
+        return Ok(());
+    }
+
+    sqlx::query("ALTER TABLE check_fix_attempts ADD COLUMN head TEXT")
+        .execute(pool)
+        .await
+        .context("adding the commit a counted fix session was dispatched at")?;
+
+    Ok(())
 }
 
 /// The table the stops of before are kept in, named once: it is gone by the end

@@ -78,9 +78,9 @@ commit as before.
 
 **A fix session is the one kind with nothing to show.** One that finds nothing
 to commit is not refused for it: what a fix is judged by is the check on GitHub,
-asked again once the session is over, and the wrap-up's two goes at a check are
-the bound it already has. A rule that demanded a commit would leave a fix session
-with nothing to fix unable to end.
+asked again once the session is over, and the wrap-up stopping once two in a row
+have pushed nothing is the bound it already has. A rule that demanded a commit
+would leave a fix session with nothing to fix unable to end.
 
 **The signal is a bare verb.** Verkstead knows which session is running in the
 Worktree and what it was sent for, so there is nothing for an argument to say.

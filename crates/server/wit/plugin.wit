@@ -817,7 +817,9 @@ interface host {
   settle: func(watcher: watcher);
   unsettle: func(watcher: watcher);
 
-  /// How many fix sessions `check` on the pull request has had.
+  /// How many fix sessions in a row `check` on the pull request has had that
+  /// pushed nothing: counted since origin's branch last moved, and never one the
+  /// kernel ended for its memory.
   fix-attempts: func(pull-request: pull-request, check: string) -> result<s64, string>;
 
   /// Count one more, as the session is dispatched, and say how many that

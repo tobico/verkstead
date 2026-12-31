@@ -41,18 +41,20 @@
 //!
 //! **The checks**, every round, of every pull request on the record — a
 //! Companion's found after this started included. Green settles them, which a
-//! suite only is where it is about what origin holds the branch at and where
-//! a pull request that has reported checks still reports some: GitHub runs
-//! behind a push for a while, and a green rollup of the commit before it would
-//! carry the work to Done over work nothing has checked. A red one dispatches
-//! a **fix session** inside the addressing skill under the implementation
-//! role, told which checks are red, where their runs are and which checkout to
-//! work in, with its goes counted per check name in the host's record as it is
-//! dispatched — so a restarted server does not count afresh. Once every red
-//! check has had its `attempts`, the wrap-up is given up over that pull
-//! request, which the host holds off while another pull request still has a go
-//! coming. A Forge that lacks checks settles the watcher at once, and that
-//! pull request's checks are never asked about again.
+//! suite only is where it is about what origin holds the branch at and where a
+//! pull request that has reported checks still reports some: GitHub runs behind
+//! a push for a while, and a green rollup of the commit before it would carry
+//! the work to Done over work nothing has checked. A red one dispatches a **fix
+//! session** inside the addressing skill under the implementation role, told
+//! which checks are red, where their runs are and which checkout to work in,
+//! with its goes counted per check name in the host's record as it is
+//! dispatched — so a restarted server does not count afresh. The host counts
+//! only the ones since the branch last moved, so a fix that pushed something
+//! earns the check another. Once `attempts` in a row have pushed nothing at
+//! every red check, the wrap-up is given up over that pull request, which the
+//! host holds off while another pull request still has a go coming. A Forge
+//! that lacks checks settles the watcher at once, and that pull request's
+//! checks are never asked about again.
 //!
 //! **Whether it merges** rides the same answer. *Cleanly* settles it,
 //! *conflicting* puts it back to waiting and dispatches a **resolution
@@ -124,8 +126,8 @@ struct WrapUp;
 /// the thirty seconds the wrap-up has always asked GitHub on.
 const POLL: u64 = 30_000;
 
-/// How many fix sessions a check gets, and resolution sessions a conflict,
-/// where the host does not say.
+/// How many fix sessions in a row may push nothing at a check, and how many
+/// resolution sessions a conflict gets, where the host does not say.
 const ATTEMPTS: i64 = 2;
 
 /// What the host refuses a launch with where something else holds the
@@ -209,6 +211,14 @@ impl Guest for WrapUp {
                 .collect();
 
             if let Woke::Waited((session, waited)) = host::wait_any(&running, poll) {
+                // The work has gone elsewhere, or the host has started this
+                // again to carry it on, a session killed for its memory being
+                // one of those: another round here would be a second wrap-up
+                // beside the one that has taken over.
+                if matches!(waited, Waited::Steered) {
+                    return "steered".to_owned();
+                }
+
                 watching.over(session, waited);
             }
         }
@@ -397,8 +407,8 @@ impl<'a> Watching<'a> {
 
     /// See to a session that is over, by what it was dispatched for: the host
     /// sees the review and a batch out — `how` it ended, where that was the
-    /// trouble — and a fix needs nothing. One the human steered past has
-    /// nothing left to see to.
+    /// trouble — and a fix needs nothing. One that was steered past never gets
+    /// here, this run being over with it.
     fn over(&mut self, session: Session, waited: Waited) {
         if self.running.as_ref().map(|(running, _)| *running) != Some(session) {
             return;
@@ -409,7 +419,6 @@ impl<'a> Watching<'a> {
         };
 
         let how = match waited {
-            Waited::Steered => return,
             Waited::Gone(how) => how,
             _ => None,
         };
@@ -789,7 +798,7 @@ impl<'a> Watching<'a> {
 
         if fixable.is_empty() {
             let how = format!(
-                "{} on {named} after {} fix sessions each:\n\n{}",
+                "{} on {named}, and the last {} fix sessions pushed no change to it:\n\n{}",
                 match failed.len() {
                     1 => "A check is still failing".to_owned(),
                     many => format!("{many} checks are still failing"),

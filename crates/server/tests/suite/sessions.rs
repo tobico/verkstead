@@ -10340,7 +10340,7 @@ async fn check_rollup(fixture: &Grilling) -> Option<verkstead_server::store::Rol
 async fn attempts_spent(fixture: &Grilling, check: &str) -> i64 {
     let (repo, number) = own_pull_request(fixture).await;
     let pool = open_database(&fixture.database).await.unwrap();
-    let spent = verkstead_server::store::fix_attempts(&pool, fixture.id, repo, number, check)
+    let spent = verkstead_server::store::fix_attempts(&pool, fixture.id, repo, number, check, None)
         .await
         .unwrap();
     pool.close().await;
@@ -10945,6 +10945,191 @@ async fn a_restarted_server_watches_the_checks_it_was_left_wrapping_up() {
     );
 }
 
+/// A backlog whose fix sessions run out of memory: the first writes down its
+/// prompt and a fix it has not committed, and waits at `gate` to be killed. The
+/// one carried on from it says what it was primed with and lands the fix, and any
+/// after that writes its prompt down and does nothing.
+fn a_backlog_then_a_fix_that_runs_out_at(prompts: &Path, gate: &Path) -> String {
+    format!(
+        r#"
+entry=$(printf '%s' "$PWD" | tr -c 'a-zA-Z0-9' '-')
+mkdir -p "$HOME/.claude/projects/$entry"
+record="$HOME/.claude/projects/$entry/$4.jsonl"
+if [ "$3" = --resume ]; then
+    printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Landing the pinned version."}}]}}}}' >> "$record"
+    printf 'carried on\r\n'
+    printf 'ceiling=%s\r\n' "$(printf '%s' "$2" | grep -c 'memory ceiling of 8 GB')"
+    git add -A
+    git commit --quiet -m 'fix: move the pinned version on'
+    : > /tmp/verkstead/done
+    sleep 300
+fi
+case "$2" in
+*addressing/SKILL.md*)
+    printf '%s\n=====\n' "$2" >> {prompts}
+    printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"The version is pinned."}}]}}}}' > "$record"
+    printf 'fixing\r\n'
+    if [ ! -f {gate} ]; then
+        printf 'a fix\n' >> fixes.md
+        while [ ! -f {gate} ]; do sleep 0.05; done
+        exit 1
+    fi
+    : > /tmp/verkstead/done
+    sleep 300
+    ;;
+*)
+{A_BACKLOG_OF_ONE}
+    ;;
+esac
+"#,
+        prompts = quoted(prompts),
+        gate = quoted(gate),
+    )
+}
+
+/// **A fix session killed for its memory is carried on, and is no go at the
+/// check** (ADR-0032).
+///
+/// The wrap-up this answers stopped over and over saying the check was still
+/// failing after two fix sessions, when both had found the cause, written the fix
+/// and been killed running the suite to prove it. Counted as goes, two kills
+/// stopped the run with the wrong reason; replaced by fresh sessions, each found
+/// the cause again and was killed the same way.
+///
+/// So the session is resumed and told the ceiling, the kill spends nothing, and
+/// one wrap-up goes on rather than two. The fix after it, which is a session of
+/// its own, is told what the ones before it came to.
+#[tokio::test]
+async fn a_fix_session_killed_for_its_memory_is_carried_on_and_spends_no_go() {
+    let spill = tempfile::tempdir().unwrap();
+    let written = spill.path().join("fix-prompts");
+    let gate = spill.path().join("gone");
+
+    let fixture = grilling_spilling(
+        spill,
+        &a_backlog_then_a_fix_that_runs_out_at(&written, &gate),
+        gh_checking("FAILURE"),
+    )
+    .await;
+
+    worked_to_empty(&fixture).await;
+
+    let deadline = Instant::now() + *PATIENCE;
+    while attempts_spent(&fixture, "Rust").await < 1 || !written.exists() {
+        assert!(Instant::now() < deadline, "no fix was ever dispatched");
+        pause(Duration::from_millis(50)).await;
+    }
+
+    let killed = fixture
+        .until(|view| {
+            outputs(view)
+                .last()
+                .filter(|output| output.running)
+                .map(|output| output.id)
+        })
+        .await;
+    fixture.printed(killed, "fixing").await;
+
+    ran_out_of_memory(&fixture.database, killed).await;
+    std::fs::write(&gate, "").unwrap();
+
+    // The stop rather than the first thing said, the carry-on being a Notice too.
+    let stopped = fixture
+        .until(|view| {
+            said(view)
+                .into_iter()
+                .find(|notice| notice.html.contains("still failing"))
+                .cloned()
+        })
+        .await;
+
+    assert!(
+        stopped
+            .html
+            .contains("the last 2 fix sessions pushed no change to it"),
+        "the stop is over the two that had a go, not over the kill: {:?}",
+        stopped.html,
+    );
+
+    // The killed one, the one carried on from it, and the one after: a kill that
+    // was counted would have stopped the run a session sooner, and a second
+    // wrap-up beside the first would have dispatched more.
+    let view = fixture.view().await;
+    let since: Vec<i64> = outputs(&view)
+        .iter()
+        .map(|output| output.id)
+        .filter(|id| *id >= killed)
+        .collect();
+    assert_eq!(since.len(), 3, "three fix sessions and no more: {since:?}");
+
+    let said = fixture.capture(since[1]).await.replace("\r\n", "\n");
+    assert!(
+        said.contains("carried on") && said.contains("ceiling=1"),
+        "the killed session was resumed and told the ceiling it passed: {said:?}",
+    );
+    assert_eq!(fixes(&view), 1, "and landed the fix it had written");
+
+    let told = std::fs::read_to_string(&written).unwrap();
+    let prompts: Vec<&str> = told
+        .split("=====")
+        .filter(|prompt| !prompt.trim().is_empty())
+        .collect();
+    assert_eq!(
+        prompts.len(),
+        2,
+        "one per session that wasn't resumed: {told}"
+    );
+    assert!(
+        !prompts[0].contains("What has already been tried here"),
+        "the first has nothing before it: {}",
+        prompts[0],
+    );
+    assert!(
+        prompts[1].contains("What has already been tried here")
+            && prompts[1].contains("memory ceiling of 8 GB")
+            && prompts[1].contains("> The version is pinned."),
+        "and the last is told how the ones before it went and what they said: {}",
+        prompts[1],
+    );
+}
+
+/// **A check goes on being fixed for as long as the fixes push something**: what
+/// stops the run is two in a row that push nothing, and never a number of them.
+#[tokio::test]
+async fn a_check_is_fixed_for_as_long_as_each_fix_pushes_something() {
+    let prompts = tempfile::tempdir().unwrap();
+    let written = prompts.path().join("fix-prompts");
+
+    // Four that push and then two that only commit.
+    let stub = a_backlog_then_fixes(&written).replace(
+        "    : > /tmp/verkstead/done\n    sleep 300\n    ;;\n*)\n",
+        "    if [ \"$(grep -c 'a fix' fixes.md)\" -le 4 ]; then\n        \
+         git push --quiet origin HEAD HEAD:refs/heads/PUSHED\n    fi\n    \
+         : > /tmp/verkstead/done\n    sleep 300\n    ;;\n*)\n",
+    );
+    let stub = stub.replace("PUSHED", HEAD_BRANCH);
+    assert!(stub.contains("git push"), "the fixes push: {stub}");
+
+    let fixture = grilling_pushing(prompts, &stub, gh_checking("FAILURE")).await;
+
+    worked_to_empty(&fixture).await;
+
+    let stopped = fixture.stopped().await;
+
+    assert!(
+        stopped
+            .html
+            .contains("the last 2 fix sessions pushed no change to it"),
+        "{:?}",
+        stopped.html,
+    );
+    assert_eq!(
+        fixes(&fixture.view().await),
+        6,
+        "the four that pushed something and the two that pushed nothing",
+    );
+}
+
 /// A `gh` whose check is red until the first fix session has written its
 /// prompt to `written`, and which cannot be asked about the checks from then
 /// on — a server that dispatched one fix and then lost GitHub.
@@ -11030,7 +11215,9 @@ async fn fix_attempts_survive_a_server_restarted_mid_wrap_up() {
     let stopped = fixture.stopped().await;
 
     assert!(
-        stopped.html.contains("after 2 fix sessions"),
+        stopped
+            .html
+            .contains("the last 2 fix sessions pushed no change to it"),
         "the restarted server asked the human once the check had had its two: {:?}",
         stopped.html,
     );
@@ -51456,7 +51643,7 @@ esac
 
     let pool = open_database(&fixture.database).await.unwrap();
     let attempts =
-        verkstead_server::store::fix_attempts(&pool, fixture.id, repo_id, number, "Rust")
+        verkstead_server::store::fix_attempts(&pool, fixture.id, repo_id, number, "Rust", None)
             .await
             .unwrap();
     let addressed = verkstead_server::store::addressed_comments(&pool, fixture.id, repo_id)

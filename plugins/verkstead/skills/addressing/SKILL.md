@@ -5,7 +5,14 @@ description: Take one piece of feedback about work that is already on a pull req
 
 Take the feedback in the prompt and land a fix for it. One piece of feedback,
 one session, one fix: this session has none of the context of the ones that
-wrote the work, and the next one will have none of yours.
+wrote the work, and the next one will have only the last of what you said and
+whatever you leave on the branch.
+
+**Another session may have had a go already.** Where one has, the prompt says so
+under *What has already been tried here*, with how it ended and what it said.
+Read that first, and look at what is in the worktree before writing anything: a
+fix left there uncommitted is work to check and land rather than to do again,
+and a fix that did not work is not one to try twice.
 
 The feedback is one of five things, and the job is the same for all five:
 
@@ -112,6 +119,11 @@ Then run the repository's tests — the whole of the check that failed, where
 there was one, and the whole suite after a merge — and make sure what you did
 works before it goes anywhere. A merge that compiles is not a merge that
 reconciled anything.
+
+**Where the whole of it is more than this device can run**, run the part the fix
+touches, then commit and push, and let the checks run the rest. A session that
+goes over the device's memory ceiling is ended there and then with its fix still
+uncommitted, and the next one has to find it.
 
 ## 3. Commit it and push it
 

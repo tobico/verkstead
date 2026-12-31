@@ -5077,10 +5077,10 @@ Process the Conversation starts on.
 
 **No review** settles the wrap-up's review the moment it looks, with no
 session and nothing on the Timeline, and everything else runs exactly as it
-always does: the checks with their two fix attempts apiece, what is said on the
-pull request answered in batches, Done once the suites are green. With no review
-there is nothing to split findings out of, so the one path back down the ladder
-never opens from a wrap-up like this.
+always does: the checks fixed until two fix sessions in a row push nothing, what
+is said on the pull request answered in batches, Done once the suites are green.
+With no review there is nothing to split findings out of, so the one path back
+down the ladder never opens from a wrap-up like this.
 
 Every one the Process uses is **fixed when the work starts**, alongside the
 branch, the base commit and the Brief — grilling for a Develop Conversation, and

@@ -12,12 +12,21 @@
 //! session is told ([`resolution`]), and whether a stop would spend another
 //! pull request's goes ([`give_up`]).
 //!
-//! **Two attempts per check per pull request, then it stops asking the machine
-//! and starts asking the human** — [`ATTEMPTS`], which the host hands the
-//! component as its `attempts` option. The count is kept in the store, per
-//! check name and per pull request, so a restarted server does not start the
-//! counting again. A conflict's goes are counted per repository, which for a
-//! stack is per stack.
+//! **Two fix sessions in a row that push nothing, then it stops asking the
+//! machine and starts asking the human** — [`ATTEMPTS`], which the host hands
+//! the component as its `attempts` option. A session that pushed something has
+//! changed what the check runs against, so the count starts again from it: the
+//! fixing goes on for as long as it is getting anywhere, and what it stops over
+//! is a check nobody has a next move for. The count is kept in the store, per
+//! check name and per pull request and against the commit the branch was at, so
+//! a restarted server does not start the counting again. A conflict's goes are
+//! counted per repository, which for a stack is per stack, and whatever was
+//! pushed: there are two of those and no more.
+//!
+//! **A session killed for its memory is no go at all.** The kernel ending one
+//! says nothing about whether the check can be fixed, so its go is given back
+//! and the session is carried on, and what stops a run of those is the memory
+//! kills' own brake — see [`crate::fixes`] and [`crate::memory_kills`].
 //!
 //! **And the stop waits for the rest of them.** A stop is the Conversation's
 //! rather than one pull request's, so a pull request out of goes waits until
@@ -162,13 +171,14 @@ use crate::store;
 use crate::unseen::Unseen;
 use crate::wrapping::{Watched, named};
 
-/// How many fix sessions one check gets before the human is asked instead, and
-/// how many resolution sessions a conflict gets. The Wrap-up component is
-/// handed it as its `attempts` option.
+/// How many fix sessions in a row may push nothing at a check before the human
+/// is asked instead, and how many resolution sessions a conflict gets. The
+/// Wrap-up component is handed it as its `attempts` option.
 ///
-/// Two, which is one automatic go and one more after it did not work. A third
-/// would be a machine spending an account on the same failure with nobody
-/// watching, which is the whole thing a stop exists instead of.
+/// Two, which is one automatic go and one more after it came to nothing. A
+/// third would be a machine spending an account on the same commit with nobody
+/// watching, which is the whole thing a stop exists instead of. One that pushed
+/// something is not on that road: the check runs again over different work.
 pub(crate) const ATTEMPTS: i64 = 2;
 
 /// `pull_request`, as the wrap-up watches it: the Repo it is in, the branch the
@@ -616,7 +626,21 @@ async fn owed_elsewhere(state: &AppState, conversation_id: i64, watched: &Watche
 
         // Its checks, where they have not gone green.
         if !settled.contains(&store::WaitingOn::Checks { repo_id, number }) {
-            match store::most_fix_attempts(&state.pool, conversation_id, repo_id, number).await {
+            let asked = world::PullRequest {
+                repo: repo.name.clone(),
+                number,
+            };
+            let head = pushed(state, conversation_id, asked).await;
+
+            match store::most_fix_attempts(
+                &state.pool,
+                conversation_id,
+                repo_id,
+                number,
+                head.as_deref(),
+            )
+            .await
+            {
                 Ok(spent) if spent < ATTEMPTS => return true,
                 Ok(_) => {}
                 Err(error) => {

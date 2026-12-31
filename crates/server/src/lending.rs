@@ -89,6 +89,14 @@ pub(crate) struct Lent {
     /// is what a stop asked for through the world carries the tail of.
     writing: Option<i64>,
 
+    /// What that session was counted as a go at, which is given back where the
+    /// kernel ends it for its memory — see [`crate::fixes::given_back`].
+    counted: Vec<crate::fixes::Counted>,
+
+    /// What origin held each pull request's branch at when its checks' goes were
+    /// last asked after, and when that was — see [`Lent::head_of`].
+    heads: HashMap<(i64, i64), (std::time::Instant, Option<String>)>,
+
     /// Whether the newest session launched here was building — see
     /// [`Lent::building`] — so that what it asked and left standing is
     /// answered into the next session's prompt rather than closed by a stop.
@@ -252,6 +260,8 @@ impl Lent {
             watched: HashMap::new(),
             issued: 0,
             writing: None,
+            counted: Vec::new(),
+            heads: HashMap::new(),
             folding: false,
             brought: Brought::Settle,
             waiting: Vec::new(),
@@ -657,6 +667,18 @@ impl Lent {
             };
         }
 
+        // The go a killed session was counted as is given back first, the
+        // carry-on starting a wrap-up that reads the count.
+        if let Some(event_id) = event_id
+            && self.writing == Some(event_id)
+            && !self.counted.is_empty()
+            && crate::memory_kills::passed(&state.pool, conversation_id, event_id)
+                .await
+                .is_some()
+        {
+            crate::fixes::given_back(state, conversation_id, &self.counted).await;
+        }
+
         if let Some(event_id) = event_id
             && crate::memory_kills::carried_on(state, conversation_id, event_id).await
         {
@@ -674,6 +696,32 @@ impl Lent {
         }
 
         world::Waited::Gone(ended.badly())
+    }
+
+    /// What origin holds `pull_request`'s branch at, where that can be told.
+    ///
+    /// Asked of origin once a round rather than once a check, a red suite being
+    /// asked after a check at a time: a reading less than a poll old is the one
+    /// this round made. Kept past the launch as well, for the count of the
+    /// session that went.
+    async fn head_of(
+        &mut self,
+        named: &crate::forge::Named,
+        pull_request: world::PullRequest,
+    ) -> Option<String> {
+        let key = (named.repo.id, named.number);
+
+        if let Some((read, head)) = self.heads.get(&key)
+            && read.elapsed() < self.state.sessions.pace().checks
+        {
+            return head.clone();
+        }
+
+        let head = crate::checks::pushed(&self.state, self.conversation_id, pull_request).await;
+        self.heads
+            .insert(key, (std::time::Instant::now(), head.clone()));
+
+        head
     }
 
     /// Wait on `sessions` for at most `timeout`: see the world's `wait-any`.
@@ -1139,6 +1187,7 @@ impl host::Host for Lent {
         // paragraph about work this session is not doing. Nothing is read for it
         // either — the record is not asked, the remote is not matched — the
         // reading being the whole of what the paragraph is.
+        let told = prompt.clone();
         let prompt = match investigating {
             true => prompt,
             false => {
@@ -1164,6 +1213,28 @@ impl host::Host for Lent {
 
         let prompt = match &folding {
             Some(folding) => folding.under(&prompt),
+            None => prompt,
+        };
+
+        // And a fix or a resolution is told what the ones before it in this
+        // repository came to — or, where the last of them was killed for its
+        // memory over the very same feedback, is that session carried on.
+        let fixing = match skill == crate::fixes::ADDRESSING {
+            true => Some(
+                crate::fixes::dispatching(
+                    &state,
+                    conversation_id,
+                    &conversation,
+                    for_repo.as_deref(),
+                    &told,
+                )
+                .await,
+            ),
+            false => None,
+        };
+
+        let prompt = match &fixing {
+            Some(fixing) => fixing.under(&prompt),
             None => prompt,
         };
 
@@ -1198,7 +1269,12 @@ impl host::Host for Lent {
                     folding.recorded(&state.pool).await;
                 }
 
+                if let Some(fixing) = fixing {
+                    fixing.recorded(&state.pool, session.event_id).await;
+                }
+
                 self.folding = building.is_some();
+                self.counted.clear();
 
                 let held = matches!(self.turn, Turn::Try).then_some(turn).flatten();
 
@@ -1764,12 +1840,15 @@ impl host::Host for Lent {
             Err(why) => return Ok(Err(why)),
         };
 
+        let head = self.head_of(&named, pull_request).await;
+
         Ok(store::fix_attempts(
             &self.state.pool,
             conversation_id,
             named.repo.id,
             named.number,
             &check,
+            head.as_deref(),
         )
         .await
         .map_err(|error| {
@@ -1789,18 +1868,37 @@ impl host::Host for Lent {
             Err(why) => return Ok(Err(why)),
         };
 
-        Ok(store::record_fix_attempt(
+        // Where the branch was before the session went, which is what was read as
+        // its goes were asked after: read now, a session quick enough to have
+        // pushed already would be counted as one that pushed nothing.
+        let head = match self.heads.get(&(named.repo.id, named.number)) {
+            Some((_, head)) => head.clone(),
+            None => self.head_of(&named, pull_request).await,
+        };
+
+        let counted = store::record_fix_attempt(
             &self.state.pool,
             conversation_id,
             named.repo.id,
             named.number,
             &check,
+            head.as_deref(),
         )
         .await
         .map_err(|error| {
             tracing::error!(error = ?error, conversation_id, check, "counting a check's fix attempt failed");
             "The fix attempt couldn't be counted.".to_owned()
-        }))
+        });
+
+        if counted.is_ok() {
+            self.counted.push(crate::fixes::Counted::Check {
+                repo_id: named.repo.id,
+                number: named.number,
+                check,
+            });
+        }
+
+        Ok(counted)
     }
 
     async fn addressed(&mut self, repo: String) -> wasmtime::Result<Result<Vec<String>, String>> {
@@ -1862,10 +1960,23 @@ impl host::Host for Lent {
         &mut self,
         pull_request: world::PullRequest,
     ) -> wasmtime::Result<Result<i64, String>> {
-        Ok(
+        let named =
+            match crate::forge::named(&self.state, self.conversation_id, &pull_request).await {
+                Ok(named) => named,
+                Err(why) => return Ok(Err(why)),
+            };
+
+        let counted =
             crate::checks::count_conflict_attempt(&self.state, self.conversation_id, pull_request)
-                .await,
-        )
+                .await;
+
+        if counted.is_ok() {
+            self.counted.push(crate::fixes::Counted::Conflict {
+                repo_id: named.repo.id,
+            });
+        }
+
+        Ok(counted)
     }
 
     async fn resolution(
