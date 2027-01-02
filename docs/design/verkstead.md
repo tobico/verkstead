@@ -21,7 +21,7 @@ flowchart LR
   ORC --> WT[Worktree in bwrap sandbox]
   WT --> AG[claude session]
   AG -- askance CLI --> SRV
-  SRV -- host gh --> GH[GitHub PRs and CI]
+  SRV -- github plugin --> GH[GitHub PRs and CI]
 ```
 
 ## Product decisions
@@ -116,11 +116,13 @@ flowchart LR
   is closed — *corrected 2026-08-20, building stage 02*: this said "archived",
   and there is no archive action on a conversation. Closing is what the teardown
   hangs off, and it leaves the branch alone.
-- **Lifecycle:** Draft → Grilling → Direction → Implementing → Wrapping →
-  Done — or straight from Draft to Implementing where the human picked **No
-  grilling**, the brief being the whole of the plan and an inline
-  implementation what it goes to (*refined 2026-08-29, building
-  optional-steps-and-auto-branch*).
+- **States:** Draft → Grilling → Direction → Implementing → Wrapping → Done
+  is **Develop**'s ladder, and a ladder is now a Process's to declare rather
+  than a shared enum — *corrected 2026-11-23, building stage 11*: this said
+  *Lifecycle*, and there is no such enum. A state is the word the
+  `conversations.state` column holds, read against the manifest of the Process
+  the Conversation is on (ADR-0030, *Process*); Draft, Done and Closed are
+  Verkstead's own, which no Process declares and none returns to.
   *Blocked on you* is a badge on any active state, not a state. Closing
   is possible from any state, and **Closed** is a state of its own — off the
   ladder rather than on it, since every other state is somewhere the work has
@@ -256,9 +258,12 @@ flowchart LR
   half was configuration the workbench could not draw and a second rule to read
   every entry by. The flag refuses one by name; an entry still in it in
   `config.yaml` reaches no session, draws no row and is dropped from the file by
-  the next save the Sandbox pane's binds make. It is the only path list left of
-  the two that were said this way (*revised 2026-09-06, onboarding stage 01*: the
-  watched paths were the other, and went). The two sets union, and each keeps
+  the next save the **Sandbox binds** part of that device's tab makes (*revised
+  2026-12-16, building devices-section/02-a-members-sandbox-over-the-relay*: it
+  was the Sandbox pane's, that section being gone — see the cards-and-panes
+  bullet below). It is the only path list left of the two that were said this
+  way (*revised 2026-09-06, onboarding stage 01*: the watched paths were the
+  other, and went). The two sets union, and each keeps
   its own answer to a bind that is not there: the flag's refuses startup, the
   setting's is skipped for that session with a line in the log. What makes the
   browser half safe is not that a bind stopped being a hole but that reaching
@@ -286,8 +291,12 @@ flowchart LR
   and is now about defaults rather than about who may configure it: this hole is
   one directory of Verkstead's own making, holding nothing but build output, so
   it can be opened for somebody who never asked and the only control over it is
-  the one that *takes it away*. Every bind on the Sandbox pane is somebody
-  else's directory, and is opened only because it was typed there.
+  the one that *takes it away*. Every bind in the **Sandbox binds** part of a
+  device's tab is somebody else's directory, and is opened only because it was
+  typed there (*revised 2026-12-16, building
+  devices-section/02-a-members-sandbox-over-the-relay*: it was the Sandbox
+  pane's list, and is that device's own now — see the cards-and-panes bullet
+  below).
 - **Companion repos** (*settled 2026-08-27, staging companion-repos — being
   built by that roadmap*): a conversation may add other registered repos to its
   sandbox, each read-only or read-write. Configured while the brief drafts — an
@@ -411,7 +420,13 @@ flowchart LR
 - **Wrap-up phase, per PR.** After a PR opens: the agent re-reviews the PR in
   a fresh context and raises a question set for any issues it finds;
   meanwhile Verkstead monitors the CI run and dispatches fix sessions on
-  failure — **two fix attempts, then a blocking ask**. Nothing is dispatched
+  failure — **until two in a row push nothing, then a blocking ask** (*refined
+  2026-12-31*: it was two fix attempts whatever came of them, which stopped a
+  check that was being got somewhere with). A session the kernel ended for its
+  memory is not one of the two: it is carried on, under the memory kills' own
+  brake ([ADR-0032](../adr/0032-a-session-has-a-memory-ceiling.md)). And each
+  is told how the last few in that repository ended and what they last said, so
+  that it starts from what they left. Nothing is dispatched
   and nothing is stopped while nobody has read the branch yet (*refined
   2026-12-05, fixing main's CI*): the review is started beside the watchers
   rather than in front of them, so a suite already red when the PR opened could
@@ -523,16 +538,23 @@ flowchart LR
   work to offer back at the moment they dropped it. *Refined 2026-12-01,
   building stages-in-sequence/01*: running a roadmap's stages side by side is a
   **choice, and off where nobody has made it** — a tick on the Scheduling pane,
-  `at_once.stages_side_by_side` in the file. Unticked, every roadmap is driven
-  one stage at a time: the ready set is the same one and the lowest-numbered
-  ready stage starts alone, so the roadmap's branches are one chain, every stage
-  cut from the top of it, and every join rebase moves nothing — which is what
-  putting a fanned-out roadmap back into sequence to merge it had been costing.
+  `at_once.stages_side_by_side` in the file (*revised 2026-12-16, building
+  devices-section/03-the-work-settings-become-the-clusters*: a **replicated
+  record** now, the cluster's rather than each device's — the key taken up out
+  of the file once and dropped, see
+  [ADR-0033](../adr/0033-a-setting-is-the-clusters-or-the-devices.md) — so the
+  tick is one tick wherever it is made, and the limit under it is the half of
+  that pair still said in a machine's own file, on that machine's tab).
+  Unticked, every roadmap is driven one stage at a time: the ready set is the
+  same one and the lowest-numbered ready stage starts alone, so the roadmap's
+  branches are one chain, every stage cut from the top of it, and every join
+  rebase moves nothing — which is what putting a fanned-out roadmap back into
+  sequence to merge it had been costing.
   The scheduler alone is what reads it: `ROADMAP.md` keeps the true dependency
   record either way, so the tick reaches roadmaps already in flight at their
   next start, and *Continue a roadmap* starts one stage while it is off. The
-  limit beside it keeps its value and its meaning for when it goes back on. See
-  [ADR-0031](../adr/0031-stages-in-sequence.md).
+  limit it stands over keeps its value and its meaning for when it goes back
+  on. See [ADR-0031](../adr/0031-stages-in-sequence.md).
 - **Stages always stack.** The next stage's branch stacks on the unmerged
   predecessor (`gh stack`), per the repo's stacked review process — *refined
   2026-08-21, building stage 04*: per the mechanism that repo **records**, in
@@ -679,8 +701,8 @@ flowchart LR
     no author git's own "tell me who you are" stands. Both files are read and
     written through `/api/ui/settings` as well as by hand — the token
     write-only, coming back as its last four characters and the moment
-    `secrets.yaml` was written, and a saved one verified against GitHub through
-    the host `gh` so the answer names the account it authenticates as, or says
+    `secrets.yaml` was written, and a saved one verified against the Forge
+    through its plugin so the answer names the account it authenticates as, or says
     in words why nobody could be asked. The save lands either way: a token is
     pasted once out of a page that will not show it again (*refined 2026-08-23,
     building intentional-credentials*). *Refined 2026-10-16, grilling authors*:
@@ -773,6 +795,17 @@ flowchart LR
     The compile server writes each object where the compile names it, so a
     build directory outside the Worktree, or a compiler reached only through
     one Conversation's own binds, fails the compile rather than missing.)
+    (*revised 2026-11-19, plugins stage 02;
+    [ADR 0030](../adr/0030-plugins.md)*: a descriptor is a **Language
+    plugin's** `language` entry, the seven shipping as six built-in plugins,
+    Rust and C/C++ one plugin for their one compile server. The switch is that
+    plugin's tick on the Plugins page and the size its `size` setting, and
+    both are the cluster's record rather than a device's `config.yaml` key:
+    each device's `enabled` and `size` — `rust_build_cache`'s too — were taken
+    up once, on winning and the larger size winning, and are not read again;
+    the settings page writes no key of a `languages:` entry. An installer's
+    entry still merges over the language of its name, and one naming a
+    language no plugin provides is drawn as a plugin of its own.)
 
     **Compile caching is off on Windows, and the downloads are not** (*settled
     2026-09-06, the AppContainer stage's probe;
@@ -831,11 +864,18 @@ flowchart LR
   the installation passed — `--session-memory-ceiling SIZE`,
   `VERKSTEAD_SESSION_MEMORY_CEILING`, which the packaged module passes as 8 GB and
   a Keeper's generated flake may set to suit its Annex's RAM. The key is the
-  **Memory Ceiling** part of the settings page's Sandbox section, so a figure
-  changed from a phone applies to the next session and leaves whatever is running
-  alone; absent, empty or unreadable is the default rather than a refusal to
-  start, and the flag is the one half of the pair that refuses a figure it cannot
-  read.
+  **Memory Ceiling** part of that device's tab in the **Devices** section
+  (*revised 2026-12-16, building
+  devices-section/02-a-members-sandbox-over-the-relay*: it was the third part of
+  the settings page's Sandbox section, which is gone — see the cards-and-panes
+  bullet below, and
+  [ADR-0033](../adr/0033-a-setting-is-the-clusters-or-the-devices.md) — so the
+  figure of any device of the cluster is read and written from any other over
+  the relay, and an unreachable member's tab offers no field at all), so a
+  figure changed from a phone applies to the next session and leaves whatever
+  is running alone; absent, empty or unreadable is the default rather than a
+  refusal to start, and the flag is the one half of the pair that refuses a
+  figure it cannot read.
 
   **What the kernel did is read where the session is reaped**: `oom_kill` in that
   cgroup's `memory.events`, before the cgroup goes, a process killed for memory
@@ -901,14 +941,40 @@ flowchart LR
   file is the human's own words to every session of every conversation and
   never a place for Verkstead to say which skill this one is running, and the
   host's own is not bound in at all, so the prompt is still where a session is
-  sent into a skill.
-- **Verkstead itself reaches GitHub through host `gh`** (CI status, PR commit
-  lists and comments), authenticating as the same configured token the sessions
-  get — `GH_TOKEN` in the environment of each call, read from `secrets.yaml` at
-  the moment of the call so a rotation applies without a restart, and unset
-  where nothing is configured so the host's own login still stands (*refined
-  2026-08-23, building intentional-credentials*). Agents keep using `gh` inside
-  the sandbox for push/PR as today.
+  sent into a skill. *Refined 2026-11-18, building plugins/07-skill-packs*: the
+  thirteen are one Skill Pack named `verkstead`, installed under
+  `skills/verkstead/` and named `<pack>/<skill>` — a session is sent to
+  `/verkstead/skills/verkstead/grilling/SKILL.md` — so the mount holds a
+  directory per pack ([ADR-0030](../adr/0030-plugins.md), *Skill packs*). The
+  pack is the built-in plugin `plugins/verkstead/`, read through the manifest
+  reader an installed plugin's pack is; an installed plugin's pack is written
+  out beside it, under `skills/<pack>/`, while that plugin is loaded. A
+  session is bound the shipped pack and the packs its Conversation attached, a
+  directory each, rather than the whole of `skills/`: a pack written out for
+  one Conversation is not in another's sandbox, and the attached ones are
+  listed under `# Skill packs` in its prompt beside `# MCP servers`. A pack is
+  also one of the things an answer can add (ADR-0028), picked beside the
+  servers and, like them, a change to the sandbox that carries the session
+  waiting on that set on.
+- **Verkstead itself reaches GitHub through the built-in GitHub plugin's wasm
+  component** (CI status, PR commit lists and comments), which speaks REST and
+  GraphQL to the one outbound host its manifest asks for — a component per
+  call, authenticating as the same configured token the sessions get, set in
+  `GH_TOKEN` in that call's environment and read from `secrets.yaml` at the
+  moment of the call so a rotation applies without a restart (*refined
+  2026-08-23, building intentional-credentials; crossed the plugin boundary
+  2026-11-22, Set 1768, Q36*). Where the Repo's Author holds
+  no token for its Forge, the Forge is not asked at all and the work is treated
+  as the Forge being out of reach — the host's own login no longer stands in
+  (*refined 2026-11-22, Set 1878, Q3*). One token per Forge per Author, the
+  Author record carrying a digest of each beside the GitHub one older members
+  read. **And `gh` is gone from the server** (*2026-11-22, roadmap stage
+  plugins/12*): it is no program Verkstead runs, the suites stand an HTTP
+  stand-in behind GitHub's own component rather than a script where `gh` went,
+  and whether a session would find a `gh` extension is read off the directory
+  it would be in under that session's home. Sessions keep using `gh` inside the
+  sandbox — it is the Forge's declared tool — for pushing and for `gh stack`,
+  with the pull request itself opened by `verkstead pull-request open`.
 - **Full Captures** are stored per session; the timeline event summarizes (turn
   count, and what the run was launched under), the details pane shows
   everything. The turns are the session's own Transcript, counted as the pane
@@ -1539,7 +1605,13 @@ Timeline events:
   hung under every box, which was the same four sentences six times over and a
   line per directory each claiming the size the directories are held to
   together; the sccache warning that stood at the pane's foot is in the Rust and
-  C/C++ panels now, and still on the card) (*revised
+  C/C++ panels now, and still on the card) (*revised 2026-11-18, building
+  plugins stage 02*: a built-in language's row went, its tick, size, cache
+  usage and Clear being its Language plugin's, on the Plugins page and in that
+  plugin's pane; the part keeps the line saying there is no sccache, at its
+  head, and the rows of a language no plugin provides; *and then those*: an
+  installer's own language is a Language plugin of its own under Installed, so
+  the part draws no language at all, and the card counts binds alone) (*revised
   2026-09-15, building settings-ui-tidy*: it was **Rust build cache** at
   `/settings/build-cache`, whose card said how the cache stood in a sentence and
   whose pane held a switch, a paragraph about it and the size; the old slug is no
@@ -1558,34 +1630,55 @@ Timeline events:
   default in its placeholder, and a line under it where a hand-edit wrote
   something that is not a size (*added 2026-12-04, building fix-oom*; drawn only
   where the platform has a ceiling, so a Mac and a Windows box show the two parts
-  above it and nothing else). And
-  **Instructions**, whose card says whether a text is configured and whose pane
+  above it and nothing else). **That section is gone whole** (*revised
+  2026-12-16, building devices-section/02-a-members-sandbox-over-the-relay*,
+  [ADR-0033](../adr/0033-a-setting-is-the-clusters-or-the-devices.md)): all
+  three parts, and the Smart App Control line that stood over them, are facts
+  about one machine, so each is drawn on that machine's tab in **Devices** —
+  read and written from any device of the cluster, a member's over the relay
+  into that member's own `config.yaml` — and a rump root section would have held
+  nothing cluster-wide. `/settings/sandbox` is no such page rather than a
+  redirect, the way the two slugs it swallowed are; and the warnings its card
+  carried — *No sccache*, *1 bind unseen* — are on the **Devices** card after
+  its count, with *Smart App Control enforcing* beside them and for this
+  device alone, a member's being on that member's tab.
+  And **Instructions**, whose card says whether a text is configured and whose pane
   holds the box that rewrites it, at `/settings/instructions` directly below
-  the Sandbox (*added 2026-09-18, building built-roots/03-instructions-text*).
+  the **Devices** card, which took the slot (*added 2026-09-18, building
+  built-roots/03-instructions-text*).
   The Sandbox binds card sat directly below the Repos until it was folded into
   the Sandbox (*revised 2026-09-06, onboarding stage 01*: it sat directly above
   them, because a watched path was what a Repo was registered from and a
   machine with none had nothing to put on that list). **How much runs at once**
-  is **Scheduling** now, at `/settings/scheduling`, its limits a
-  **Concurrency** part of the pane (*revised 2026-10-12, building
-  compose-page-ui-fixes*: `/settings/at-once` is no such page now). **Every bind is a row on the pane and a
+  is **Scheduling** now, at `/settings/scheduling`, holding the side-by-side
+  tick alone (*revised 2026-10-12, building
+  compose-page-ui-fixes*: `/settings/at-once` is no such page now; *revised
+  2026-12-16, building devices-section/02-a-members-sandbox-over-the-relay*: the
+  **Concurrency** part was this pane's, and is each device's tab's now, beside
+  that device's Memory Ceiling — the two numbers answer *how much of this
+  machine does Verkstead help itself to*, which is the ceiling's kind of fact
+  rather than work policy, while the tick is about how the work is done and is
+  the same answer on every device its stages land on. The pane keeps a line
+  pointing at where they went, and its card says the mode and no count).
+  **Every bind is a row on the pane and a
   row on that pane is every bind**, there being one kind of them (*revised
   2026-09-15, building settings-ui-tidy*: a bind written for a registered Repo
   was drawn on that Repo's own pane, under a **Sandbox configuration** heading,
   and one written for a name nothing held was drawn here as a stray saying so;
-  both went with the grammar that made them). The Sandbox card's count of binds
-  the server cannot see is what the warning on it is drawn from: a bind that has
+  both went with the grammar that made them). The count of binds the server
+  cannot see is what the warning on the card is drawn from: a bind that has
   quietly stopped resolving is what nobody goes looking for. **Every section's
   card is one line** — its name at the near end and how it stands at the far one
-  in a few words, `2 build caches · 3 binds`, cut with an ellipsis rather than
+  in a few words, `3 binds`, cut with an ellipsis rather than
   wrapped, and in the stopped colour where the section is waiting on the human:
   `No GitHub token`, `No sccache`, `1 bind unseen` (*revised 2026-10-12, building
   compose-page-ui-fixes*: each card said how its section stood in a sentence or
   two, which was read once and read past forever after). What is on a card is
   what a list is scanned for and the rest is in the pane — a Profile's account
-  paths, the models it lists, its agent type as a field and Remove; the Build
-  caches' checkbox per language and, behind the link beside it, each store's
-  size and Clear. **A Profile's card is one line: the harness's mark, the harness's name,
+  paths, the models it lists, its agent type as a field and Remove; a Language
+  plugin's size and, under it, each of its stores and Clear (*revised
+  2026-11-19, building plugins stage 02*: the Build caches' checkbox per
+  language, and behind the link beside it each store's size and Clear). **A Profile's card is one line: the harness's mark, the harness's name,
   and the Profile's own name after an em dash** — "Claude Code — Personal", and
   "Claude Code" for the one nobody named, there being nothing for a name to tell
   it apart from — and at the far end which machine the account is on, where

@@ -28,6 +28,8 @@ use http_body_util::BodyExt;
 use sqlx::SqlitePool;
 use tower::ServiceExt;
 use verkstead_render::{AgentType, Broken, GrillingStarted, ProfileEntry, ProfileTrouble};
+
+use crate::processes;
 use verkstead_server::attachments::Attachments;
 use verkstead_server::build_cache::BuildCache;
 use verkstead_server::handoffs::Handoffs;
@@ -35,7 +37,7 @@ use verkstead_server::platform::Platform;
 use verkstead_server::sandbox::{Executable, Homes, Reachable, SandboxConfig};
 use verkstead_server::settings::Settings;
 use verkstead_server::skills::Skills;
-use verkstead_server::{Agents, Gh, open_database, router_running_sessions, store};
+use verkstead_server::{Agents, open_database, router_running_sessions, store};
 
 /// Where the server would be listening. Nothing here dials it.
 const LISTENING: SocketAddr =
@@ -94,7 +96,7 @@ impl Workbench {
             pool.clone(),
             dir.path().to_owned(),
             agents,
-            Gh::running(vec!["/bin/false".to_owned()]),
+            verkstead_server::stand_in::Forge::unanswerable(),
         );
 
         Workbench {
@@ -132,7 +134,7 @@ impl Workbench {
                 "/api/ui/profiles",
                 serde_json::json!({
                     "name": name,
-                    "account": { "agent_type": "OpenCode", "home": home },
+                    "account": { "agent_type": "OpenCode", "paths": { "home": home } },
                     "models": ["opencode/big-pickle"],
                 }),
             )
@@ -187,10 +189,15 @@ impl Workbench {
 
         for (path, body) in [
             (
-                "implementation-pairing",
-                serde_json::json!({ "profile_id": profile, "model": "opencode/big-pickle" }),
+                "pairings/implementation",
+                serde_json::json!({
+                    "pairing": { "profile_id": profile, "model": "opencode/big-pickle" },
+                }),
             ),
-            ("process", serde_json::json!({ "process": "Investigate" })),
+            (
+                "process",
+                serde_json::json!({ "process": processes::investigate() }),
+            ),
             (
                 "brief",
                 serde_json::json!({ "markdown": "Find out why it is slow." }),
@@ -334,7 +341,7 @@ async fn a_press_under_a_1x_opencode_is_refused_by_name() {
         workbench.pressed(conversation).await,
         GrillingStarted::ProfileBroken(ProfileTrouble {
             broken: Broken::HarnessTooOld,
-            agent_type: AgentType::OpenCode,
+            agent_type: AgentType::OPENCODE,
         }),
     );
     assert_eq!(
@@ -346,11 +353,7 @@ async fn a_press_under_a_1x_opencode_is_refused_by_name() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        refused.state,
-        store::Lifecycle::Draft,
-        "nothing was started"
-    );
+    assert_eq!(refused.state, store::State::DRAFT, "nothing was started");
     assert_eq!(refused.worktree, None, "and nothing was checked out");
 }
 
@@ -405,7 +408,7 @@ async fn a_2x_opencode_starts_and_its_release_goes_on_the_record() {
 
     assert_eq!(
         ran.agent_type,
-        Some(store::AgentType::OpenCode),
+        Some(store::AgentType::OPENCODE),
         "which harness ran it",
     );
     assert_eq!(

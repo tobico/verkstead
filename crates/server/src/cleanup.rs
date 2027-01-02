@@ -39,10 +39,13 @@
 //! what decides how soon after a threshold is crossed rather than whether it is
 //! noticed at all.
 //!
-//! **And the settings are read on every pass**, like everything else out of
-//! `config.yaml`: a switch turned off from a phone stops the next sweep, a
+//! **And the settings are read on every pass**, like everything else the
+//! settings hand out: a switch turned off from a phone stops the next sweep, a
 //! duration typed there is what the one after it goes by, and neither waits for
-//! a restart.
+//! a restart. The block is one **Replicated record** for the whole cluster
+//! (ADR-0033) rather than a key of this device's `config.yaml`, so a pass here
+//! and a pass on every other device of the cluster work to the same two
+//! answers — see [`crate::replicating::work_settings`].
 //!
 //! **The backlog goes on the first pass.** There is nothing here that only
 //! looks at what was archived since it shipped: every Conversation already past

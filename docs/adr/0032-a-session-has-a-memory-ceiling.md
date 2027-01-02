@@ -5,12 +5,16 @@ may *take*. This gives it the second bound: on Linux, each session runs under a
 memory ceiling of its own, and a session that passes it is killed alone,
 reported, and carried on with one sentence saying what happened to it.
 
-It amends [ADR-0030](0030-a-cut-off-session-is-carried-on.md) in exactly one
-place, and that place is the note. A session carried on is told nothing about why
-it stopped, because the stop wrote its own **Notice** and a second telling is the
+It amends [ADR-0030](0030-a-cut-off-session-is-carried-on.md) in two places, and
+the first of them is the note. A session carried on is told nothing about why it
+stopped, because the stop wrote its own **Notice** and a second telling is the
 same bad news twice; a session killed for passing the ceiling is the one
-exception, because the thing it has to know is the thing it did. Everything else
-about a carry-on stands word for word.
+exception, because the thing it has to know is the thing it did. **The second is
+the reading that decides there is a carry-on to put the note on**, and it is
+there so that the first one happens at all: a kill lands before the session has
+written a line of its step, so a run's cut-off read off what the **Worktree**
+holds calls every kill a step that finished and sends no sentence anywhere.
+Everything else about a carry-on stands word for word.
 
 Decided 2026-12-03, out of the incident below. The machine it happened on is an
 **Annex** ([ADR-0024](0024-the-annex.md)), which is where it was always going to
@@ -157,6 +161,16 @@ turned down.
   down** for what it costs where it is wrong: an account spent overnight on one
   command, with a Timeline full of Notices nobody was woken for.
 
+- **A wrap-up's fix session is the same** (*refined 2026-12-31*). One killed over a
+  failing check or a conflict is carried on and told the ceiling like any other,
+  where the next launch is about the same feedback, and the wrap-up that
+  dispatched it ends as its replacement starts, so there is never a second one
+  beside it. **And the kill is not counted as a go at the check**: a fix that was
+  written and never pushed because its test suite took the box is no evidence
+  that the check can't be fixed, and counted as one it stopped the run saying
+  that fixing had been tried twice, which was not what had happened. What stops a
+  run of kills is the count above, in the words that say so.
+
 - **The ceiling is the device's own, and read at every spawn.** A key in
   `config.yaml`, read where each session is launched the way the build cache's
   size is, so a figure changed from a phone applies to the next session with
@@ -178,8 +192,21 @@ they are recorded, marked and pushed exactly as they were. And nothing about the
 occasions a Conversation is already carried on — an arrival, an answer that
 widened a sandbox, *Keep it here*, and an ordinary session cut off part way
 through — each of which keeps its own row, its own note of one sentence, and its
-own clause on the **Timeline**. The one sentence above is the whole of what this
-adds to the fourth of them.
+own clause on the **Timeline**.
+
+**Except that it adds a second thing to the fourth of them, which this section
+said it did not** (*refined 2026-12-15, after four sessions of a stage were
+killed measuring a test suite's coverage and each was replaced by a fresh one
+that measured it again*). The sentence naming the ceiling was to be the whole of
+it, and the sentence was never sent: what a run reads *part way through* off is
+what the session left standing in its **Worktree**, a kill lands while the
+session is still finding something out, so it leaves nothing standing and every
+such kill read as a session that had finished its step. No carry-on was written,
+so there was nothing for the note to go on. A session the kernel killed for its
+memory is therefore read as part way through whatever the **Worktree** holds,
+which is the second place this amends
+[ADR-0030](0030-a-cut-off-session-is-carried-on.md) and is written up in the
+bullet of it that it amends.
 
 Nothing on a Mac or on Windows, where a session is bounded by neither of these
 and a runaway there is the incident as it stands. Said outright because it is a

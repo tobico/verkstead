@@ -9,14 +9,22 @@
 //! folded together they are sections of one pane, read down in the order a
 //! fresh install needs them: everything git is told first, because without the
 //! token and the author nothing a session does with a Repo can be pushed, then
-//! what a session's sandbox holds, then the one text every
+//! the devices this workbench is one of and what each of them is configured as,
+//! then the one text every
 //! session is given, then the MCP servers a Conversation may attach, then how
 //! much of the machine Verkstead helps itself to, then what becomes of a
 //! Conversation once it is archived, then whether this machine can be reached
 //! from a phone, then what it has installed beyond the wizard's checks (on a
-//! machine that can have anything there), then the Agent Profiles and the
-//! Repos a Conversation is settled against, and last the extra directories a
-//! sandbox is given.
+//! machine that can have anything there), and last the Agent Profiles, the
+//! Repos a Conversation is settled against and the Plugins installed.
+//!
+//! **What a session's sandbox holds is no longer among them** (ADR-0033). It
+//! was a section of its own between the devices and the instructions — the
+//! build caches and the binds under one head, with the Memory Ceiling beside
+//! them for a while — and every part of it is a fact about one machine, so each
+//! is drawn on that machine's tab of the Devices section now. The section is
+//! gone whole rather than left as a rump: there was nothing cluster-wide in it
+//! to keep.
 //!
 //! **And one section above all of those that is not the server's at all**: what
 //! the desktop app does about its own window, drawn only where the page is being
@@ -67,19 +75,25 @@ import { pathOf } from "../workbench/openings";
 import { AtOnceCard, AtOncePane } from "./AtOnce";
 import { CleanupCard, CleanupPane } from "./Cleanup";
 import { ComponentsCard, ComponentsPane, useComponents } from "./Components";
+import { DevicesCard, DevicesPane } from "./Devices";
+import { PluginSettingsPane } from "./PluginSettings";
+import { PluginsCard, PluginsPane } from "./Plugins";
 import { DesktopCard, DesktopPane } from "./Desktop";
 import { GitCard, GitPane } from "./Git";
 import { InstructionsCard, InstructionsPane } from "./Instructions";
 import { McpServersCard, McpServersPane } from "./McpServers";
 import { RemoteCard, RemotePane } from "./Remote";
-import { SandboxCard, SandboxPane } from "./Sandbox";
 import { bridge } from "./bridge";
 import {
   SETTINGS,
   WORDS,
+  deviceOpened,
   openingAt,
+  opensDevice,
+  opensPlugin,
   opensProfile,
   pathTo,
+  pluginOpened,
   profileOpened,
   type Opening,
 } from "./openings";
@@ -118,6 +132,12 @@ export function panes(): JSX.Element {
       {/* The one pane named by an id, the Repos' having gone: the blank form
           rides in the same segment an id does, as `/settings/profiles/new`. */}
       <Route path="/profiles/:profile" />
+      {/* And a Plugin's settings pane, under the Plugins pane's word. */}
+      <Route path="/plugins/:plugin" />
+      {/* And one device's tab of the Devices pane, under that pane's word for
+          the same reason: it is the same pane, asked about one of the things
+          on it. */}
+      <Route path="/devices/:device" />
     </>
   );
 }
@@ -274,20 +294,26 @@ function Settings(props: {
           open={props.opening === "git"}
           press={() => props.select("git")}
         />
-        {/* Under the git section and above the lists: what a session runs
-            inside beyond its own worktree — the build caches it is handed and the
-            paths bound into its sandbox (see `Sandbox.tsx`). The other thing
-            Verkstead itself was told rather than anything a Conversation is
-            settled against, and the part of it that is on without anybody having
-            been here. */}
-        <SandboxCard
-          open={props.opening === "sandbox"}
-          press={() => props.select("sandbox")}
+        {/* And the devices this workbench is one of, which is the third thing
+            read down this page: what Verkstead *is* before anything of what it
+            was told — one machine, or one of a cluster — and where linking
+            another is reached from. A section of its own rather than the third
+            section of Remote Access (ADR-0033), because the list has grown and
+            each device's own configuration is on its tab — what a session runs
+            inside beyond its own worktree, which was a section of its own under
+            this one until that pane moved here whole. So the warnings that card
+            said are on this one's line, for this device alone. See
+            `Devices.tsx`. */}
+        <DevicesCard
+          open={
+            props.opening === "devices" || deviceOpened(props.opening) !== null
+          }
+          press={() => props.select("devices")}
         />
         {/* And under it, the other thing a session is handed before it has done
             anything: the one text every session is given, whatever agent its
-            Profile runs. It reads beside the sandbox for the reason the sandbox
-            reads beside the git section — both are about what a session starts
+            Profile runs. It reads beside the devices for the reason the sandbox
+            read beside the git section — both are about what a session starts
             with rather than about what any Conversation is settled against —
             and above the Cleanup, because it is a setting somebody comes back
             to rather than one they read once. */}
@@ -305,13 +331,13 @@ function Settings(props: {
           open={props.opening === "mcp-servers"}
           press={() => props.select("mcp-servers")}
         />
-        {/* And how much of this machine Verkstead helps itself to: how many
-            stages of one roadmap it works side by side. Under the four above
-            because those are about what a session is given and this is about how
-            many of them there are — and above the Cleanup, because it is a
-            setting about the work rather than about what becomes of the record of
-            it. A card of its own with room in its pane for the limit across the
-            whole server, which is the same question asked wider. */}
+        {/* And whether a roadmap's stages are worked side by side or one after
+            another. Under the four above because those are about what a session
+            is given and this is about when one runs — and above the Cleanup,
+            because it is a setting about the work rather than about what becomes
+            of the record of it. The one switch of it now (ADR-0033): how many
+            run at once is each device's own number, on its tab in the Devices
+            section, and this pane carries the line that points there. */}
         <AtOnceCard
           open={props.opening === "scheduling"}
           press={() => props.select("scheduling")}
@@ -325,9 +351,10 @@ function Settings(props: {
           open={props.opening === "cleanup"}
           press={() => props.select("cleanup")}
         />
-        {/* And the one section here that is about what this machine is doing
-            rather than about anything Verkstead was told: whether a phone can
-            reach the workbench at all. Under the settings and above the lists,
+        {/* And whether a phone can reach the workbench at all, which is a
+            reading of this machine rather than anything Verkstead was told —
+            as the two sections beside it are. Under the settings and above the
+            lists,
             because it belongs with what is true of the machine rather than with
             what a Conversation is settled against — and because this is where
             the banner on the first grilling sends somebody. */}
@@ -361,6 +388,15 @@ function Settings(props: {
         <ReposCard
           open={props.opening === "repos"}
           press={() => props.select("repos")}
+        />
+        {/* And at the foot, beside the Agent Profiles and the Repos, the other
+            list of things Verkstead runs on: the Plugins installed, Installed
+            above Built-in. See `Plugins.tsx`. */}
+        <PluginsCard
+          open={
+            props.opening === "plugins" || pluginOpened(props.opening) !== null
+          }
+          press={() => props.select("plugins")}
         />
       </div>
     </>
@@ -396,6 +432,13 @@ function Details(props: {
     return one === null ? null : { which: one };
   });
 
+  /// And which Plugin, keyed the same way, so opening another builds its form
+  /// again from nothing.
+  const plugin = createMemo(() => {
+    const one = pluginOpened(props.opening);
+    return one === null ? null : { uuid: one };
+  });
+
   return (
     <Switch>
       <Match when={props.opening === "desktop"}>
@@ -404,9 +447,6 @@ function Details(props: {
       <Match when={props.opening === "git"}>
         <GitPane back={props.back} />
       </Match>
-      <Match when={props.opening === "sandbox"}>
-        <SandboxPane back={props.back} />
-      </Match>
       <Match when={props.opening === "instructions"}>
         <InstructionsPane back={props.back} />
       </Match>
@@ -414,14 +454,32 @@ function Details(props: {
         <McpServersPane back={props.back} />
       </Match>
       <Match when={props.opening === "scheduling"}>
-        <AtOncePane back={props.back} />
+        {/* And the way through to where the numbers went, which is the same
+            navigation a card makes: the pane says how many run at once is each
+            device's own, and the word is what opens that section. */}
+        <AtOncePane back={props.back} devices={() => props.select("devices")} />
       </Match>
       <Match when={props.opening === "cleanup"}>
         <CleanupPane back={props.back} />
       </Match>
       <Match when={props.opening === "remote"}>
-        <RemotePane
+        <RemotePane back={props.back} />
+      </Match>
+      {/* The word and a device's id are one pane: which tab is showing is read
+          off the path, the way this page reads which pane is open off its own,
+          and handed in rather than held beside it — so a link kept to a tab
+          opens that tab, and nothing else has a say in which is showing. A
+          segment naming no device of this cluster is the pane's own question,
+          answered by showing this device's tab and leaving the URL as it was. */}
+      <Match
+        when={
+          props.opening === "devices" || deviceOpened(props.opening) !== null
+        }
+      >
+        <DevicesPane
           back={props.back}
+          showing={deviceOpened(props.opening)}
+          show={(device) => props.select(opensDevice(device))}
           components={() => props.select("components")}
         />
       </Match>
@@ -430,6 +488,20 @@ function Details(props: {
       </Match>
       <Match when={props.opening === "repos"}>
         <ReposPane back={props.back} />
+      </Match>
+      <Match when={props.opening === "plugins"}>
+        <PluginsPane
+          back={props.back}
+          open={(uuid) => props.select(opensPlugin(uuid))}
+        />
+      </Match>
+      <Match when={plugin()} keyed>
+        {(open) => (
+          <PluginSettingsPane
+            plugin={open.uuid}
+            back={() => props.select("plugins")}
+          />
+        )}
       </Match>
       <Match when={profile()} keyed>
         {(open) => (

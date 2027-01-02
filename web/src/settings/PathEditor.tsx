@@ -1,8 +1,8 @@
 //! What a path is edited with: the read, the write, and the rows and the field
 //! it is drawn as.
 //!
-//! Its own module rather than the Sandbox binds section's own — see
-//! `SandboxBinds.tsx`, which is the one pane drawing these. There were two of them: a Repo's pane carried
+//! Its own module rather than the Sandbox binds part's own — see
+//! `SandboxBinds.tsx`, which is the one part drawing these. There were two of them: a Repo's pane carried
 //! the binds written for its name, out of this same read and this same save, and
 //! the parts were kept here so that two lists of the same entries could not come
 //! to two accounts of what one is. Both that pane and a bind written for a Repo
@@ -23,13 +23,18 @@
 //! The field an entry is written into browses. It is the shared path field —
 //! see `PathField.tsx` — so what fills it is the same dropdown wherever the
 //! workbench asks for a path, and the typing it extends is untouched: a press
-//! sends whatever the box holds, tapped together or typed straight in.
+//! sends whatever the box holds, tapped together or typed straight in. **And it
+//! browses the device the tab is for**, that field reading which device the
+//! page around it is about exactly as the read below does — so a path added on
+//! a member's tab is tapped together out of *that* machine's directories.
 //!
 //! And every press is a save of the whole of `config.yaml` with the rest of it
 //! riding along as it stands. There is nothing to commit afterwards, and — the
 //! point of doing it this way — the answer to the save is what says whether the
 //! new entry resolves. Only the server can know that, so a row typed and left
-//! uncommitted could never report it.
+//! uncommitted could never report it. On a member's tab that server is the
+//! member's own, which is the whole point: a path that resolves here and not
+//! there is exactly what nobody can check from a phone.
 
 import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import { For, Show, createSignal, type JSX } from "solid-js";
@@ -46,12 +51,11 @@ import type {
 } from "../api/types";
 import { useReading } from "../freshness";
 import { Empty } from "../notices";
+import { keyOf, useDevice } from "../reaching";
 import {
   heldAtOnce,
   heldAuthor,
   heldCeiling,
-  heldCleanup,
-  heldLanguages,
   heldPaths,
 } from "./held";
 import styles from "./PathEditor.module.css";
@@ -59,10 +63,22 @@ import styles from "./PathEditor.module.css";
 /// The settings as they stand, read once for every pane that draws them — the
 /// same read, by the same key, that every other section of the settings page
 /// makes.
+///
+/// **Of whichever device the page around it is about** (ADR-0033). A device's
+/// tab in the Devices section draws that device's own configuration, so the
+/// read is addressed and keyed by the device the tab says it is — see
+/// `reaching.ts`, which is the one account of that the viewer has. Nothing is
+/// threaded through the parts: a part reads which device it is on from the page
+/// it is drawn on, the way the path field's browse already does.
+///
+/// `null` is this device, which is what every section outside a tab gets, so
+/// the key and the call are what they have always been there.
 export function useSettings() {
+  const device = useDevice();
+
   return useReading(() => ({
-    queryKey: ["settings"],
-    queryFn: loadSettings,
+    queryKey: keyOf(device(), "settings"),
+    queryFn: () => loadSettings(device()),
     freshness: { reconcile: "id" },
   }));
 }
@@ -104,15 +120,24 @@ export function without(entries: string[], at: number): string[] {
   return entries.filter((_, which) => which !== at);
 }
 
-/// The settings read, and the one write every press on either pane makes.
+/// The settings read, and the one write every press on the list makes.
 ///
 /// One request writes the whole of `config.yaml`, so a save carries every value
 /// in it and the caller rewrites the binds it is about — `writeBinds` is that.
-/// The author, the token, the languages and the share-on-Done switch ride
+/// The author, the token and the share-on-Done switch ride
 /// along the same way: what is sent is what the file holds afterwards, so a
 /// list or a value left out would be one emptied.
+///
+/// **Of whichever device the tab it is drawn on is about** (ADR-0033), which is
+/// the same value the read above comes off: the post goes to that device's own
+/// settings endpoint over the **Relay**, the rest of the file rides along as
+/// *that* machine's reading holds it, and the answer — being that file read
+/// back — lands on that device's entry of the cache and no other's. A save
+/// built from this device's reading would be this machine's sandbox written
+/// over that machine's, under cover of a bind nobody else touched.
 export function useWritingPaths() {
   const queries = useQueryClient();
+  const device = useDevice();
   const settings = useSettings();
 
   const told = (): SettingsView | undefined => settings.data;
@@ -124,19 +149,28 @@ export function useWritingPaths() {
     mutationFn: (lists: { sandbox_binds: string[] }) => {
       const standing = told();
 
-      return saveSettings({
-        // The rest of both files as they stand: the endpoint writes them whole,
-        // and a paths editor has no business with any of it.
+      return saveSettings(device(), {
+        // The rest of both files as they stand, as *that device's* read left
+        // them: the endpoint writes them whole, and a paths editor has no
+        // business with any of it.
         git_author: heldAuthor(standing),
-        github_token: "Keep",
-        // And the languages as they stand — see [`heldLanguages`].
-        ...heldLanguages(standing),
-        // And what becomes of an archived Conversation — see [`heldCleanup`].
-        cleanup: heldCleanup(standing),
+        tokens: [],
+        // And what becomes of an archived Conversation, left where it is: both
+        // steps are one record for the whole cluster, and a form that sent the
+        // rows it last read could write them back over days typed on another
+        // device — see [`CleanupEdit`].
+        cleanup: "Keep",
         // And how much Verkstead runs at once, likewise — see [`heldAtOnce`].
         at_once: heldAtOnce(standing),
-        conflict_resolution: standing?.conflict_resolution ?? "Merge",
-        share_on_done: standing?.share_on_done ?? false,
+        // And how a conflict is resolved, left where it is: it is one record
+        // for the whole cluster, and a form that sent the word it last read
+        // could write it back over a pick made on another device — see
+        // [`ConflictResolutionEdit`].
+        conflict_resolution: "Keep",
+        // And whether Done shares the record to the pull request, left where
+        // it is for that reason again: a form that sent the tick it last read
+        // could untick one made on another device — see [`ShareOnDoneEdit`].
+        share_on_done: "Keep",
         // And the ceiling one session is bounded at — see [`heldCeiling`].
         session_memory_ceiling: heldCeiling(standing),
         // And the text every session is given, left where it is: it is one
@@ -144,9 +178,9 @@ export function useWritingPaths() {
         // read could write it back over a newer one — see [`InstructionsEdit`].
         instructions: "Keep",
         ...lists,
-        // And the ignore rules left exactly where they are. Alone among the
-        // settings they travel as an action rather than a value: this form has
-        // nothing to say about them, and one that spoke for them could have its
+        // And the ignore rules left exactly where they are, for the reason the
+        // tick above them is: they are one record for the whole cluster too, and
+        // this form has nothing to say about them — nor any business having its
         // own save refused over a pattern it never showed anybody — see
         // [`IgnoredCommentsEdit`].
         ignored_comments: "Keep",
@@ -161,7 +195,11 @@ export function useWritingPaths() {
     onSuccess: (saved: SettingsSaved) => {
       // The save's answer *is* a fresh read of both files, and it is the only
       // thing that knows whether what was just added resolves.
-      queries.setQueryData(["settings"], saved.settings);
+      //
+      // Onto the reading for the device the save was made on, and no other: a
+      // bind added on a member's tab must not land on the entry this device's
+      // own tab is drawn from.
+      queries.setQueryData(keyOf(device(), "settings"), saved.settings);
     },
   }));
 

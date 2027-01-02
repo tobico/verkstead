@@ -9,6 +9,9 @@ made, runs each of them, tags that commit, publishes the Release, and records
 what it published where the flake reads it. This page describes that file
 rather than a procedure to follow.
 
+The same file has a second mode, which builds all of that and releases none of
+it — see [a preview build](#a-preview-build).
+
 ## Coining one
 
 In the Actions tab, **Release** → **Run workflow**, and type the version
@@ -142,8 +145,13 @@ Each of these waits on the one above it.
 3. **The viewer**, built once. `rust-embed` reads `web/dist` at compile time
    and what vite writes does not vary by platform, so building it per leg would
    cost eight times over and let the legs disagree about what they embedded.
+   Beside it, **the built-in plugins' wasm components**, built once for
+   `wasm32-wasip2` for the same reason: a component is platform-neutral bytes,
+   so every CLI leg embeds this one build — see
+   [Development](development.md#built-in-plugins).
 4. **Eight legs**, each building its artifact and then running it: five bare
-   CLI binaries, and beside them one desktop app per desktop platform — the
+   CLI binaries, each of which must load every built-in plugin it embedded as
+   it starts, and beside them one desktop app per desktop platform — the
    Linux one as `Verkstead-x86_64.AppImage`, the macOS one as
    `Verkstead-universal.dmg` with `Verkstead-universal.zip` beside it, the
    Windows one as `Verkstead-x86_64.exe`. Each desktop leg uploads what
@@ -155,6 +163,15 @@ Each of these waits on the one above it.
 6. **Manifest.** [`nix/release.json`](../nix/release.json) is written from the
    published assets and committed to `main`, so the flake fetches what was just
    published.
+
+**And one job outside that order.** **The eight files** waits on the eight legs
+and nothing else, so it runs beside **Publish** rather than after it, and it
+asserts one thing: that all eight artifacts are on the run. **Publish** asserts
+that too and more strictly — five binaries counted, every desktop file named —
+but only while it runs, and a condition that comes out false skips a job rather
+than failing it. A run of skipped jobs is green. The first preview build
+skipped every leg and reported success; this is the job that makes that loud,
+on a release as much as on a preview.
 
 **A run that fails leaves a `main` whose version has moved ahead of its last
 release, and nothing else.** That is where `main` was going anyway, and running
@@ -172,6 +189,86 @@ committing it first, and a red check would then have left that commit on
 straight to `main`** with no pull request — see
 [the git workflow](agents/git-workflow.md#exception-the-release-commits) for
 why both are exceptions and what makes them safe.
+
+## A preview build
+
+The other way to start a run, and the one that writes nothing at all. Tick
+**preview** instead of typing a version, and the workflow builds everything the
+order above builds — from **the commit the branch the run is pointed at was on
+when you pressed the button** — and leaves it as the run's own artifacts: no
+checks, no version bump, no tag, no Release, no manifest. It is for holding a
+branch in your hands as the files somebody actually installs, the three desktop
+apps and the five CLI binaries, before any of it is released.
+
+In the Actions tab, **Release** → **Run workflow**, choose the branch, tick
+**preview**, and leave the version empty. Or from a terminal:
+
+```console
+$ gh workflow run release.yml --ref my-branch -f preview=true
+```
+
+**A version and the tick are exclusive**, and the first step of **Prepare**
+refuses a run given both — a preview releases nothing, so there is no version
+for it to carry — or neither, saying which of the two it was handed. **Tests**
+is skipped for either of those, so the refusal arrives in seconds rather than
+from behind the suite.
+
+Four parts of the order above are what a preview leaves out. **Tests** does not
+run: a preview ships nothing for a check to stand in front of, CI runs on every
+pull request already, and a branch worth previewing is often one whose checks
+are deliberately still red. **Prepare** checks out that dispatched commit
+rather than `main`, makes neither bump and pushes nothing. **Publish** and
+**Manifest** do not run. The eight legs in between build and assert exactly as
+a release's do, bar the three steps of the Mac's leg below.
+
+**And a preview leans its whole weight on one assertion.** A release has
+**Publish** counting the artifacts as it downloads them; a preview skips
+**Publish**, so [**The eight
+files**](#the-order-and-what-a-failure-leaves) — which runs on every run of
+either kind — is the only thing standing between a preview and a green run that
+built nothing. It fails the run naming whichever artifact is missing. The first
+preview build had no such job and reported success having skipped every leg.
+
+The run is named for the branch and the commit, which is the only place either
+is written down — the artifacts carry a release's names. Fetch them with
+`gh run download <run-id>`, or from the **Artifacts** box at the foot of the
+run's summary page.
+
+**The Mac app is signed ad-hoc and not notarized.** `desktop/scripts/pack.mjs`
+signs ad-hoc when it is handed no certificate and a preview hands it none, so
+that leg skips exactly three steps: the gate that refuses a release missing
+[the five secrets](#the-macs-signing-secrets), the half of its seal assertion
+that reads the Developer ID and the hardened runtime, and Gatekeeper's own
+assessment of the dmg and the zip. The bare `codesign --verify --strict` still
+runs over the app and the sidecar, an ad-hoc seal verifying like any other, and
+so does every functional assertion the leg makes. Two things follow for
+whoever installs one.
+
+**Fetch the dmg with `gh run download` rather than with a browser.** The
+`com.apple.quarantine` flag Gatekeeper reads is put on the file by whatever did
+the downloading; `gh` puts on nothing, and a browser puts it on. And where a
+release's quarantined download is opened after one question naming Verkstead —
+which is the whole of what notarizing buys — a quarantined dmg that is ad-hoc
+signed and unnotarized is refused as damaged, with nothing in the dialog to
+click past. This is the opposite of
+[what a release is checked with](#after-the-run), where downloading in a
+browser is the point. One already fetched in a browser is opened by taking the
+flag off it: `xattr -dr com.apple.quarantine Verkstead-universal.dmg`, and the
+same over `Verkstead.app` once it is in `/Applications`.
+
+**A preview carries the last release's version number, and installing one
+replaces a real install.** Nothing bumps anything, so `verkstead --version` and
+**Installed apps** read whatever the branch's `Cargo.toml` and
+`desktop/package.json` say, which is the number the last release wrote there;
+the run's name is what says which commit you are holding.
+And the app is the same `appId`, installs to the same place and reads the same
+update feed, so a preview installed over a release takes that install's place
+rather than sitting beside it, and electron-updater offers nothing back until a
+Release newer than the number the preview reports exists. The way back is the
+next release, or reinstalling from `releases/latest` by hand.
+
+The Linux and Windows apps are no different on a preview from a release's:
+neither is signed either way, so nothing about those two legs changes.
 
 ## The update metadata
 

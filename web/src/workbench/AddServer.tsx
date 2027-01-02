@@ -94,7 +94,7 @@ function AddServer(props: {
   // read every reader of them makes, by the one key.
   const settings = useReading(() => ({
     queryKey: ["settings"],
-    queryFn: loadSettings,
+    queryFn: () => loadSettings(null),
     freshness: { reconcile: "id" } as const,
   }));
 
@@ -132,6 +132,7 @@ function AddServer(props: {
   const save = useMutation(() => ({
     mutationFn: () =>
       saveSettings(
+        null,
         savingServers(settings.data, {
           Set: {
             servers: [
@@ -164,11 +165,6 @@ function AddServer(props: {
           .filter((one) => one.server !== at)
           .map((one) => one.why),
         ...saved.refused.map((one) => one.why),
-        // A size's reason is a clause following the size it was about, so it
-        // is said after the language's name rather than on its own.
-        ...saved.refused_sizes.map(
-          (one) => `The ${one.language} store size ${one.why}.`,
-        ),
       ];
 
       if (mine.length > 0 || other.length > 0) {

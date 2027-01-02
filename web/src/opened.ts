@@ -5,7 +5,7 @@
 //! Google's push client, so the app holds the server's notices stream and draws
 //! each as the platform's own notification. A click there lands where a tap on
 //! the phone lands — the Timeline Event a Set is read on, the Conversation, the
-//! Remote access pane — and the app says which over the bridge. What goes there
+//! Devices pane — and the app says which over the bridge. What goes there
 //! is this page, by routing rather than by being loaded again, so a composer half
 //! typed into is still half typed into when the human comes back to it.
 //!

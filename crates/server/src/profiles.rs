@@ -6,9 +6,10 @@
 //! server's: a form that checked it would be a courtesy, since this endpoint is
 //! reachable without one. Anywhere the server can read is somewhere an account
 //! can be kept — the human's own login under `~` included, which is the account a
-//! Profile most naturally names. What an account *is* — Claude's pair, and the
-//! single home each backend after it keeps one under — is the agent type's, and
-//! every judgement here is made per type for that reason.
+//! Profile most naturally names. What an account *is* — Claude's pair, the
+//! single home each built-in after it keeps one under, whatever a plugin
+//! declares — is the harness's to say, and every judgement here is made by the
+//! paths it declares for that reason (see [`crate::harness::Harness::paths`]).
 //!
 //! **And a Profile may be bound on other devices alone**, which is the one
 //! row here nothing is judged about against this filesystem: every device
@@ -41,8 +42,9 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use sqlx::SqlitePool;
 use verkstead_render::{
-    AgentType, Broken, PairingView, PickedView, ProfileAccount, ProfileChoice, ProfileChosen,
-    ProfileDeleted, ProfileDevice, ProfileEdit, ProfileEntry, ProfileSaved, RoleChoice, RowDevice,
+    AgentType, Broken, HarnessEntry, HarnessInstall, HarnessModel, HarnessPath, PairingView,
+    PickedView, ProfileAccount, ProfileChoice, ProfileChosen, ProfileDeleted, ProfileDevice,
+    ProfileEdit, ProfileEntry, ProfileSaved, RoleChoice, RowDevice,
 };
 
 use crate::resolved::{Resolved, resolve};
@@ -50,6 +52,10 @@ use crate::{AppState, store};
 
 /// Save a new Profile, or say why not.
 pub(crate) async fn create(pool: &SqlitePool, edit: &ProfileEdit) -> Result<ProfileSaved> {
+    if let Some(refusal) = behind(pool, &edit.account.agent_type).await? {
+        return Ok(refusal);
+    }
+
     let (facts, login) = match checked(edit).await? {
         Ok(checked) => checked,
         Err(refusal) => return Ok(refusal),
@@ -75,6 +81,10 @@ pub(crate) async fn edit(pool: &SqlitePool, id: &str, edit: &ProfileEdit) -> Res
     let Some(held) = store::load_profile(pool, id).await? else {
         return Ok(ProfileSaved::NoSuchProfile);
     };
+
+    if let Some(refusal) = behind(pool, &edit.account.agent_type).await? {
+        return Ok(refusal);
+    }
 
     let saving = match held.unbound {
         None => match checked(edit).await? {
@@ -148,6 +158,37 @@ pub(crate) async fn bind(
             store::Saving::DefaultTaken => ProfileSaved::DefaultTaken,
         },
     ))
+}
+
+/// Why a Profile of `agent_type` cannot be saved while the cluster is as it
+/// is, or nothing where it can.
+///
+/// **A Profile replicates to every member**, and a release older than this
+/// one reads a Profile naming a harness it does not know as an error that
+/// takes the whole of its list with it — pickers, prefill and cards. A
+/// built-in is written as the word every release reads, so only a plugin's
+/// harness waits, and it waits for every member to be on a release that reads
+/// one — see [`crate::updates::reads_plugin_harnesses`].
+async fn behind(pool: &SqlitePool, agent_type: &AgentType) -> Result<Option<ProfileSaved>> {
+    if stored(agent_type).built_in().is_some() {
+        return Ok(None);
+    }
+
+    Ok(store::members(pool)
+        .await?
+        .into_iter()
+        .find(|member| !crate::updates::reads_plugin_harnesses(member.version.as_deref()))
+        .map(|member| {
+            let name = &member.name;
+            let on = member
+                .version
+                .as_deref()
+                .map_or_else(|| "an older release".to_owned(), str::to_owned);
+
+            ProfileSaved::MemberBehind(format!(
+                "{name} is on {on}, which can't read a profile of a plugin's agent. Update {name} first."
+            ))
+        }))
 }
 
 /// Remove one, whoever had chosen it.
@@ -318,6 +359,7 @@ async fn entries(state: &AppState, profiles: Vec<store::Profile>) -> Result<Vec<
     let machine = state.onboarding.machine().clone();
     let signed_out = state.logins.signed_out();
     let releases = state.sessions.releases().held();
+    let plugged = Plugged::read(state).await?;
 
     let mut lending = Vec::with_capacity(profiles.len());
 
@@ -357,7 +399,9 @@ async fn entries(state: &AppState, profiles: Vec<store::Profile>) -> Result<Vec<
 
                 ProfileEntry {
                     id: profile.id.clone(),
-                    broken: broken(&profile, reachable, &harnesses, &signed_out, &releases),
+                    broken: plugged.withheld(profile.agent_type()).or_else(|| {
+                        broken(&profile, reachable, &harnesses, &signed_out, &releases)
+                    }),
                     login: lends,
                     bound: profile.unbound.is_none(),
                     name: profile.name,
@@ -370,6 +414,52 @@ async fn entries(state: &AppState, profiles: Vec<store::Profile>) -> Result<Vec<
             .collect()
     })
     .await?)
+}
+
+/// Which plugin harnesses this server offers, and which of the rest are a
+/// disabled plugin's — what a Profile of a harness that is not built in is
+/// judged by before anything else.
+struct Plugged {
+    offered: Vec<store::AgentType>,
+    disabled: HashSet<store::AgentType>,
+}
+
+impl Plugged {
+    async fn read(state: &AppState) -> Result<Plugged> {
+        let disabled =
+            crate::store::replicated::live_records::<crate::replicating::plugins::Plugins>(
+                &state.pool,
+            )
+            .await?
+            .into_iter()
+            .filter(|record| !record.fields.enabled)
+            .map(|record| store::AgentType::read(&record.uuid))
+            .collect();
+
+        Ok(Plugged {
+            offered: state.plugins.harnesses(),
+            disabled,
+        })
+    }
+
+    /// Why a Profile of `agent_type` is offered on no picker, where it is a
+    /// plugin's harness this server does not offer (Set 1764, Q20): its plugin
+    /// disabled, or not loaded here at all. Nothing for a harness this server
+    /// offers, or for a built-in — but a built-in plugin's whose tick is
+    /// off is disabled as an installed one's is.
+    fn withheld(&self, agent_type: store::AgentType) -> Option<Broken> {
+        if self.offered.contains(&agent_type)
+            || (agent_type.built_in().is_some() && !self.disabled.contains(&agent_type))
+        {
+            return None;
+        }
+
+        Some(if self.disabled.contains(&agent_type) {
+            Broken::HarnessDisabled
+        } else {
+            Broken::HarnessUnknown
+        })
+    }
 }
 
 /// What a Profile card's line per device is drawn off: every device of the
@@ -481,8 +571,6 @@ async fn lends(profile: &store::Profile) -> bool {
 /// fetching a copy of it. So it reads as no login — the card here offers Log
 /// in, and the binding tells the members there is nothing to fetch. A login
 /// that says no such day is taken at its word, as every login was before.
-///
-/// **And for an OpenCode account it is not a file at all.** opencode 2 keeps
 /// its credentials in the store, so the question is one read-only `SELECT`
 /// against the `credential` table and an account with a row in it holds a login
 /// with no `auth.json` anywhere — see [`crate::opencode::holds_a_login`], which
@@ -491,8 +579,8 @@ async fn lends(profile: &store::Profile) -> bool {
 /// Awaited rather than blocking, because that `SELECT` is: everything else here
 /// is a `stat` and a read, and those go to a blocking thread of their own.
 async fn holds_login(account: &store::Account) -> bool {
-    if let store::Account::OpenCode { home } = account {
-        return crate::opencode::holds_a_login(home).await;
+    if account.agent_type() == store::AgentType::OPENCODE {
+        return crate::opencode::holds_a_login(account.directory()).await;
     }
 
     let account = account.clone();
@@ -504,15 +592,25 @@ async fn holds_login(account: &store::Account) -> bool {
 
 /// The file half of the question above, which is every harness but OpenCode.
 ///
-/// Blocking: the path is resolved, and a Claude login is read.
+/// Blocking: the path is resolved, and a Claude login is read. `false` where
+/// this device has no harness of that id, there being no path to resolve.
 fn holds_a_login_file(account: &store::Account) -> bool {
-    let Resolved::At(login) = resolve(&crate::sandbox::root::login_at(account)) else {
+    let Some(login) = crate::sandbox::root::login_at(account) else {
         return false;
     };
 
-    match account {
-        store::Account::Claude { .. } => !refresh_ran_out(&login, std::time::SystemTime::now()),
-        _ => true,
+    let Resolved::At(login) = resolve(&login) else {
+        return false;
+    };
+
+    let Resolved::At(login) = resolve(&login) else {
+        return false;
+    };
+
+    if account.agent_type() == store::AgentType::CLAUDE {
+        !refresh_ran_out(&login, std::time::SystemTime::now())
+    } else {
+        true
     }
 }
 
@@ -569,7 +667,8 @@ pub(crate) fn whose(members: &HashMap<String, store::Member>, device: &str) -> R
     }
 }
 
-/// Whether everything the next stage needs before it will start is settled.
+/// Whether every role is settled: what the pane reads before it offers the
+/// button that starts the work.
 ///
 /// Every Pairing complete — a Profile *and* a model — and no Profile broken.
 /// Broken as well as chosen because a pair that has gone is a session that
@@ -583,58 +682,22 @@ pub(crate) fn whose(members: &HashMap<String, store::Member>, device: &str) -> R
 /// refuse is never the one that runs anything.
 ///
 /// **A role picked away is settled**, and settles this: there is no session to
-/// fail to start, so a Conversation that will not be reviewed is as ready as one
-/// that will. What it is not is an empty picker — see
-/// [`verkstead_render::PickedView`]. Which leaves the review the one role read
-/// that way: the grilling picker's own such row retired with *No grilling*, so
-/// that role is answered with an account or not answered.
-pub(crate) fn ready_to_grill(
-    grilling: Option<&PairingView>,
-    implementation: Option<&PairingView>,
-    review: &PickedView,
-) -> bool {
-    runnable(grilling) && ready_to_wrap(implementation, review)
-}
-
-/// And the same with the grilling left out of it, which is what a Process that
-/// is never interviewed waits on: a **Tinker**, whose composer draws no Grilling
-/// picker at all.
+/// fail to start, so a Conversation that will not be reviewed is as ready as
+/// one that will. What it is not is an empty picker — see
+/// [`verkstead_render::PickedView`].
 ///
-/// The reading `unready_to_wrap` in [`crate::conversations`] takes for the
-/// press, said the way the pane wants it — one of them is what decides whether
-/// to offer the button and the other is what was wrong when it was pressed, and
-/// they have to be the one question.
-pub(crate) fn ready_to_wrap(implementation: Option<&PairingView>, review: &PickedView) -> bool {
-    runnable(implementation) && settled(review)
-}
-
-/// And the same with the review left out of it as well, which is what a Process
-/// run under the Implementation role alone waits on: an **Investigate**, whose
-/// composer draws the one **Agent** dropdown and no other picker.
-///
-/// The one role every Process uses and no Process can pick away — there is no
-/// work without something doing it — so this is [`runnable`] under the name of
-/// the question it answers. Said here beside the other two rather than called
-/// directly, because what a press asks and what the pane asks have to be the one
-/// reading: `unready_to_investigate` in [`crate::conversations`] is the other
-/// half of it.
-pub(crate) fn ready_to_investigate(implementation: Option<&PairingView>) -> bool {
-    runnable(implementation)
-}
-
-/// Whether the one role that can be picked away is settled: a Pairing something
-/// could be launched under, or the row that launches nothing.
-fn settled(picked: &PickedView) -> bool {
-    match picked {
+/// **Which roles is the Process's to say** (Set 1765, Q26), which is why the
+/// three readings this used to be are one: a **Tinker** declares no grilling
+/// role, so the Grilling picker is drawn for it nowhere and this waits on the
+/// two it does declare; an **Investigate** declares the one. The press asks
+/// exactly this again when it is pressed — see `unready` in
+/// [`crate::conversations`], where the reading stands beside its refusals.
+pub(crate) fn every_role_settled(pairings: &[verkstead_render::RolePairingView]) -> bool {
+    pairings.iter().all(|role| match &role.picked {
         PickedView::Nothing => false,
         PickedView::Skipped => true,
-        PickedView::Under(pairing) => runnable(Some(pairing)),
-    }
-}
-
-/// Whether one picked Pairing is something a session could be launched under.
-fn runnable(pairing: Option<&PairingView>) -> bool {
-    pairing.is_some_and(|pairing| pairing.model.is_some() && pairing.profile.broken.is_none())
+        PickedView::Under(pairing) => pairing.model.is_some() && pairing.profile.broken.is_none(),
+    })
 }
 
 /// Why this Profile cannot be run under as things stand, or `None` while its
@@ -675,6 +738,10 @@ fn runnable(pairing: Option<&PairingView>) -> bool {
 ///    because the harness has to be there before there is a release to read
 ///    off it.
 ///
+/// **Before any of it, a harness this server has not got** —
+/// [`Broken::HarnessUnknown`] — bound here or not: there is nothing to judge
+/// its paths by, and nothing to launch it with.
+///
 /// **And that is the whole of it** for such a Profile: a row that passes all
 /// three is a row to run under, and there is nothing about this filesystem to
 /// go and put right.
@@ -695,6 +762,10 @@ fn broken(
     signed_out: &HashSet<String>,
     releases: &HashMap<store::AgentType, crate::releases::Release>,
 ) -> Option<Broken> {
+    let Some(harness) = crate::harness::of(profile.agent_type()) else {
+        return Some(Broken::HarnessUnknown);
+    };
+
     // Which release the harness is on, which is a fact about this machine
     // rather than about the account: a session under a Profile bound here and
     // one under a Profile bound elsewhere both run on this box's own binary,
@@ -721,28 +792,7 @@ fn broken(
         return too_old;
     }
 
-    let paths: Vec<(PathBuf, Broken)> = match &profile.account {
-        store::Account::Claude {
-            claude_dir,
-            config_file,
-        } => vec![
-            (claude_dir.clone(), Broken::DirMissing),
-            (config_file.clone(), Broken::ConfigMissing),
-        ],
-        store::Account::Codex { home }
-        | store::Account::Grok { home }
-        | store::Account::Agy { home } => {
-            vec![(home.clone(), Broken::HomeMissing)]
-        }
-
-        // An OpenCode home is judged by the two directories opencode keeps an
-        // account in rather than by the directory holding them: those are what
-        // is mounted, and a home that has never had opencode run in it has
-        // neither. See [`crate::sandbox::OPENCODE_CONFIG_INSIDE_HOME`].
-        store::Account::OpenCode { home } => {
-            xdg(home).map(|path| (path, Broken::HomeMissing)).collect()
-        }
-    };
+    let paths = harness.judged(&profile.account);
 
     for (path, missing) in paths {
         if !matches!(resolve(&path), Resolved::At(_)) {
@@ -829,109 +879,94 @@ fn named(edit: &ProfileEdit) -> Result<(Option<String>, Vec<String>), ProfileSav
 
 /// The account, resolved — or the reason it is refused.
 ///
-/// One arm per agent type, because what a Profile names is that type's own
-/// shape: Claude's pair here, and the single home each backend after it keeps
-/// its whole account under when its stage lands.
-///
-/// Every path is judged the same way and refused by its own name: pointing the
-/// config field at the directory is an easy mistake, and "that path is wrong"
-/// would not say which one.
+/// One field per path the harness declares, each judged as it declares it — a
+/// directory or a file, and the directories inside it a session mounts — and
+/// each refused by its own name: pointing the config field at a directory is
+/// an easy mistake, and "that path is wrong" would not say which one.
 pub(crate) fn inspect(account: &ProfileAccount) -> Result<store::Account, ProfileSaved> {
-    match account {
-        ProfileAccount::Claude {
-            claude_dir,
-            config_file,
-        } => {
-            // A Claude account nobody has run yet is two paths with nothing at
-            // them, and the login that would make them needs a Profile bound
-            // here first — so the save makes them, rather than refusing the one
-            // way there is to start a new account. See [`made`].
-            let dir = match made(Path::new(claude_dir.trim()), Making::Directory) {
-                Resolved::At(path) => path,
-                Resolved::NotAbsolute => return Err(ProfileSaved::DirNotAbsolute),
-                Resolved::Missing => return Err(ProfileSaved::DirMissing),
-            };
+    let agent_type = stored(&account.agent_type);
 
-            if !dir.is_dir() {
-                return Err(ProfileSaved::NotADirectory);
-            }
+    let Some(harness) = crate::harness::of(agent_type) else {
+        return Err(ProfileSaved::NoSuchHarness);
+    };
 
-            let config = match made(Path::new(config_file.trim()), Making::Config) {
-                Resolved::At(path) => path,
-                Resolved::NotAbsolute => return Err(ProfileSaved::ConfigNotAbsolute),
-                Resolved::Missing => return Err(ProfileSaved::ConfigMissing),
-            };
+    let mut paths = Vec::new();
 
-            if !config.is_file() {
-                return Err(ProfileSaved::NotAFile);
-            }
+    for declared in harness.paths() {
+        let typed = account.paths.get(declared.key).map_or("", String::as_str);
+        let path = judged(
+            Path::new(typed.trim()),
+            declared.file,
+            declared.made,
+            &declared.refused,
+        )?;
 
-            Ok(store::Account::Claude {
-                claude_dir: dir,
-                config_file: config,
-            })
+        // What is mounted of an account kept somewhere inside the path, each
+        // judged by the same rule and refused in the same words, because for
+        // this harness they *are* the path the account is kept under.
+        for inside in declared.within {
+            judged(&path.join(inside), false, false, &declared.refused)?;
         }
 
-        ProfileAccount::Codex { home } => Ok(store::Account::Codex { home: kept(home)? }),
+        paths.push((declared.key, path));
+    }
 
-        ProfileAccount::Grok { home } => Ok(store::Account::Grok { home: kept(home)? }),
+    Ok(store::Account::new(agent_type, paths))
+}
 
-        ProfileAccount::Agy { home } => Ok(store::Account::Agy { home: kept(home)? }),
+/// One path, resolved and of the kind it is declared to be — or what it is
+/// refused as: named relatively, nothing there, or the wrong kind of thing.
+///
+/// **A path the harness says is made is made where nothing is there** — see
+/// [`crate::harness::Declared::made`] — and resolved again, so that an account
+/// nobody has run yet is a save rather than a refusal.
+fn judged(
+    path: &Path,
+    file: bool,
+    make: bool,
+    refused: &[ProfileSaved; 3],
+) -> Result<PathBuf, ProfileSaved> {
+    let [not_absolute, missing, not_of_its_kind] = refused.clone();
 
-        // An OpenCode home is the directory the two opencode keeps an account
-        // in sit under, so both of those are judged as well as the home itself
-        // — they are what a session mounts, and a directory that has never had
-        // opencode run in it holds neither. Each is judged by the same rule and
-        // refused in the same words, because for this type they *are* the home
-        // the account is kept under.
-        ProfileAccount::OpenCode { home } => {
-            let home = kept(home)?;
+    let path = match resolve(path) {
+        Resolved::Missing if make => match made(path, file) {
+            Resolved::At(path) => path,
+            Resolved::NotAbsolute => return Err(not_absolute),
+            Resolved::Missing => return Err(missing),
+        },
 
-            for path in xdg(&home) {
-                directory(&path)?;
-            }
+        Resolved::At(path) => path,
+        Resolved::NotAbsolute => return Err(not_absolute),
+        Resolved::Missing => return Err(missing),
+    };
 
-            Ok(store::Account::OpenCode { home })
-        }
+    match file {
+        true if path.is_file() => Ok(path),
+        false if path.is_dir() => Ok(path),
+        _ => Err(not_of_its_kind),
     }
 }
 
-/// What [`made`] puts at a path with nothing at it.
-#[derive(Debug, Clone, Copy)]
-enum Making {
-    /// A Claude account's directory, empty.
-    Directory,
-
-    /// Its config file, as an empty JSON object — what Claude Code fills in
-    /// the first time it runs on the account.
-    Config,
-}
-
-/// `path` resolved, and where there is nothing at it, **made** — a directory
-/// or a config file as `making` says — and resolved again.
+/// `path` **made** — an empty directory, or a file holding an empty JSON
+/// object, which is what a harness fills in the first time it runs on the
+/// account — and resolved again.
 ///
 /// **Only one level of it.** The directory it would be made in has to be there
 /// already, so a path with a typo high up in it is refused as having nothing at
 /// it, the way it always was, rather than answered with a tree nobody meant.
-/// And nothing already there is touched: a path that resolves is handed back as
-/// it is, and a file is made only where none has appeared in the meantime.
+/// And nothing already there is touched: a file is made only where none has
+/// appeared in the meantime.
 ///
-/// A path that is not absolute is refused as before. One that still cannot be
-/// made — a parent this server cannot write — is *missing*, which is what it
-/// is.
-fn made(path: &Path, making: Making) -> Resolved {
-    match resolve(path) {
-        Resolved::Missing => {}
-        resolved => return resolved,
-    }
-
+/// A path that still cannot be made — a parent this server cannot write — is
+/// *missing*, which is what it is.
+fn made(path: &Path, file: bool) -> Resolved {
     let Some(parent) = path.parent().filter(|parent| parent.is_dir()) else {
         return Resolved::Missing;
     };
 
-    let wrote = match making {
-        Making::Directory => std::fs::create_dir(path),
-        Making::Config => std::fs::OpenOptions::new()
+    let wrote = match file {
+        false => std::fs::create_dir(path),
+        true => std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(path)
@@ -942,7 +977,7 @@ fn made(path: &Path, making: Making) -> Resolved {
         Ok(()) => tracing::info!(
             path = %path.display(),
             parent = %parent.display(),
-            "a Claude account's path had nothing at it, so the save made it",
+            "an account's path had nothing at it, so the save made it",
         ),
 
         // Made by somebody else in between, which is as good.
@@ -952,7 +987,7 @@ fn made(path: &Path, making: Making) -> Resolved {
             tracing::info!(
                 error = ?why,
                 path = %path.display(),
-                "a Claude account's path had nothing at it and could not be made",
+                "an account's path had nothing at it and could not be made",
             );
 
             return Resolved::Missing;
@@ -962,97 +997,26 @@ fn made(path: &Path, making: Making) -> Resolved {
     resolve(path)
 }
 
-/// The two directories an OpenCode account is kept in, under the home a Profile
-/// names.
-///
-/// opencode reads the XDG base directories rather than keeping a dot-directory
-/// of its own, and a Profile's home is a home to resolve them inside — see
-/// [`crate::sandbox::OPENCODE_CONFIG_INSIDE_HOME`], which is where the same two
-/// relative paths are bound from and to.
-fn xdg(home: &Path) -> impl Iterator<Item = PathBuf> {
-    [
-        crate::sandbox::OPENCODE_CONFIG_INSIDE_HOME,
-        crate::sandbox::OPENCODE_DATA_INSIDE_HOME,
-    ]
-    .map(|inside| home.join(inside))
-    .into_iter()
-}
-
-/// The one directory a type whose whole account is one home named, judged the
-/// way each of Claude's pair is.
-///
-/// One check for every such type rather than one apiece: what differs between
-/// them is which account the directory is, and that is the arm above, not this.
-fn kept(home: &str) -> Result<PathBuf, ProfileSaved> {
-    directory(Path::new(home.trim()))
-}
-
-/// The same, of a path rather than of something typed into the form.
-///
-/// What an OpenCode home holds is judged this way: the two directories under it
-/// are derived rather than typed, so there is nothing to trim off either.
-fn directory(home: &Path) -> Result<PathBuf, ProfileSaved> {
-    let home = match resolve(home) {
-        Resolved::At(path) => path,
-        Resolved::NotAbsolute => return Err(ProfileSaved::HomeNotAbsolute),
-        Resolved::Missing => return Err(ProfileSaved::HomeMissing),
-    };
-
-    if !home.is_dir() {
-        return Err(ProfileSaved::HomeNotADirectory);
-    }
-
-    Ok(home)
-}
-
-/// Choose the Pairing a Conversation's grilling session will run under.
-///
-/// An account and nothing else, the picker having no row that is not one: *No
-/// grilling* is retired, and a Brief that wants no interview is a **Tinker**
-/// Conversation.
-pub(crate) async fn choose_grilling(
-    pool: &SqlitePool,
-    id: i64,
-    choice: &ProfileChoice,
-) -> Result<ProfileChosen> {
-    if let Some(refusal) = unlisted(pool, choice).await? {
-        return Ok(refused(refusal));
-    }
-
-    Ok(chosen(
-        store::set_grilling_pairing(pool, id, &choice.profile_id, Some(&choice.model)).await?,
-    ))
-}
-
-/// And the one its implementation will run under.
-pub(crate) async fn choose_implementation(
-    pool: &SqlitePool,
-    id: i64,
-    choice: &ProfileChoice,
-) -> Result<ProfileChosen> {
-    if let Some(refusal) = unlisted(pool, choice).await? {
-        return Ok(refused(refusal));
-    }
-
-    Ok(chosen(
-        store::set_implementation_pairing(pool, id, &choice.profile_id, Some(&choice.model))
-            .await?,
-    ))
-}
-
-/// And the one the wrap-up's review session will run under — or the row that
-/// says there is to be no review session at all.
+/// Choose the Pairing the sessions of one of a Conversation's roles will run
+/// under — or the row that says there is to be no session for it at all.
 ///
 /// One press either way, because the picker offers them as one list: nothing is
-/// judged about a review that runs nothing, there being no Profile to have gone
+/// judged about a role that runs nothing, there being no Profile to have gone
 /// and no model to have been retyped.
-pub(crate) async fn choose_review(
+///
+/// **One press for every role**, named by the role, a Conversation's roles
+/// being its Process's (Set 1765, Q26) — and a name nobody has used before is a
+/// role from the moment something is picked for it, which is the whole of what
+/// gives it a memory of its own. Which roles there are to pick for is the
+/// manifest's and is drawn from it; this only writes what was picked.
+pub(crate) async fn choose_for(
     pool: &SqlitePool,
     id: i64,
+    role: &store::Role,
     choice: &RoleChoice,
 ) -> Result<ProfileChosen> {
     let Some(choice) = &choice.pairing else {
-        return Ok(chosen(store::skip_review(pool, id).await?));
+        return Ok(chosen(store::skip_role(pool, id, role).await?));
     };
 
     if let Some(refusal) = unlisted(pool, choice).await? {
@@ -1060,7 +1024,7 @@ pub(crate) async fn choose_review(
     }
 
     Ok(chosen(
-        store::set_review_pairing(pool, id, &choice.profile_id, Some(&choice.model)).await?,
+        store::set_pairing(pool, id, role, &choice.profile_id, Some(&choice.model)).await?,
     ))
 }
 
@@ -1118,32 +1082,19 @@ fn chosen(chosen: store::Chosen) -> ProfileChosen {
     }
 }
 
-/// The store's account as the viewer receives it, held to the wire's the same
-/// way: one arm per agent type, and the paths that type has.
+/// The store's account as the viewer receives it: the harness, and each path
+/// under its key.
 ///
 /// The paths are stored as UTF-8 in the first place — one that is not cannot be
 /// saved — so nothing is lost putting them back on the wire.
 pub(crate) fn account(account: &store::Account) -> ProfileAccount {
-    match account {
-        store::Account::Claude {
-            claude_dir,
-            config_file,
-        } => ProfileAccount::Claude {
-            claude_dir: claude_dir.to_string_lossy().into_owned(),
-            config_file: config_file.to_string_lossy().into_owned(),
-        },
-        store::Account::Codex { home } => ProfileAccount::Codex {
-            home: home.to_string_lossy().into_owned(),
-        },
-        store::Account::Grok { home } => ProfileAccount::Grok {
-            home: home.to_string_lossy().into_owned(),
-        },
-        store::Account::OpenCode { home } => ProfileAccount::OpenCode {
-            home: home.to_string_lossy().into_owned(),
-        },
-        store::Account::Agy { home } => ProfileAccount::Agy {
-            home: home.to_string_lossy().into_owned(),
-        },
+    ProfileAccount {
+        agent_type: agent_type(account.agent_type()),
+        paths: account
+            .keyed()
+            .iter()
+            .map(|(key, path)| (key.clone(), path.to_string_lossy().into_owned()))
+            .collect(),
     }
 }
 
@@ -1159,17 +1110,176 @@ pub(crate) fn shown(name: Option<&str>) -> &str {
     name.unwrap_or("Default")
 }
 
+/// How the built-ins are spelled on the wire, which is how they were spelled
+/// when the wire's word for a harness was an enum's: a device still on an
+/// older release reads them, and the viewer's fixtures say them.
+const WIRE: [(store::AgentType, &str); 5] = [
+    (store::AgentType::CLAUDE, "Claude"),
+    (store::AgentType::CODEX, "Codex"),
+    (store::AgentType::GROK, "Grok"),
+    (store::AgentType::OPENCODE, "OpenCode"),
+    (store::AgentType::AGY, "Agy"),
+];
+
 /// And the agent type on its own, for the Timeline: what a session ran under is
 /// recorded without an account, the Profile it came from being a thing that can
-/// since have gone.
+/// since have gone. A plugin harness is its id.
 pub(crate) fn agent_type(agent_type: store::AgentType) -> AgentType {
-    match agent_type {
-        store::AgentType::Claude => AgentType::Claude,
-        store::AgentType::Codex => AgentType::Codex,
-        store::AgentType::Grok => AgentType::Grok,
-        store::AgentType::OpenCode => AgentType::OpenCode,
-        store::AgentType::Agy => AgentType::Agy,
+    let wire = WIRE
+        .iter()
+        .find(|(stored, _)| *stored == agent_type)
+        .map_or(agent_type.word(), |(_, wire)| wire);
+
+    AgentType(wire.into())
+}
+
+/// And back again, for a reading that came off the wire and wants the harness
+/// it names — see [`crate::harness::of`].
+pub(crate) fn stored(agent_type: &AgentType) -> store::AgentType {
+    WIRE.iter()
+        .find(|(_, wire)| *wire == agent_type.as_str())
+        .map_or_else(
+            || store::AgentType::read(agent_type.as_str()),
+            |(stored, _)| *stored,
+        )
+}
+
+/// Every harness this server can run a session on, as the viewer draws it —
+/// see [`verkstead_render::HarnessEntry`]: the built-ins, and after them the
+/// ones the Agent plugins that loaded here declare, `plugged`.
+///
+/// **And after those, the harnesses withheld**, `withheld` — see
+/// [`withheld`] — each not offered: a disabled Agent plugin's, which the
+/// Profiles still standing on it are drawn by, and a built-in plugin's whose
+/// tick is off. Drawn from the harness itself where this process stood it up,
+/// and by its plugin's name alone where it never did, its manifest not having
+/// been read since the server started.
+pub(crate) fn harnesses(
+    plugged: &[store::AgentType],
+    withheld: &[(store::AgentType, String)],
+) -> Vec<HarnessEntry> {
+    let offered = crate::harness::every()
+        .filter(|(agent_type, _)| !withheld.iter().any(|(held, _)| held == agent_type))
+        .chain(plugged.iter().filter_map(|agent_type| {
+            crate::harness::of(*agent_type).map(|harness| (*agent_type, harness))
+        }));
+
+    offered
+        .map(|(agent_type, harness)| entry(agent_type, harness, true))
+        .chain(withheld.iter().map(
+            |(agent_type, named)| match crate::harness::of(*agent_type) {
+                Some(harness) => entry(*agent_type, harness, false),
+                None => HarnessEntry {
+                    id: self::agent_type(*agent_type),
+                    name: named.clone(),
+                    mark: String::new(),
+                    paths: Vec::new(),
+                    login: None,
+                    needs_a_login: true,
+                    lists_its_models: false,
+                    found_at: Vec::new(),
+                    first_run: String::new(),
+                    models: Vec::new(),
+                    aliases: Vec::new(),
+                    binary: String::new(),
+                    install: None,
+                    offered: false,
+                },
+            },
+        ))
+        .collect()
+}
+
+/// The built-in harnesses whose plugin's tick is off: no default runs under
+/// one, and the wizard draws no row for one, as neither does for a disabled
+/// Agent plugin's harness.
+pub(crate) async fn unticked(pool: &SqlitePool) -> Result<Vec<store::AgentType>> {
+    Ok(
+        crate::store::replicated::live_records::<crate::replicating::plugins::Plugins>(pool)
+            .await?
+            .into_iter()
+            .filter(|record| !record.fields.enabled)
+            .map(|record| store::AgentType::read(&record.uuid))
+            .filter(|agent_type| agent_type.built_in().is_some())
+            .collect(),
+    )
+}
+
+/// The harnesses of disabled Agent plugins that Profiles still stand on, and
+/// of every built-in one whose tick is off, each with its plugin's name —
+/// what [`harnesses`] lists as not offered.
+pub(crate) async fn withheld(state: &AppState) -> Result<Vec<(store::AgentType, String)>> {
+    let named: HashSet<store::AgentType> = store::profiles(&state.pool)
+        .await?
+        .iter()
+        .map(store::Profile::agent_type)
+        .collect();
+    let offered = state.plugins.harnesses();
+
+    Ok(
+        crate::store::replicated::live_records::<crate::replicating::plugins::Plugins>(&state.pool)
+            .await?
+            .into_iter()
+            .filter(|record| !record.fields.enabled)
+            .map(|record| (store::AgentType::read(&record.uuid), record.fields.name))
+            .filter(|(agent_type, _)| match agent_type.built_in() {
+                Some(_) => crate::harness::of(*agent_type).is_some(),
+                None => named.contains(agent_type) && !offered.contains(agent_type),
+            })
+            .collect(),
+    )
+}
+
+/// One harness as the viewer draws it.
+fn entry(
+    agent_type: store::AgentType,
+    harness: &dyn crate::harness::Harness,
+    offered: bool,
+) -> HarnessEntry {
+    HarnessEntry {
+        id: self::agent_type(agent_type),
+        name: harness.named().to_owned(),
+        mark: harness.mark().to_owned(),
+        paths: harness
+            .paths()
+            .into_iter()
+            .map(|declared| HarnessPath {
+                key: declared.key.to_owned(),
+                label: declared.label.to_owned(),
+                purpose: declared.purpose.to_owned(),
+                placeholder: declared.placeholder.to_owned(),
+                file: declared.file,
+            })
+            .collect(),
+        login: harness.speaking().map(|speaking| speaking.name.to_owned()),
+        needs_a_login: agent_type.needs_a_login(),
+        lists_its_models: harness.lists_models(),
+        found_at: harness.found_at().into_iter().map(str::to_owned).collect(),
+        first_run: harness.first_run().to_owned(),
+        models: modelled(harness.models()),
+        aliases: modelled(harness.aliases()),
+        binary: harness.binary().to_owned(),
+        install: harness.install().map(|install| HarnessInstall {
+            instructions: install.instructions.map(str::to_owned),
+            commands: install.commands.to_vec(),
+            npm: install.npm.map(str::to_owned),
+            brew: install.brew.map(str::to_owned),
+            cask: install.cask.map(str::to_owned),
+            nix: install.nix.map(str::to_owned),
+        }),
+        offered,
     }
+}
+
+/// Models as a harness answers them, as the wire carries them.
+fn modelled(models: Vec<(&str, &str)>) -> Vec<HarnessModel> {
+    models
+        .into_iter()
+        .map(|(id, name)| HarnessModel {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1203,15 +1313,15 @@ mod tests {
         let claude_dir = dir.path().join(".claude-work");
         let config_file = dir.path().join(".claude-work.json");
 
-        let saved = inspect(&ProfileAccount::Claude {
-            claude_dir: claude_dir.to_string_lossy().into_owned(),
-            config_file: config_file.to_string_lossy().into_owned(),
-        })
+        let saved = inspect(&ProfileAccount::claude(
+            claude_dir.to_string_lossy(),
+            config_file.to_string_lossy(),
+        ))
         .expect("made rather than refused");
 
         assert!(claude_dir.is_dir());
         assert_eq!(std::fs::read_to_string(&config_file).unwrap(), "{}\n");
-        assert!(matches!(saved, store::Account::Claude { .. }));
+        assert_eq!(saved.agent_type(), store::AgentType::CLAUDE);
     }
 
     /// But one level only: a path whose parent is not there is refused as it
@@ -1221,14 +1331,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let claude_dir = dir.path().join("typo/.claude");
 
-        let refused = inspect(&ProfileAccount::Claude {
-            claude_dir: claude_dir.to_string_lossy().into_owned(),
-            config_file: dir
-                .path()
-                .join(".claude.json")
-                .to_string_lossy()
-                .into_owned(),
-        });
+        let refused = inspect(&ProfileAccount::claude(
+            claude_dir.to_string_lossy(),
+            dir.path().join(".claude.json").to_string_lossy(),
+        ));
 
         assert!(matches!(refused, Err(ProfileSaved::DirMissing)));
         assert!(!dir.path().join("typo").exists(), "and nothing was made");
@@ -1244,10 +1350,10 @@ mod tests {
         std::fs::create_dir(&claude_dir).unwrap();
         std::fs::write(&config_file, r#"{"numStartups":3}"#).unwrap();
 
-        inspect(&ProfileAccount::Claude {
-            claude_dir: claude_dir.to_string_lossy().into_owned(),
-            config_file: config_file.to_string_lossy().into_owned(),
-        })
+        inspect(&ProfileAccount::claude(
+            claude_dir.to_string_lossy(),
+            config_file.to_string_lossy(),
+        ))
         .unwrap();
 
         assert_eq!(
@@ -1294,10 +1400,7 @@ mod tests {
         let claude_dir = dir.path().join(".claude");
         std::fs::create_dir(&claude_dir).unwrap();
 
-        let account = store::Account::Claude {
-            claude_dir: claude_dir.clone(),
-            config_file: dir.path().join(".claude.json"),
-        };
+        let account = store::Account::claude(claude_dir.clone(), dir.path().join(".claude.json"));
 
         login_until(&claude_dir, 1_759_659_206_247);
         assert!(!holds_login(&account).await, "ran out in 2025");

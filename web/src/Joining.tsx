@@ -46,9 +46,9 @@ import { ErrorLine } from "./notices";
 
 /// The modal, where a device is asking, and nothing at all where none is.
 ///
-/// Mounted once in the shell and reading on its own: the Remote access pane may
-/// never have been opened, and a question that only arrived when somebody had
-/// the settings up would be a question nobody ever saw.
+/// Mounted once in the shell and reading on its own: the Devices pane may never
+/// have been opened, and a question that only arrived when somebody had the
+/// settings up would be a question nobody ever saw.
 ///
 /// Merged by the request, which is what says one question from another: a
 /// re-read that found a second device asking leaves the card already up alone.
@@ -87,7 +87,7 @@ export function Asked(props: { by: AskingDevice | null }): JSX.Element {
   /// What either press comes back with: the list read again.
   ///
   /// Written straight over this query's data rather than invalidating it, the
-  /// way every press on the Remote access pane answers — the modal goes, or the
+  /// way every press in the Devices section answers — the modal goes, or the
   /// next device asking takes its place, out of the answer rather than out of a
   /// second request. And the Devices list with it, because an Allow has just
   /// written a member into it.

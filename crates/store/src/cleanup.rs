@@ -119,6 +119,8 @@ const EVENT_KEYED: &[&str] = &[
     "session_agents",
     "session_releases",
     "session_endings",
+    // And what it was sent to fix, where it was a fix session.
+    "fix_sessions",
     // And the summary a commit card is drawn from. The commit itself names the
     // Conversation as well and goes with the rest of those.
     "commit_summaries",
@@ -186,6 +188,8 @@ const CONVERSATION_KEYED: &[&str] = &[
     // names rather than anything of the installation's: what they referred to
     // stays declared in `config.yaml` after the Conversation is gone.
     "conversation_mcp_servers",
+    // And the Skill Packs, which are names for that same reason.
+    "conversation_skill_packs",
     // And the devices its agent was permitted to move it to, which are Device
     // Ids rather than anything of the machines': the machines stay linked.
     "permitted_devices",
@@ -205,6 +209,7 @@ const CONVERSATION_KEYED: &[&str] = &[
     "stage_roadmaps",
     "stage_joinings",
     "stage_joined_at",
+    "conversation_pairings",
     "pairing_models",
     "skipped_roles",
     "adoptions",

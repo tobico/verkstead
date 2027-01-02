@@ -87,6 +87,8 @@ pub mod joining;
 pub mod mcp_servers;
 pub mod memory;
 pub mod news;
+pub mod plugins;
+pub mod processes;
 pub mod renewing;
 pub mod reports;
 pub mod repos;
@@ -716,8 +718,7 @@ impl Members {
     }
 
     /// And every one of them as it answers for itself, which is what the
-    /// Devices section of the Remote access pane draws a row from — see
-    /// [`crate::device::Devices`].
+    /// Devices section draws a tab from — see [`crate::device::Devices`].
     ///
     /// The same shape a device answers a stranger with on [`IDENTITY`],
     /// because it is the same thing said: what was read off the far end's

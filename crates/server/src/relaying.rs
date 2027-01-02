@@ -615,8 +615,10 @@ pub(crate) enum Read {
     Profiles,
     Authors,
     Instructions,
+    WorkSettings,
     McpServers,
     Heirs,
+    Plugins,
     Conversations,
 }
 
@@ -626,8 +628,10 @@ impl Read {
             Read::Profiles => "Agent Profiles",
             Read::Authors => "Authors",
             Read::Instructions => "Instructions",
+            Read::WorkSettings => "work settings",
             Read::McpServers => "MCP servers",
             Read::Heirs => "Heirs",
+            Read::Plugins => "Plugins",
             Read::Conversations => "Conversations",
         }
     }

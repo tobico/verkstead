@@ -142,9 +142,11 @@ mod surface;
 // and that one is `cfg`-ed inside.
 pub(crate) mod ceiling;
 
-// And what a session is given of its account: a `.claude`, a `.codex`, a `.grok`
-// or OpenCode's two directories of Verkstead's own, built out of an allowlist —
-// see [`root`].
+// And what a session is given of its account: a `.claude`, a `.grok`, a plugin
+// harness's mounted directory or OpenCode's two directories of Verkstead's own,
+// built out of an allowlist — see [`root`].
+#[cfg(test)]
+mod built_roots;
 pub(crate) mod root;
 mod sharing;
 
@@ -389,17 +391,17 @@ const COMPLAINT: usize = 500;
 ///
 /// Claude's pair, and the one directory each backend after it keeps its whole
 /// account under. Written out rather than derived, because they are the paths
-/// those programs look in and not a scheme any of them follows.
-const CLAUDE_DIR_INSIDE_HOME: &str = ".claude";
-const CLAUDE_CONFIG_INSIDE_HOME: &str = ".claude.json";
-const CODEX_INSIDE_HOME: &str = ".codex";
-const GROK_INSIDE_HOME: &str = ".grok";
-const AGY_INSIDE_HOME: &str = ".gemini";
+/// those programs look in and not a scheme any of them follows. A plugin
+/// harness's is its manifest's `mounted`.
+pub(crate) const CLAUDE_DIR_INSIDE_HOME: &str = ".claude";
+pub(crate) const CLAUDE_CONFIG_INSIDE_HOME: &str = ".claude.json";
+pub(crate) const GROK_INSIDE_HOME: &str = ".grok";
+pub(crate) const AGY_INSIDE_HOME: &str = ".gemini";
 
 /// What makes a `~/.gemini` the Antigravity CLI's account rather than what
 /// Gemini CLI left behind: the directory agy keeps its own state in, which
 /// Gemini CLI never writes. Read off agy 1.4.12, which makes it at every start.
-const AGY_ACCOUNT_MARK: &str = "antigravity-cli";
+pub(crate) const AGY_ACCOUNT_MARK: &str = "antigravity-cli";
 
 /// And OpenCode's, which is two of them rather than one: it keeps no
 /// dot-directory of its own and reads the XDG base directories instead,
@@ -472,7 +474,7 @@ pub(crate) const OPENCODE_DATA_INSIDE_HOME: &str = ".local/share/opencode";
 /// file this chose, inside the data directory it was given, on both. A stable
 /// install of either names the file `opencode.db` on its own, so what this is
 /// worth is the day the host installs a beta.
-const OPENCODE_DB: &str = "OPENCODE_DB";
+pub(crate) const OPENCODE_DB: &str = "OPENCODE_DB";
 pub(crate) const OPENCODE_DB_FILE: &str = "opencode.db";
 
 /// What tells a Claude session not to update itself.
@@ -489,7 +491,7 @@ pub(crate) const OPENCODE_DB_FILE: &str = "opencode.db";
 /// Claude's own spelling, which is why it is named here rather than composed:
 /// moving it costs one edit. Nothing but that backend reads it, so nothing else
 /// is told it.
-const DISABLE_AUTOUPDATER: &str = "DISABLE_AUTOUPDATER";
+pub(crate) const DISABLE_AUTOUPDATER: &str = "DISABLE_AUTOUPDATER";
 
 /// What sends an Antigravity CLI process on Windows to its file store rather
 /// than the Credential Manager, and the value it is given.
@@ -510,7 +512,7 @@ const DISABLE_AUTOUPDATER: &str = "DISABLE_AUTOUPDATER";
 /// and on the two Unixes agy finds no keyring inside a sandbox by itself. The
 /// value is the shape `sshd` gives it, a loopback to a loopback, since a
 /// reader that went further than *is it set* would find nothing to follow.
-const AGY_FILE_STORE: (&str, &str) = ("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 22");
+pub(crate) const AGY_FILE_STORE: (&str, &str) = ("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 22");
 
 /// Which backend a session is running, in its own environment.
 ///
@@ -1475,8 +1477,8 @@ fn system(platform: Platform) -> &'static [&'static str] {
     }
 }
 
-/// Every program a session is launched as or reaches for by name: the five
-/// harnesses, then `git` and `gh`.
+/// Every program a session is launched as or reaches for by name: the
+/// built-in harnesses, then `git` and `gh`.
 ///
 /// **One list, and it is every name the wizard has a row for** — see
 /// [`crate::onboarding`], whose rows are drawn from the same names and whose
@@ -1485,18 +1487,14 @@ fn system(platform: Platform) -> &'static [&'static str] {
 /// rule: it is resolved on a session's `PATH`, followed into whatever install
 /// it links into, and granted where that install is the human's own.
 ///
-/// The harness names are [`crate::sessions::binary`]'s rather than written
+/// The harness names are [`crate::harness::binaries`] rather than written
 /// again, because what a row is about is the program a session of that type is
-/// launched as.
-pub(crate) const PROGRAMS: &[&str] = &[
-    crate::sessions::binary(store::AgentType::Claude),
-    crate::sessions::binary(store::AgentType::Codex),
-    crate::sessions::binary(store::AgentType::Grok),
-    crate::sessions::binary(store::AgentType::OpenCode),
-    crate::sessions::binary(store::AgentType::Agy),
-    GIT,
-    GH,
-];
+/// launched as — a plugin harness's read off its manifest.
+pub(crate) fn programs() -> Vec<&'static str> {
+    let mut programs = crate::harness::binaries();
+    programs.extend([GIT, GH]);
+    programs
+}
 
 /// The two names on that list that are nobody's harness: the one every session
 /// works with and the one it opens a pull request with.
@@ -1688,64 +1686,16 @@ pub(crate) enum Standing {
     Nowhere,
 }
 
-/// Whether the file `at`, resolved for `program`, is Claude Code's **desktop
-/// app** rather than the command-line tool a session is launched as.
+/// Whether the file `at`, resolved for `program`, is a **desktop app** rather
+/// than the command-line tool a session is launched as.
 ///
-/// **Decided by shape, and nothing is run to find out.** An Electron binary
-/// asked for `--version` may open a window on somebody's screen, and
-/// [ADR 0016](../../../docs/adr/0016-onboarding.md) kept the wizard to reads —
-/// so this is `stat`s and path reading, and every arm of it is a unit test on a
-/// machine that is not Windows.
-///
-/// Two shapes, and the platform is a value rather than a `cfg`:
-///
-/// - an ancestor directory named [`ANTHROPIC_CLAUDE`], which is where the app a
-///   person downloads installs itself under `%LOCALAPPDATA%` — the versioned
-///   `app-x.y.z` it really runs out of is under the same directory;
-/// - a sibling [`SQUIRREL_UPDATE`], which is Squirrel's updater standing beside
-///   the app it updates.
-///
-/// **Two, and both of them seen.** A third was written and taken out again: a
-/// parent directory called `WindowsApps`, where an app-execution alias stands
-/// and where a Microsoft Store package would put one. No machine here has ever had that
-/// alias, and the cost of guessing wrong is not a row's wrong sentence — this
-/// answer refuses a session outright, with nothing on the Profile to overrule
-/// it, so a `claude.exe` alias standing in the directory every Windows user
-/// already has on their `PATH` would stop the product on that machine and tell
-/// the human to install what they have. A shape goes in here when somebody has
-/// seen it.
+/// The harness the name belongs to is what answers — see
+/// [`crate::harness::Harness::desktop_app`] — and Claude Code's is the one
+/// that has one. A name that is no harness's, `git` and `gh`, is never one.
 fn desktop_app(platform: Platform, program: &str, at: &Path) -> bool {
-    if platform != Platform::Windows || program != crate::sessions::binary(store::AgentType::Claude)
-    {
-        return false;
-    }
-
-    let Some(directory) = at.parent() else {
-        return false;
-    };
-
-    // The ancestors rather than the parent: what the downloaded app resolves to
-    // sits a versioned directory below the one it installed into.
-    at.ancestors()
-        .skip(1)
-        .filter_map(Path::file_name)
-        .any(|name| called(name, ANTHROPIC_CLAUDE))
-        || directory.join(SQUIRREL_UPDATE).is_file()
+    crate::harness::every()
+        .any(|(_, harness)| harness.binary() == program && harness.desktop_app(platform, at))
 }
-
-/// Whether a path component is `against`, the way Windows reads one: without
-/// regard to case.
-fn called(component: &OsStr, against: &str) -> bool {
-    component
-        .as_encoded_bytes()
-        .eq_ignore_ascii_case(against.as_bytes())
-}
-
-/// Where the Claude Code desktop app installs itself under `%LOCALAPPDATA%`.
-const ANTHROPIC_CLAUDE: &str = "AnthropicClaude";
-
-/// Squirrel's updater, which stands beside the app it updates.
-const SQUIRREL_UPDATE: &str = "Update.exe";
 
 /// Where `program` was seen on the `PATH` the server itself was started with,
 /// in a directory a session's own does not hold.
@@ -1910,7 +1860,7 @@ fn landing(program: &Path) -> Landing {
 /// What a link's target is spelled as, once it has been joined onto the
 /// directory the link sits in — see [`landing`], the one caller. A `..` is the
 /// ordinary way an installer writes a target, `npm` leaving
-/// `~/.npm-global/bin/codex` pointing at `../lib/node_modules/…`, and the name
+/// `~/.npm-global/bin/opencode` pointing at `../lib/node_modules/…`, and the name
 /// that join makes is what [`within`] and [`beneath`] are then asked about.
 /// Those two read the name rather than the place, so a `..` in it is a path
 /// that reads as under one directory and is under another.
@@ -1950,7 +1900,7 @@ fn normalised(path: &Path) -> PathBuf {
 const HOPS: usize = 40;
 
 /// The directories a session has to be granted on a *program's* account: for
-/// every name on [`PROGRAMS`], the directory holding each file that name is
+/// every name on [`programs`], the directory holding each file that name is
 /// opened through, where that is under the home of whoever runs the server.
 ///
 /// [`per_user`]'s sibling and the other half of the same hole. That one grants
@@ -1988,7 +1938,10 @@ pub(crate) fn installs(platform: Platform, path: &OsStr, home: &Path) -> Vec<Pat
         return directories;
     }
 
-    for program in PROGRAMS {
+    // And every harness a plugin declares, followed as the built-ins are.
+    let plugged = crate::harness::plugged_binaries();
+
+    for program in programs().iter().chain(plugged.iter()) {
         for landed in opened(platform, program, Some(path), None, Some(home)) {
             let Some(directory) = holding(&landed, home) else {
                 continue;
@@ -2270,7 +2223,8 @@ pub(crate) fn on_the_path(
 }
 
 /// The `PATH` a program the server runs itself is looked for over on a Mac —
-/// `gh` for [`crate::github`], `tailscale` for [`crate::remote`].
+/// `gh` for the GitHub plugin's declared tool, `tailscale` for
+/// [`crate::remote`].
 ///
 /// **The server's own `PATH` is not enough there.** The desktop app is started
 /// from the Dock, and launchd hands it `/usr/bin:/bin:/usr/sbin:/sbin` and
@@ -2751,40 +2705,13 @@ pub fn sets_itself(name: &str) -> bool {
 /// one of them twice over. Which is exactly the distinction the Windows arm
 /// turns on: a directory is joined in by a junction and a file by a hard link,
 /// and only the second of those cares what volume anything is on.
+///
+/// Nothing for a harness this server has not got, whose account is never
+/// mounted here.
 fn account_inside(account: &store::Account, home: &Path) -> Vec<(PathBuf, PathBuf)> {
-    match account {
-        store::Account::Claude {
-            claude_dir,
-            config_file,
-        } => vec![
-            (claude_dir.clone(), home.join(CLAUDE_DIR_INSIDE_HOME)),
-            (config_file.clone(), home.join(CLAUDE_CONFIG_INSIDE_HOME)),
-        ],
-        store::Account::Codex { home: account } => {
-            vec![(account.clone(), home.join(CODEX_INSIDE_HOME))]
-        }
-        store::Account::Grok { home: account } => {
-            vec![(account.clone(), home.join(GROK_INSIDE_HOME))]
-        }
-        // Two rather than one, and the same relative path on both sides of
-        // each: an OpenCode Profile's home is an opencode home, and the XDG
-        // defaults resolve inside the fresh HOME — see
-        // [`OPENCODE_CONFIG_INSIDE_HOME`].
-        store::Account::OpenCode { home: account } => {
-            [OPENCODE_CONFIG_INSIDE_HOME, OPENCODE_DATA_INSIDE_HOME]
-                .into_iter()
-                .map(|inside| (account.join(inside), home.join(inside)))
-                .collect()
-        }
-        // agy's own directory inside `~/.gemini` rather than the whole of it:
-        // that is what a session is given the memory of, and what tells an
-        // account from a bare `~/.gemini` Gemini CLI left — see
-        // [`AGY_ACCOUNT_MARK`].
-        store::Account::Agy { home: account } => vec![(
-            account.join(AGY_ACCOUNT_MARK),
-            home.join(AGY_INSIDE_HOME).join(AGY_ACCOUNT_MARK),
-        )],
-    }
+    crate::harness::of(account.agent_type())
+        .map(|harness| harness.account_inside(account, home))
+        .unwrap_or_default()
 }
 
 /// The account an agent of `agent_type` keeps directly in `home`, where the
@@ -2800,12 +2727,12 @@ fn account_inside(account: &store::Account, home: &Path) -> Vec<(PathBuf, PathBu
 ///
 /// **At most one per harness**, which is what a home being asked about at all
 /// turns on: each shape is a fixed path under it, so a home holds one Claude
-/// account and one Codex account and no more — which is the same fact an
+/// account and one Grok Build account and no more — which is the same fact an
 /// unnamed Profile is unique per harness for.
 ///
 /// Blocking: one `stat` per path of the shape.
 pub(crate) fn account_in_home(agent_type: store::AgentType, home: &Path) -> Option<store::Account> {
-    let account = kept_in(agent_type, home);
+    let account = kept_in(agent_type, home)?;
 
     account_inside(&account, home)
         .into_iter()
@@ -2826,25 +2753,10 @@ pub(crate) fn account_in_home(agent_type: store::AgentType, home: &Path) -> Opti
 /// launching under a Profile that lives elsewhere fetches the files a root is
 /// made of into a directory under its Data Directory and this is the account
 /// they go in — see [`Homes::account_mirror`] and [`root::mirrored_of`].
-pub(crate) fn kept_in(agent_type: store::AgentType, home: &Path) -> store::Account {
-    match agent_type {
-        store::AgentType::Claude => store::Account::Claude {
-            claude_dir: home.join(CLAUDE_DIR_INSIDE_HOME),
-            config_file: home.join(CLAUDE_CONFIG_INSIDE_HOME),
-        },
-        store::AgentType::Codex => store::Account::Codex {
-            home: home.join(CODEX_INSIDE_HOME),
-        },
-        store::AgentType::Grok => store::Account::Grok {
-            home: home.join(GROK_INSIDE_HOME),
-        },
-        store::AgentType::OpenCode => store::Account::OpenCode {
-            home: home.to_owned(),
-        },
-        store::AgentType::Agy => store::Account::Agy {
-            home: home.join(AGY_INSIDE_HOME),
-        },
-    }
+///
+/// `None` for a harness this server has not got.
+pub(crate) fn kept_in(agent_type: store::AgentType, home: &Path) -> Option<store::Account> {
+    crate::harness::of(agent_type).map(|harness| harness.kept_in(home))
 }
 
 /// Whichever of `account`'s own paths cannot be joined into a profile at
@@ -3488,12 +3400,6 @@ impl Home {
         root::Root::projects_in(&self.built.join(CLAUDE_DIR_INSIDE_HOME))
     }
 
-    /// And the root's own `sessions/` on the host, which is where a Codex
-    /// session's rollout is written when its Profile shares no memory.
-    pub(crate) fn codex_sessions(&self) -> PathBuf {
-        root::Root::sessions_in(&self.built.join(CODEX_INSIDE_HOME))
-    }
-
     /// And the root's own `sessions/` on the host, which is where a Grok Build
     /// session's log is written when its Profile shares no memory.
     pub(crate) fn grok_sessions(&self) -> PathBuf {
@@ -4131,15 +4037,15 @@ pub struct Sandbox {
     ///
     /// Claude's pair is `~/.claude` and `~/.claude.json`, and travels together
     /// or not at all: the pair is what keeps accounts apart. A session is given
-    /// a root built out of the first and a copy of the second. Codex and Grok
-    /// Build each keep a whole account under one directory, and OpenCode under
+    /// a root built out of the first and a copy of the second. A plugin harness
+    /// and Grok Build each keep a whole account under one directory, and OpenCode under
     /// two in one home, and a session is given a root built out of that. Which
     /// arm this is also says which backend a session is running, which is what
     /// [`AGENT_TYPE`] carries inside.
     account: store::Account,
 
     /// What a session is given of that account in place of the whole of
-    /// `~/.claude`, `~/.codex`, `~/.grok` or OpenCode's two directories — see
+    /// `~/.claude`, `~/.grok`, a plugin harness's mounted directory or OpenCode's two directories — see
     /// [`root`].
     root: root::Root,
 
@@ -4247,6 +4153,14 @@ pub struct Sandbox {
     /// Empty is the ordinary Conversation, and the root it built before there
     /// were any.
     mcp_servers: Vec<crate::settings::AttachedServer>,
+
+    /// And the Skill Packs this Conversation attached that are loaded on this
+    /// device, by name, read at the same moment — each bound read-only beside
+    /// the shipped ones, and no other pack written out beside them. See
+    /// [`Skills::bound`].
+    ///
+    /// Empty is the ordinary Conversation, and a Profile's login.
+    packs: Vec<String>,
 
     /// Where the session inside reaches Verkstead: this Conversation's own base
     /// URL, which is what `verkstead ask` puts its Sets to.
@@ -4529,16 +4443,8 @@ impl Sandbox {
         // not start. Nothing is made where the Profile shares no memory, there
         // being no join to make. Refused the way a handoff directory that cannot
         // be made is.
-        let root = match &profile.account {
-            store::Account::Claude { claude_dir, .. } => {
-                root::Root::claude(homes.platform(), claude_dir, &git_dir, &worktree)
-            }
-            store::Account::Codex { home } => root::Root::codex(home),
-            store::Account::Grok { home } => root::Root::grok(home),
-            store::Account::OpenCode { home } => root::Root::opencode(home),
-            store::Account::Agy { home } => root::Root::agy(home),
-        }
-        .remembering(profile.memory);
+        let root = root::Root::of(&profile.account, homes.platform(), &git_dir, &worktree)?
+            .remembering(profile.memory);
 
         if let Err(error) = root.made_in_account() {
             tracing::error!(
@@ -4603,6 +4509,13 @@ impl Sandbox {
             // it works off — and so that a name the settings no longer declare
             // is gone before anything can be built around it.
             mcp_servers: config.attached_among(&conversation.mcp_servers, secrets),
+            // The same way: a pack disabled or removed since it was attached is
+            // not loaded, and so is neither bound nor listed.
+            packs: skills
+                .among(&conversation.skill_packs)
+                .into_iter()
+                .map(|pack| pack.name)
+                .collect(),
             server: Some(reachable.asking_from(homes.platform(), conversation.id)),
             binds,
             shell: None,
@@ -4699,16 +4612,8 @@ impl Sandbox {
         // Started in the place and named after it: Claude names a `projects/`
         // entry for the directory it was started in and trusts it, and a login
         // has the one directory to name, which is said as both halves.
-        let root = match &profile.account {
-            store::Account::Claude { claude_dir, .. } => {
-                root::Root::claude(homes.platform(), claude_dir, &place, &place)
-            }
-            store::Account::Codex { home } => root::Root::codex(home),
-            store::Account::Grok { home } => root::Root::grok(home),
-            store::Account::OpenCode { home } => root::Root::opencode(home),
-            store::Account::Agy { home } => root::Root::agy(home),
-        }
-        .remembering(profile.memory);
+        let root = root::Root::of(&profile.account, homes.platform(), &place, &place)?
+            .remembering(profile.memory);
 
         if root.made_in_account().is_err() {
             return None;
@@ -4733,6 +4638,7 @@ impl Sandbox {
             git_author: GitAuthor::default(),
             instructions: String::new(),
             mcp_servers: Vec::new(),
+            packs: Vec::new(),
             server: None,
             binds: Vec::new(),
             shell: None,
@@ -5269,7 +5175,9 @@ impl Sandbox {
         // it — see [`Sandbox::config_described`].
         self.root_described(&self.root, launch.builds, &mut surface);
 
-        if let store::Account::Claude { config_file, .. } = &self.account {
+        if let Some(config_file) = crate::harness::of(self.account.agent_type())
+            .and_then(|harness| harness.copied(&self.account))
+        {
             self.config_described(&self.root, config_file, launch.builds, &mut surface);
         }
 
@@ -5293,7 +5201,13 @@ impl Sandbox {
         // path a session is told to read is the one they are really written at
         // and the two sides of this are the same directory — see
         // [`crate::skills::Skills::inside`].
-        surface.elsewhere(self.skills.path(), self.skills.inside(), Reach::ReadOnly);
+        //
+        // A pack at a time — the shipped ones, and those this Conversation
+        // attached — so a session reaches the packs it was given and none of
+        // the others written out beside them.
+        for (host, inside) in self.skills.bound(&self.packs) {
+            surface.elsewhere(host, inside, Reach::ReadOnly);
+        }
 
         // And the files the human attached to this Conversation, beside them in
         // that same directory — read-only, because the copy is the record and an
@@ -5315,7 +5229,7 @@ impl Sandbox {
         // make one, while a session was joined to the whole account. A built
         // root has none of the account's skills in it to hide — see [`root`].
         //
-        // A Codex, a Grok Build or an OpenCode root has none of them either.
+        // A plugin harness's, a Grok Build or an OpenCode root has none of them either.
         // OpenCode's two global paths — `~/.claude/skills` and
         // `~/.agents/skills` — sit under a HOME that is fresh inside, so there is
         // nothing at either to hide.
@@ -5442,45 +5356,13 @@ impl Sandbox {
         // host, which is the half ADR-0013 did not reach.
         surface.set(NIXOS_ENVIRONMENT_DONE, "1");
 
-        // What a Claude session is told about itself: that it is not to update
-        // the install it is running. The native binary writes a new version
-        // into `~/.local/share/claude/versions/`, which is read-only inside —
-        // see [`installs`], which is what puts it inside — so an updater in
-        // there is a session spending its first minutes failing at something
-        // nobody asked it to do, and the install is the human's own besides.
-        // Every Claude session wherever `claude` was found, rather than only
-        // the ones that found the human's: a session is never what moves an
-        // install on, whosever it is.
-        if matches!(self.account, store::Account::Claude { .. }) {
-            surface.set(DISABLE_AUTOUPDATER, "1");
-        }
-
-        // The one an OpenCode session is told about itself: where its store
-        // goes, because opencode names the file after the release channel the
-        // install came from and the reader that follows a Transcript opens the
-        // path this chose — see [`OPENCODE_DB`].
-        //
-        // **And not how long its shell tool holds a command.** 1.x took
-        // `OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS`, and this raised the
-        // default under a session that ignored its Guide. opencode 2 honours no
-        // such variable: with it set to a day 2.4.2 still killed a shell call
-        // at exactly 120 s, and 2.3.0's binary does not carry the name at all —
-        // what is left of the spelling in there is the passthrough list for
-        // Claude Code's own `BASH_DEFAULT_TIMEOUT_MS`. No config key replaces
-        // it either; the 2.3.0 schema's only timeouts are MCP's and a
-        // provider's. So what stands under a blocking ask here is the Guide's
-        // instruction alone — pass a timeout, which 2.x does honour — and the
-        // loss is taken in ADR-0011's amendment.
-        if matches!(self.account, store::Account::OpenCode { .. }) {
-            surface.set(OPENCODE_DB, OPENCODE_DB_FILE);
-        }
-
-        // And an Antigravity CLI process on Windows, that its login is the
-        // account's file rather than the session account's vault — see
-        // [`AGY_FILE_STORE`].
-        if self.platform == Platform::Windows && matches!(self.account, store::Account::Agy { .. })
+        // And what this session's harness is told about itself, which no
+        // other harness reads — see [`crate::harness::Harness::environment`].
+        for (name, value) in crate::harness::of(self.account.agent_type())
+            .map(|harness| harness.environment(self.platform))
+            .unwrap_or_default()
         {
-            surface.set(AGY_FILE_STORE.0, AGY_FILE_STORE.1);
+            surface.set(name, value);
         }
 
         // And where the toolchain that build runs is, on a machine whose Rust
@@ -5575,7 +5457,7 @@ impl Sandbox {
     ///
     /// **Built on the host and joined in.** Each directory the root is made of
     /// is emptied and made in the Conversation's own directory under the Data
-    /// Directory: one for Claude, Codex and Grok Build, and up to two for
+    /// Directory: one for Claude, a plugin harness and Grok Build, and up to two for
     /// OpenCode — see [`root::Root::built`]. Each is then put where the harness
     /// looks, which is a bind on Linux and on a Mac is where it already is, and
     /// the account's login and memory store are joined into them — the store
@@ -5598,7 +5480,7 @@ impl Sandbox {
     /// joined, so it is never the account's file and nothing of it is written
     /// back.
     ///
-    /// **Which is where a Codex, a Grok Build or an OpenCode session is
+    /// **Which is where a plugin harness's, a Grok Build or an OpenCode session is
     /// launched with the Conversation's MCP servers**, each in the form that
     /// harness reads: the account's own are still left out of it, and
     /// Verkstead's go in beside what it carries — see [`Sandbox::mcp_servers`],
@@ -5900,9 +5782,7 @@ impl Sandbox {
         surface: &Surface,
         baseline: &sharing::Baseline,
     ) -> Option<(PathBuf, PathBuf)> {
-        let store::Account::Claude { config_file, .. } = &self.account else {
-            return None;
-        };
+        let config_file = crate::harness::of(self.account.agent_type())?.copied(&self.account)?;
 
         let copy = self.config_copy();
 
@@ -5917,7 +5797,7 @@ impl Sandbox {
                 .expect("a baseline nothing has panicked holding") = contents;
         }
 
-        Some((config_file.clone(), copy))
+        Some((config_file.to_owned(), copy))
     }
 
     /// What a session's ending has to see to about its login, on top of
@@ -5928,8 +5808,8 @@ impl Sandbox {
     /// [`closing`] — so a login written through the link is left alone, and
     /// only one the session replaced, or made where there was none, is written
     /// back. Claude saves its login by writing a temporary file and renaming it
-    /// over the top, and so does Grok Build 1.0.13. Codex 0.154 writes
-    /// `auth.json` in place, so a link of it stays the account's file — see
+    /// over the top, and so does Grok Build 1.0.13. A harness that writes
+    /// its login in place leaves a link of it the account's file — see
     /// [`root`].
     ///
     /// **A Mac always.** A symbolic link is written through, and replaced by a
@@ -8014,7 +7894,7 @@ mod tests {
     #[test]
     fn the_names_a_session_is_followed_into_are_the_harnesses_and_the_two_tools() {
         assert_eq!(
-            PROGRAMS,
+            programs(),
             &["claude", "codex", "grok", "opencode", "agy", "git", "gh"],
             "the five harnesses, then the one every session works with and the \
              one it opens a pull request with",
@@ -8372,9 +8252,8 @@ mod tests {
         // A Claude account named by its paths alone: the login inside the
         // directory half is a file a hard link is asked for too, so the
         // directory has to be on a volume this test can say.
-        let claude_in = |dir: &str, config: &str| store::Account::Claude {
-            claude_dir: PathBuf::from(dir),
-            config_file: PathBuf::from(config),
+        let claude_in = |dir: &str, config: &str| {
+            store::Account::claude(PathBuf::from(dir), PathBuf::from(config))
         };
         let claude = |config: &str| claude_in(r"C:\Users\someone\.claude", config);
 
@@ -8429,9 +8308,7 @@ mod tests {
             across_volumes(
                 Platform::Windows,
                 profile,
-                &store::Account::OpenCode {
-                    home: account.path().to_owned(),
-                },
+                &store::Account::home(store::AgentType::OPENCODE, account.path().to_owned()),
             ),
             None,
             "an OpenCode account is joined in by junctions alone"
@@ -8441,9 +8318,10 @@ mod tests {
         let codex = across_volumes(
             Platform::Windows,
             profile,
-            &store::Account::Codex {
-                home: PathBuf::from(r"D:\accounts\someone\.codex"),
-            },
+            &store::Account::home(
+                store::AgentType::CODEX,
+                PathBuf::from(r"D:\accounts\someone\.codex"),
+            ),
         )
         .expect("a Codex login on another drive is one a hard link cannot join in");
 
@@ -8452,9 +8330,10 @@ mod tests {
             across_volumes(
                 Platform::Windows,
                 profile,
-                &store::Account::Codex {
-                    home: PathBuf::from(r"C:\Users\someone\.codex"),
-                },
+                &store::Account::home(
+                    store::AgentType::CODEX,
+                    PathBuf::from(r"C:\Users\someone\.codex")
+                ),
             ),
             None,
             "and one on the profile's drive joins in"
@@ -8464,9 +8343,10 @@ mod tests {
         let grok = across_volumes(
             Platform::Windows,
             profile,
-            &store::Account::Grok {
-                home: PathBuf::from(r"D:\accounts\someone\.grok"),
-            },
+            &store::Account::home(
+                store::AgentType::GROK,
+                PathBuf::from(r"D:\accounts\someone\.grok"),
+            ),
         )
         .expect("a Grok login on another drive is one a hard link cannot join in");
 
@@ -8497,8 +8377,8 @@ mod tests {
         // Whatever the Profile's binding on the device it is bound on names, which is a
         // path on that machine and may be any drive at all — the thing a mirror exists
         // so that this device never has to join in.
-        for elsewhere in [store::AgentType::Claude, store::AgentType::Codex] {
-            let at_home = kept_in(elsewhere, Path::new(r"Z:\accounts\someone"));
+        for elsewhere in [store::AgentType::CLAUDE, store::AgentType::CODEX] {
+            let at_home = kept_in(elsewhere, Path::new(r"Z:\accounts\someone")).unwrap();
 
             assert!(
                 across_volumes(
@@ -8513,7 +8393,8 @@ mod tests {
             let mirrored = kept_in(
                 elsewhere,
                 &homes.account_mirror("0b0e4c1a-5d2f-4e7b-9a3c-6f1d2e3b4a5c"),
-            );
+            )
+            .unwrap();
 
             assert_eq!(
                 across_volumes(

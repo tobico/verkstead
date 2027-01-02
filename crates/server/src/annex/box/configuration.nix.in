@@ -101,6 +101,12 @@
   # place `gh` looks. See `stack_extension` in
   # `crates/server/src/sandbox.rs`. From unstable because stable's is 0.0.4
   # and `docs/agents/git-workflow.md` was measured against 0.1.1.
+  #
+  # And its one program rather than the package: unstable's 0.3.0 installs a
+  # `test` of its own beside it, which the system profile then has where
+  # coreutils' was. `nixos-rebuild switch` checks what it built with
+  # `test -f`, so a box carrying that `test` refuses every rebuild after it,
+  # *your NixOS configuration path seems to be missing essential files*.
   environment.systemPackages = [
     pkgs.bubblewrap
     pkgs.git
@@ -109,7 +115,10 @@
     pkgs.sccache
     unstable.claude-code
     unstable.codex
-    unstable.gh-stack
+    (pkgs.runCommand "gh-stack" { meta.mainProgram = "gh-stack"; } ''
+      mkdir -p $out/bin
+      ln -s ${unstable.gh-stack}/bin/gh-stack $out/bin/gh-stack
+    '')
     unstable.opencode
   ];
 

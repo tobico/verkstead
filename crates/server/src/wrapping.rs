@@ -20,7 +20,7 @@
 //! can most easily be wrong about.
 //!
 //! So this asks the host's `gh` for the PR on the Conversation's branch — see
-//! [`crate::github`] — and records what it finds. Recording it *is* the move,
+//! the Repo's Forge — and records what it finds. Recording it *is* the move,
 //! which is why nothing here sets a state: the store does both in one
 //! transaction, so a Wrapping with no PR under it cannot exist.
 //!
@@ -58,25 +58,26 @@
 //! anything about. Every run that ends here commits its work and pushes it
 //! afterwards, so any of them can land the whole of what it was sent for and
 //! still stop short of the push — which leaves the work built, committed and
-//! unreviewable. So *no PR on the branch* is asked for once more, by a session of
-//! its own sent to push and open one, and the stop is what is left if that comes
-//! back to the same missing thing. A pressed Resume takes the same go rather than
-//! the Notice again. See [`crate::runner`], which is where the deciding is done,
-//! and [`record`], which is this module's half of it. The other troubles are
-//! walls a session would walk into in the same place, so they stop as they always
-//! have.
+//! unreviewable. So *no PR on the branch* is asked for once more, by a session
+//! of its own sent to push and open one, and the stop is what is left if that
+//! comes back to the same missing thing. A pressed Resume takes the same go
+//! rather than the Notice again. See
+//! [`crate::activities::one_session::to_a_pull_request`], which is where the
+//! deciding is done, and [`record`], which is this module's half of it. The
+//! other troubles are walls a session would walk into in the same place, so
+//! they stop as they always have.
 //!
 //! Which is advice Resume then has to be able to take: a pull request opened in
 //! a browser is one nothing on the branch knows about, so Resume asks GitHub
-//! about it before it spends anything — see [`asked`], and [`crate::runner`] for
-//! what an inline run makes of the answer.
+//! about it before it spends anything — see [`asked`], and
+//! [`crate::activities::one_session::inline_again`] for what an inline run makes
+//! of the answer.
 
 use std::path::{Path, PathBuf};
 
 use verkstead_schema::Nudge;
 
 use crate::AppState;
-use crate::github;
 use crate::store;
 
 /// Find the pull request `conversation_id`'s last session opened, and move the
@@ -156,12 +157,14 @@ pub(crate) enum Door {
 
 /// Make of an answer `gh` has already given what [`opened`] makes of its own.
 ///
-/// The same move with the asking taken out of it, for the one caller that has to
-/// look at the answer before this does: a finish step that left no pull request
-/// is sent back to open one, and only a branch GitHub says has none is worth
-/// spending a session on — see [`crate::runner`]. Everything else it may say is
-/// this function's to record or to stop over, exactly as it always was, so the
-/// deciding stays in one place and the caller hands back what it was given.
+/// The same move with the asking taken out of it, for the one caller that has
+/// to look at the answer before this does: a finish step that left no pull
+/// request is sent back to open one, and only a branch GitHub says has none is
+/// worth spending a session on — see
+/// [`crate::activities::one_session::to_a_pull_request`]. Everything else it
+/// may say is this function's to record or to stop over, exactly as it always
+/// was, so the deciding stays in one place and the caller hands back what it
+/// was given.
 ///
 /// `repo_id` is the registered Repo it was opened in, which is which of a
 /// Conversation's pull requests this one is, and `branch` is the branch that was
@@ -172,12 +175,16 @@ pub(crate) async fn record(
     conversation_id: i64,
     repo_id: i64,
     branch: &str,
-    found: Result<store::PullRequest, github::Trouble>,
+    found: Result<store::PullRequest, crate::forges::Trouble>,
     writing: Option<i64>,
     door: Door,
 ) {
     let opened = match found {
         Ok(opened) => opened,
+        Err(crate::forges::Trouble::NoForge(host)) => {
+            unforged(state, conversation_id, host.as_deref()).await;
+            return;
+        }
         Err(trouble) => {
             tracing::warn!(
                 conversation_id,
@@ -196,7 +203,29 @@ pub(crate) async fn record(
     // for the move there would record nothing at all.
     let recorded = match door {
         Door::TheMove => {
-            store::record_pull_request(&state.pool, conversation_id, repo_id, &opened).await
+            // Which state that move lands in is the manifest's: the one running
+            // the Wrap-up Activity, whatever this Process calls it.
+            let Some(process) = store::process(&state.pool, conversation_id).await.ok() else {
+                tracing::error!(
+                    conversation_id,
+                    "reading which Process a Conversation is on failed, so its pull request was \
+                     not recorded",
+                );
+                return;
+            };
+            let Some(wrapping) =
+                crate::processes::running(state, &process, crate::processes::WRAP_UP)
+            else {
+                tracing::error!(
+                    conversation_id,
+                    "the Process of a Conversation whose pull request is being recorded declares \
+                     no state that wraps up, so it was not moved",
+                );
+                return;
+            };
+
+            store::record_pull_request(&state.pool, conversation_id, repo_id, &opened, &wrapping)
+                .await
         }
         Door::Beside => {
             store::record_another_pull_request(&state.pool, conversation_id, repo_id, &opened)
@@ -229,11 +258,18 @@ pub(crate) async fn record(
             // human's own part of it starts. Behind the record, which the store
             // has already taken — a push service that cannot be reached costs a
             // notification and never the pull request.
+            // Named in the word the Repo's Forge calls one.
+            let noun = match store::registered_repo(&state.pool, repo_id).await {
+                Ok(Some(repo)) => crate::forges::of(state, &repo.path).await.noun().to_owned(),
+                _ => crate::forges::PULL_REQUEST.to_owned(),
+            };
+
             crate::push::told(
                 &state.pool,
                 conversation_id,
                 crate::push::News::OnAPullRequest {
                     number: opened.number,
+                    noun,
                 },
             );
 
@@ -308,7 +344,13 @@ pub(crate) async fn record(
             // And the wrap-up itself starts here. The branch has just been
             // pushed, so GitHub is already running the checks and nobody else is
             // going to look — and nobody has read the branch at all.
-            watching(state, conversation_id);
+            //
+            // Beside a wrap-up already under way there is nothing more to
+            // start: the Activity is running — it is what launched the session
+            // that opened this — and it watches what was opened from here on.
+            if door == Door::TheMove {
+                watching(state, conversation_id);
+            }
         }
         // The run was stopped from outside while the last step was landing, or
         // this is a second attempt at an ending that already moved the
@@ -456,52 +498,88 @@ pub(crate) fn named(watched: &Watched) -> String {
 /// branch nobody has read, a review whose session went between its ask and the
 /// answers, a batch's proposal in the same state, a companion whose pull request
 /// the human has since opened by hand. Each of them asks the record what it is
-/// looking at rather than being told — see [`covering`], [`crate::review::run`]
-/// and [`crate::responding::unattended`].
+/// looking at rather than being told — see [`covering`], [`crate::review::wanted_now`]
+/// and [`crate::responding::unattended`]. All of it is the **Wrap-up**
+/// Activity's now, which asks the host each of those things in its turn.
 ///
-/// **And the ways of starting them differ over nothing at all.** They used to
-/// differ over one thing — the review, a press reading past one found asking and
-/// every other way in stopping over it a second time — and ADR-0030 took that
-/// difference away: a review whose session is gone is carried on from whichever
-/// way back in finds it, the resolve press included, which reaches a review that
-/// has already settled and starts nothing for it. So there is no argument here
-/// and the five watchers are the same five whoever starts them. See
-/// [`crate::review::picked_up`].
+/// Start every watcher a wrap-up has, and the **Wrap-up** Activity with them.
+///
+/// **And the ways of starting them differ over nothing at all any more.** They
+/// used to differ over one thing — the review, a press reading past one found
+/// asking and every other way in stopping over it a second time — and ADR-0030
+/// took that difference away: a review whose session is gone is carried on from
+/// took that difference away: a review whose session is gone is carried on from
+/// whichever way back in finds it, the resolve press included. So there is no
+/// argument here, and what the wrap-up watches is the **Wrap-up** Activity's
+/// own — see [`crate::review::wanted_now`] and [`crate::review::picked_up`].
 pub(crate) fn watching(state: &AppState, conversation_id: i64) {
-    driving(state, conversation_id, crate::checks::watching);
-    driving(state, conversation_id, crate::comments::watching);
+    wrap_up(state, conversation_id, None);
+}
 
-    // The companions covered, and then the branch read — one task rather than
-    // two, because the second of them waits on the first. One review reads the
-    // whole of the work, and *the whole of it* is what covering settles: which
-    // pull requests there are, and so what has been said on each of them. A
-    // review started beside it would be given the Conversation's own pull
-    // request's comments and leave the companion's standing for a batch session
-    // to be dispatched about ungated — which is the thing folding them into the
-    // review exists to prevent.
-    //
-    // A wrap-up whose companions are already covered spends a read of the record
-    // per companion on this and gets to the review, and one that stops here —
-    // work committed in a companion with no pull request — has a review that asks
-    // whether the run has stopped before it reads a line.
-    driving(
-        state,
+/// Start the **Wrap-up** Activity on `conversation_id`, registered as a driver
+/// of it for as long as it runs — see [`crate::activities::wrap_up::run`]. What
+/// ends a wrap-up is its Outcome.
+///
+/// `against` is the base a take-up over a bare branch is owed its pull request
+/// against, which the Activity opens before it watches anything.
+pub(crate) fn wrap_up(state: &AppState, conversation_id: i64, against: Option<String>) {
+    spawn(state, conversation_id, against);
+}
+
+/// Forget what a Conversation's checks and conflicts have already been tried,
+/// and watch them again.
+///
+/// What Resume does to a wrap-up that stopped. The attempts go first: the human
+/// has read the Notice of what stopped and asked for another go, and a count
+/// left standing would be a watcher that stopped all over again on its next poll
+/// without dispatching anything.
+///
+/// **Both counts**, because either of them is what the Notice they read could
+/// have been about: a wrap-up stops on the checks that would not go green or on
+/// the pull request that would not merge, and a press that forgave only one of
+/// them would be a Resume that stopped again on the other. See
+/// [`store::forget_fix_attempts`], which is where the two are taken away
+/// together.
+pub(crate) async fn afresh(state: AppState, conversation_id: i64) {
+    if let Err(error) = store::forget_fix_attempts(&state.pool, conversation_id).await {
+        tracing::error!(error = ?error, conversation_id, "forgetting what a Conversation's checks and conflicts had been given failed");
+        return;
+    }
+
+    tracing::info!(
         conversation_id,
-        |state: AppState, conversation_id| async move {
-            covering(state.clone(), conversation_id).await;
-
-            crate::review::run(state, conversation_id).await
-        },
+        "the checks and the conflicts are being tried again from no attempts spent"
     );
 
-    driving(state, conversation_id, crate::settling::watch);
+    // The whole wrap-up rather than the checks alone: the review stopped being
+    // run when the stop was written, because nothing advances past one, and a
+    // Conversation that came back with its checks watched and nobody reading its
+    // branch would wait on a review that was never going to happen.
+    //
+    // And its review from the start, which is the same forgetting as the
+    // attempts above: a review found already asking is what the press is an
+    // answer to, so it is read past rather than stopped over a second time. See
+    // [`crate::review::afresh`].
+    watching(&state, conversation_id);
+}
+
+fn spawn(state: &AppState, conversation_id: i64, against: Option<String>) {
+    let driving = state.drivers.driving(conversation_id);
+
+    tokio::spawn(crate::activities::wrap_up::run(
+        state.clone(),
+        conversation_id,
+        against,
+        driving,
+    ));
 }
 
 /// Find the pull requests the finish opened in the companions it committed in,
 /// and record each one beside the Conversation's own.
 ///
-/// The other half of [`opened`], and the reason it is a watcher rather than a
-/// step inside it: what this is looking at is a wrap-up whose companions are not
+/// The other half of [`opened`], and the reason it is the **Wrap-up**
+/// Activity's first step — its `cover` host function — rather than a step
+/// inside [`opened`]: what this is looking at is a wrap-up whose companions are not
 /// all covered yet, and that is the same situation however it arose — a finish
 /// that has just happened, a server coming back up, a human who has opened the
 /// missing pull request by hand and pressed Resume. A companion already recorded
@@ -540,7 +618,7 @@ pub(crate) async fn covering(state: AppState, conversation_id: i64) {
     // watcher asks about before it goes to the network — see
     // [`crate::stopping::stopped`]. A run that has stopped is one nothing
     // advances past, this included.
-    if conversation.state != store::Lifecycle::Wrapping
+    if !crate::processes::wrapping_up(&state, conversation_id).await
         || crate::stopping::stopped(&state, conversation_id).await
     {
         return;
@@ -553,18 +631,32 @@ pub(crate) async fn covering(state: AppState, conversation_id: i64) {
     let mut missing = Vec::new();
 
     for companion in committed {
+        // A companion on no Forge has no pull request to be missing: its work
+        // is committed, and there is nobody to open one on.
+        if let crate::forges::Matched::Unmatched { host } =
+            crate::forges::of(&state, &companion.path).await
+        {
+            tracing::info!(
+                conversation_id,
+                repo = companion.name,
+                host,
+                "a companion the work committed in is on no forge, so no pull request is asked for",
+            );
+            continue;
+        }
+
         let asked = {
             let gh = state.github.as_author(companion.author.as_deref());
             let repo = companion.path.clone();
             let head = companion.head.clone();
 
-            tokio::task::spawn_blocking(move || github::pull_request(&gh, &repo, &head)).await
+            tokio::task::spawn_blocking(move || gh.pull_request(&repo, &head)).await
         };
 
         let found = match asked {
             Ok(found) => found,
             Err(error) => {
-                tracing::error!(error = ?error, conversation_id, repo = companion.name, "asking gh for a companion's pull request failed");
+                tracing::error!(error = ?error, conversation_id, repo = companion.name, "asking the Forge for a companion's pull request failed");
                 return;
             }
         };
@@ -603,24 +695,6 @@ pub(crate) async fn covering(state: AppState, conversation_id: i64) {
                     "a companion the work committed in is on a pull request of its own",
                 );
 
-                // And it is watched and read from here, this being the moment
-                // there is something to watch: the watchers this wrap-up started
-                // could only start one each per pull request that was already
-                // recorded, and this one was not. A wrap-up found already covered
-                // starts none of these — a companion recorded already is read
-                // past above — so a server coming back up over one gets its
-                // watchers from [`watching`] rather than from here.
-                let repo_id = companion.repo_id;
-                let number = opened.number;
-
-                driving(&state, conversation_id, move |state, conversation_id| {
-                    crate::checks::watch(state, conversation_id, repo_id, number)
-                });
-
-                driving(&state, conversation_id, move |state, conversation_id| {
-                    crate::comments::watch(state, conversation_id, repo_id, number)
-                });
-
                 // The Timeline has something new pinned on it, and an open page
                 // should say so without being reloaded. Announced per pull
                 // request rather than at the end, because each is recorded as it
@@ -658,14 +732,17 @@ pub(crate) async fn covering(state: AppState, conversation_id: i64) {
     // started by a watcher rather than by the step that ended.
     let writing = crate::stalls::said_last(&state, conversation_id).await;
 
-    stopped(
+    give_up(
         &state,
         conversation_id,
-        &format!(
-            "The work committed in a companion repo that has no pull request. {}",
-            missing.join(" ")
-        ),
-        writing,
+        GaveUp {
+            what: FINDING.to_owned(),
+            how: format!(
+                "The work committed in a companion repo that has no pull request. {}",
+                missing.join(" ")
+            ),
+            writing,
+        },
     )
     .await;
 }
@@ -685,7 +762,7 @@ pub(crate) struct Committed {
     pub(crate) path: PathBuf,
 
     /// And the uuid of the Author it records, which is whose token `gh` is
-    /// run with — see [`github::Gh::as_author`].
+    /// run with — see [`crate::forges::Forge::as_author`].
     pub(crate) author: Option<String>,
 
     /// The branch the work is on there, mirroring resolved.
@@ -803,35 +880,6 @@ pub(crate) async fn committed_in(
     Some(committed)
 }
 
-/// Start one of them, registered as a driver of the Conversation for as long as
-/// it runs.
-///
-/// The registration goes with the task rather than around the spawning, which
-/// is the whole of what makes it worth a function: a wrap-up is driven while
-/// any one of the four is still going, and each of them ends in its own time —
-/// the companions and then the review once that has asked, the rest once the
-/// Conversation stops wrapping up. And the ones started after them:
-/// [`covering`] starts a checks watcher and a comments watcher for each
-/// companion's pull request as it finds one, through here, so the Conversation
-/// is driven while those are going too. Counted rather than flagged, so a second
-/// set started over the top of the first — which is what Resume on a stopped
-/// wrap-up does — does not have the first of them to finish taking the
-/// Conversation off the register. See [`crate::drivers`].
-fn driving<W, F>(state: &AppState, conversation_id: i64, watcher: W)
-where
-    W: FnOnce(AppState, i64) -> F,
-    F: Future<Output = ()> + Send + 'static,
-{
-    let driving = state.drivers.driving(conversation_id);
-    let watching = watcher(state.clone(), conversation_id);
-
-    tokio::spawn(async move {
-        let _driving = driving;
-
-        watching.await;
-    });
-}
-
 /// Whether the Conversation is still wrapping up, which is the only state
 /// anything a wrap-up dispatches belongs to.
 ///
@@ -843,17 +891,7 @@ where
 /// the one thing this decides: on the other side of it is an agent being let
 /// loose in a Worktree.
 pub(crate) async fn still_going(state: &AppState, conversation_id: i64) -> bool {
-    match store::load_conversation(&state.pool, conversation_id).await {
-        Ok(Some(conversation)) => conversation.state == store::Lifecycle::Wrapping,
-        Ok(None) => {
-            tracing::error!(conversation_id, "there is no Conversation left wrapping up");
-            false
-        }
-        Err(error) => {
-            tracing::error!(error = ?error, conversation_id, "reading whether a Conversation was wrapping up failed");
-            false
-        }
-    }
+    crate::processes::wrapping_up(state, conversation_id).await
 }
 
 /// Leave the Conversation where it is, with the reason on the Timeline.
@@ -868,7 +906,8 @@ pub(crate) async fn still_going(state: &AppState, conversation_id: i64) -> bool 
 /// looking again would find the same missing thing.
 ///
 /// Which is also why Resume on an inline implementation stops here rather than
-/// launching over it — see [`crate::runner`]. A `gh` that cannot answer now is
+/// launching over it — see [`crate::activities::one_session::inline_again`]. A
+/// `gh` that cannot answer now is
 /// one the session would push into later, so the account it would spend is
 /// spent on the same missing thing.
 pub(crate) async fn stopped(
@@ -882,7 +921,7 @@ pub(crate) async fn stopped(
         &state.nudges,
         conversation_id,
         crate::stopping::Decided::Verkstead,
-        "finding the pull request the work ended on",
+        FINDING,
         why,
         writing,
     )
@@ -896,6 +935,211 @@ pub(crate) async fn stopped(
     }
 }
 
+/// Land the work of `conversation_id` in Done, its Repo being on no Forge:
+/// nothing is watching, because there is nothing to watch, and the Timeline
+/// says why — see [`crate::forges::unmatched`].
+///
+/// The ending [`record`] makes for every other Repo, reached the same way: a
+/// Repo whose remote's host no enabled Forge declares has no wrap-up, and the
+/// next Conversation on it wraps up once a Forge answers for that host.
+pub(crate) async fn unforged(state: &AppState, conversation_id: i64, host: Option<&str>) {
+    let said = crate::forges::unmatched(host);
+
+    // The state that would have wrapped up, which is the one this ending is
+    // not made from: a Conversation already in it has nothing left to end.
+    let wrapping = match store::process(&state.pool, conversation_id).await {
+        Ok(process) => crate::processes::running(state, &process, crate::processes::WRAP_UP),
+        Err(error) => {
+            tracing::error!(
+                error = ?error,
+                conversation_id,
+                "reading which Process a Conversation is on failed, so it ends on no forge \
+                 without knowing which state wraps up",
+            );
+            None
+        }
+    };
+
+    match store::land_on_no_forge(&state.pool, conversation_id, &said, wrapping.as_ref()).await {
+        Ok(store::Unforged::Done) => {
+            tracing::info!(
+                conversation_id,
+                host,
+                "the work is finished on a repo no forge answers for, so it is done with \
+                 nothing watching",
+            );
+
+            state.nudges.announce(Nudge::Conversation {
+                conversation: conversation_id,
+            });
+        }
+        Ok(store::Unforged::NothingToEnd | store::Unforged::NoSuchConversation) => {
+            tracing::info!(
+                conversation_id,
+                "the Conversation has nothing left to end, so nothing was recorded",
+            );
+        }
+        Err(error) => tracing::error!(
+            error = ?error,
+            conversation_id,
+            "landing a Conversation on no forge in Done failed"
+        ),
+    }
+}
+
+/// What a stop over a pull request nobody can find says the run was doing.
+const FINDING: &str = "finding the pull request the work ended on";
+
+/// The stop a host function gave a wrap-up up with — what the watchers wrote
+/// themselves before the wrap-up was an Activity, and what is written now as
+/// the Activity's `given-up` lands.
+pub(crate) struct GaveUp {
+    /// What the run was doing, which the stop's Notice opens with.
+    pub(crate) what: String,
+
+    /// And why it stopped, in the Notice's words.
+    pub(crate) how: String,
+
+    /// The Timeline Event whose tail is its evidence.
+    pub(crate) writing: Option<i64>,
+}
+
+/// Which Conversations have a **Wrap-up** Activity running, and the stops the
+/// host functions have given each of them up with that the Activity has not
+/// answered yet.
+///
+/// The host gives up where the component asks it to — the checks or a conflict
+/// out of goes — or where `cover` finds a companion left without a pull
+/// request, and the Activity answers `given-up` on its next round, which
+/// [`given_up`] maps to the stop as it always stood. Where no Activity is
+/// running to answer, the stop is written at once.
+#[derive(Clone, Default)]
+pub(crate) struct WrapUps {
+    held: std::sync::Arc<std::sync::Mutex<WrapUpsHeld>>,
+
+    /// Woken as a stop is handed over, so a round sleeping out its poll looks
+    /// again at once.
+    handed: std::sync::Arc<tokio::sync::Notify>,
+}
+
+#[derive(Default)]
+struct WrapUpsHeld {
+    running: std::collections::HashMap<i64, usize>,
+    given_up: std::collections::HashMap<i64, GaveUp>,
+}
+
+/// Counts a running wrap-up for as long as it is held.
+pub(crate) struct Running {
+    wrap_ups: WrapUps,
+    conversation_id: i64,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let mut held = self.wrap_ups.lock();
+
+        if let Some(running) = held.running.get_mut(&self.conversation_id) {
+            *running -= 1;
+
+            if *running == 0 {
+                held.running.remove(&self.conversation_id);
+            }
+        }
+    }
+}
+
+impl WrapUps {
+    pub(crate) fn new() -> WrapUps {
+        WrapUps::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, WrapUpsHeld> {
+        self.held.lock().expect("nothing panics holding it")
+    }
+
+    /// Count a wrap-up running on `conversation_id` until what this answers is
+    /// dropped.
+    pub(crate) fn running(&self, conversation_id: i64) -> Running {
+        *self.lock().running.entry(conversation_id).or_default() += 1;
+
+        Running {
+            wrap_ups: self.clone(),
+            conversation_id,
+        }
+    }
+
+    /// Whether a stop is held for `conversation_id`'s wrap-up to answer.
+    pub(crate) fn given_up(&self, conversation_id: i64) -> bool {
+        self.lock().given_up.contains_key(&conversation_id)
+    }
+
+    /// Woken the next time a stop is handed over.
+    pub(crate) async fn handed(&self) {
+        self.handed.notified().await
+    }
+
+    /// Hold `gave_up` for a running wrap-up, or hand it back where none is.
+    fn hand_over(&self, conversation_id: i64, gave_up: GaveUp) -> Option<GaveUp> {
+        {
+            let mut held = self.lock();
+
+            if !held.running.contains_key(&conversation_id) {
+                return Some(gave_up);
+            }
+
+            held.given_up.insert(conversation_id, gave_up);
+        }
+
+        self.handed.notify_waiters();
+        None
+    }
+
+    fn take(&self, conversation_id: i64) -> Option<GaveUp> {
+        self.lock().given_up.remove(&conversation_id)
+    }
+
+    /// Let go of a stop held for a wrap-up that ended under a stop of its own.
+    pub(crate) fn let_go(&self, conversation_id: i64) {
+        self.take(conversation_id);
+    }
+}
+
+/// Give `conversation_id`'s wrap-up up with `gave_up`: handed to the running
+/// Activity to answer `given-up` over, or written at once where none is.
+pub(crate) async fn give_up(state: &AppState, conversation_id: i64, gave_up: GaveUp) {
+    if let Some(gave_up) = state.wrap_ups.hand_over(conversation_id, gave_up) {
+        write_the_stop(state, conversation_id, gave_up).await;
+    }
+}
+
+/// Land a wrap-up's `given-up`: the stop the host gave it up with, as it was
+/// always written. Nothing where another start of it has written it already.
+pub(crate) async fn given_up(state: &AppState, conversation_id: i64) {
+    if let Some(gave_up) = state.wrap_ups.take(conversation_id) {
+        write_the_stop(state, conversation_id, gave_up).await;
+    }
+}
+
+async fn write_the_stop(state: &AppState, conversation_id: i64, gave_up: GaveUp) {
+    if let Err(error) = crate::stopping::stop(
+        &state.pool,
+        &state.nudges,
+        conversation_id,
+        crate::stopping::Decided::Verkstead,
+        &gave_up.what,
+        &gave_up.how,
+        gave_up.writing,
+    )
+    .await
+    {
+        tracing::error!(
+            error = ?error,
+            conversation_id,
+            "a wrap-up was given up and the stop saying so could not be recorded"
+        );
+    }
+}
+
 /// Ask the host's `gh` what pull request `conversation_id`'s branch has, and
 /// hand back the repository it asked in and the branch it asked about alongside
 /// the answer.
@@ -904,7 +1148,8 @@ pub(crate) async fn stopped(
 /// end of a run, where a pull request is what the work was carried to, and
 /// Resume on an inline implementation asks it before spending a session,
 /// because a branch that is already on a pull request has nothing left to
-/// implement — see [`crate::runner`]. What each makes of the answer is its own,
+/// implement — see [`crate::activities::one_session::inline_again`]. What each
+/// makes of the answer is its own,
 /// so the answer is what this hands back rather than anything it does about it.
 ///
 /// The Repo comes back with it because a pull request is recorded against one:
@@ -916,9 +1161,19 @@ pub(crate) async fn stopped(
 pub(crate) async fn asked(
     state: &AppState,
     conversation_id: i64,
-) -> Option<(i64, String, Result<store::PullRequest, github::Trouble>)> {
+) -> Option<(
+    i64,
+    String,
+    Result<store::PullRequest, crate::forges::Trouble>,
+)> {
     let (repo_id, repo, author, branch) = branch(state, conversation_id).await?;
     let head = head_ref(conversation_id, &repo, &branch).await;
+
+    // On no Forge, nothing is asked at all: there is nobody to ask, and what
+    // meets this lands the work Done rather than stopping it — see [`record`].
+    if let crate::forges::Matched::Unmatched { host } = crate::forges::of(state, &repo).await {
+        return Some((repo_id, head, Err(crate::forges::Trouble::NoForge(host))));
+    }
 
     let asked = {
         let gh = state.github.as_author(author.as_deref());
@@ -926,13 +1181,13 @@ pub(crate) async fn asked(
 
         // Off the runtime's threads: this is a process, and one that goes to the
         // network.
-        tokio::task::spawn_blocking(move || github::pull_request(&gh, &repo, &head)).await
+        tokio::task::spawn_blocking(move || gh.pull_request(&repo, &head)).await
     };
 
     match asked {
         Ok(found) => Some((repo_id, head, found)),
         Err(error) => {
-            tracing::error!(error = ?error, conversation_id, "asking gh for a pull request failed");
+            tracing::error!(error = ?error, conversation_id, "asking the Forge for a pull request failed");
             None
         }
     }
@@ -1016,8 +1271,64 @@ async fn branch(
             None
         }
         Err(error) => {
-            tracing::error!(error = ?error, conversation_id, "reading the Conversation to ask gh about failed");
+            tracing::error!(error = ?error, conversation_id, "reading the Conversation to ask the Forge about failed");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gave_up(how: &str) -> GaveUp {
+        GaveUp {
+            what: "getting the checks green".to_owned(),
+            how: how.to_owned(),
+            writing: None,
+        }
+    }
+
+    /// With no Wrap-up running to answer `given-up`, the stop comes straight
+    /// back to be written, as it always was.
+    #[test]
+    fn a_give_up_with_no_wrap_up_running_is_handed_back() {
+        let wrap_ups = WrapUps::new();
+
+        let handed_back = wrap_ups.hand_over(7, gave_up("A check is still failing."));
+
+        assert_eq!(
+            handed_back.map(|gave_up| gave_up.how).as_deref(),
+            Some("A check is still failing.")
+        );
+        assert!(!wrap_ups.given_up(7));
+    }
+
+    /// A running one holds it until its Outcome lands, once, and only for its
+    /// own Conversation.
+    #[test]
+    fn a_running_wrap_up_holds_the_stop_until_its_outcome_takes_it() {
+        let wrap_ups = WrapUps::new();
+        let running = wrap_ups.running(7);
+
+        assert!(
+            wrap_ups
+                .hand_over(7, gave_up("A check is still failing."))
+                .is_none()
+        );
+        assert!(wrap_ups.given_up(7));
+        assert!(!wrap_ups.given_up(8));
+
+        assert_eq!(
+            wrap_ups.take(7).map(|gave_up| gave_up.how).as_deref(),
+            Some("A check is still failing.")
+        );
+        assert!(wrap_ups.take(7).is_none(), "taken once");
+
+        drop(running);
+        assert!(
+            wrap_ups.hand_over(7, gave_up("Again.")).is_some(),
+            "and counted no longer once it ends"
+        );
     }
 }

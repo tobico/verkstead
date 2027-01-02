@@ -1,10 +1,10 @@
 //! What a device is drawn as, wherever it is drawn.
 //!
 //! The mark first, and it is here rather than on either of the two pages
-//! because both draw it: the Devices section of the Remote access pane puts a
-//! mark beside every row, and the modal that asks whether to let a device in
-//! puts the same mark beside the name it is asking about. A second copy of the
-//! table would be a Windows drawn two ways.
+//! because both draw it: the Devices section puts a mark on every tab of its
+//! strip, and the modal that asks whether to let a device in puts the same
+//! mark beside the name it is asking about. A second copy of the table would
+//! be a Windows drawn two ways.
 //!
 //! And under it the reading that mark is drawn off, for the same reason one
 //! page along: the sidebar's rows carry their own device, and the header of
@@ -142,14 +142,14 @@ export function sameMark(one: string, other: string): boolean {
 /// device this is changes when a link is made or an address moves, and a
 /// setting changes when somebody saves one.
 ///
-/// Here rather than on the Remote access pane because two pages read it now.
-/// That pane draws the rows of it; the header of an open Conversation reads
+/// Here rather than on the Devices pane because two pages read it now. That
+/// pane draws a tab apiece from it; the header of an open Conversation reads
 /// it for one device — the machine that record's work is being done on — to
 /// put the name and the mark beside the branch. One reading between them is
 /// one cache entry, re-read on the `devices` Nudge for both.
 ///
-/// Merged by the device id: what says one row from another is the id, so a
-/// re-read that found another device leaves the rows it already drew alone.
+/// Merged by the device id: what says one device from another is the id, so a
+/// re-read that found another device leaves what it already drew alone.
 ///
 /// **Always this device's own**, whichever machine the page around it is
 /// about: the membership is the hub's own finding about its cluster, and a
@@ -232,9 +232,9 @@ export function deviceShown(
 /// rate-limiting and 2 drafts* — each branch by name and the drafts counted.
 /// `null` with none running.
 ///
-/// Here rather than on the Remote access pane because the Desktop page's
-/// Install says the same of this device's: installing quits the app, and the
-/// server with it.
+/// Here rather than on the Devices pane because the Desktop page's Install
+/// says the same of this device's: installing quits the app, and the server
+/// with it.
 export function sessionsOn(branches: string[], drafts: number): string | null {
   const count = branches.length + drafts;
   if (count === 0) return null;

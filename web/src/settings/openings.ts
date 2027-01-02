@@ -9,16 +9,24 @@
 //! Two shapes under the settings, because there are two kinds of thing the
 //! pane draws:
 //!
-//! - `desktop`, `git`, `sandbox`, `instructions`, `mcp-servers`, `scheduling`,
-//!   `cleanup`, `remote`, `components` and `repos` — what the desktop app does
-//!   about its own window, everything git is told, what a session's sandbox
-//!   holds (the build caches and the extra paths), the text every session is
-//!   given, the MCP servers a Conversation may attach, how much Verkstead runs
-//!   at once, what becomes of an archived Conversation, whether this
-//!   machine can be reached from a phone, what it has installed beyond what the
-//!   wizard checks, and the Repos that are registered, each named by a word. There is one of each of them, and a word says so.
+//! - `desktop`, `git`, `devices`, `instructions`, `mcp-servers`,
+//!   `scheduling`, `cleanup`, `remote`, `components`, `repos` and `plugins` —
+//!   what the desktop app does about its own window, everything git is told,
+//!   the devices this workbench is one of and what each of them is configured
+//!   as, the text every session is given, the
+//!   MCP servers a Conversation may attach, how much Verkstead runs at once,
+//!   what becomes of an archived Conversation, whether this machine can be
+//!   reached from a phone, what it has installed beyond what the wizard checks,
+//!   the Repos that are registered, and the Plugins installed, each named by a
+//!   word. There is one of each of them, and a word says so.
 //! - `profiles/:id` — an Agent Profile, which arrives with an id of its own,
 //!   and `profiles/new` for the blank form that adds one.
+//! - `plugins/:uuid` — one installed Plugin's settings pane, opened from its
+//!   row on the Plugins pane and under that pane's own word, since it is a
+//!   pane of that section.
+//! - `devices/:device` — one device's tab of the Devices pane, under that
+//!   pane's own word for the reason a Plugin's settings pane is under the
+//!   Plugins': it is the same pane, asked about one of the things on it.
 //!
 //! `desktop` is a word here in every browser, while the section behind it is
 //! drawn only inside the Electron app — see `bridge.ts` — and `components` is
@@ -44,16 +52,25 @@
 //! conversation page, so nothing under the settings is named by a Repo's id at
 //! all.
 //!
+//! And `sandbox` was a word here, for the build caches and the binds under one
+//! head. Gone the same way (ADR-0033): what a sandbox holds is a fact about one
+//! machine, so every part of that pane is drawn on the tab of the machine it is
+//! true of, under `devices/:device`, and there is no root section left to open.
+//! So `/settings/sandbox` names no pane and answers as any unknown opening
+//! does, which is what the slugs retired before it answer with.
+//!
 //! A path naming a pane this build does not have leaves the details bare, which
 //! is what they are when nothing is open at all: the URL is a record of what was
 //! picked rather than a promise that it is still there.
 
 /// The openings named by a word rather than by an id: what the desktop app does
-/// about its own window, everything git is told, what a session's sandbox holds,
+/// about its own window, everything git is told, which devices this one is in a
+/// cluster with and what each of them is configured as,
 /// the text every session is given, the MCP servers a Conversation may attach,
 /// how much Verkstead runs at once, what becomes of an archived Conversation, how this
 /// machine is reached from a phone, what it has installed beyond the wizard's
-/// checks and which Repos are registered — the things
+/// checks, which Repos are registered and which Plugins are installed — the
+/// things
 /// there is exactly one of on this page.
 ///
 /// A list rather than a word written wherever one is needed, because three
@@ -70,7 +87,7 @@
 export const WORDS = [
   "desktop",
   "git",
-  "sandbox",
+  "devices",
   "instructions",
   "mcp-servers",
   "scheduling",
@@ -78,6 +95,7 @@ export const WORDS = [
   "remote",
   "components",
   "repos",
+  "plugins",
 ] as const;
 
 /// What the details pane on the settings page is showing.
@@ -89,7 +107,9 @@ export const WORDS = [
 export type Opening =
   | (typeof WORDS)[number]
   | "profile:new"
-  | `profile:${string}`;
+  | `profile:${string}`
+  | `plugin:${string}`
+  | `device:${string}`;
 
 /// Whether a segment is one of the words above.
 function worded(what: string | undefined): what is (typeof WORDS)[number] {
@@ -116,6 +136,42 @@ export function profileOpened(opening: Opening | null): string | null {
   return opening.slice(prefix.length);
 }
 
+/// What opens a Plugin's settings pane: its uuid.
+export function opensPlugin(uuid: string): Opening {
+  return `plugin:${uuid}`;
+}
+
+/// And which Plugin an opening names, or `null` where it names none.
+export function pluginOpened(opening: Opening | null): string | null {
+  const prefix = "plugin:";
+  if (opening === null || !opening.startsWith(prefix)) {
+    return null;
+  }
+
+  return opening.slice(prefix.length);
+}
+
+/// What opens one device's tab of the Devices pane: its device id.
+export function opensDevice(device: string): Opening {
+  return `device:${device}`;
+}
+
+/// And which device an opening names, or `null` where it names none.
+///
+/// The segment is not held against the membership here, for the reason the
+/// Plugin's uuid is not held against what is installed: which tab a path names
+/// is arithmetic over the path, and whether there is a device under that id is
+/// the pane's own question — one that cannot be asked until the reading has
+/// arrived.
+export function deviceOpened(opening: Opening | null): string | null {
+  const prefix = "device:";
+  if (opening === null || !opening.startsWith(prefix)) {
+    return null;
+  }
+
+  return opening.slice(prefix.length);
+}
+
 /// Where the settings stand, which every one of their details panes is nested
 /// under.
 export const SETTINGS = "/settings";
@@ -125,6 +181,16 @@ export function pathTo(opening: Opening): string {
   const profile = profileOpened(opening);
   if (profile !== null) {
     return `${SETTINGS}/profiles/${profile}`;
+  }
+
+  const plugin = pluginOpened(opening);
+  if (plugin !== null) {
+    return `${SETTINGS}/plugins/${plugin}`;
+  }
+
+  const device = deviceOpened(opening);
+  if (device !== null) {
+    return `${SETTINGS}/devices/${device}`;
   }
 
   return `${SETTINGS}/${opening}`;
@@ -153,6 +219,19 @@ export function openingAt(pathname: string): Opening | null {
   // uuid nothing is saved under names no Profile, which the pane answers.
   if (what === "profiles" && which !== undefined && which !== "") {
     return opensProfile(which);
+  }
+
+  // And under the Plugins' own word, a plugin's uuid: one nothing is
+  // installed under names no Plugin, which the pane answers.
+  if (what === "plugins" && which !== undefined && which !== "") {
+    return opensPlugin(which);
+  }
+
+  // And under the Devices' own word, a device's id: the tab of the pane that
+  // device stands on. An id this cluster holds no device under names no tab,
+  // which the pane answers by showing this device's — the URL left as it was.
+  if (what === "devices" && which !== undefined && which !== "") {
+    return opensDevice(which);
   }
 
   return null;

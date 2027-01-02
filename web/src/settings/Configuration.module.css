@@ -1,0 +1,60 @@
+/* What one device is configured as, on its tab of the Devices section — see
+   `Configuration.tsx`. The parts stand under the reading with a clear space
+   between them, each reading as its own, and a clear space over the first of
+   them so the body is told from the name and the addresses above it. */
+.parts {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  margin-top: 1.5rem;
+}
+
+/* And the standing line over them, where Smart App Control is on: the one thing
+   on a tab that is the machine rather than a setting, so it stands above the
+   parts rather than being a part of its own.
+
+   Drawn as the warning it is, and as the same warning: this is the shape the
+   unreadable-entry line in the Build caches part below already wears — see
+   `.warning` in `Languages.module.css` — so the two conditions a tab can report
+   look like one kind of thing. Written out here rather than borrowed from
+   there, because a class handed across two modules is a rule whose margin wins
+   by whichever of them the bundler wrote first. No bottom margin of its own:
+   the gap between the parts is `.parts`'s to set. */
+.appControl {
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--edge);
+  border-inline-start: 3px solid var(--stopped);
+  border-radius: 0.6rem;
+  font-size: 0.9rem;
+}
+
+/* And the line that stands where the body would, on the tab of a member the
+   last dial found nothing at. Not a warning: nothing has gone wrong, and a
+   machine with its lid shut is not an error to draw in red — it is the quiet
+   note the `unreachable` beside the name already is, with the room to say why
+   there is nothing under it.
+
+   Set to the measure of the body rather than dimmed with the reading above it:
+   the reading is dimmed because every word of it is a thing last known, and
+   this sentence is true now. */
+.unreachable {
+  margin: 1.5rem 0 0;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
+/* And the line that stands where the body would while the read is in flight, or
+   where the hop refused it: the tab's one, rather than each part's — see
+   `Configuration.tsx`.
+
+   Set to the measure of `.unreachable` beside it, because the three of them are
+   one sentence standing in for a configuration and only the colour of the
+   middle one differs — the waiting is quiet and the refusal is the one colour
+   on the page that means something did not work, both of which `notices.module
+   .css` has already said. What is left to say here is the room above it, which
+   is `.parts`'s margin: the line sits where the first heading would. */
+.instead {
+  margin: 1.5rem 0 0;
+  font-size: 0.9rem;
+}

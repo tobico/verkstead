@@ -27,11 +27,14 @@ use crate::{
     ConversationUnarchived, ConversationView, Created, Creation, DeviceIdentity, DevicesView,
     DirectoryListing, DiscoveredDevice, DroppedRow, FileDeleted, FileDeleting, FileListsView,
     FileMade, FileMaking, FileReading, FileRenamed, FileRenaming, FileRootsView, FileStatusView,
-    FileWrite, FileWritten, FolderListing, ForwardsView, GrillingStarted, InstallPress,
-    LanguageCleared, LinkedDevice, Locked, LoginClosed, LoginCode, LoginOpened, LoginState,
-    MemoPressed, ModelsListed, NewAdoption, NewCompanion, NewConversation, NewJoin, NewRank,
-    OfferedView, OnboardingView, OpenTerminal, PendingJoin, Permitting, Picking, PortsView,
-    PrefillView, Preflight, ProcessChoice, ProcessPicked, ProfileChoice, ProfileChosen,
+    FileWrite, FileWritten, FolderListing, ForwardsView, GrillingStarted, HarnessEntry,
+    HarnessModel, InstallPress, LanguageCleared, LinkedDevice, Locked, LoginClosed, LoginCode,
+    LoginOpened, LoginState, MemoPressed, ModelsListed, NewAdoption, NewCompanion, NewConversation,
+    NewJoin, NewRank, OfferedPack, OfferedView, OnboardingView, OpenTerminal, PackAttached,
+    PackRemoved, PendingJoin, Permitting, Picking, PluginAt, PluginConsent, PluginEnabled,
+    PluginInstall, PluginLanguageCache, PluginSettingsSave, PluginSettingsSaved,
+    PluginSettingsView, PluginUpdate, PluginUpdated, PluginsView, PortsView, PrefillView,
+    Preflight, ProcessChoice, ProcessEntry, ProcessPicked, ProfileChoice, ProfileChosen,
     ProfileDeleted, ProfileEdit, ProfileEntry, ProfileSaved, PullRequestDetails, PushKey,
     Registered, Registration, RemoteBanner, RemoteView, RepoChoice, RepoEntry, RepoPairingsView,
     RepoRemoved, RepoSwitched, RepoView, Repointed, Repointing, Resolved, Resumed, RoadmapPane,
@@ -160,11 +163,15 @@ fn the_viewers_types_are_written_from_these() {
     RepoSwitched::export_all(&config).unwrap();
 
     // And what kind of work it is: the Process, picked beside the Repo and
-    // frozen with the Pairings. The `Process` itself rides in on the view above
-    // as well — it is one of the facts the pane reads back — and these two are
+    // frozen with the Pairings. Which Process rides in on the view above as
+    // well — it is one of the facts the pane reads back — and these two are
     // the press that changes it while the Conversation drafts.
     ProcessChoice::export_all(&config).unwrap();
     ProcessPicked::export_all(&config).unwrap();
+
+    // And every Process the plugins loaded here provide, which the picker
+    // offers and the Conversations on them are worded from.
+    ProcessEntry::export_all(&config).unwrap();
 
     // And the other registered Repos it works alongside, which are added and
     // taken away on the same card. What one *is* comes back inside the view
@@ -206,6 +213,9 @@ fn the_viewers_types_are_written_from_these() {
     // inside the view above.
     ServerAttached::export_all(&config).unwrap();
     ServerRemoved::export_all(&config).unwrap();
+    PackAttached::export_all(&config).unwrap();
+    PackRemoved::export_all(&config).unwrap();
+    OfferedPack::export_all(&config).unwrap();
 
     // And the two actions that make and unmake what a Conversation works in.
     // Neither takes a request shape — which Conversation is in the path, and
@@ -402,9 +412,12 @@ fn the_viewers_types_are_written_from_these() {
     // The Agent Profiles a session can be run under, the one shape saving and
     // rewriting one both take, and the choices a Conversation makes of them —
     // a Pairing, or the row that runs no session where the role offers one.
-    // A `ProfileEntry` writes the account it carries — the agent type and that
-    // type's own fields, flat — and the broken-ness beside it.
+    // A `ProfileEntry` writes the account it carries — the harness and its
+    // paths by key — and the broken-ness beside it. And the harnesses the form,
+    // the cards and the pickers draw names, marks and path fields from.
     ProfileEntry::export_all(&config).unwrap();
+    HarnessEntry::export_all(&config).unwrap();
+    HarnessModel::export_all(&config).unwrap();
 
     // A Profile's login, as the modal draws it and what it sends.
     LoginState::export_all(&config).unwrap();
@@ -498,6 +511,22 @@ fn the_viewers_types_are_written_from_these() {
     // is the Components section's whole read: the Annex's row on a Windows
     // Keeper, and nothing anywhere else.
     ComponentsView::export_all(&config).unwrap();
+
+    // And the Plugins section: the page, the consent card read off a path
+    // before anything is written, and the three presses on it — Install with
+    // the grant the card showed, Update, and the checkbox.
+    PluginsView::export_all(&config).unwrap();
+    PluginAt::export_all(&config).unwrap();
+    PluginConsent::export_all(&config).unwrap();
+    PluginInstall::export_all(&config).unwrap();
+    PluginUpdate::export_all(&config).unwrap();
+    PluginUpdated::export_all(&config).unwrap();
+    PluginEnabled::export_all(&config).unwrap();
+    // And a plugin's settings pane, with its save and what that came to.
+    PluginSettingsView::export_all(&config).unwrap();
+    PluginLanguageCache::export_all(&config).unwrap();
+    PluginSettingsSave::export_all(&config).unwrap();
+    PluginSettingsSaved::export_all(&config).unwrap();
     LinkedDevice::export_all(&config).unwrap();
 
     // And the ports of members' terminals this device is holding on its own

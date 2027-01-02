@@ -59,8 +59,8 @@
 //! dial that gets through to it — see [`Devices::caught_up`].
 //!
 //! **And [`Devices`] is what the human's own browser reads of all this**: this
-//! device and every other device in its cluster, a row apiece, which is the
-//! Devices section of the Remote access pane. This device's own row is the same
+//! device and every other device in its cluster, a tab apiece, which is the
+//! Devices section of the settings page. This device's own tab is the same
 //! answer a stranger reads off the peer listener's identity endpoint, told to
 //! the browser instead — that listener presents a certificate nothing but
 //! another Verkstead has a reason to trust, so the workbench is where the pane
@@ -777,8 +777,8 @@ impl Tellings {
     }
 }
 
-/// What the **Devices** section of the Remote access pane reads: this device,
-/// and every other device in its cluster (ADR-0020).
+/// What the **Devices** section reads: this device, and every other device in
+/// its cluster (ADR-0020, ADR-0033).
 ///
 /// **The browser's side of the identity endpoint.** A peer reads what this
 /// device is off [`crate::peer::IDENTITY`], over TLS on a port of its own; the
@@ -1364,8 +1364,9 @@ impl Devices {
 
     /// **Add**: ask the device at `address` to let this one into its cluster.
     ///
-    /// The one place on the Remote access pane where something is configured
-    /// rather than read — which is the departure Unlink makes beside it, and the
+    /// The one place in the Devices section where something is configured
+    /// rather than read — the typed-address box behind the ghost **+** at the
+    /// end of the strip, which is the departure Unlink makes beside it, and the
     /// one Remove on a Repo made before either.
     ///
     /// **Three things happen and the third is what is left behind.** This device

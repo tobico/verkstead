@@ -127,8 +127,8 @@ pub enum Nudge {
     /// A kind of its own rather than [`Nudge::Joins`], because there is no join
     /// on this device to have moved — the press was on some other machine, and
     /// what arrives here is the announcement that followed it. What it names is
-    /// the Devices section of the Remote access pane, which is where a row
-    /// appears with nothing beside it to explain itself.
+    /// the Devices section, which is where a tab appears on the strip with
+    /// nothing beside it to explain itself.
     Devices,
 
     /// The **Discovered** list moved: a device nobody has typed an address for
@@ -173,6 +173,26 @@ pub enum Nudge {
     /// all that moved is what it pulled.
     Instructions,
 
+    /// A work setting moved: one saved here, or a member's record of one
+    /// merged into the table (ADR-0033).
+    ///
+    /// The settings that hold for the whole cluster rather than for the
+    /// machine they were set on — how a conflict is resolved, whether Done
+    /// shares the record to the pull request, the comments a review never
+    /// addresses, what becomes of an archived Conversation, and whether a
+    /// roadmap's stages run side by side — each a record of one kind under a
+    /// uuid of its own.
+    ///
+    /// **One kind, one Nudge.** What a member does on hearing it is pull the
+    /// whole table, so a save that moved two of the settings is this once
+    /// rather than twice.
+    ///
+    /// **What a member hears to pull this device's work settings again**, as
+    /// [`Nudge::Authors`] is for the Authors — announced to the cluster where
+    /// a save here changes a record, and kept to this device's own pages
+    /// where all that moved is what it pulled.
+    WorkSettings,
+
     /// The declared MCP servers moved: one declared, edited or removed here,
     /// or a member's records of them merged into the table (ADR-0028).
     ///
@@ -189,6 +209,14 @@ pub enum Nudge {
     /// on a screen is the stage that was waiting on the home that left, which
     /// says so with a Nudge of its own.
     Heirs,
+
+    /// The installed Plugins moved: one installed, updated or ticked here, a
+    /// member's records of them merged into the table (ADR-0028), or what
+    /// loading them here came to.
+    ///
+    /// **What a member hears to pull this device's installed list again**, as
+    /// [`Nudge::Authors`] is for the Authors.
+    Plugins,
 
     /// Where a Profile's login has got to moved: the harness printed the
     /// address, took a code, finished, or was killed.

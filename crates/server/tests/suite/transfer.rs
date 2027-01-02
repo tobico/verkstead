@@ -48,8 +48,8 @@ use sqlx::SqlitePool;
 use tokio::task::JoinHandle;
 use tower::ServiceExt;
 use verkstead_render::{
-    ConversationEntry, ConversationView, Lifecycle, ProfileEntry, QuestionSetEvent, Standing,
-    Started, TimelineEvent,
+    ConversationEntry, ConversationView, ProfileEntry, QuestionSetEvent, Standing, Started,
+    TimelineEvent,
 };
 use verkstead_schema::Direction;
 use verkstead_server::attachments::Attachments;
@@ -66,11 +66,14 @@ use verkstead_server::remote::Tailscale;
 use verkstead_server::sandbox::{Executable, Homes, Reachable, SandboxConfig};
 use verkstead_server::settings::Settings;
 use verkstead_server::skills::Skills;
+use verkstead_server::stand_in::{Forge, GitHub, Said};
 use verkstead_server::{
-    Agents, Gh, Pace, Routers, open_database, routers_answering_devices_telling,
+    Agents, Pace, Routers, open_database, routers_answering_devices_telling,
     routers_running_sessions_answering_devices, store,
 };
 use verkstead_store::{Linking, record_member};
+
+use crate::stub_harness::{self, StubHarness};
 
 /// The device the work is on, where every press is made.
 const A: &str = "aa00bb11cc22dd33ee44ff5566778899";
@@ -136,16 +139,16 @@ const COMPANION: &str = "askance";
 /// The Brief every Conversation here is started from.
 const BRIEF: &str = "# Rate limiting\n\nThe API has none.\n";
 
-/// A `gh` that answers nothing: nothing here reaches GitHub, and the real one
-/// would need an account.
-const NO_GITHUB: &str = "exit 1";
+/// A GitHub that answers nothing: nothing here reaches GitHub, and the real
+/// one would need an account.
+fn no_github() -> Forge {
+    Forge::unanswerable()
+}
 
-/// And one that answers for a branch nothing was opened on, in the words the
-/// real one uses.
-const NO_PULL_REQUEST: &str = r#"
-printf 'no pull requests found for branch "%s"\n' "$3" >&2
-exit 1
-"#;
+/// And one that answers for a branch nothing was opened on.
+async fn no_pull_request() -> Forge {
+    Forge::standing_in(&*GitHub::saying(Said::Nothing).await)
+}
 
 /// How long a dial in this suite gives one address, rather than the two seconds
 /// a running server gives one.
@@ -219,26 +222,26 @@ impl Verkstead {
     /// 07's — but a device taking work in needs what a served one has: a Data
     /// Directory, which is where an arriving Conversation's attached files land.
     async fn running(id: &str, stub: &str, spill: &Path) -> Verkstead {
-        Verkstead::standing(id, Some(stub), spill, Pace::default(), B_OS, NO_GITHUB).await
+        Verkstead::standing(id, Some(stub), spill, Pace::default(), B_OS, no_github()).await
     }
 
     /// The same at `pace`, for the one test that needs a session spoken to
     /// sooner than a server would.
     async fn running_at(id: &str, stub: &str, spill: &Path, pace: Pace) -> Verkstead {
-        Verkstead::standing(id, Some(stub), spill, pace, B_OS, NO_GITHUB).await
+        Verkstead::standing(id, Some(stub), spill, pace, B_OS, no_github()).await
     }
 
     /// And the same with B running `os` rather than [`B_OS`], for the tests about
     /// work placed by the platform it wants.
     async fn running_on(id: &str, stub: &str, spill: &Path, pace: Pace, os: &str) -> Verkstead {
-        Verkstead::standing(id, Some(stub), spill, pace, os, NO_GITHUB).await
+        Verkstead::standing(id, Some(stub), spill, pace, os, no_github()).await
     }
 
     /// And the same with a `gh` that finds no pull request on the branch, for
     /// the tests about an inline run: what a Resume of one asks GitHub before
     /// it launches anything.
     async fn building_on(id: &str, stub: &str, spill: &Path, pace: Pace, os: &str) -> Verkstead {
-        Verkstead::standing(id, Some(stub), spill, pace, os, NO_PULL_REQUEST).await
+        Verkstead::standing(id, Some(stub), spill, pace, os, no_pull_request().await).await
     }
 
     async fn standing(
@@ -247,7 +250,7 @@ impl Verkstead {
         spill: &Path,
         pace: Pace,
         b_os: &str,
-        gh: &str,
+        gh: Forge,
     ) -> Verkstead {
         let dir = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
@@ -307,7 +310,7 @@ impl Verkstead {
                 pool.clone(),
                 dir.path().to_owned(),
                 agents(stub, home.path(), dir.path(), spill).at_pace(pace),
-                gh_stub(gh),
+                gh,
                 cluster.clone(),
                 nudges.clone(),
                 probing(dir.path()),
@@ -412,7 +415,7 @@ impl Verkstead {
             self.pool.clone(),
             self._dir.path().to_owned(),
             agents(stub, self._home.path(), self._dir.path(), spill).at_pace(pace),
-            gh_stub(NO_GITHUB),
+            no_github(),
             self.cluster.clone(),
             self.nudges.clone(),
             probing(self._dir.path()),
@@ -593,8 +596,10 @@ impl Verkstead {
                     "name": ACCOUNT,
                     "account": {
                         "agent_type": "Claude",
-                        "claude_dir": claude_dir,
-                        "config_file": config_file,
+                        "paths": {
+                            "claude_dir": claude_dir,
+                            "config_file": config_file,
+                        },
                     },
                     "models": [MODEL],
                     "memory": memory,
@@ -629,7 +634,7 @@ impl Verkstead {
             Some(
                 &serde_json::json!({
                     "name": ACCOUNT,
-                    "account": { "agent_type": "Grok", "home": home },
+                    "account": { "agent_type": "Grok", "paths": { "home": home } },
                     "models": [GROK_MODEL],
                     "memory": true,
                 })
@@ -662,7 +667,7 @@ impl Verkstead {
             Some(
                 &serde_json::json!({
                     "name": ACCOUNT,
-                    "account": { "agent_type": "Codex", "home": home },
+                    "account": { "agent_type": "Codex", "paths": { "home": home } },
                     "models": [CODEX_MODEL],
                     "memory": true,
                 })
@@ -672,6 +677,50 @@ impl Verkstead {
         .await;
 
         assert_eq!(said, "\"Saved\"", "saving the Codex account");
+
+        self.profile_called(ACCOUNT).await.id
+    }
+
+    /// And an account of the **stub harness plugin that names itself**, the
+    /// plugin installed here first from git, so that it is every device's:
+    /// what a Profile of it runs on, there as here.
+    ///
+    /// Here because a plugin harness told no id at launch is Codex's shape in a
+    /// plugin's hands: what a carried conversation is resumed by is the id its
+    /// component read out of the record the session wrote.
+    async fn naming_stub_account(&self) -> String {
+        StubHarness::Naming
+            .installed_from_git(
+                &self.workbench,
+                self.elsewhere.path(),
+                [STUB_MODEL, STUB_MODEL_TOO],
+            )
+            .await;
+
+        let under = self.elsewhere.path().join(ACCOUNT);
+        let paths = stub_harness::account(&under);
+        std::fs::write(
+            under.join(".stub").join("auth.json"),
+            "{\"access\":\"the-desk\"}",
+        )
+        .unwrap();
+
+        let said = press(
+            &self.workbench,
+            PROFILES,
+            Some(
+                &serde_json::json!({
+                    "name": ACCOUNT,
+                    "account": { "agent_type": StubHarness::Naming.uuid(), "paths": paths },
+                    "models": [STUB_MODEL, STUB_MODEL_TOO],
+                    "memory": true,
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+
+        assert_eq!(said, "\"Saved\"", "saving the stub harness's account");
 
         self.profile_called(ACCOUNT).await.id
     }
@@ -698,7 +747,7 @@ impl Verkstead {
             Some(
                 &serde_json::json!({
                     "name": ACCOUNT,
-                    "account": { "agent_type": "OpenCode", "home": home },
+                    "account": { "agent_type": "OpenCode", "paths": { "home": home } },
                     "models": [OPENCODE_MODEL],
                     "memory": true,
                 })
@@ -771,7 +820,7 @@ impl Verkstead {
             Some(
                 &serde_json::json!({
                     "name": ACCOUNT,
-                    "account": { "agent_type": "Agy", "home": home },
+                    "account": { "agent_type": "Agy", "paths": { "home": home } },
                     "models": [AGY_MODEL],
                     "memory": true,
                 })
@@ -819,6 +868,31 @@ impl Verkstead {
         waited.unwrap_or_else(|_| panic!("no Profile called {name} was ever listed: {last:#?}"))
     }
 
+    /// The Profile called `name`, once it reads as one a session can run under
+    /// here. A mirror is listed as soon as its row replicates, which can be
+    /// before this device has read the member it is bound on as reachable — and
+    /// until then it is broken with *no bound device*, so a press refuses it.
+    async fn usable_profile_called(&self, name: &str) -> ProfileEntry {
+        let mut last = Vec::new();
+
+        let waited = tokio::time::timeout(WAITING, async {
+            loop {
+                last = reading(&self.workbench, PROFILES).await;
+
+                if let Some(row) = last.iter().find(|row: &&ProfileEntry| {
+                    row.name.as_deref() == Some(name) && row.broken.is_none()
+                }) {
+                    return row.clone();
+                }
+
+                tokio::time::sleep(LOOKING).await;
+            }
+        })
+        .await;
+
+        waited.unwrap_or_else(|_| panic!("no Profile called {name} was ever usable: {last:#?}"))
+    }
+
     /// A Conversation of this device's, written the way the composer writes one
     /// and left a draft — which is where a file is put on one: a Conversation
     /// takes attachments while it is drafting and no longer.
@@ -848,13 +922,14 @@ impl Verkstead {
             panic!("the Conversation was not started: {started}")
         };
 
-        let pairing = serde_json::json!({ "profile_id": profile, "model": model });
-        let role = serde_json::json!({ "pairing": pairing });
+        let role = serde_json::json!({
+            "pairing": { "profile_id": profile, "model": model },
+        });
 
         for (path, saying) in [
-            ("grilling-pairing", &pairing),
-            ("implementation-pairing", &pairing),
-            ("review-pairing", &role),
+            ("pairings/grilling", &role),
+            ("pairings/implementation", &role),
+            ("pairings/review", &role),
         ] {
             let said = press(
                 &self.workbench,
@@ -1891,6 +1966,58 @@ printf '%s\n' '{asked}' >> "$log"
     )
 }
 
+/// The models the stub harness plugin offers, the first its default.
+const STUB_MODEL: &str = "stub-large";
+const STUB_MODEL_TOO: &str = "stub-small";
+
+/// The session id **the stub harness that names itself chooses**, which nothing
+/// on either machine could have known before it ran: its line names none.
+const STUB_CHOSE: &str = "5e1f0c40-5e00-4c4a-9bd1-0d1e5ca1ab1e";
+
+/// What it is asking when the move is pressed, and what it says once it carries
+/// on — in the stub's own record's shape.
+const STUB_ASKED: &str = r#"{"said":"agent","markdown":"Where should the counter live?"}"#;
+const STUB_CARRYING_ON: &str = r#"{"said":"agent","markdown":"So, back to the counter."}"#;
+
+/// And what stands where the **stub harness that names itself** goes, on either
+/// machine: one script for both launches, a resume being a `resume` subcommand
+/// with the id after the model and in front of the prompt, as codex's is.
+///
+/// **A launch it was not told to resume** writes its record under an id it
+/// made up, opening with the line saying which session it is and which
+/// directory it runs in, asks, and waits at the gate.
+///
+/// **A launch it was told to resume** says the id it was handed and appends to
+/// the record **of that id**, which is proof both that the record is there and
+/// that the line named the right session.
+fn naming_stub_that_carries_on_at(gate: &Path, opening: &str) -> String {
+    format!(
+        r#"
+memory="$HOME/.stub/memory"
+
+if [ "$0" = resume ]; then
+  resumed=$3
+  printf 'carried on\r\n'
+  printf 'resumed=%s\r\n' "$resumed"
+  if [ -f "$memory/$resumed.jsonl" ]; then printf '%s\n' '{carrying}' >> "$memory/$resumed.jsonl"; fi
+  exit 0
+fi
+
+printf '{opening}\r\n'
+mkdir -p "$memory"
+log="$memory/{chose}.jsonl"
+printf '{{"session":"{chose}","cwd":"%s"}}\n' "$PWD" > "$log"
+printf '%s\n' '{asked}' >> "$log"
+
+{waiting}
+"#,
+        chose = STUB_CHOSE,
+        carrying = STUB_CARRYING_ON,
+        asked = STUB_ASKED,
+        waiting = waits_at(gate),
+    )
+}
+
 /// And what stands where **opencode** goes, on either machine: one script for
 /// both of the launches a device makes, because whether a launch opens a
 /// conversation or carries one on is what the line says.
@@ -2091,16 +2218,6 @@ fn agents(stub: &str, home: &Path, data_dir: &Path, spill: &Path) -> Agents {
     )
 }
 
-/// A `gh` that is a shell script, so nothing here reaches GitHub.
-fn gh_stub(script: &str) -> Gh {
-    Gh::running(vec![
-        "/bin/sh".to_owned(),
-        "-c".to_owned(),
-        script.to_owned(),
-        "gh".to_owned(),
-    ])
-}
-
 /// A machine with no Tailscale on it: `verkstead-no-such-tailscale` is a program
 /// that is not there, which is what having none *is*.
 fn no_tailscale() -> Tailscale {
@@ -2117,7 +2234,7 @@ fn probing(dir: &Path) -> Machine {
     let bin = dir.join("probed");
     std::fs::create_dir_all(&bin).unwrap();
 
-    for harness in ["claude", "codex", "grok", "opencode", "agy"] {
+    for harness in ["claude", "codex", "grok", "opencode", "agy", "stub-harness"] {
         let at = bin.join(harness);
 
         std::fs::write(&at, "#!/bin/sh\nexit 0\n").unwrap();
@@ -2390,6 +2507,46 @@ async fn ready_to_carry_codex_on(
     b.profile_called(ACCOUNT).await;
 
     let conversation = a.drafting_under_on(&account, CODEX_MODEL).await;
+
+    a.grills(conversation).await;
+
+    (a, b, holding, conversation)
+}
+
+/// And the same again on the **stub harness plugin that names itself**: both
+/// machines run the one script that opens a conversation or carries one on as
+/// its line says, each waiting at a gate of its own.
+async fn ready_to_carry_a_naming_stub_on(
+    here: &Path,
+    there: &Path,
+    spill: &Path,
+) -> (Verkstead, Verkstead, Holding, i64) {
+    let a = Verkstead::running(A, &naming_stub_that_carries_on_at(here, OPENED_HERE), spill).await;
+    let b = Verkstead::running(
+        B,
+        &naming_stub_that_carries_on_at(there, RE_PRIMED_THERE),
+        spill,
+    )
+    .await;
+
+    a.linked_to(&b.device, B_MACHINE, B_OS, vec![b.at()]).await;
+
+    let (machine, os) = this_machine();
+    b.linked_to(&a.device, &machine, &os, vec![a.at()]).await;
+
+    let theirs = a.repo().await;
+    b.cloned_from(&theirs).await;
+
+    let account = a.naming_stub_account().await;
+
+    // B's copy is the record's, merged once B holds its stream to A — a git
+    // plugin being every device's — and never a second Install here, which
+    // A's record reaching B first would refuse.
+    let holding = b.holding();
+    StubHarness::Naming.loaded(&b.workbench).await;
+    b.profile_called(ACCOUNT).await;
+
+    let conversation = a.drafting_under_on(&account, STUB_MODEL).await;
 
     a.grills(conversation).await;
 
@@ -2770,8 +2927,7 @@ async fn the_conversation_arrives_in_the_state_it_was_in() {
     let arrived = b.view(there).await;
 
     assert_eq!(
-        arrived.state,
-        Lifecycle::Grilling,
+        arrived.state, "grilling",
         "it arrives in the state it was in",
     );
     assert_eq!(arrived.branch, branch, "on the branch the work is on");
@@ -2786,8 +2942,7 @@ async fn the_conversation_arrives_in_the_state_it_was_in() {
     // holds is a mirror of it, and that is what the row names.
     let mirror = b.profile_called(ACCOUNT).await;
     let pairing = arrived
-        .grilling_pairing
-        .as_ref()
+        .under("grilling")
         .expect("the grilling Pairing crossed with it");
 
     assert_eq!(pairing.profile.id, mirror.id, "B's own id for that account");
@@ -2798,8 +2953,7 @@ async fn the_conversation_arrives_in_the_state_it_was_in() {
     );
     assert_eq!(
         arrived
-            .implementation_pairing
-            .as_ref()
+            .under("implementation")
             .map(|pairing| pairing.profile.id.as_str()),
         Some(mirror.id.as_str()),
         "and the implementation's, which is the same account here",
@@ -3332,9 +3486,14 @@ async fn a_backlog_step_that_made_the_call_stands_down_and_carries_on_over_there
             .unwrap(),
         store::Directing::Writing,
     ));
-    store::start_implementing(&a.pool, conversation)
-        .await
-        .unwrap();
+    store::transition(
+        &a.pool,
+        conversation,
+        &store::State::named("grilling"),
+        &store::State::named("implementing"),
+    )
+    .await
+    .unwrap();
 
     let resumed = press(
         &a.workbench,
@@ -3548,9 +3707,14 @@ async fn planned_across_at(
             .unwrap(),
         store::Directing::Writing,
     ));
-    store::start_implementing(&a.pool, conversation)
-        .await
-        .unwrap();
+    store::transition(
+        &a.pool,
+        conversation,
+        &store::State::named("grilling"),
+        &store::State::named("implementing"),
+    )
+    .await
+    .unwrap();
 
     (a, b, (signalling.0, signalling.1, holding), conversation)
 }
@@ -4545,7 +4709,7 @@ async fn a_roadmap_stages_task_is_moved_and_home_still_sees_the_stage() {
     };
     assert_eq!(at_home().await, Some(store::StageStanding::InFlight));
 
-    store::set_state(&b.pool, there, store::Lifecycle::Closed)
+    store::set_state(&b.pool, there, store::State::closed())
         .await
         .unwrap();
     b.nudges.announce(verkstead_schema::Nudge::Conversation {
@@ -4812,9 +4976,14 @@ async fn an_inline_runs_resume_launches_it_where_it_is() {
     let (a, _b, _held, conversation) =
         proposed_across(&["windows"], spill.path(), Across::default(), false).await;
 
-    store::start_implementing(&a.pool, conversation)
-        .await
-        .unwrap();
+    store::transition(
+        &a.pool,
+        conversation,
+        &store::State::named("grilling"),
+        &store::State::named("implementing"),
+    )
+    .await
+    .unwrap();
 
     resumes(&a, conversation).await;
 
@@ -6283,7 +6452,7 @@ async fn a_grilling_whose_log_did_not_cross_comes_up_re_primed_over_there() {
 
     assert_eq!(
         b.view(there).await.state,
-        Lifecycle::Grilling,
+        "grilling",
         "and it is still a grilling: what moved is where the work is being done \
          rather than how far it has got",
     );
@@ -6390,7 +6559,7 @@ async fn a_grilling_transferred_mid_interview_carries_on_from_the_question_it_wa
 
     assert_eq!(
         b.view(there).await.state,
-        Lifecycle::Grilling,
+        "grilling",
         "and it is still a grilling: what moved is where the work is being done \
          rather than how far it has got",
     );
@@ -6736,7 +6905,7 @@ async fn a_pairing_on_another_harness_than_the_record_says_so_where_the_work_arr
         there,
         &store::Continued {
             session_id: running.clone(),
-            agent_type: store::AgentType::Grok,
+            agent_type: store::AgentType::GROK,
             widened_by: None,
             kept_here_by: None,
             cut_off: false,
@@ -7118,7 +7287,7 @@ async fn a_grok_grilling_carries_on_where_the_store_has_a_name_for_the_worktree(
 
     assert_eq!(
         a.view(conversation).await.state,
-        Lifecycle::Grilling,
+        "grilling",
         "and it is still a grilling: what moved is where the work is being done \
          rather than how far it has got",
     );
@@ -7172,11 +7341,17 @@ async fn a_codex_grilling_transferred_mid_interview_carries_on_under_a_name_nobo
     // conversation is waiting for the log to be there.
     a.printed(conversation, OPENED_HERE).await;
 
-    assert_eq!(
-        a.transcript_of(conversation, 0).await.pop(),
-        Some(THE_QUESTION_IT_WAS_ON.to_owned()),
+    // Drawn, rather than kept as codex wrote it (Set 1836, Q3b): a line of a
+    // kind codex never writes is folded away under its own name.
+    let drawn = verkstead_render::transcript_view(&a.transcript_of(conversation, 0).await);
+    assert!(
+        drawn
+            .bookkeeping
+            .last()
+            .is_some_and(|kept| kept.kind == "assistant"
+                && kept.line.contains("Where should the counter live?")),
         "the interview is on A's Transcript, read out of the rollout codex wrote \
-         — under the opening line, which is a line of the log like any other",
+         — under the opening line, which is a line of the log like any other"
     );
 
     assert_eq!(
@@ -7245,9 +7420,14 @@ async fn a_codex_grilling_transferred_mid_interview_carries_on_under_a_name_nobo
          running findable",
     );
 
-    assert_eq!(
-        b.transcript_of(there_id, 1).await,
-        vec![CARRYING_ON.to_owned()],
+    // Drawn, rather than kept as codex wrote it (Set 1836, Q3b).
+    let drawn = verkstead_render::transcript_view(&b.transcript_of(there_id, 1).await);
+    assert!(
+        drawn.bookkeeping.len() == 1
+            && drawn.turns.is_empty()
+            && drawn.bookkeeping[0]
+                .line
+                .contains("So, back to the counter."),
         "and the resumed session's Transcript holds what it said and not what the \
          session on A had already written into the same rollout — which is also \
          what says the append landed in the carried rollout at all: the session \
@@ -7257,10 +7437,69 @@ async fn a_codex_grilling_transferred_mid_interview_carries_on_under_a_name_nobo
 
     assert_eq!(
         b.view(there_id).await.state,
-        Lifecycle::Grilling,
+        "grilling",
         "and it is still a grilling: what moved is where the work is being done \
          rather than how far it has got",
     );
+}
+
+/// **A plugin harness that names itself carries on, on another device, under the
+/// id its record chose** — Codex's whole difficulty, in a plugin's hands.
+///
+/// A's record names the session by the id the component read out of it, not
+/// the one the Capture was opened under; B's session is told to resume that
+/// id; and B's Transcript holds what B's session said and nothing the session on
+/// A had written — read past where the record had got to when it crossed,
+/// rather than from the top.
+///
+/// **The record crosses by the memory sync**, the stub declaring its `memory`
+/// synced whole: nothing here puts it in B's mirror of the account.
+#[tokio::test]
+async fn a_plugin_harness_that_names_itself_transferred_mid_interview_carries_on_under_its_id() {
+    let spill = tempfile::tempdir().unwrap();
+    let here = spill.path().join("go-here");
+    let there = spill.path().join("go-there");
+    let (a, b, _holding, conversation) =
+        ready_to_carry_a_naming_stub_on(&here, &there, spill.path()).await;
+
+    a.printed(conversation, OPENED_HERE).await;
+
+    let on_a = a.transcript_of(conversation, 0).await;
+    assert!(
+        on_a.last()
+            .is_some_and(|line| line.contains("Where should the counter live?")),
+        "the interview is on A's Transcript: {on_a:?}",
+    );
+    assert_eq!(
+        session_names(&a.pool)
+            .await
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect::<Vec<String>>(),
+        vec![STUB_CHOSE.to_owned()],
+        "and A's record calls that session what its record calls it",
+    );
+
+    std::fs::write(&here, "go").unwrap();
+
+    let there_id = handed_on(&a, conversation, B).await;
+
+    came_home(&b, there_id).await;
+
+    let said = b.latest_capture_saying(there_id, "carried on").await;
+    assert!(
+        said.contains(&format!("resumed={STUB_CHOSE}")),
+        "B's session was told to resume the session its record named: {said:?}",
+    );
+
+    let on_b = b.transcript_of(there_id, 1).await;
+    assert_eq!(
+        on_b.len(),
+        1,
+        "the resumed session's Transcript holds what it said and nothing the \
+         session on A had already written: {on_b:?}",
+    );
+    assert!(on_b[0].contains("So, back to the counter."), "{on_b:?}");
 }
 
 /// **And a rollout that never said which session it was of leaves Verkstead's own
@@ -7284,11 +7523,17 @@ async fn a_codex_rollout_that_named_no_session_falls_through_to_verksteads_resum
 
     a.printed(conversation, OPENED_HERE).await;
 
-    assert_eq!(
-        a.transcript_of(conversation, 0).await.pop(),
-        Some(THE_QUESTION_IT_WAS_ON.to_owned()),
+    // Drawn, rather than kept as codex wrote it (Set 1836, Q3b): a line of a
+    // kind codex never writes is folded away under its own name.
+    let drawn = verkstead_render::transcript_view(&a.transcript_of(conversation, 0).await);
+    assert!(
+        drawn
+            .bookkeeping
+            .last()
+            .is_some_and(|kept| kept.kind == "assistant"
+                && kept.line.contains("Where should the counter live?")),
         "the interview is on A's Transcript all the same: a log that says nothing \
-         about itself is still a log to follow",
+         about itself is still a log to follow"
     );
 
     std::fs::write(&here, "go").unwrap();
@@ -7677,7 +7922,7 @@ async fn an_opencode_grilling_transferred_mid_interview_carries_on_in_the_row_th
 
     assert_eq!(
         b.view(there_id).await.state,
-        Lifecycle::Grilling,
+        "grilling",
         "and it is still a grilling: what moved is where the work is being done \
          rather than how far it has got",
     );
@@ -7994,7 +8239,7 @@ async fn the_account_is_home_before_the_work_leaves_and_the_far_end_runs_under_i
     b.account().await;
 
     let _holding = a.holding();
-    let mirror = a.profile_called(ACCOUNT).await;
+    let mirror = a.usable_profile_called(ACCOUNT).await;
 
     let conversation = a.drafting_under(&mirror.id).await;
     a.grills(conversation).await;
@@ -8680,6 +8925,7 @@ async fn staged_as(
     store::start_stage(
         &on.pool,
         id,
+        &store::State::named("implementing"),
         "c0ffee",
         worktree,
         stacks_on,
@@ -8698,7 +8944,7 @@ async fn staged_as(
 impl Away {
     /// Move B's copy on to `state`, as a move there does: the row, the line on
     /// its Timeline, and the Nudge.
-    async fn moves(&self, state: store::Lifecycle) {
+    async fn moves(&self, state: store::State) {
         store::set_state(&self.b.pool, self.copy, state)
             .await
             .unwrap();
@@ -8753,7 +8999,7 @@ async fn a_stage_closed_on_the_far_device_reads_abandoned_at_home() {
 
     assert_eq!(away.at_home().await, Some(store::StageStanding::InFlight));
 
-    away.moves(store::Lifecycle::Closed).await;
+    away.moves(store::State::closed()).await;
 
     away.home_reads(store::StageStanding::Abandoned).await;
 }
@@ -8766,7 +9012,7 @@ async fn a_stage_that_settles_away_starts_the_next_at_home_and_says_so_where_it_
     let spill = tempfile::tempdir().unwrap();
     let away = away(spill.path(), B).await;
 
-    away.moves(store::Lifecycle::Done).await;
+    away.moves(store::State::done()).await;
 
     away.home_reads(store::StageStanding::Settled).await;
 
@@ -8858,7 +9104,7 @@ async fn a_stage_that_wants_windows_is_planned_there_and_home_starts_the_one_aft
         .await
         .unwrap();
 
-    away.moves(store::Lifecycle::Done).await;
+    away.moves(store::State::done()).await;
 
     let started = away.b.notice_saying(away.copy, "Stage 02 of the").await;
     assert!(
@@ -8902,7 +9148,7 @@ async fn a_stage_that_wants_windows_is_planned_there_and_home_starts_the_one_aft
 
     // Settling on the Windows device, it reports home, and home starts the stage
     // that stands on it, here.
-    store::set_state(&away.b.pool, there, store::Lifecycle::Done)
+    store::set_state(&away.b.pool, there, store::State::done())
         .await
         .unwrap();
     away.b
@@ -8955,7 +9201,7 @@ async fn away_for_the_gate(spill: &Path, b_os: &str, pace: Pace) -> Away {
 /// Stage 01 settling on B, and the stage 02 home starts for it: its id at home,
 /// once the roadmap's Notice of its start says `saying`.
 async fn stage_02_started(away: &Away, saying: &str) -> i64 {
-    away.moves(store::Lifecycle::Done).await;
+    away.moves(store::State::done()).await;
 
     let started = away.b.notice_saying(away.copy, "Stage 02 of the").await;
     assert!(
@@ -9290,12 +9536,13 @@ async fn adopting_across(
         panic!("the adopting draft was not started: {started}")
     };
 
-    let pairing = serde_json::json!({ "profile_id": account, "model": MODEL });
-    let role = serde_json::json!({ "pairing": pairing });
+    let role = serde_json::json!({
+        "pairing": { "profile_id": account, "model": MODEL },
+    });
     for (path, saying) in [
-        ("grilling-pairing", &pairing),
-        ("implementation-pairing", &pairing),
-        ("review-pairing", &role),
+        ("pairings/grilling", &role),
+        ("pairings/implementation", &role),
+        ("pairings/review", &role),
     ] {
         let said = press(
             &a.workbench,
@@ -9515,7 +9762,7 @@ async fn a_move_made_while_home_is_asleep_reaches_it_once_home_answers() {
         )
         .await;
 
-    away.moves(store::Lifecycle::Closed).await;
+    away.moves(store::State::closed()).await;
 
     away.home_still_reads(store::StageStanding::InFlight).await;
 
@@ -9534,7 +9781,7 @@ async fn a_report_from_a_device_not_holding_the_work_is_refused() {
     let spill = tempfile::tempdir().unwrap();
     let away = away(spill.path(), C).await;
 
-    away.moves(store::Lifecycle::Closed).await;
+    away.moves(store::State::closed()).await;
 
     away.home_still_reads(store::StageStanding::InFlight).await;
 
@@ -9598,7 +9845,7 @@ async fn a_stage_moved_on_a_second_time_still_reports_home() {
     .await
     .unwrap();
 
-    away.moves(store::Lifecycle::Closed).await;
+    away.moves(store::State::closed()).await;
 
     away.home_reads(store::StageStanding::Abandoned).await;
 
@@ -10209,7 +10456,7 @@ async fn home_queues_the_far_stage_behind_a_home_stage_whose_tasks_finished_firs
     );
     assert!(!told.exists(), "the turn is not the far stage's yet");
 
-    store::set_state(&away.a.pool, first, store::Lifecycle::Done)
+    store::set_state(&away.a.pool, first, store::State::done())
         .await
         .unwrap();
 
@@ -10239,6 +10486,7 @@ async fn a_join_away_puts_the_far_stage_at_the_top_of_homes_chain() {
             base: Some("rate-limiting".to_owned()),
             repo: None,
         },
+        &store::State::named("wrapping"),
     )
     .await
     .unwrap();
@@ -10574,5 +10822,144 @@ async fn a_call_to_a_ticked_device_asleep_waits_on_it_and_its_waking_moves_the_w
     assert!(
         resumed.contains("arg=--resume"),
         "B's session carries on the conversation A's was having: {resumed:?}",
+    );
+}
+
+/// The uuid of the fixture plugin providing the Process *Two steps* — the same
+/// plugin `tests/suite/sessions.rs` runs the engine against.
+const TWO_STEPS: &str = "5e0c9a7e-2f4b-4c1d-8a3e-6b9f0d2c7a41";
+
+/// Put `conversation` on the Process `id` of the plugin `plugin`, by the row
+/// the picker would have written.
+///
+/// Written here rather than pressed: picking a Process is a Draft's press, and
+/// every Conversation these tests move has started. The row is the whole of
+/// what a Conversation's Process is — see `set_process`.
+async fn put_on(on: &Verkstead, conversation: i64, plugin: &str, id: &str) {
+    sqlx::query(
+        "INSERT INTO processes (conversation_id, process, plugin) VALUES (?, ?, ?)
+         ON CONFLICT (conversation_id)
+             DO UPDATE SET process = excluded.process, plugin = excluded.plugin",
+    )
+    .bind(conversation)
+    .bind(id)
+    .bind(plugin)
+    .execute(&on.pool)
+    .await
+    .unwrap();
+}
+
+/// **The Process crosses with the record, and the state is read against it**
+/// (ADR-0030, *Process*): what travels is the plugin providing the Process and
+/// the id its manifest gives it there, which mean the same on every device —
+/// so the far end reads where the work stands against the same manifest this
+/// one did, and words it the same way.
+///
+/// A Tinker rather than a Develop, because Develop is what a record with no
+/// Process row reads as: a copy that arrived having lost the Process would
+/// still read *Grilling* off Develop and look right. On Tinker the word
+/// `follow-up` is a state Tinker declares and the reading is its manifest's.
+#[tokio::test]
+async fn the_process_crosses_and_the_far_end_reads_the_state_against_it() {
+    let spill = tempfile::tempdir().unwrap();
+    let gate = spill.path().join("go");
+    let (a, b, _holding, conversation) = ready_to_move(&gate, spill.path()).await;
+
+    // The session the fixture started is seen out, and the work is put on
+    // Tinker in a state Tinker declares.
+    a.printed(conversation, "grilling").await;
+    std::fs::write(&gate, "go").unwrap();
+    a.view_saying(conversation, |drawn| !drawn.working).await;
+
+    put_on(
+        &a,
+        conversation,
+        verkstead_server::plugins::built_in::TINKER,
+        "tinker",
+    )
+    .await;
+    store::set_state(&a.pool, conversation, "follow-up")
+        .await
+        .unwrap();
+
+    assert_eq!(a.transfers(conversation, B).await, "\"Transferring\"");
+
+    let there = a
+        .view_saying(conversation, |drawn| drawn.transferred.is_some())
+        .await
+        .transferred
+        .expect("the mark the move wrote")
+        .id;
+
+    let arrived = b.view(there).await;
+
+    assert_eq!(
+        arrived.state, "follow-up",
+        "it arrives in the state it was in, as the word the record holds",
+    );
+    assert_eq!(
+        arrived.process,
+        verkstead_render::ProvidedProcess {
+            plugin: verkstead_server::plugins::built_in::TINKER.to_owned(),
+            id: "tinker".to_owned(),
+        },
+        "on the Process it was on, which is a reference to that manifest",
+    );
+
+    // And B words it off that manifest, which is the whole reason the record
+    // carries the plugin: the list it draws every state word from says so.
+    let listed: Vec<verkstead_render::ProcessEntry> =
+        reading(&b.workbench, "/api/ui/processes").await;
+    let tinker = listed
+        .iter()
+        .find(|entry| entry.id == "tinker")
+        .expect("B lists the Process it just took work on");
+
+    assert_eq!(
+        tinker
+            .states
+            .iter()
+            .find(|state| state.id == arrived.state)
+            .map(|state| state.word.as_str()),
+        Some("Follow-up"),
+        "the word is the manifest's and not a word of Verkstead's own",
+    );
+}
+
+/// **And a device with no plugin for its Process is refused the move, naming
+/// the Process** — as a device lacking a Pairing's harness is refused.
+///
+/// Every Process is data in a plugin, so a Conversation moved onto a device
+/// that holds none providing its own is one nothing over there could drive: it
+/// would land and stop with the plugin's trouble as its Notice. The refusal is
+/// the preflight's, and the press re-asks it.
+#[tokio::test]
+async fn a_process_the_far_device_has_no_plugin_for_refuses_the_move_naming_it() {
+    let spill = tempfile::tempdir().unwrap();
+    let gate = spill.path().join("go");
+    let (a, _b, _holding, conversation) = ready_to_move(&gate, spill.path()).await;
+
+    a.printed(conversation, "grilling").await;
+    std::fs::write(&gate, "go").unwrap();
+    a.view_saying(conversation, |drawn| !drawn.working).await;
+
+    // A Process no plugin anywhere in this cluster provides, which is what a
+    // plugin installed on the machine the work is on and not on the other
+    // reads as from here.
+    put_on(&a, conversation, TWO_STEPS, "two-steps").await;
+    store::set_state(&a.pool, conversation, "drafting")
+        .await
+        .unwrap();
+
+    let said = a.transfers(conversation, B).await;
+
+    assert!(
+        said.contains("\"Process\"") && said.contains("two-steps"),
+        "the move is refused naming the Process: {said}",
+    );
+
+    assert!(
+        a.view(conversation).await.transferred.is_none(),
+        "and nothing crossed: the work is still here, unmarked",
     );
 }

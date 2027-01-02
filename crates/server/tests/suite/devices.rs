@@ -1,12 +1,12 @@
-//! What the **Devices** section of the Remote access pane reads: this device,
-//! and how many others are linked to it (ADR-0020).
+//! What the **Devices** section reads: this device, and how many others are
+//! linked to it (ADR-0020, ADR-0033).
 //!
 //! The workbench's side of `tests/suite/peer.rs`. That suite dials the identity
 //! endpoint the way a stranger does, over TLS on the peer port; this one asks
 //! the same question over the workbench, which is what the browser drawing the
-//! pane can actually reach. What both of them are about is one answer told to
-//! two askers, so this suite's job is that the answer really is the same one —
-//! and that a server with no identity refuses rather than inventing a row.
+//! section can actually reach. What both of them are about is one answer told
+//! to two askers, so this suite's job is that the answer really is the same one
+//! — and that a server with no identity refuses rather than inventing a device.
 //!
 //! The machine is stated rather than read, for the reason `tests/suite/peer.rs`
 //! states one: what a WSL reads as is the whole point of the OS word, and the

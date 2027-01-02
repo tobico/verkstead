@@ -79,13 +79,14 @@ async fn killed(pool: &SqlitePool, id: i64, session: &str, agent_type: AgentType
         &ProfileFacts {
             name: Some(session.to_owned()),
             account: match agent_type {
-                AgentType::Claude => Account::Claude {
-                    claude_dir: PathBuf::from("/watched/accounts/work/.claude"),
-                    config_file: PathBuf::from("/watched/accounts/work/.claude.json"),
-                },
-                _ => Account::Codex {
-                    home: PathBuf::from("/watched/accounts/work/.codex"),
-                },
+                AgentType::CLAUDE => Account::claude(
+                    PathBuf::from("/watched/accounts/work/.claude"),
+                    PathBuf::from("/watched/accounts/work/.claude.json"),
+                ),
+                _ => Account::home(
+                    AgentType::CODEX,
+                    PathBuf::from("/watched/accounts/work/.codex"),
+                ),
             },
             models: vec!["claude-opus-5".to_owned()],
             memory: true,
@@ -116,14 +117,14 @@ async fn the_last_session_is_the_one_to_carry_on_from() {
         &pool,
         id,
         "11111111-1111-4111-8111-111111111111",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
     ran(
         &pool,
         id,
         "22222222-2222-4222-8222-222222222222",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -131,7 +132,7 @@ async fn the_last_session_is_the_one_to_carry_on_from() {
         the_last_session(&pool, id).await.unwrap(),
         Some(Continued {
             session_id: "22222222-2222-4222-8222-222222222222".to_owned(),
-            agent_type: AgentType::Claude,
+            agent_type: AgentType::CLAUDE,
             widened_by: None,
             kept_here_by: None,
             cut_off: false,
@@ -153,7 +154,7 @@ async fn the_harness_is_the_one_that_ran_that_session() {
         &pool,
         id,
         "33333333-3333-4333-8333-333333333333",
-        AgentType::Codex,
+        AgentType::CODEX,
     )
     .await;
 
@@ -162,7 +163,7 @@ async fn the_harness_is_the_one_that_ran_that_session() {
             .await
             .unwrap()
             .map(|continued| continued.agent_type),
-        Some(AgentType::Codex),
+        Some(AgentType::CODEX),
     );
 }
 
@@ -184,7 +185,7 @@ async fn taking_the_conversation_up_spends_it() {
 
     let continued = Continued {
         session_id: "44444444-4444-4444-8444-444444444444".to_owned(),
-        agent_type: AgentType::Claude,
+        agent_type: AgentType::CLAUDE,
         widened_by: None,
         kept_here_by: None,
         cut_off: false,
@@ -227,7 +228,7 @@ async fn asking_whether_there_is_a_conversation_to_carry_on_does_not_spend_it() 
 
     let continued = Continued {
         session_id: "77777777-7777-4777-8777-777777777777".to_owned(),
-        agent_type: AgentType::Claude,
+        agent_type: AgentType::CLAUDE,
         widened_by: None,
         kept_here_by: None,
         cut_off: false,
@@ -263,7 +264,7 @@ async fn a_conversation_carried_on_for_an_answer_names_its_set() {
 
     let continued = Continued {
         session_id: "88888888-8888-4888-8888-888888888888".to_owned(),
-        agent_type: AgentType::Claude,
+        agent_type: AgentType::CLAUDE,
         widened_by: Some(12),
         kept_here_by: None,
         cut_off: false,
@@ -288,7 +289,7 @@ async fn a_conversation_kept_here_names_its_set() {
 
     let continued = Continued {
         session_id: "99999999-9999-4999-8999-999999999999".to_owned(),
-        agent_type: AgentType::Claude,
+        agent_type: AgentType::CLAUDE,
         widened_by: None,
         kept_here_by: Some(14),
         cut_off: false,
@@ -315,7 +316,7 @@ async fn a_conversation_carried_on_after_a_cut_off_names_no_set() {
 
     let continued = Continued {
         session_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_owned(),
-        agent_type: AgentType::Claude,
+        agent_type: AgentType::CLAUDE,
         widened_by: None,
         kept_here_by: None,
         cut_off: true,
@@ -348,7 +349,7 @@ async fn a_conversation_carried_on_after_a_memory_kill_carries_the_ceiling() {
 
     let continued = Continued {
         session_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".to_owned(),
-        agent_type: AgentType::Claude,
+        agent_type: AgentType::CLAUDE,
         widened_by: None,
         kept_here_by: None,
         cut_off: true,
@@ -395,7 +396,7 @@ async fn coming_back_again_carries_on_from_the_newer_session() {
             id,
             &Continued {
                 session_id: session.to_owned(),
-                agent_type: AgentType::Claude,
+                agent_type: AgentType::CLAUDE,
                 widened_by: None,
                 kept_here_by: None,
                 cut_off: false,
@@ -440,7 +441,7 @@ async fn the_last_ending_is_the_newest_sessions_and_is_absent_for_one_verkstead_
         &pool,
         id,
         "11111111-1111-4111-8111-111111111111",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -457,7 +458,7 @@ async fn the_last_ending_is_the_newest_sessions_and_is_absent_for_one_verkstead_
         &pool,
         id,
         "22222222-2222-4222-8222-222222222222",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -536,7 +537,7 @@ async fn an_ending_says_whether_the_session_was_killed_for_passing_its_ceiling()
         &pool,
         id,
         "11111111-1111-4111-8111-111111111111",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -555,7 +556,7 @@ async fn an_ending_says_whether_the_session_was_killed_for_passing_its_ceiling()
         &pool,
         id,
         "22222222-2222-4222-8222-222222222222",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -583,7 +584,7 @@ async fn an_ending_says_whether_the_session_was_killed_for_passing_its_ceiling()
         &pool,
         id,
         "33333333-3333-4333-8333-333333333333",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -615,7 +616,7 @@ async fn an_ending_says_whether_the_session_was_killed_for_passing_its_ceiling()
 ///
 /// Answers with the Event it printed into, as its neighbours do.
 async fn ran_out(pool: &SqlitePool, id: i64, session: &str) -> i64 {
-    let event = killed(pool, id, session, AgentType::Claude).await;
+    let event = killed(pool, id, session, AgentType::CLAUDE).await;
 
     end_session(
         pool,
@@ -698,7 +699,7 @@ async fn a_session_that_ended_any_other_way_breaks_the_row_of_kills() {
         &pool,
         id,
         "33333333-3333-4333-8333-333333333333",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -724,7 +725,7 @@ async fn a_session_that_ended_any_other_way_breaks_the_row_of_kills() {
         &pool,
         id,
         "55555555-5555-4555-8555-555555555555",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 
@@ -748,7 +749,7 @@ async fn a_session_that_ended_any_other_way_breaks_the_row_of_kills() {
         &pool,
         id,
         "77777777-7777-4777-8777-777777777777",
-        AgentType::Claude,
+        AgentType::CLAUDE,
     )
     .await;
 

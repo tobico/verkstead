@@ -290,10 +290,7 @@ async fn machine(conversations: usize) -> Machine {
         &pool,
         &store::ProfileFacts {
             name: Some("work".to_owned()),
-            account: store::Account::Claude {
-                claude_dir,
-                config_file,
-            },
+            account: store::Account::claude(claude_dir, config_file),
             models: vec!["claude-opus-5".to_owned()],
             memory: true,
         },
@@ -334,9 +331,16 @@ async fn machine(conversations: usize) -> Machine {
             ],
         );
 
-        store::start_grilling(&pool, id, &commit, &worktree, &[])
-            .await
-            .unwrap();
+        store::start_in(
+            &pool,
+            id,
+            &store::State::named("grilling"),
+            &commit,
+            &worktree,
+            &[],
+        )
+        .await
+        .unwrap();
 
         rows.push(
             store::load_conversation(&pool, id)
@@ -3030,7 +3034,7 @@ async fn uv_fills_one_store_and_a_third_install_reads_it() {
 /// does: *Failed to hardlink files; falling back to full copy*, with the
 /// filesystem named as the likely reason and `UV_LINK_MODE=copy` offered as the
 /// way to silence it. That variable is deliberately not set — see
-/// `crates/server/languages.yaml` — because this warning is the truest account
+/// `plugins/python/plugin.yaml` — because this warning is the truest account
 /// of the thing this stage found, and the day one mount holds both the Worktree
 /// and the store it stops being printed by itself.
 ///

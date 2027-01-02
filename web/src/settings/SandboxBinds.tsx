@@ -1,6 +1,6 @@
-//! The sandbox binds — the **Sandbox binds** part of the settings page's Sandbox
-//! section: the extra paths every sandbox is given, over and above the worktree
-//! a session works in.
+//! The sandbox binds — the **Sandbox binds** part of a device's tab in the
+//! **Devices** section: the extra paths every sandbox on that machine is given,
+//! over and above the worktree a session works in.
 //!
 //! They are said in two places — the installation's flags or environment, and
 //! `config.yaml` — and a session gets the union of the two. So both are drawn
@@ -21,29 +21,37 @@
 //! field, and all three are an entry that does nothing. The server works out
 //! which it is and says so in words — see `crate::paths` — and on a nix install
 //! that sentence is how somebody learns the installer has to widen the unit
-//! before what they saved can work.
+//! before what they saved can work. **On a member's tab those sentences are
+//! that member's server's**, which is the whole point of the hop: a path that
+//! resolves here and not there is exactly what nobody can check from a phone.
 //!
-//! The Sandbox card counts the ones the server cannot see — [`unseen`], which this
-//! file hands it. A path that has quietly
+//! The Devices card counts the ones **this device's** server cannot see —
+//! [`bindWarnings`], which this file hands it. A path that has quietly
 //! stopped resolving is exactly what nobody goes looking for, so the one warning
-//! there is has to be where somebody scanning the settings will meet it.
+//! there is has to be where somebody scanning the settings will meet it. A
+//! member's is on that member's tab and nowhere else: a sleeping laptop's unseen
+//! bind is not something the middle pane could know without asking every device
+//! in the cluster whenever it is drawn.
 //!
 //! Every bind is here, because every bind is a path each sandbox gets. A bind
 //! could once be written for one Repo — `name=path` — and that grammar is gone:
 //! an entry still in it reaches no session, draws no row, and is dropped from
 //! the file by the next save this part makes.
 //!
-//! A part rather than a section of its own: the card is the Sandbox's, and the
-//! pane it opens at `/settings/sandbox` holds this under the build caches — see
-//! `Sandbox.tsx`. Both read the one settings query the sections above them read.
+//! A part rather than a section of its own: what is bound into a sandbox is a
+//! fact about one machine, so it is drawn under the name of the machine it is
+//! true of, beside the build caches above it and the Memory Ceiling below —
+//! see `Configuration.tsx`, which is the body of a tab. It had a section of
+//! its own once, and then a pane shared with the caches at
+//! `/settings/sandbox`; both are gone, and the word with them.
 //!
 //! The part is the list and nothing else: its heading, one line saying what it
 //! is for, the rows, and the field that adds another.
 //!
 //! A row saves on its own press. Adding one is the Add beside the field and
 //! taking one away is the Remove on the row, and each is a save of the whole
-//! file with the rest of it riding along as it stands — see `PathEditor.tsx`,
-//! which is what both places paths are edited make that save with.
+//! file with the rest of it riding along as that device's reading holds it —
+//! see `PathEditor.tsx`, which is what the read and the save are made with.
 
 import { Match, Show, Switch as Choose, type JSX } from "solid-js";
 
@@ -72,13 +80,42 @@ function drawn(paths: PathsView | undefined): Row<BindEntry>[] {
 /// How many entries the list holds that name something the server cannot
 /// currently see — whoever said them, because the installation's own go stale
 /// the same way a settings row does.
-export function unseen(paths: PathsView | undefined): number {
+function unseen(paths: PathsView | undefined): number {
   return (paths?.binds ?? []).filter((entry) => unresolved(entry.resolution))
     .length;
 }
 
-/// And the list itself: the Sandbox binds part of the Sandbox pane, under its own
-/// heading — see `Sandbox.tsx`, which is the pane.
+/// A count with the word it counts, so a line reads `1 bind` rather than
+/// `1 binds`.
+function counted(many: number, one: string): string {
+  return `${many} ${one}${many === 1 ? "" : "s"}`;
+}
+
+/// What the Devices card says about this device's binds where something is
+/// waiting on the human — an entry the server cannot see — or nothing at all
+/// where nothing is.
+///
+/// On the card and not only on the tab, which is what makes the rows findable:
+/// a tab is somewhere you go to edit binds, and a path that has quietly stopped
+/// resolving is exactly what nobody goes looking for. Said in the fewest words
+/// that name it, the row being where the server's own sentence is.
+///
+/// Counted rather than named, for the room a card's one line has: how many
+/// there are is what sends somebody to the tab, and which they are is what the
+/// tab says.
+export function bindWarnings(paths: PathsView | undefined): string[] {
+  const many = unseen(paths);
+
+  return many > 0 ? [`${counted(many, "bind")} unseen`] : [];
+}
+
+/// And the list itself: the Sandbox binds part of a device's tab, under its own
+/// heading — see `Configuration.tsx`, which is the body it stands in.
+///
+/// **Drawn inside the tab's `Reaching`**, which is what says whose binds these
+/// are. Nothing here is handed a device: the read, the save, the cache entry
+/// the answer lands on and the browse behind the add field all come off that
+/// one value.
 ///
 /// There is no Save over the whole of it and no Cancel: each row is its own
 /// press, and a details pane is left by opening something else or by the way
@@ -102,9 +139,9 @@ export function SandboxBinds(): JSX.Element {
         <Match when={told()?.paths}>
           {(paths) => (
             <div>
-              {/* What the section is for, in the one line a pane on this page
-                  says its own in, under the heading that names these in the
-                  Sandbox pane. */}
+              {/* What the part is for, in the one line a pane on this page
+                  says its own in, under the heading that names these on the
+                  tab. */}
               <Note>
                 These paths are bound into every session's sandbox.
               </Note>

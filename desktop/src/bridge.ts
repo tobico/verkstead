@@ -128,7 +128,7 @@ export const NOTIFIABLE = "verkstead:notifiable";
 ///
 /// **The app knows the click and the page knows how to go somewhere.** A click
 /// lands where a tap on the phone lands — the Timeline Event a Set is read on,
-/// a Conversation, the Remote access pane — and the page routes there in place,
+/// a Conversation, the Devices pane — and the page routes there in place,
 /// so nothing reloads and nothing half typed into a composer is lost. A load of
 /// the path would be the same page arrived at by throwing away the one that was
 /// there.

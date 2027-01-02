@@ -434,8 +434,8 @@ function standsFor(device: Device, moved: Nudge): readonly QueryKey[] | null {
     // it down — a device asking is a request that appeared, a press on another
     // workbench is one that is gone, and the ten minutes running out is the
     // same. And the Devices list beside it, because an Allow has just written a
-    // member into it: the section on the Remote access pane is where the device
-    // that was let in shows up, and nothing else would say so.
+    // member into it: the Devices section is where the device that was let in
+    // shows up, and nothing else would say so.
     //
     // And the sidebar, for the reason the kind below names it: a membership that
     // has just gained its first member is every row of that list gaining a
@@ -488,6 +488,15 @@ function standsFor(device: Device, moved: Nudge): readonly QueryKey[] | null {
     case "instructions":
       return [keyOf(device, "settings")];
 
+    // A work setting moved: one saved on this device, or a record of one
+    // pulled off a member. The settings page draws all five — how a conflict
+    // is resolved, whether Done shares the record to the pull request, the
+    // comments a review never addresses, what becomes of an archived
+    // Conversation, and whether a roadmap's stages run side by side — and
+    // nothing else does.
+    case "work_settings":
+      return [keyOf(device, "settings")];
+
     // The declared MCP servers moved: one declared, edited or removed on this
     // device, or a record of one pulled off a member. The settings page draws
     // them, and so does the Attach menu, off the same read.
@@ -505,6 +514,28 @@ function standsFor(device: Device, moved: Nudge): readonly QueryKey[] | null {
     // its own, so there is nothing here to read again.
     case "heirs":
       return [];
+    // The installed Plugins moved: one installed, updated or ticked on this
+    // device, a record of one pulled off a member, or what loading them here
+    // came to. The Plugins section draws them, and so does the Attach menu's
+    // Skill packs section, off the packs they provide; and the settings beside
+    // it, since a Language plugin's tick is its languages' switch, which the
+    // Build caches part of a device's tab reads. And the harness list is what the
+    // Agent ones that loaded here add to — this device's own, read once for the
+    // whole page — and so is the list of Processes the plugins here provide.
+    //
+    // **And every Conversation of that device**, for the declarations' reason
+    // above: a pack chip says whether anything loaded here still provides it,
+    // read with the Conversation, and a plugin disabled or removed moves that
+    // with nothing else here moving.
+    case "plugins": {
+      const keys = [
+        keyOf(device, "plugins"),
+        keyOf(device, "skill-packs"),
+        keyOf(device, "conversation"),
+        keyOf(device, "settings"),
+      ];
+      return device === null ? [...keys, ["harnesses"], ["processes"]] : keys;
+    }
 
     // Where a Profile's login has got to moved — which is what shows a second
     // device's modal the address the first one's login printed. This device's

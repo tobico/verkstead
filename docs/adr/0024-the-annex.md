@@ -100,8 +100,11 @@ NAT that changes nothing, but `networkingMode=mirrored` in `.wslconfig` is a
 per-user setting every distro shares, and under it the Annex has the Keeper's
 interfaces and the Keeper's loopback: the ports would collide, and there would
 be no NAT address to forward to. On ports of its own the Annex works under
-either, and the forward points at the Annex's NAT address under NAT and at the
-loopback under mirrored — which mode it is being the backend's probe to say.
+either, and the forward points at the loopback at the Annex's peer port under
+both — the box's own under mirrored, the one WSL forwards to the Keeper's under
+NAT — and at the Annex's NAT address only where `.wslconfig` turns that
+forwarding off; which it is being the backend's probe to say (see *The Keeper
+and its Annex reach each other directly*).
 
 **Keeping the Annex private to its Keeper** — not announced, its work shown
 only in the Keeper's workbench — was rejected for making a Mac blind to half
@@ -132,9 +135,23 @@ advertised ones, an advertised address that is the same place not tried
 twice. Every other member has none.
 
 - **The Keeper holds its Annex at the address the forward points at**: the
-  Annex's NAT address under NAT, the loopback at the Annex's peer port under
-  mirrored networking — the address the linking operation is given, written
-  as it points the forward.
+  loopback at the Annex's peer port — the address the linking operation is
+  given, written as it points the forward. Under mirrored networking that is
+  the loopback the two share; under NAT it is the one WSL forwards from the
+  box to the Windows host, and the Annex's NAT address only where
+  `localhostForwarding=false` in `.wslconfig` leaves nothing forwarded.
+
+  *Amended 2026-12-18.* Under NAT this was the Annex's NAT address, and a VPN
+  on the Windows host broke it: Proton VPN's firewall let nothing the host
+  started reach WSL's network, even with its LAN access on, while WSL's
+  forwarded loopback — carried over the VM's own socket rather than the
+  virtual switch — still answered. So every dial to the Annex failed, the
+  Keeper's own and every third device's through the forward. **The NAT
+  address with the loopback as a fallback** was rejected: the link is taken
+  again at every start, and one taken while WSL had not yet forwarded the
+  Annex's listener would settle on the NAT address and fail as soon as a VPN
+  came up. The Annex still reaches its Keeper at the NAT gateway: that road
+  starts inside WSL and was never the one refused.
 - **The Annex holds its Keeper where the Keeper says**, which the Keeper hands
   over in `kept_by` as `at` beside its id and fingerprint, and the Annex
   records from its own config when it takes the Keeper's Join. Under NAT that
@@ -226,6 +243,24 @@ server's header names are in `config.yaml` and their values in
 `secrets.yaml`, so both files are copied from: a server copied without its
 values is one declared in the Annex and refused by its far end. What stays the Annex's is what
 is about its machine: its Repos, its Members, its sandbox binds.
+
+*(Amended by [ADR-0028](0028-records-are-the-clusters.md) and
+[ADR-0033](0033-a-setting-is-the-clusters-or-the-devices.md): **the copy-in is
+down to the at-once numbers, and everything else on that list arrives as a
+record.** The reason given above is the part that stopped being true — the
+settings page has a tab per device of the cluster now, so the UI does reach an
+Annex's. The Instructions and the MCP servers became replicated records under
+ADR-0028, their header values travelling as a member's do; Cleanup, the
+comments Wrapping ignores, how a conflict is resolved, whether the record is
+shared on Done and the side-by-side switch became them under ADR-0033, one kind
+with a record apiece. So an Annex is given all of them as any member is, and
+what its Keeper still writes into its `config.yaml` at every boot is
+`at_once`'s two numbers — the one thing a Keeper and its Annex genuinely share,
+being two installs on one machine's hardware, which is why its tab draws them
+as its Keeper's and offers no editing of them. Copying any of the rest in as
+well would write back a key the take-up had just dropped, for a file that
+disagreed with its own records at every boot. **Not its Authors** holds exactly
+as written, its *mirrors* being records too under ADR-0028.)*
 
 **The wizard row reads *Linux development (WSL)***, on the first step on
 Windows, unticked by default — it is a multi-gigabyte download and may need

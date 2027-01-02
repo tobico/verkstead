@@ -48,11 +48,10 @@ use verkstead_render::{
     AppControl, Dependency, DependencyState, DependencyView, Distro, OnboardingView, PrefillView,
     ProfileAccount, Seen, SettingsView, Source,
 };
-use verkstead_server::github::Gh;
 use verkstead_server::onboarding::Machine;
 use verkstead_server::platform::{Environment, Platform};
 use verkstead_server::store::{Account, AgentType, ProfileFacts};
-use verkstead_server::{open_database, router_onboarding_asking_github, store};
+use verkstead_server::{open_database, router_onboarding, store};
 
 /// A program that is there and does nothing, which is the whole of what a row
 /// probed by a `PATH` walk asks of one.
@@ -159,7 +158,9 @@ fn served_holding(dir: &Path, pool: &SqlitePool, programs: &[(&str, &str)], held
     .called(HOSTNAME.to_owned())
     .guarded(held.app_control);
 
-    router_onboarding_asking_github(pool.clone(), dir.to_owned(), machine, host_gh(dir, held))
+    host_gh(dir, held);
+
+    router_onboarding(pool.clone(), dir.to_owned(), machine)
 }
 
 /// What a start is holding that is neither on its `PATH` nor in its Data
@@ -178,13 +179,13 @@ struct Held {
     app_control: Option<AppControl>,
 }
 
-/// The `gh` this server reaches GitHub through: one that answers `gh auth
-/// token` with the login it is holding, or one that is logged into nothing.
+/// A `gh` on the machine that is logged in as somebody, or is logged into
+/// nothing — which the server never asks either way (Set 1878, Q3).
 ///
 /// Written outside the `PATH` the probes walk, because it is not that question:
 /// whether this machine has a `gh` is a row on the dependencies step, and this
-/// is the `gh` the server itself runs.
-fn host_gh(dir: &Path, held: Held) -> Gh {
+/// is a `gh` nothing here runs at all.
+fn host_gh(dir: &Path, held: Held) {
     let path = dir.join("host-gh");
 
     program(
@@ -196,8 +197,6 @@ fn host_gh(dir: &Path, held: Held) -> Gh {
             None => "#!/bin/sh\nexit 1\n".to_owned(),
         },
     );
-
-    Gh::running(vec![path.to_string_lossy().into_owned()])
 }
 
 /// The one directory on a session's `PATH` here: where this suite's programs
@@ -275,21 +274,22 @@ fn an_account(dir: &Path, agent_type: AgentType) {
     let home = home(dir);
 
     let dirs: Vec<PathBuf> = match agent_type {
-        AgentType::Claude => vec![home.join(".claude")],
-        AgentType::Codex => vec![home.join(".codex")],
-        AgentType::Grok => vec![home.join(".grok")],
-        AgentType::OpenCode => vec![
+        AgentType::CLAUDE => vec![home.join(".claude")],
+        AgentType::CODEX => vec![home.join(".codex")],
+        AgentType::GROK => vec![home.join(".grok")],
+        AgentType::OPENCODE => vec![
             home.join(".config/opencode"),
             home.join(".local/share/opencode"),
         ],
-        AgentType::Agy => vec![home.join(".gemini/antigravity-cli")],
+        AgentType::AGY => vec![home.join(".gemini/antigravity-cli")],
+        other => panic!("no account of {other} to make"),
     };
 
     for path in dirs {
         std::fs::create_dir_all(path).unwrap();
     }
 
-    if agent_type == AgentType::Claude {
+    if agent_type == AgentType::CLAUDE {
         std::fs::write(home.join(".claude.json"), "{}\n").unwrap();
     }
 }
@@ -304,10 +304,7 @@ async fn a_profile(pool: &SqlitePool, dir: &Path) -> String {
         pool,
         &ProfileFacts {
             name: Some("Mine".to_owned()),
-            account: Account::Claude {
-                claude_dir: account.clone(),
-                config_file: account.join("claude.json"),
-            },
+            account: Account::claude(account.clone(), account.join("claude.json")),
             models: vec!["sonnet".to_owned()],
             memory: true,
         },
@@ -334,10 +331,10 @@ async fn a_mirror(pool: &SqlitePool) {
         "aa00bb11cc22dd33ee44ff5566778899",
         &ProfileFacts {
             name: Some("Theirs".to_owned()),
-            account: Account::Claude {
-                claude_dir: PathBuf::from("/home/someone-else/.claude"),
-                config_file: PathBuf::from("/home/someone-else/.claude.json"),
-            },
+            account: Account::claude(
+                PathBuf::from("/home/someone-else/.claude"),
+                PathBuf::from("/home/someone-else/.claude.json"),
+            ),
             models: vec!["sonnet".to_owned()],
             memory: true,
         },
@@ -399,8 +396,8 @@ async fn told(app: &Router) -> SettingsView {
 
 /// One probe of the machine's Smart App Control, and both of the human's
 /// surfaces read it: the wizard's machine step, where somebody is standing at
-/// the box, and the settings page's Sandbox section, which is where the same
-/// condition is read long after onboarding is over.
+/// the box, and this machine's own tab in the Devices section, which is where
+/// the same condition is read long after onboarding is over.
 ///
 /// **Both states and neither.** Enforcing is a session that cannot run what it
 /// builds here; evaluation blocks nothing today and is a machine that can cross
@@ -408,7 +405,7 @@ async fn told(app: &Router) -> SettingsView {
 /// setting is off on, which is both Unixes and every Windows box the human has
 /// turned it off on. All three go down the wire as themselves, and what each
 /// means is the viewer's to word — see `web/tests/dependencies.test.tsx`, and
-/// `web/tests/sandbox.test.tsx`.
+/// `web/tests/configuration.test.tsx`.
 ///
 /// Stated rather than read, which is what lets this be asked at all: the real
 /// answer is one registry value on a machine nobody's suite is standing on.
@@ -438,8 +435,8 @@ async fn the_wizard_and_the_settings_read_the_one_app_control_probe() {
         assert_eq!(
             told(&app).await.app_control,
             said,
-            "and the settings page's Sandbox section says it again, off the \
-             same reading"
+            "and this machine's own tab in the Devices section says it again, \
+             off the same reading"
         );
     }
 }
@@ -579,12 +576,20 @@ async fn a_machine_with_the_objective_met_comes_up_with_the_mode_off() {
          the row says which one was run"
     );
     assert_eq!(
-        row(&reading, Dependency::Claude).state,
+        row(
+            &reading,
+            Dependency::Harness(verkstead_render::AgentType::CLAUDE)
+        )
+        .state,
         found(dir.path(), "claude"),
         "and one harness is what the objective asks for — this one, at this path"
     );
     assert_eq!(
-        row(&reading, Dependency::Codex).state,
+        row(
+            &reading,
+            Dependency::Harness(verkstead_render::AgentType::CODEX)
+        )
+        .state,
         MISSING,
         "the three beside it are absent, and hold nothing up"
     );
@@ -619,7 +624,11 @@ async fn a_harness_a_session_cannot_reach_says_where_it_was_seen() {
     let reading = reading(&app).await;
 
     assert_eq!(
-        row(&reading, Dependency::Codex).state,
+        row(
+            &reading,
+            Dependency::Harness(verkstead_render::AgentType::CODEX)
+        )
+        .state,
         DependencyState::Absent {
             trouble: None,
             seen: Some(Seen::Beyond {
@@ -630,7 +639,11 @@ async fn a_harness_a_session_cannot_reach_says_where_it_was_seen() {
          to do something about"
     );
     assert_eq!(
-        row(&reading, Dependency::Grok).state,
+        row(
+            &reading,
+            Dependency::Harness(verkstead_render::AgentType::GROK)
+        )
+        .state,
         MISSING,
         "while a harness on neither list was seen nowhere, and has nothing \
          said under it but what to install"
@@ -783,8 +796,8 @@ async fn deleting_the_last_profile_mid_run_leaves_the_mode_where_it_was() {
 async fn the_accounts_in_the_home_are_offered_with_their_harnesses() {
     let (dir, pool) = ready().await;
 
-    an_account(dir.path(), AgentType::Claude);
-    an_account(dir.path(), AgentType::Codex);
+    an_account(dir.path(), AgentType::CLAUDE);
+    an_account(dir.path(), AgentType::CODEX);
 
     // Claude Code is on this machine and Codex is not, which is the whole
     // difference between the two rows.
@@ -801,16 +814,17 @@ async fn the_accounts_in_the_home_are_offered_with_their_harnesses() {
             .collect::<Vec<_>>(),
         vec![
             (
-                ProfileAccount::Claude {
-                    claude_dir: home.join(".claude").to_string_lossy().into_owned(),
-                    config_file: home.join(".claude.json").to_string_lossy().into_owned(),
-                },
+                ProfileAccount::claude(
+                    home.join(".claude").to_string_lossy().into_owned(),
+                    home.join(".claude.json").to_string_lossy().into_owned()
+                ),
                 true,
             ),
             (
-                ProfileAccount::Codex {
-                    home: home.join(".codex").to_string_lossy().into_owned(),
-                },
+                ProfileAccount::home(
+                    verkstead_render::AgentType::CODEX,
+                    home.join(".codex").to_string_lossy().into_owned()
+                ),
                 false,
             ),
         ],
@@ -1012,8 +1026,8 @@ async fn the_viewers_own_tests_are_fed_from_here() {
     // whose harnesses is on the machine, which is the row to tick and the row
     // to grey.
     let (dir, pool) = ready().await;
-    an_account(dir.path(), AgentType::Claude);
-    an_account(dir.path(), AgentType::Codex);
+    an_account(dir.path(), AgentType::CLAUDE);
+    an_account(dir.path(), AgentType::CODEX);
     let app = served(dir.path(), &pool, EVERYTHING);
     natively_installed(dir.path());
     write("onboarding-part-way.json", &reading(&app).await, dir.path());

@@ -20,17 +20,18 @@
 //! spent on a conflict, and it stays there on purpose — see
 //! [`conflict_fix_attempts`].
 //!
-//! Four small tables and one Timeline Event, which is the whole shape of this
+//! Five small tables and one Timeline Event, which is the whole shape of this
 //! module. Everything else a human reads about wrap-up is already an Event — the
 //! pull request, the commits a fix session lands, the Notice of the stop where
 //! it stops asking the machine. What is kept here is the bookkeeping underneath:
 //! facts that decide what Verkstead does next and that nobody would want a row
 //! on a Timeline for.
 //!
-//! All four survive a restart, and all four have to. A server that came back
+//! All five survive a restart, and all five have to. A server that came back
 //! up having forgotten how many fix sessions a check had already had would
-//! dispatch them again for ever, which is exactly the failure *two attempts,
-//! then ask the human* exists to prevent; one that had forgotten which comments
+//! dispatch them again for ever, which is exactly the failure *two that push
+//! nothing, then ask the human* exists to prevent; one that had forgotten what
+//! the last of them came to would have the next start from nothing; one that had forgotten which comments
 //! it had read would dispatch a session about feedback that was addressed
 //! yesterday; one that had forgotten it had already said a wrap-up was down to
 //! its checks would say it a second time on the same Timeline.
@@ -47,7 +48,7 @@
 use anyhow::{Context, Result, bail};
 use sqlx::SqlitePool;
 
-use super::conversations::{Lifecycle, moved};
+use super::conversations::{State, WRAPPING, moved};
 
 /// One of the things a Conversation has to have settled before wrap-up is over.
 ///
@@ -328,12 +329,33 @@ pub(crate) async fn apply_schema(pool: &SqlitePool) -> Result<()> {
              number          INTEGER NOT NULL,
              check_name      TEXT NOT NULL,
              attempts        INTEGER NOT NULL,
+             head            TEXT,
              PRIMARY KEY (conversation_id, repo_id, number, check_name)
          ) STRICT",
     )
     .execute(pool)
     .await
     .context("creating the check fix attempts table")?;
+
+    // And which sessions those were: what each fix and resolution session was
+    // sent at, by the Event it printed into. The counts above say how many there
+    // have been and nothing about any one of them, and the session after them is
+    // the one reader who needs to know what they were — see [`fix_sessions`].
+    //
+    // The Repo rather than the pull request, for the conflict count's reason
+    // below: what is left in a Worktree is left in a repository's, and a stack
+    // shares one. `told` is a digest of the prompt it was launched with, which is
+    // how a launch tells the very same piece of work from the next one.
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS fix_sessions (
+             event_id INTEGER PRIMARY KEY REFERENCES timeline_events(id),
+             repo_id  INTEGER NOT NULL REFERENCES repos(id),
+             told     TEXT NOT NULL
+         ) STRICT",
+    )
+    .execute(pool)
+    .await
+    .context("creating the fix sessions table")?;
 
     // And what has been tried at getting a repository's pull requests to merge,
     // counted per repository rather than per anything on them: a conflict is one
@@ -669,7 +691,7 @@ async fn narrowed(tx: &mut sqlx::SqliteConnection, conversation_id: i64) -> Resu
         return Ok(false);
     };
 
-    if Lifecycle::read(&state)? != Lifecycle::Wrapping {
+    if State::named(&state) != WRAPPING {
         return Ok(false);
     }
 
@@ -895,21 +917,31 @@ pub async fn settled_when(
 /// failures, and one spending the other's attempts would stop a run that still
 /// had somewhere to go. Two of them in one repository — a stack — no less than
 /// two in two.
+///
+/// **And counted against the commit the branch is at**, which is what `head` is:
+/// what origin holds it at now. Sessions dispatched while it was somewhere else
+/// are ones something has been pushed since, so they are not goes that came to
+/// nothing and none of them is counted here. `None` is an origin that could not
+/// be asked, where the count stands as it is — as it does over a row written
+/// before the head was.
 pub async fn fix_attempts(
     pool: &SqlitePool,
     conversation_id: i64,
     repo_id: i64,
     number: i64,
     check: &str,
+    head: Option<&str>,
 ) -> Result<i64> {
     let row: Option<(i64,)> = sqlx::query_as(
         "SELECT attempts FROM check_fix_attempts
-         WHERE conversation_id = ? AND repo_id = ? AND number = ? AND check_name = ?",
+         WHERE conversation_id = ?1 AND repo_id = ?2 AND number = ?3 AND check_name = ?4
+           AND (head IS NULL OR ?5 IS NULL OR head = ?5)",
     )
     .bind(conversation_id)
     .bind(repo_id)
     .bind(number)
     .bind(check)
+    .bind(head)
     .fetch_optional(pool)
     .await
     .with_context(|| {
@@ -932,19 +964,25 @@ pub async fn fix_attempts(
 /// in the server. The most rather than the least, because a check that has never
 /// failed has no row here at all and would otherwise read as one with both its
 /// goes still in hand.
+///
+/// `head` is [`fix_attempts`]'s: what was spent on a commit the branch has moved
+/// on from is not counted.
 pub async fn most_fix_attempts(
     pool: &SqlitePool,
     conversation_id: i64,
     repo_id: i64,
     number: i64,
+    head: Option<&str>,
 ) -> Result<i64> {
     let (attempts,): (i64,) = sqlx::query_as(
         "SELECT COALESCE(MAX(attempts), 0) FROM check_fix_attempts
-         WHERE conversation_id = ? AND repo_id = ? AND number = ?",
+         WHERE conversation_id = ?1 AND repo_id = ?2 AND number = ?3
+           AND (head IS NULL OR ?4 IS NULL OR head = ?4)",
     )
     .bind(conversation_id)
     .bind(repo_id)
     .bind(number)
+    .bind(head)
     .fetch_one(pool)
     .await
     .with_context(|| {
@@ -962,24 +1000,39 @@ pub async fn most_fix_attempts(
 /// Counted as the session is dispatched rather than as it ends, which is the way
 /// round that holds when a server is restarted mid-fix: an attempt that was
 /// spent and not written down would be one the next server spends again.
+///
+/// **From one again where the branch has moved** since the last was counted:
+/// `head` is what origin holds it at as this one goes, and a different commit
+/// there is a session before it that pushed something. So what the number says is
+/// how many in a row have pushed nothing — see [`fix_attempts`]. A head that
+/// could not be read goes on counting, and leaves the one written down alone.
 pub async fn record_fix_attempt(
     pool: &SqlitePool,
     conversation_id: i64,
     repo_id: i64,
     number: i64,
     check: &str,
+    head: Option<&str>,
 ) -> Result<i64> {
     let (attempts,): (i64,) = sqlx::query_as(
-        "INSERT INTO check_fix_attempts (conversation_id, repo_id, number, check_name, attempts)
-         VALUES (?, ?, ?, ?, 1)
+        "INSERT INTO check_fix_attempts
+             (conversation_id, repo_id, number, check_name, attempts, head)
+         VALUES (?, ?, ?, ?, 1, ?)
          ON CONFLICT (conversation_id, repo_id, number, check_name)
-             DO UPDATE SET attempts = attempts + 1
+             DO UPDATE SET
+                 attempts = CASE
+                     WHEN head IS NULL OR excluded.head IS NULL OR head = excluded.head
+                         THEN attempts + 1
+                     ELSE 1
+                 END,
+                 head = COALESCE(excluded.head, head)
          RETURNING attempts",
     )
     .bind(conversation_id)
     .bind(repo_id)
     .bind(number)
     .bind(check)
+    .bind(head)
     .fetch_one(pool)
     .await
     .with_context(|| {
@@ -990,6 +1043,150 @@ pub async fn record_fix_attempt(
     })?;
 
     Ok(attempts)
+}
+
+/// Take one back off a check's count: the session it was counted for never got
+/// its go.
+///
+/// For a **Memory Kill** alone. The kernel ending a session says nothing about
+/// whether the check can be fixed, and a run of kills has a brake of its own —
+/// see [`super::memory_kills_in_a_row`] — so counted here as well they would stop
+/// the run saying that fixing had been tried and had not worked.
+pub async fn give_back_fix_attempt(
+    pool: &SqlitePool,
+    conversation_id: i64,
+    repo_id: i64,
+    number: i64,
+    check: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE check_fix_attempts SET attempts = attempts - 1
+         WHERE conversation_id = ? AND repo_id = ? AND number = ? AND check_name = ?
+           AND attempts > 0",
+    )
+    .bind(conversation_id)
+    .bind(repo_id)
+    .bind(number)
+    .bind(check)
+    .execute(pool)
+    .await
+    .with_context(|| {
+        format!(
+            "giving back a fix session counted for {check:?} on pull request #{number} of Repo \
+             {repo_id} on Conversation {conversation_id}"
+        )
+    })?;
+
+    Ok(())
+}
+
+/// And one back off a Repo's conflicts, for [`give_back_fix_attempt`]'s reason.
+pub async fn give_back_conflict_fix_attempt(
+    pool: &SqlitePool,
+    conversation_id: i64,
+    repo_id: i64,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE conflict_fix_attempts SET attempts = attempts - 1
+         WHERE conversation_id = ? AND repo_id = ? AND attempts > 0",
+    )
+    .bind(conversation_id)
+    .bind(repo_id)
+    .execute(pool)
+    .await
+    .with_context(|| {
+        format!(
+            "giving back a resolution session counted for Repo {repo_id} on Conversation \
+             {conversation_id}"
+        )
+    })?;
+
+    Ok(())
+}
+
+/// One fix or resolution session, as the session dispatched after it needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixSession {
+    /// The Timeline Event it printed into, which is what its Transcript is read
+    /// by.
+    pub event_id: i64,
+
+    /// A digest of the prompt it was launched with, by whoever launched it.
+    pub told: String,
+
+    /// How it ended, where that was written down — which it is not for one
+    /// Verkstead ended itself, its work being over.
+    pub ended: Option<super::Ended>,
+
+    /// Whether it is the Conversation's newest session of any kind, which is
+    /// what says there is nothing between it and a launch happening now.
+    pub newest: bool,
+}
+
+/// Write down that the session printing into `event_id` is a fix or a
+/// resolution in Repo `repo_id`, and what it was told.
+pub async fn record_fix_session(
+    pool: &SqlitePool,
+    event_id: i64,
+    repo_id: i64,
+    told: &str,
+) -> Result<()> {
+    sqlx::query("INSERT OR IGNORE INTO fix_sessions (event_id, repo_id, told) VALUES (?, ?, ?)")
+        .bind(event_id)
+        .bind(repo_id)
+        .bind(told)
+        .execute(pool)
+        .await
+        .with_context(|| {
+            format!("recording that the session of Event {event_id} is a fix in Repo {repo_id}")
+        })?;
+
+    Ok(())
+}
+
+/// The last `most` fix and resolution sessions this Conversation has had in Repo
+/// `repo_id`, newest first.
+pub async fn fix_sessions(
+    pool: &SqlitePool,
+    conversation_id: i64,
+    repo_id: i64,
+    most: usize,
+) -> Result<Vec<FixSession>> {
+    let found: Vec<(i64, String, bool)> = sqlx::query_as(
+        "SELECT f.event_id, f.told,
+                NOT EXISTS (
+                    SELECT 1 FROM session_agents a
+                    JOIN timeline_events later ON later.id = a.event_id
+                    WHERE later.conversation_id = e.conversation_id
+                      AND a.event_id > f.event_id
+                )
+         FROM fix_sessions f
+         JOIN timeline_events e ON e.id = f.event_id
+         WHERE e.conversation_id = ? AND f.repo_id = ?
+         ORDER BY f.event_id DESC
+         LIMIT ?",
+    )
+    .bind(conversation_id)
+    .bind(repo_id)
+    .bind(i64::try_from(most).unwrap_or(i64::MAX))
+    .fetch_all(pool)
+    .await
+    .with_context(|| {
+        format!("reading the fix sessions Conversation {conversation_id} has had in Repo {repo_id}")
+    })?;
+
+    let mut sessions = Vec::with_capacity(found.len());
+
+    for (event_id, told, newest) in found {
+        sessions.push(FixSession {
+            event_id,
+            told,
+            ended: super::session_ending(pool, conversation_id, event_id).await?,
+            newest,
+        });
+    }
+
+    Ok(sessions)
 }
 
 /// How many resolution sessions the pull requests of Repo `repo_id` have already
@@ -1235,7 +1432,52 @@ pub async fn forget_every_addressed_comment(pool: &SqlitePool, conversation_id: 
 ///
 /// What it does *not* wait for is the merge. Done means Verkstead has finished
 /// with the work, not that it is on `main`.
-pub async fn finish_wrap_up(pool: &SqlitePool, conversation_id: i64) -> Result<Finished> {
+pub async fn finish_wrap_up(
+    pool: &SqlitePool,
+    conversation_id: i64,
+    from: &State,
+) -> Result<Finished> {
+    finishing(pool, conversation_id, from, Rule::Applied).await
+}
+
+/// Move the Conversation to Done because every pull request it is on has been
+/// merged, whatever is still unsettled: the work has landed, and there is
+/// nothing left for a wrap-up to wait on.
+pub async fn finish_merged_wrap_up(
+    pool: &SqlitePool,
+    conversation_id: i64,
+    from: &State,
+) -> Result<Finished> {
+    finishing(pool, conversation_id, from, Rule::Landed).await
+}
+
+/// Whether [`finish_wrap_up`] would move the Conversation now, read and nothing
+/// written: [`Finished::Done`] where everything is settled.
+pub async fn wrap_up_would_finish(
+    pool: &SqlitePool,
+    conversation_id: i64,
+    from: &State,
+) -> Result<Finished> {
+    finishing(pool, conversation_id, from, Rule::Read).await
+}
+
+/// How [`finishing`] goes by the rule.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rule {
+    /// Asked, and the move made where it holds.
+    Applied,
+    /// Asked, and nothing written.
+    Read,
+    /// Not asked: the move made.
+    Landed,
+}
+
+async fn finishing(
+    pool: &SqlitePool,
+    conversation_id: i64,
+    from: &State,
+    rule: Rule,
+) -> Result<Finished> {
     let mut tx = super::writing(pool, "finishing a wrap-up").await?;
 
     let row: Option<(String,)> = sqlx::query_as("SELECT state FROM conversations WHERE id = ?")
@@ -1248,7 +1490,7 @@ pub async fn finish_wrap_up(pool: &SqlitePool, conversation_id: i64) -> Result<F
         return Ok(Finished::NoSuchConversation);
     };
 
-    if Lifecycle::read(&state)? != Lifecycle::Wrapping {
+    if State::named(&state) != *from {
         return Ok(Finished::NotWrapping);
     }
 
@@ -1267,18 +1509,22 @@ pub async fn finish_wrap_up(pool: &SqlitePool, conversation_id: i64) -> Result<F
             }),
     );
 
-    if !waiting_on.into_iter().all(|one| settled.contains(&one)) {
+    if rule != Rule::Landed && !waiting_on.into_iter().all(|one| settled.contains(&one)) {
         return Ok(Finished::StillWaiting);
     }
 
+    if rule == Rule::Read {
+        return Ok(Finished::Done);
+    }
+
     sqlx::query("UPDATE conversations SET state = ? WHERE id = ?")
-        .bind(Lifecycle::Done.stored())
+        .bind(State::DONE)
         .bind(conversation_id)
         .execute(&mut *tx)
         .await
         .with_context(|| format!("moving Conversation {conversation_id} to done"))?;
 
-    moved(&mut tx, conversation_id, Lifecycle::Done).await?;
+    moved(&mut tx, conversation_id, &State::done()).await?;
 
     tx.commit().await.context("finishing a wrap-up")?;
 

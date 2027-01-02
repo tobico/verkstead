@@ -29,7 +29,11 @@ import sheets from "../src/set/Sheet.module.css?raw";
 ///
 /// `insist` is the one card nobody opened — see the two tests about it below,
 /// and `src/Joining.tsx`, which is why the flag exists.
-function mount(insist = false): {
+///
+/// `hold` is the finer of the two: the card a press opened that still holds its
+/// backdrop, which is the login — see the pair of tests under those, and
+/// `src/profiles/LoggingIn.tsx`.
+function mount(insist = false, hold = false): {
   container: HTMLElement;
   open: () => boolean;
   shut: () => void;
@@ -43,6 +47,7 @@ function mount(insist = false): {
       close={() => setOpen(false)}
       labelledBy="example-title"
       insist={insist}
+      hold={hold}
     >
       <p id="example-title">Are you sure?</p>
       <button type="button">Do the thing</button>
@@ -148,6 +153,33 @@ describe("a modal", () => {
 
     expect(open()).toBe(true);
     expect(sheet(container)!.open).toBe(true);
+  });
+
+  /// And held on the card a press opened that cannot afford to close on one
+  /// away from it. The login sends the human to another window for the code it
+  /// is waiting on, so the click that comes back to Verkstead to paste it lands
+  /// on the backdrop — and a close there kills the login on the server one
+  /// press before it would have finished. See `src/profiles/LoggingIn.tsx`.
+  it("stays up under a press on the backdrop where the card holds it", () => {
+    const { container, open } = mount(false, true);
+
+    fireEvent.click(sheet(container)!);
+
+    expect(open()).toBe(true);
+    expect(sheet(container)!.open).toBe(true);
+  });
+
+  /// And that is all it holds, which is the whole of what makes it the finer
+  /// flag: a press on the backdrop is an accident of where the card happens to
+  /// be, and Escape is somebody saying they are finished with it. A card that
+  /// wanted the key held too would be `insist`.
+  it("still closes under Escape where the card holds the backdrop", async () => {
+    const { container, open } = mount(false, true);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    await waitFor(() => expect(open()).toBe(false));
+    expect(sheet(container)).toBeNull();
   });
 
   /// And a press inside the card is not one: it is the whole of what a form in a

@@ -226,7 +226,7 @@ impl Releases {
 
 /// Which harnesses are a release worth asking about — see the module note.
 pub(crate) fn reads_a_release(agent_type: store::AgentType) -> bool {
-    agent_type == store::AgentType::OpenCode
+    agent_type == store::AgentType::OPENCODE
 }
 
 /// Which release the harness at `program` is, read now and read blocking,
@@ -674,26 +674,26 @@ mod tests {
     fn a_harness_nothing_has_asked_is_nothing_wrong() {
         let mut releases = HashMap::new();
 
-        assert_eq!(too_old(&releases, store::AgentType::OpenCode), None);
+        assert_eq!(too_old(&releases, store::AgentType::OPENCODE), None);
 
-        releases.insert(store::AgentType::OpenCode, said("1.19.6").unwrap());
+        releases.insert(store::AgentType::OPENCODE, said("1.19.6").unwrap());
 
         assert_eq!(
-            too_old(&releases, store::AgentType::OpenCode),
+            too_old(&releases, store::AgentType::OPENCODE),
             Some(Broken::HarnessTooOld),
         );
-        assert_eq!(too_old(&releases, store::AgentType::Claude), None);
+        assert_eq!(too_old(&releases, store::AgentType::CLAUDE), None);
     }
 
     #[test]
     fn opencode_is_the_one_harness_with_a_release_to_read() {
-        assert!(reads_a_release(store::AgentType::OpenCode));
+        assert!(reads_a_release(store::AgentType::OPENCODE));
 
         for agent_type in [
-            store::AgentType::Claude,
-            store::AgentType::Codex,
-            store::AgentType::Grok,
-            store::AgentType::Agy,
+            store::AgentType::CLAUDE,
+            store::AgentType::CODEX,
+            store::AgentType::GROK,
+            store::AgentType::AGY,
         ] {
             assert!(!reads_a_release(agent_type), "{agent_type:?}");
         }

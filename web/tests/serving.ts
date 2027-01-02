@@ -10,12 +10,16 @@ import type {
   ComponentsView,
   DevicesView,
   ForwardsView,
+  HarnessEntry,
   ModelsListed,
+  ProcessEntry,
   SetReading,
   SetView,
   UnreadableSet,
 } from "../src/api/types";
 import devices from "./fixtures/devices.json" with { type: "json" };
+import harnesses from "./fixtures/harnesses.json" with { type: "json" };
+import processes from "./fixtures/processes.json" with { type: "json" };
 
 /// Where the shell asks whether another device is asking to link — see the
 /// default [`serving`] holds for it.
@@ -39,6 +43,14 @@ const COMPONENTS = "/api/ui/components";
 /// And what an account can run, asked of its harness by the profile form and
 /// the wizard wherever an OpenCode account is in them — see the default below.
 const MODELS = "/api/ui/models";
+
+/// And the harnesses the server can run, which the shell reads once for every
+/// name and mark the page draws — see the default below.
+const HARNESSES = "/api/ui/harnesses";
+
+/// And the Processes the plugins loaded on the server provide, which the
+/// shell reads once for the picker and the words — see the default below.
+const PROCESSES = "/api/ui/processes";
 
 /// One answer per fetch in the order given. The last answer is repeated,
 /// because a page polls for as long as it is open and a test should not have to
@@ -95,6 +107,19 @@ export function serving(...answers: Array<Answer>) {
   // takes the positional answer a save was given.
   held.set(`POST ${MODELS}`, json("Unasked" satisfies ModelsListed));
 
+  // And the harnesses, as the real endpoint lists them — see `src/harnesses.ts`
+  // and `setup.ts`, which says the same list before anything is mounted.
+  held.set(`GET ${HARNESSES}`, json(harnesses as HarnessEntry[]));
+
+  // And the five Processes Verkstead ships, which is what a server with
+  // nothing installed lists — every one of them is a bundled plugin of its own
+  // (ADR-0030, *Process*), and every word the page says about a Process or one
+  // of its states is read off this list, see `src/workbench/provided.ts`. The
+  // same list `setup.ts` says before anything is mounted, so the shell's own
+  // read of it leaves the page where it started. A test about a plugin's
+  // Process answers with a `whenever` of its own.
+  held.set(`GET ${PROCESSES}`, json(processes as ProcessEntry[]));
+
   for (const answer of answers) {
     if (typeof answer === "function") {
       asked.push(answer);
@@ -109,7 +134,8 @@ export function serving(...answers: Array<Answer>) {
   const fetching = vi.fn((path: RequestInfo | URL, init?: RequestInit) => {
     const answer =
       held.get(`${init?.method ?? "GET"} ${String(path)}`) ??
-      nothingClonable(path, init);
+      nothingClonable(path, init) ??
+      nothingInstalled(path, init);
     // Handed what the page put on the wire, for the answer that has to behave
     // like the network rather than like a value — see [`hangs`], which needs
     // the signal to know when the caller gave up.
@@ -133,6 +159,22 @@ function nothingClonable(
 ): ((init?: RequestInit) => Promise<Response>) | undefined {
   return (init?.method ?? "GET") === "GET" &&
     String(path).endsWith("/repos/clonable")
+    ? json([])
+    : undefined;
+}
+
+/// What Skill Packs a device offers, wherever a test has not said: none — no
+/// plugin installed, which is what every test that has not said otherwise is
+/// about.
+///
+/// Read wherever an Attach menu opens, on whichever device the page is about,
+/// so it is matched by the path's end for [`nothingClonable`]'s reason.
+function nothingInstalled(
+  path: RequestInfo | URL,
+  init?: RequestInit,
+): ((init?: RequestInit) => Promise<Response>) | undefined {
+  return (init?.method ?? "GET") === "GET" &&
+    String(path).endsWith("/api/ui/skill-packs")
     ? json([])
     : undefined;
 }

@@ -283,15 +283,18 @@ async fn named(
     // the entry they land in over there is the one that device names, and the
     // entry they come out of here is the one that holds them. See
     // [`crate::sandbox::root::under_the_entry`].
-    let holding = match &held.account {
-        store::Account::Claude { claude_dir, .. } => {
-            crate::transcript::entry_holding(&Root::projects_in(claude_dir), &wanted.sessions).await
-        }
+    let holding = match held.account.agent_type() {
+        store::AgentType::CLAUDE => match held.account.path(store::CLAUDE_DIR) {
+            Some(claude_dir) => {
+                crate::transcript::entry_holding(&Root::projects_in(claude_dir), &wanted.sessions)
+                    .await
+            }
+            None => None,
+        },
 
-        store::Account::Codex { .. }
-        | store::Account::Grok { .. }
-        | store::Account::OpenCode { .. }
-        | store::Account::Agy { .. } => None,
+        // Every other harness files its sessions by something other than the
+        // directory they were cut in, so there is no entry to tell apart.
+        _ => None,
     };
 
     let platform = crate::platform::Platform::HERE;
@@ -299,24 +302,17 @@ async fn named(
     let wanted = wanted.clone();
 
     let named = tokio::task::spawn_blocking(move || {
-        let root = match &account {
-            store::Account::Claude { claude_dir, .. } => Root::claude(
-                platform,
-                claude_dir,
-                // The main checkout is what a root reads off a Worktree's own
-                // `.git`, so a Repo's path with `.git` on it is the same entry a
-                // session here would have named. An empty path where no Repo of
-                // this device's is that repository, which is a part `carried`
-                // leaves out — so the entry it names is never read.
-                &repo.unwrap_or_default().join(".git"),
-                worktree.as_deref().unwrap_or(Path::new("")),
-            ),
-
-            store::Account::Codex { home } => Root::codex(home),
-            store::Account::Grok { home } => Root::grok(home),
-            store::Account::OpenCode { home } => Root::opencode(home),
-            store::Account::Agy { home } => Root::agy(home),
-        };
+        let root = Root::of(
+            &account,
+            platform,
+            // The main checkout is what a root reads off a Worktree's own
+            // `.git`, so a Repo's path with `.git` on it is the same entry a
+            // session here would have named. An empty path where no Repo of
+            // this device's is that repository, which is a part `carried`
+            // leaves out — so the entry it names is never read.
+            &repo.unwrap_or_default().join(".git"),
+            worktree.as_deref().unwrap_or(Path::new("")),
+        )?;
 
         let parts = carried(
             root::under_the_entry(
@@ -327,12 +323,12 @@ async fn named(
             named_worktree,
         );
 
-        (root.account().to_owned(), parts)
+        Some((root.account().to_owned(), parts))
     })
     .await;
 
     match named {
-        Ok(named) => Some(named),
+        Ok(named) => named,
 
         Err(why) => {
             tracing::error!(

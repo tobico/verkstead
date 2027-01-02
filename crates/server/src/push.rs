@@ -245,8 +245,9 @@ pub(crate) enum News {
     SignedOut { profile: String },
 
     /// The work the Conversation was for is on a pull request, and the wrap-up
-    /// has started.
-    OnAPullRequest { number: i64 },
+    /// has started — `noun` being what the Repo's Forge calls one, which the
+    /// title says (ADR-0030, *Forge*).
+    OnAPullRequest { number: i64, noun: String },
 
     /// The stage after the one that just settled has started, on a Conversation
     /// of its own — which is this one.
@@ -300,7 +301,7 @@ impl News {
             // The account rather than the branch: one login unblocks every run
             // on it, so the account is what the human has to go and fix.
             News::SignedOut { profile } => format!("{profile} has signed out."),
-            News::OnAPullRequest { number } => format!("{branch} is on pull request #{number}."),
+            News::OnAPullRequest { number, noun } => format!("{branch} is on {noun} #{number}."),
             // Read by the stage rather than by the branch: a stage is a
             // Conversation whose name in the human's head is its number in the
             // roadmap, and the branch is named after that anyway.
@@ -538,13 +539,15 @@ impl Word {
 
     /// And where a tap goes: the pane the press is on.
     ///
-    /// The Remote access pane rather than a page of its own, because the modal
+    /// The Devices pane rather than a page of its own, because the modal
     /// is not a page — it is raised in whatever workbench is open, and the one
     /// this tap opens raises it off the Nudge it reads on arrival. So this is a
-    /// place to land rather than the thing being opened.
+    /// place to land rather than the thing being opened. And the member that
+    /// would not update is a device of that pane's list, which is where its
+    /// line is drawn.
     fn path(&self) -> &'static str {
         match self {
-            Word::ADeviceIsAsking { .. } | Word::NotUpdated { .. } => "/settings/remote",
+            Word::ADeviceIsAsking { .. } | Word::NotUpdated { .. } => "/settings/devices",
         }
     }
 
@@ -1019,7 +1022,14 @@ mod tests {
             News::SignedOut {
                 profile: "implementation".to_owned(),
             },
-            News::OnAPullRequest { number: 41 },
+            News::OnAPullRequest {
+                number: 41,
+                noun: "pull request".to_owned(),
+            },
+            News::OnAPullRequest {
+                number: 41,
+                noun: "merge request".to_owned(),
+            },
             News::StageStarted {
                 label: "01".to_owned(),
                 roadmap: "rate-limiting".to_owned(),
@@ -1080,6 +1090,25 @@ mod tests {
         );
     }
 
+    /// A pull request is named in the word its Repo's Forge calls one: GitHub's
+    /// reads as it always did, and a Forge declaring *merge request* says so.
+    #[test]
+    fn a_pull_request_is_named_in_its_forges_word() {
+        let on = |noun: &str| {
+            News::OnAPullRequest {
+                number: 41,
+                noun: noun.to_owned(),
+            }
+            .title("rate-limiting")
+        };
+
+        assert_eq!(on("pull request"), "rate-limiting is on pull request #41.");
+        assert_eq!(
+            on("merge request"),
+            "rate-limiting is on merge request #41."
+        );
+    }
+
     /// And each of them fits on a lock screen, which is where every one of them
     /// is read: a title the phone cuts off mid-sentence has thrown away whichever
     /// half was at the end of it.
@@ -1112,7 +1141,7 @@ mod tests {
     /// whole of what the human is deciding about — and lands them on the pane
     /// the press is on rather than on a Conversation, there being none.
     #[test]
-    fn a_device_asking_to_link_is_named_and_lands_on_the_remote_access_pane() {
+    fn a_device_asking_to_link_is_named_and_lands_on_the_devices_pane() {
         let asking = Word::ADeviceIsAsking {
             name: "laptop".to_owned(),
         };
@@ -1122,7 +1151,7 @@ mod tests {
             "the device asking is what the title is for: {:?}",
             asking.title(),
         );
-        assert_eq!(asking.path(), "/settings/remote");
+        assert_eq!(asking.path(), "/settings/devices");
     }
 
     /// And a device that calls itself something enormous is cut to fit rather
@@ -1174,7 +1203,7 @@ mod tests {
             word.title(),
             "crow couldn't be updated: it came back on 0.2.2, not 0.3.0."
         );
-        assert_eq!(word.path(), "/settings/remote");
+        assert_eq!(word.path(), "/settings/devices");
     }
 
     /// And a long name, and a long reason from a member's updater, are each cut

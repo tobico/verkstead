@@ -80,8 +80,9 @@ there, as a **Clonable Repo**, and the other sends the human to the machine.
 _Avoid_: project, codebase, checkout
 
 **Author**:
-Who a Repo's work is committed and pushed as: a git name, an email and, where
-GitHub is in use, a token — the human's own name on the work, where an **Agent
+Who a Repo's work is committed and pushed as: a git name, an email and a token
+for each enabled **Forge** it is used on — one token per Forge per Author — the
+human's own name on the work, where an **Agent
 Profile** is the account the agent runs under, and the two are picked
 independently. Keyed by a uuid, with an optional display name that falls back to
 the git name: the uuid is what a Repo records and what every device of a cluster
@@ -103,10 +104,13 @@ close**: every harness login names its account, and a Profile whose memory is
 shared carries the transcripts of every Repo it worked on, so keeping two
 Authors apart takes a Profile per Author, its memory not shared across them —
 said rather than refused. And everything Verkstead itself does on a Repo —
-every `gh` call, every fetch and push of its own, the GitHub repository
+every call it makes on that Repo's Forge, every fetch and push of its own,
+the GitHub repository
 **Create repo** makes — authenticates as that Author's token, through the
 credential helper publishing already hands one to; an Author with no token
-leaves git to the host's own credentials. A **Share** is published as its Repo's
+for the Repo's Forge leaves git to the host's own credentials and the Forge
+unasked, which the wrap-up and `verkstead done` read as the Forge out of reach
+— no login the machine happens to hold ever stands in. A **Share** is published as its Repo's
 Author too, the gist and the comment linking it alike, and an Author with no
 token refuses the publish rather than lending it another's.
 **Refused rather than mixed.** Repointing a Repo is refused while a Conversation
@@ -153,7 +157,7 @@ foot, the way the Repo dropdown carries its two presses. Every Author of the
 cluster is a row of it and of every picker, wherever it was made, with no
 machine on it; two with one name and email are two rows until the human removes
 one. Add, edit and Remove are writes on the device pressed, a token verified
-there with that device's `gh`, and the others pull them. The onboarding wizard
+there through that Forge's own plugin, and the others pull them. The onboarding wizard
 asks for one. The first start moves a single `git_author` and `github_token`
 into the list as that one Author, and records every Repo as its, unregistered
 ones included, so no Repo is ever without one.
@@ -354,6 +358,10 @@ those three are said — and nowhere else: the state word already says where the
 work is. Offered on the picker
 only once its stage has landed, as an agent type is offered only once it can
 launch the real thing. See ADR-0020.
+**From the plugins roadmap on a Process is a Plugin**: its states, each running
+an **Activity**, its transitions from each **Outcome**, its roles, the directions
+it offers and its words all declared in the manifest, the five above bundled as
+Plugins of that shape and a sixth installed. See ADR-0030.
 _Avoid_: mode, kind, type, workflow, flow, template, Direction (that is how
 Develop's building is run, and is picked inside it)
 **Rank**:
@@ -1009,6 +1017,14 @@ it lands there is nothing there to read. So a Stage whose branch has written no
 backlog was part way through its planning, whatever stopped the session running
 it. Its landing is the plan commit and nothing else, and the session it carries
 on is often the one that put its breakdown to the human and idled on the Answers.
+**And a Memory Kill is the one ending that reading reads wrong** (ADR-0032):
+what takes a session over its ceiling is a build or a test suite run to find
+something out, so the kill lands before a line of the step is written and leaves
+nothing standing for the reading to find. So a kill named on the newest session's
+ending row reads *part way through* wherever there is a backlog to have been in
+the middle of, whatever the Worktree holds. Read as between steps it started the
+step over in a session never told about the ceiling, which ran the same thing and
+went the same way: the loop ADR-0032's own sentence is there to answer.
 A **follow-up**'s is how its session
 ended, a round being a conversation with nothing of it on the branch to read: a
 session taken away while it was running and one that fell over where it stood
@@ -1115,9 +1131,12 @@ that never holds it, which is a run never stopped for a window at all.
 (ADR-0032). A **Memory Kill** is carried on by the server itself rather than by
 a press, the kill being nobody's decision and the Conversation having nowhere
 else to go — and it is the one carry-on whose note says why the session before
-it ended, naming the ceiling it passed. That is ADR-0032's amendment to the
-rule above, and the only one: a session mid-turn in the thing that killed it is
-the one reader for whom being told nothing is worse than being told. See
+it ended, naming the ceiling it passed. That is one of ADR-0032's two amendments
+to the rule above: a session mid-turn in the thing that killed it is the one
+reader for whom being told nothing is worse than being told. **The other is to
+what a run's cut-off is read off**, written up where that reading is above: a
+kill leaves nothing standing in the **Worktree**, so without it there is no
+carry-on for this note to be sent beside. See
 **Memory Kill** for what a third kill in a row does instead.
 _Avoid_: resumed session (that is ambiguous with Verkstead's **Resume**),
 rehydrate, replay, continuation
@@ -1296,8 +1315,10 @@ and packaging are untouched. Evaluation blocks nothing today and is Windows
 deciding for itself whether to harden into enforcing, so a machine in it can
 cross into the broken state with nobody told. One read of the machine's
 code-integrity policy, said in three places: the onboarding wizard's machine
-step, the settings page's Sandbox section, and — enforcing only — what primes a
-Windows session, so an agent is told rather than discovering the block by eye.
+step; that machine's tab of the **Devices** section, read there from any device
+of the cluster, which is where a box that hardened after onboarding is met; and
+— enforcing only — what primes a Windows session, so an agent is told rather
+than discovering the block by eye.
 Turning it off is the human's one-way decision in Windows Security.
 **And on Linux what a session may take is bounded as well as what it may
 reach**, which is the **Memory Ceiling**: the filesystem is the boundary of
@@ -1309,20 +1330,27 @@ _Avoid_: container, jail, isolation, environment
 The extra writable binds a Sandbox gets beyond that surface — a package
 registry's, a cache Verkstead does not provide — as one set every Sandbox gets.
 Configured in two places, the installation *and* the workbench:
-`--sandbox-bind DIR`, and the same grammar in the Sandbox binds part of the
-settings page's Sandbox section. A bind could once name a Repo — `--sandbox-bind NAME=DIR`, given only to
+`--sandbox-bind DIR`, and the same grammar in the **Sandbox binds** part of that
+device's tab of the **Devices** section. **Every device's to reach**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): the
+binds of any device are configured from any device, the tab's read and its save
+going to that machine's own settings endpoint over the **Relay**, so a path
+added on a phone lands in that machine's `config.yaml` at once — the storage
+unchanged, these being the same `config.yaml` keys they always were. A member
+the last dial could not reach is asked nothing at all: its tab says the device
+cannot be reached and offers no binds to edit.
+A bind could once name a Repo — `--sandbox-bind NAME=DIR`, given only to
 sessions working in the Repo registered under that name — and that grammar is
 gone: the flag refuses one, and an entry still in it in `config.yaml` reaches no
-session and draws no row.
-The two sets union, and each keeps its
+session and draws no row. The two sets union, and each keeps its
 own answer to a bind that is not there — the installation's refuses startup, the
 settings' is skipped for that session with a line in the log, because a phone is
 no place to be told a typo cost every session its start. Every one of them is a
 directory of somebody else's and a hole in the boundary. On a nix install the
 unit's own namespace is still the module's to widen: an entry outside it saves,
-is reported on the page as one the server cannot see, and does nothing until the
-installer widens the unit. The **Build Cache** is not one of these and is not
-configured here.
+is reported on that device's tab as one the server cannot see, and does nothing
+until the installer widens the unit. The **Build Cache** is not one of these and
+is not configured here.
 _Avoid_: sandbox settings, mounts, extra paths
 
 **Memory Ceiling**:
@@ -1346,10 +1374,16 @@ passes as the default and a **Keeper**'s generated flake may set for its
 cluster: what a session may take is a fact about the machine it is taken from,
 and one number would be wrong on every other device. Changed from a phone, it
 applies to the next session and leaves whatever is running alone.
-**Set in the settings page's Sandbox section**, as the third part of it beside
+**Set on that device's tab** of the **Devices** section
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)), under
 the build caches and the **Sandbox Configuration** binds — those two say what a
 session may reach and this says what it may take — and drawn there only on a
-device that has one. An absent key, an empty one and a figure nothing can read
+device that has one. From any device of the cluster, a member's figure read and
+written over the **Relay** against that machine's own `config.yaml`, and still
+the device's own figure rather than one the cluster shares. An unreachable
+member's tab offers no field: a ceiling is of no use to anybody until the
+machine it bounds is back.
+An absent key, an empty one and a figure nothing can read
 as a size are each the default rather than a refusal; the installation's own
 figure is the one half of the pair that refuses one it cannot read, a flag being
 said once by whoever set the machine up.
@@ -1362,7 +1396,7 @@ Conversation's run ended, so there is no **Notice**, no carry-on and nothing
 counted against the brake.
 **Linux alone.** A Mac's seatbelt and a Windows local account bound what a
 session reaches and not what it takes, so a session on either has no ceiling and
-is never a **Memory Kill**.
+is never a **Memory Kill** — and a tab of either draws no field for one.
 _Avoid_: quota, cap, OOM, out of memory, throttle; *limit* (that is the
 scheduler's word for how many run at once); and *memory* on its own, which is an
 **Agent Profile**'s switch and a **Memory sync**'s subject rather than this
@@ -1380,9 +1414,12 @@ than the ending itself.
 the harness's own resume takes that session up the way a **Carried
 Conversation** is taken up anywhere else, and nothing reaches a phone, there
 being nothing anybody is being asked. **And this carried session is told why**,
-which is the one place ADR-0032 amends
+which is one of the two places ADR-0032 amends
 [ADR-0030](docs/adr/0030-a-cut-off-session-is-carried-on.md): one sentence
 naming the ceiling it passed, beside the sentence a carry-on already sends.
+**The other is that a kill reads as part way through wherever there is a
+backlog**, a kill leaving nothing standing in the **Worktree** for the ordinary
+reading to find — see **Carried Conversation**, which is where both are set out.
 Every other carry-on is told nothing about why it stopped, and this one is told
 because what it is mid-turn in is the thing that killed it — told, it narrows
 the work or says it cannot be done here; not told, it runs the same thing again,
@@ -1585,11 +1622,11 @@ What a language *is* to Verkstead: **data**, in one grammar, saying a label for
 the settings page, the manifests that detect it in a Repo, the variables a
 session is given, and the **capabilities** it names. Seven ship — Rust and
 C/C++, which compile, the four **package stores**, Go, Node, Python and
-.NET, and the JVM, whose one entry is Maven and Gradle — and there is nothing special about any of them: the built-ins are a YAML file embedded in the
-binary, written the way an installer writes one, so they are the grammar's own
-worked examples rather than a second shape nobody ever sees. **One entry per
+.NET, and the JVM, whose one entry is Maven and Gradle — and there is nothing special about any of them: the built-ins are the `language` entries of six
+built-in **Plugins**, written the way an installer writes one, so they are the
+grammar's own worked examples rather than a second shape nobody ever sees. **One entry per
 ecosystem rather than per tool**, which is what makes Node six tools, Python
-four and the JVM two: what one box on the settings page turns off is every tool that installs
+four and the JVM two: what one plugin's tick turns off is every tool that installs
 from one registry.
 **Data rather than behaviour.** A descriptor cannot say a command to run: a
 settings file that started programs would be one whose sandbox somebody then
@@ -1609,11 +1646,12 @@ in `config.yaml` is that same grammar again, and each entry goes into the
 built-in of its name one key at a time — so changing one variable still gets
 every later fix to the rest, and a variable set to `null` is taken **out**. An
 entry naming a language Verkstead has never heard of is a descriptor in its own
-right: on by default, with its variables in the next session and its box on the
-settings page, and no release needed to put it there. **The file only**, there
-being no descriptor editor: `enabled` and `size` are keys of the same entry and
-the only two the settings page ever writes, which is what lets one save write
-the whole of `config.yaml` without taking an installer's own keys away. Absent
+right: on by default, with its variables in the next session and a row of its
+own on the Plugins page, and no release needed to put it there. **The file
+only**, there being no descriptor editor: `enabled` and `size` are keys of the
+same entry, read once into a Language plugin's record, and the settings page
+writes no key of any entry, so a save of it never takes an installer's own
+keys away. Absent
 `enabled` is on and absent `size` is 10G — 30G for Rust, whose sccache has
 always been started at that — so a language nobody has said anything about is
 one that works and one whose stores are held to something. `rust_build_cache`, where Rust's two used to
@@ -1657,13 +1695,24 @@ working build cache to one mistyped variable is the worse experience for not
 having checked. What was written stays written, exactly as it was typed,
 because a save from the settings page writes the whole file and an entry
 nothing could read is still text somebody is about to fix — and while it is
-there the **Build caches** part of the Sandbox pane draws that language's box off with the
-reason under it, naming the variable where a variable is what was
-refused and saying to take that name out of the entry — the list the sandbox
-sets itself grows, so a name written by hand to get a value the sandbox now says
-is the ordinary way an entry stops loading — and saying which of the two became
-of it.
-_Avoid_: language plugin, language definition, toolchain, language config
+there that language's plugin's row carries the reason as its trouble, naming
+the variable where a variable is what was refused and saying to take that name
+out of the entry — the list the sandbox sets itself grows, so a name written by
+hand to get a value the sandbox now says is the ordinary way an entry stops
+loading — and saying which of the two became of it.
+**A descriptor is a Language Plugin's**: the `language` entry of its
+`provides:` list, in the grammar above (`docs/plugins.md`'s *Language*), the
+seven shipping as six built-in Plugins with Rust and C/C++ sharing one for
+their Compile Server, and an installer's `languages:` entry merging over the
+language of its name. A plugin's entry is refused by field where an
+installer's falls back, and cannot hold `enabled` or `size`, which are the
+installation's. A Language plugin's tick on the Plugins page is its
+languages' switch, cluster-wide, in place of a Build caches box, and its
+declared `size` setting, drawn in its pane, their size — an installer's own
+language's included, drawn as a plugin of its own from `config.yaml`, under a
+uuid derived from its name, on every device whose file has the entry. See
+ADR-0030.
+_Avoid_: language definition, toolchain, language config
 
 **Build Cache**:
 One directory of Verkstead's own that every Sandbox gets writable, so what a
@@ -1692,10 +1741,10 @@ and `%LOCALAPPDATA%\Verkstead\Cache` on Windows, the local rather than the
 roaming application data because a compiled crate follows nobody between
 machines. The packaged unit says `/var/cache/verkstead`); which languages a
 Sandbox gets at all, and how big each one's stores may grow, is the human's, in
-the workbench settings — a row per descriptor under **Build caches**: its
-box, and on every one that has a store of its own a link saying what the store
-holds against its size, which opens the size, a Clear and the rest (C/C++'s
-link saying instead that its objects are Rust's sccache's). It is kept under those sizes
+the workbench settings — each language's Language plugin, cluster-wide: its
+tick on the Plugins page, and in its pane the size and, for every language
+with a store of its own, what the store holds against it, its directories and
+a Clear (C/C++'s saying instead that its objects are Rust's sccache's). It is kept under those sizes
 by sccache for the compiled half and by the **Sweep** for the rest. The one control
 there that only ever *closes* a hole — the **Sandbox
 Configuration** beside it opens them, and does so only for what somebody typed.
@@ -2152,16 +2201,14 @@ _Avoid_: password, login, token, API key, session
 **Remote Access**:
 The settings section that puts this workbench in front of a phone: what this
 machine's Tailscale is doing, the checkbox that puts the tailnet name in front
-of the port Verkstead is listening on, the **Workbench Key** handed over as
-something a camera can read, and the **Devices** this workbench is one of. A
-card and a pane like every other section, and
+of the port Verkstead is listening on, and the **Workbench Key** handed over as
+something a camera can read. A card and a pane like every other section, and
 the answer to what used to be a `tailscale serve --bg 8422` somebody ran in a
 terminal. **The pane is the controls and nothing around them**: the box with the
-one line that is its own, the code, the link with its copy beside it,
-**Reset key** with the one line that is its own, and the Devices list. Which of
-the four states the machine is in is the card's line, with how many devices are
-linked after it; the pane says what the machine said only where
-somebody has something to do about it.
+one line that is its own, the code, the link with its copy beside it, and
+**Reset key** with the one line that is its own. Which of the four states the
+machine is in is the card's line, and nothing else is; the pane says what the
+machine said only where somebody has something to do about it.
 **Everything on it is read off the machine rather than configured**: two
 commands at the moment the pane opens, so a tailnet joined in a terminal and a
 serve set up by hand read here exactly as ones set up from this page would, and
@@ -2309,39 +2356,88 @@ version, which is itself the sign that it wants updating.
 _Avoid_: device info, device metadata, machine details, the device's profile
 
 **Devices**:
-The list of every **Device** this workbench is one of, and the third section of
-the **Remote Access** pane. One row each: the OS icon, the name, the
-release it runs — in a colour of its own where that differs from this
-device's, and with a tag where a newer release exists — and the addresses
-under them — with *this device* on this
-machine's own row, where another's carries an Unlink; and **Update** on any
-row whose install can update itself
+Every **Device** this workbench is one of, as a settings section of its own: a
+card in the middle pane and a pane whose body is a strip of tabs, one apiece.
+This device's tab first, then the devices linked to it by name, each labelled
+with the hostname and the mark for its OS — the mark being what tells a Windows
+machine from the WSL on it — and under the strip the whole reading of the one
+showing: that mark again, the name, the release it runs — in a colour of its
+own where that differs from this device's, and tagged *update available* where
+a newer one exists — and the addresses under them, with *this device* beside the
+name on this machine's own tab, where every member's carries an **Unlink**; and
+**Update** on any tab whose install can update itself
 ([ADR-0027](docs/adr/0027-cluster-updates.md)).
 **What this device was installed as is read off its own executable at
 startup** — the AppImage's mount, a Mac bundle, the Windows install directory,
 the nix store, a checkout's `target/`, or anything else — and the desktop app's
-three artifacts are the kinds that update themselves. On this device's own row the
-other three draw a line saying how to update it by hand instead, with nothing
+three artifacts are the kinds that update themselves. On this device's own tab
+the other three draw a line saying how to update it by hand instead, with nothing
 to press: nothing is ever attempted on them.
-**A section of that pane rather than a settings section of its own**, because
-linking is how this machine is reached as much as the serve and the key are.
-There is no word of its own in the settings' openings, no card and no route: the
-pane grows a section and a reading. A section of its own was considered — the
-pane is long already and this list brings an Add, a Discovered list and a
-pending row with it — and was not taken.
-**It reads off the machine rather than out of the settings**, as the two
-sections beside it do and for their reason: nothing about a device is
-configured, so what it draws is the **Device Reading** answered fresh — the same
-answer a stranger reads off the **Peer Listener**, told to the browser instead,
-that listener presenting a certificate no browser has a reason to trust.
+**A settings section of its own**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): a
+`devices` word in the settings' openings, a card third in the middle pane, and
+a route that deep-links a tab the way a Profile's does. The list grew inside
+the **Remote Access** pane, linking being how this machine is reached as much
+as the serve and the key are; what unmade that is the list itself — it took on
+the **Discovered** rows, the pending joins and a per-device Update, and each
+device's whole configuration is coming to the tabs — which is more than a
+section of somebody else's pane carries.
+**One shape always.** The strip is drawn where nothing is linked at all — one
+tab and the ghost **+** — because linking is reached from here on a device that
+has never linked, and a flat list that grew tabs at the second device would be
+two shapes for one thing. An **Annex** draws a tab like any member, wearing the
+mark saying whose it is and offering no Unlink
+([ADR-0024](docs/adr/0024-the-annex.md)), and a member the last dial could not
+reach keeps its tab, dimmed and reading
+*unreachable*: a machine with its lid shut is still one of this cluster, and the
+Unlink is most of what the press is for.
+**A pending join is a tab of its own** holding the waiting card, with this
+device's own fingerprint on it to compare by eye with the modal on the other
+machine. That comparison is made while walking over there, so a row the **+**
+card took away with it would have gone at exactly the moment it was wanted.
+Nothing has been agreed while such a tab stands, so it is no member and counts
+for nothing on the card.
+**And linking is behind the ghost + at the end of the strip**, which is not a
+device and so is not a tab somebody can be on. A press opens the app's one
+**Modal**, holding both halves of it — the **Discovered** list with an **Add**
+on each row, and the box for an address a browse cannot reach — and nothing
+draws either of them anywhere else. The browse goes up and down with the card:
+nothing is asked of the server while nobody is looking.
+**The reading itself is read off the machine rather than out of the settings**,
+as the **Remote Access** readings do and for their reason: nothing of a device's
+identity is configured, so what it draws is the **Device Reading** answered
+fresh — the same answer a stranger reads off the **Peer Listener**, told to the
+browser instead, that listener presenting a certificate no browser has a reason
+to trust.
 **It is drawn whatever Tailscale is doing.** A machine that has never heard of
-a tailnet has an identity all the same, and a list that vanished on one would be
-a cluster feature that appeared to need Tailscale.
-**And the card above it says how many devices are linked** — *other* devices,
-this one being the row the list already holds — after whichever of its sentences
-the machine's Tailscale earned. **Counted off the rows themselves** rather than
-answered beside them: there is one membership, and a number that could disagree
-with the list would be two answers about it.
+a tailnet has an identity all the same, and a section that vanished on one would
+be a cluster feature that appeared to need Tailscale.
+**And the card says how many devices are linked** — *other* devices, this one
+being the tab the strip already holds, and nought said as a sentence rather than
+as a silence — with *update available* after it where any device of the cluster
+is behind the latest stable release, that being the one thing here somebody
+would want told without opening the pane, and *this device's* own warnings after
+that — *Smart App Control enforcing*, *No sccache*, *1 bind unseen* — which the
+Sandbox card said while there was one, a warning only an open tab shows being a
+warning nobody opens a tab to find. This device's alone: a member's are on that
+member's tab, a card that said them being a middle pane that asked every device
+of the cluster each time it was drawn. **Counted off the members the reading
+holds** rather than answered beside them: there is one membership, and a number
+that could disagree with the strip would be two answers about it.
+**And a tab holds that device's whole configuration under the reading**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)):
+whether its Smart App Control is enforcing and whether its server can see an
+sccache, its **Sandbox Configuration** binds, its **Memory Ceiling** and its
+at-once numbers, each drawn only where that device has one — a Linux box no
+app-control line, a Mac and a Windows box no ceiling. Everything in it is a fact
+about one machine, which is why there is no section anywhere else saying any of
+it. **Read and written from any device of the cluster**: a member's tab asks
+that member's own settings endpoint over the **Relay**, so a path added or a
+figure typed on a phone lands in that machine's `config.yaml` at once. A member
+the last dial could not reach is asked nothing — its tab draws the identity the
+membership last held and the line saying the device cannot be reached, and
+offers nothing to edit — and a member that refused the hop says so where the
+refusal arrived rather than being asked again.
 _Avoid_: linked devices pane, cluster list, machines, the device list (it is
 **Devices**, as **Repos** is)
 
@@ -2727,14 +2823,17 @@ Keeper takes its Annex out of the cluster with it.
 Keeper's start, terminated at its stop, never waited on — a workbench opens
 on the Keeper while the Annex is still coming up, and its rows read
 *unreachable* until it answers. It is reached through the **Annex Forward**,
-and it has no settings of its own: what is about the work rather than the
-machine — the at-once limit, Cleanup, the ignored comments, the conflict
-resolution and sharing on Done — is copied in from its Keeper at every boot.
-**Its Authors, the Instructions and the MCP servers are not copied**, nor
-anything of its `secrets.yaml`: it holds none of its own, and the Keeper's
-reach it as records, the way they reach any member, the tokens and the header
-values fetched as any member fetches them — so with one Author, a Repo there
-is that one's.
+and what is copied in from its Keeper at every boot is the at-once numbers
+and nothing else (ADR-0033): a Keeper and its Annex are two installs on one
+machine's hardware, so how much of it Verkstead helps itself to is one answer
+rather than two.
+**Its Authors, the Instructions, the MCP servers and the work settings are not
+copied**, nor anything of its `secrets.yaml`: it holds none of its own, and the
+Keeper's reach it as records, the way they reach any member — Cleanup, the
+ignored comments, the conflict resolution, sharing on Done and the side-by-side
+switch among them, each the cluster's rather than either machine's — the tokens
+and the header values fetched as any member fetches them, so with one Author, a
+Repo there is that one's.
 **And it never enters Onboarding Mode**: a kept Annex is told so in its
 config and skips the verdict, its objective being met by its Keeper's
 Profiles, which arrive as records it runs from a copy of.
@@ -2753,11 +2852,11 @@ container
 **Keeper**:
 The **Device** an **Annex** belongs to: the one that made it, boots and
 terminates it, links it by the **Keeper's Join**, forwards for it, copies its
-settings in, and re-pins it to its own release at every start. A device with
-no Annex is nobody's Keeper, and an Annex has exactly one. The relation
-travels with the roster — on the exchange and on every announcement — so every
-device draws it, and it is read off the record rather than off which machine
-the two share.
+own at-once numbers in, and re-pins it to its own release at every start. A
+device with no Annex is nobody's Keeper, and an Annex has exactly one. The
+relation travels with the roster — on the exchange and on every announcement —
+so every device draws it, and it is read off the record rather than off which
+machine the two share.
 _Avoid_: host (a word CONTEXT.md avoids for a device, two installs sharing one
 machine being the whole point here), parent, owner
 
@@ -2786,8 +2885,9 @@ a third device records it at an address it can reach. An Annex is never
 advertised over mDNS and never discovered: its address is its Keeper's.
 **The Annex listens on ports of its own** — peer 8425, workbench 8426 — so
 that WSL's mirrored networking, where it shares the Keeper's loopback, cannot
-collide them with the Keeper's; the forward points at the loopback there and
-at the Annex's NAT address otherwise.
+collide them with the Keeper's; the forward points at the loopback there, at
+the loopback WSL forwards to the Keeper under NAT, and at the Annex's NAT
+address only where that forwarding is turned off.
 **The Keeper and its Annex dial each other directly**, never at what they
 advertise of each other: the Keeper at the address the forward points at, the
 Annex at the address its `kept_by` names — so a laptop changing networks or
@@ -2894,9 +2994,13 @@ device of it ([ADR-0028](docs/adr/0028-records-are-the-clusters.md)): a
 **deletion stamp**, set where it has been removed; and the Device Id that wrote
 it last — with the kind's own fields beside them. One facility with kinds on
 it, rather than a copy of the pattern per table: **Authors** first, then the
-**Agent Profiles** and their bindings, the **Instructions** text and the
-declared MCP servers. Kept in the database, never in `config.yaml`, which holds
-what Verkstead is told rather than what it finds.
+**Agent Profiles** and their bindings, the **Instructions** text, the declared
+MCP servers, and the work settings — how a conflict is resolved, whether
+Done shares the record to the pull request, the comments a review never
+addresses, what becomes of an archived Conversation and whether a roadmap's
+Stages run side by side, one kind with a record apiece under a fixed uuid
+(ADR-0033). Kept in the database, never in `config.yaml`, which holds what
+Verkstead is told rather than what it finds.
 **Two rules, each one function.** *The merge*: per record the newest
 `updated_at` wins, the writer's Device Id breaking a tie, and a removal is final
 — a record carrying a deletion stamp is never overwritten by an edit, and a
@@ -2905,6 +3009,10 @@ the later of this device's now and one past the stamp it holds for the record,
 so a device whose clock runs behind never has its own edit reverted by the next
 pull. Removed records are kept, never pruned: the deletion stamp is what tells a
 device that was off when the removal happened that its edit stays removed.
+**The installed Plugins are the one exception**
+([ADR-0030](docs/adr/0030-plugins.md)): a plugin's uuid is its author's, so
+installing a removed one again makes its record again, and the merge for that
+kind keeps the newest write, a removal included.
 _Avoid_: mirror (the home-device model this replaces), synced row, tombstone
 (which is a Conversation that moved away; this is a deletion stamp)
 
@@ -3137,9 +3245,9 @@ wizard is the page), setup mode, install wizard, onboarding flow, skip
 
 **Components**:
 A settings card, and the pane behind it, for what Verkstead installs onto
-this machine after the wizard has done its one pass — the place a harness
-added later will live, and today the one row that is there: the **Annex**,
-reading *Linux development (WSL)* on a Windows machine (ADR-0024). The row
+this machine after the wizard has done its one pass, and today the one row
+that is there: the **Annex**, reading *Linux development (WSL)* on a Windows
+machine (ADR-0024). The row
 carries its status — running or stopped, the release it runs, the disk it
 takes — **Install** where there is none, which is the wizard's own install run
 started from here, and **Update**, which moves both nixpkgs inputs — NixOS-WSL
@@ -3241,8 +3349,103 @@ rather than whatever the machine or the account happens to keep. That path is
 they were installed in where it cannot, which is the whole of the difference: a
 session is put inside a Skill by the prompt it is started on, which names it
 above the Brief, and what a prompt names is where the file really is. What the
-account keeps under its own skills is not reachable at all.
+account keeps under its own skills is not reachable at all. **Grouped in Skill
+Packs**, and named `<pack>/<skill>` everywhere one is named: Verkstead's own are
+the pack `verkstead`, so a session is sent to
+`/verkstead/skills/verkstead/grilling/SKILL.md` — see **Skill Pack**, and
+ADR-0030.
 _Avoid_: prompt, instructions, plugin, workflow file
+
+**Plugin**:
+One directory with a `plugin.yaml` at its root, which is how Verkstead is
+extended and, from the plugins roadmap on, how it is made: a harness, a
+Process, a Forge, a Language, an Activity and a pack of Skills are each one,
+the ones Verkstead ships are Plugins of the same shape bundled inside the
+binary, and a human installs their own from a git URL or a local directory.
+Declarative first — the manifest says who it is, by a **uuid** that is its
+identity, a display name, an author and a semantic version, the **dependencies**
+it needs by uuid and version specifier, what it **provides**, a list each of one
+**Category**, the **capabilities** it asks for and the settings fields it
+wants drawn — and a **wasm component** where a piece is code, run by
+wasmtime over a WIT interface whose version the manifest names. Always *wasm
+component*, never a bare *component*: **Components** is the settings card for
+what Verkstead installs onto a machine, a different thing on the same page. Installed into
+`plugins/` under the Data Directory, tracked as a Replicated record so the
+cluster has it, enabled or disabled by its checkbox on the **Plugins** page,
+and listed there with its trouble where it failed to load or a dependency is
+missing, disabled or outdated, which stops nothing else. Its code runs on the host beside the server, with what the human
+granted at **Install** and nothing more, and never inside a Sandbox. See
+ADR-0030.
+_Avoid_: extension, module, add-on, integration, package, mod
+
+**Category**:
+Which of the six kinds of thing a Plugin provides an entry is: **Agent**, a
+harness; **Process**; **Forge**; **Language**, a Descriptor; **Activity**;
+**Skills**, a Skill Pack. One Plugin may provide several, across several
+Categories, and is listed once. The viewer draws every Category from the data
+its manifest declares and a Plugin ships no viewer code.
+_Avoid_: kind, type, plugin type, slot
+
+**Activity**:
+What a Process's state runs: a wasm component the server drives, started with
+the Conversation's facts and its Timeline, handed events, lent sessions — one
+launched under a named Skill and role, waited on for its Done signal — the
+Forge, Question Sets of Verkstead's own, Timeline notices, the Worktree's git
+facts and the Repo's committed files, a task placed by platform, a roadmap's
+chain to join, and the capabilities its manifest asked for — starting a
+**Conversation** among them — and ending in one of the **Outcomes** its
+manifest declares. Stateless across a restart: started again with the same
+facts, it works out where it was from them and from the files in the Repo,
+which stay the truth. Six are Verkstead's — the interview, one session,
+follow-up rounds, the wrap-up with its declared watchers, the backlog runner
+and the stage runner, each a component of the built-in Activities plugin — and
+a Plugin may bring one of its own.
+_Avoid_: step, stage, phase, task, runner, driver, handler
+
+**Outcome**:
+How an Activity ends, by one of the names its manifest declares; what a
+Process's transitions map to a state, every one of them, or the Process is
+refused by `verkstead plugin check` and by the loader alike.
+_Avoid_: result, exit code, event, transition, status
+
+**Forge**:
+Where a Repo's pull requests live, as a Plugin says it: the hosts it covers
+and the ones the human adds for a self-hosted instance, the **noun** it uses —
+pull request, merge request — which the viewer says wherever a Repo on it is
+drawn, the credential helper's username for git inside the Sandbox, the CLI
+tool and token variable to lend a session, and the **capabilities** it has —
+checks, review, publish, stacks, create — a wrap-up watcher over an absent one
+being settled at once. A Repo is on the Forge whose hosts its remote names,
+and on none where none match, which is a Repo with no wrap-up. An Author holds
+one token per Forge. GitHub is the one Verkstead ships, a wasm component over
+HTTP since `gh` left the server; GitLab is the demonstration written against it.
+_Avoid_: git host, provider, remote, backend, SCM, platform
+
+**Pull request**:
+What a Forge holds a branch's work in for review and merging: the documents'
+word for it, whatever the Forge calls it. **The screen says what the Forge
+says** — the noun the Repo's Forge declares, *merge request* on one that calls
+it that, with its article and plural — on the pinned card, the pane, the
+Target field's placeholder, the Share row, Steer's notes and the push
+notification; a Repo on GitHub reads *pull request*, and a Repo on no Forge
+has none and says *No forge*.
+**A session opens one with `verkstead pull-request open`**, which asks the
+Repo's Forge as the Repo's Author for a draft, records it on the Conversation
+and prints where it is: no Skill names a Forge's own tool to open one, so a
+Skill reads the same on every Forge. Refused where the branch is not pushed,
+where the Author holds no token for that Forge, or where the Repo is on none.
+_Avoid_: PR, merge request (in the documents)
+
+**Skill Pack**:
+A directory of Skills a Plugin provides, named `<pack>/<skill>` and mounted
+read-only at `/verkstead/skills/<pack>/<skill>/` in every session that has it;
+Verkstead's thirteen are one pack named `verkstead`. A Process or an Activity
+names the Skill it runs by that path, and a pack is **attachable** to a
+Conversation from the Attach menu the way an MCP server is, its Skills
+mounted and listed in the prompt beside the servers — said, as ADR-0021 has a
+server said, rather than found; what an account keeps under its own skills is
+still not reachable at all.
+_Avoid_: skill set, skill library, skills folder, plugin skills
 
 **Brief**:
 The editable markdown document a round of a Conversation starts from, and the
@@ -3671,7 +3874,7 @@ back.
 where to send somebody now, and whatever was already sent goes on standing where
 it was.
 This is Verkstead's own write to GitHub rather than a session's, so it happens as
-the configured token and never as whatever login the host's `gh` has — a
+the configured token and never as a login the machine happens to hold — a
 Verkstead with no token configured refuses instead of falling back.
 _Avoid_: upload, hosting, sharing (the Share is the file; publishing is what is
 done with it), gist link (the gist is where it went, not what it is)
@@ -3766,8 +3969,12 @@ request, where the alternative is a session spun up to address it each time.
 **A skipped comment is written down as addressed**, which is what makes deleting
 a rule change what happens next rather than what happened — months of a bot's
 nagging would otherwise all come back as sessions on the poll after the rule
-went. And the rules are read off the file every poll, so one written on a phone
-takes effect on the next one.
+went. **The whole list is one Replicated record for the cluster**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)), the
+newest write winning whole: a rule written on one device is a rule every
+device's Wrapping skips by, and the `ignored_comments:` key a file from before
+held was taken up once and dropped. Read afresh every poll, so one written on a
+phone takes effect on the next one.
 **About agent work and nothing else.** A skipped comment still appears wherever
 the workbench lists what is on a pull request: a comment nobody is being sent to
 answer is still one the human wrote a rule about, and hiding it would leave them
@@ -4239,21 +4446,23 @@ tooltip and hint (the card holds markdown, not a line), caption
 **Agent Profile**:
 A coding-agent account Verkstead can run a session under: an agent type, the
 account itself, the models that account can run, and a name where there is
-anything for one to tell apart. **The account's shape is its type's**, rather
-than one shape every Profile is assumed to have — Claude Code's is the directory
-and config file pair at `~/.claude` / `~/.claude.json`, and every backend after
-it keeps its whole account under one relocatable home — Codex's at `~/.codex`,
-Grok Build's at `~/.grok`, the Antigravity CLI's at `~/.gemini`, found where it
-holds `antigravity-cli/`, and OpenCode's at neither, opencode keeping no
+anything for one to tell apart. **The agent type is a harness's id** — a
+built-in's word, `claude`, or a plugin's uuid — and **the account is the
+labelled paths that harness declares**, rather than one shape every Profile is
+assumed to have: Claude Code's is two declared paths, the directory and config
+file pair at `~/.claude` / `~/.claude.json`, and every built-in after it keeps
+its whole account under one declared home — Codex's at `~/.codex`, Grok Build's
+at `~/.grok`, the Antigravity CLI's at `~/.gemini`, found where it holds
+`antigravity-cli/`, and OpenCode's at neither, opencode keeping no
 dot-directory of its own: its home is the directory its XDG config and data
-directories sit inside. Whichever it is, a session is given a **Built Root**
-made out of that one account and no other, never the account whole, which is
-what keeps accounts separate. A type is offered
-to the human only once it can launch the real thing: one that cannot would be a
-lie in a picker, so the form offers Claude, Codex, Grok Build, OpenCode and the
-Antigravity CLI, and
-a Profile of a type whose stage has not landed is one saved over the API until
-it does. Picking a type on the form asks for that type's own account paths.
+directories sit inside. A plugin harness declares its own (ADR-0030, *Agent*).
+Whichever it is, a session is given a **Built Root** made out of that one
+account and no other, never the account whole, which is what keeps accounts
+separate. A harness is offered to the human only once this Verkstead can launch
+it: the form offers the harnesses the server lists, and picking one asks for the
+paths it declares, a field apiece, labelled as it labels them. A Profile naming
+a harness this Verkstead has not got — a plugin installed on the device that
+saved it — is read like any other, drawn **broken**, and offered on no picker.
 **A Claude account nobody has run yet is made by its save** — the directory,
 and the config file as an empty object, each where the directory it goes in is
 already there — because the login that would make them is made under a Profile,
@@ -4815,11 +5024,21 @@ work, the wrap-up's review — of which a Conversation fixes the ones its
 **Process** uses before the work starts: all three for Develop, the second and
 third for Review and Tinker, the second alone for Investigate and Fix Merge
 Issues. They are roles rather than kinds of Pairing: the same Profile, even the
-same model, may fill all three. The first line between them is planning
-against building: the grilling session's tail — writing the handoff, the backlog
-or the roadmap — is the Grilling Pairing's, and the Implementation Pairing
-drives what builds. Distinct accounts are why an inline implementation is a
-fresh session rather than the grilling session carrying on.
+same model, may fill all three.
+
+**Which roles there are is the Process's** (2026-11-22): each declares them in
+its manifest by name and label, marks the one that **builds**, and says which
+of them offer the row that runs no session — see
+[ADR-0030](docs/adr/0030-plugins.md), *Process*. These three are what the five
+Verkstead ships declare, and nothing but a plugin's Process names anything else;
+a role is a word from the store up, so a name nobody has used before is a role
+with a Pairing memory of its own the first time something is picked for it.
+
+The first line between the three roles is planning against building: the
+grilling session's tail — writing the handoff, the backlog or the roadmap — is
+the Grilling Pairing's, and the Implementation Pairing drives what builds.
+Distinct accounts are why an inline implementation is a fresh session rather
+than the grilling session carrying on.
 
 The second line is reviewing against fixing. The Review Pairing reaches exactly
 one kind of session — the wrap-up's review, including the fresh one that runs
@@ -4858,10 +5077,10 @@ Process the Conversation starts on.
 
 **No review** settles the wrap-up's review the moment it looks, with no
 session and nothing on the Timeline, and everything else runs exactly as it
-always does: the checks with their two fix attempts apiece, what is said on the
-pull request answered in batches, Done once the suites are green. With no review
-there is nothing to split findings out of, so the one path back down the ladder
-never opens from a wrap-up like this.
+always does: the checks fixed until two fix sessions in a row push nothing, what
+is said on the pull request answered in batches, Done once the suites are green.
+With no review there is nothing to split findings out of, so the one path back
+down the ladder never opens from a wrap-up like this.
 
 Every one the Process uses is **fixed when the work starts**, alongside the
 branch, the base commit and the Brief — grilling for a Develop Conversation, and
@@ -4970,9 +5189,14 @@ for it, carried as a block on a Question Set. What can end a grilling rather
 than continue it — no button anywhere ends one. Ordinary grilling Sets carry
 none, and at most one Proposal is ever in flight.
 
-A Set carrying a Proposal is drawn with the Direction chooser on it: all three
-Directions offered every time, the recommendation marked and never preselected,
-the rationale beside them, and the chooser itself saying what picking does.
+A Set carrying a Proposal is drawn with the Direction chooser on it: the
+Directions its interview offers — all three unless the Process declares fewer
+(Set 1765, Q27), stamped on the Proposal as `offers` by the server as the Set
+arrives — the recommendation marked and never preselected, the rationale beside
+them, and the chooser itself saying what picking does. One Direction offered is
+no chooser at all: a tick that accepts the Proposal with it. A recommendation,
+a pick or a Done signal over a Direction not offered is refused, naming the
+ones that are.
 Picking a Direction accepts the Proposal. **Every other way of answering sends
 it back**: an answer in the human's own words, questions left open, anything
 without a pick. That is how the human disagrees, and it is the whole way back.
@@ -5129,14 +5353,22 @@ is a tick on the Scheduling pane and is **off where nobody has said** (ADR-0031,
 **one Stage at a time**: the ready set is the same one — a Stage is ready when
 every Stage it stands on has settled — and the lowest-numbered ready Stage starts
 alone, so the roadmap's branches form one chain, every Stage is cut from the top
-of it, and every join rebase moves nothing. The limit beside the tick keeps its
-value and its meaning for when the tick goes back on, and nothing consults it
-while it is off: one is the way the roadmap is run rather than a limit somebody
-set. *Continue a roadmap* is clamped the same way, the press starting the one
+of it, and every join rebase moves nothing. **One tick for the whole cluster**,
+a **Replicated record** like the Git pane's three
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)):
+whether the work fans out at all is a decision about how the work is done rather
+than about any one machine's capacity, so it is ticked on whichever device is
+open and every device's next start reads the same answer. The limit — on each
+device's tab, rather than beside the tick, being that machine's own — keeps its
+value and its meaning for when the tick goes back on, drawn there disabled and
+consulted by nothing while it is off: one is the way the roadmap is run rather
+than a limit somebody set. *Continue a
+roadmap* is clamped the same way, the press starting the one
 lowest-numbered ready Stage. **What declares is untouched by it** — the roadmap
 file keeps the true dependency record, so ticking the box fans the same roadmap
 out again from its next start, a roadmap already in flight included, the tick
-being read afresh at every start like the limits beside it. A Stage held back
+being read afresh at every start like the two limits themselves. A Stage held
+back
 because another Stage of its roadmap is under way is told that on its Timeline,
 in those words rather than in a limit's: it is not waiting on a number anybody
 could raise.
@@ -5396,8 +5628,11 @@ separately), queue (that is the waiting, not the chain)
 Room for one of the Conversations Verkstead runs at once, whatever roadmap or
 Process it belongs to: the second limit in front of a start, beside the
 roadmap's own, and **four of them where nobody has said otherwise**. How many is
-a setting on the Settings page beside the roadmap's limit, and the pane that
-sets it says how many were taken as it was read. There for the machine rather
+asked on that device's tab of the **Devices** section, beside its **Memory
+Ceiling** and with the roadmap's limit — *how much of this machine does
+Verkstead help itself to* being the one question the two numbers answer — and
+the tab says how many of that machine's places were taken as it was drawn.
+There for the machine rather
 than for the human — a Stage may be a heavy build and a test run, and the
 hardware is shared by everything the server runs — and four beside the roadmap's
 three so that one roadmap cannot take the whole server by default.
@@ -5452,6 +5687,16 @@ being no settle left to read it off — says on its Timeline which Stages won't
 start by themselves now and that *Continue a roadmap* starts them: the waiting it
 said a moment ago is no longer true. See ADR-0021, *What
 starts, and how many*.
+**Each device's own figure, asked of that device over the Relay**
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)): the
+number on a member's tab is read out of that member's `config.yaml` and written
+back to it, so how many a laptop runs at once is set from a phone and is nothing
+to do with how many this machine runs. An **Annex**'s tab draws both numbers as
+its **Keeper**'s and lets nobody edit them there, with a line saying so: the
+pair are two devices on one machine's hardware, and the two numbers are the
+whole of what a Keeper writes into its Annex's `config.yaml` at every boot, so
+an edit made on that tab would be written over at the next one
+([ADR-0024](docs/adr/0024-the-annex.md), as ADR-0033 amends it).
 _Avoid_: slot, seat, quota, capacity, concurrency limit, the roadmap's place
 (that is the other limit, counted off the record rather than off what runs)
 
@@ -5598,7 +5843,7 @@ pull request itself — its draft flag, its description — is touched.
 
 **And a Fix Merge Issues walks the chain around it**, where the other Processes
 take the one pull request they were pointed at. The Repo's open pull requests
-are read through `gh` once and the **stack** assembled out of that answer, both
+are read off the Forge once and the **stack** assembled out of that answer, both
 ways from what was named — a base that is another open pull request's head, a
 head that is another's base — as far as the chain goes; a fork is no link, its
 head being in another repository, and neither is a branch two pull requests sit
@@ -5612,7 +5857,7 @@ neighbours are watched, and a press pointed straight at one of them meets the
 Conversation that took *it* up — refused where it is still at work, and closed
 where it has finished, exactly as a lone pull request's holder is. A lone pull
 request finds a chain of itself, and nothing is said about a stack there is
-none of — but a `gh` that would not answer the question is said, that and a
+none of — but a Forge that would not answer the question is said, that and a
 lone pull request leaving the same record otherwise and nothing walking a
 second time.
 
@@ -5844,16 +6089,22 @@ _Avoid_: retry, remedy, restart (that is the server's), continue, unblock
 **Steer**:
 The human saying where the work goes, from wherever it has got to: a row in the
 Conversation's own menu beside **Stop**, and a form over one question — where
-does this go? Targets are **Grilling**, **Implementing**, **Wrapping**,
-**Investigating**, **Follow-up** and **Done** — the states the work is done in,
-Investigating among them because a question about the work can arise in any
-state and it takes a brief the way Follow-up does; Draft and Closed are
-not among them, each having a way in of its own. **What state it was steered
-from is written down beside the Steer**, because one target reads it back:
-Investigating ends in the state it left rather than at Done — see
-**Investigating**. So is **what each checkout was already holding uncommitted**,
-for the same target and the same ending: what the investigation wrote comes out
-on the way back to work, and what the human had left half done stays.
+does this go? **The targets are the states the Conversation's Process marks as
+taking one** (2026-11-23), each with the kind of brief it takes, and beside them
+**Done**, which is Verkstead's own and a word no Process declares, and **Close**,
+which is on every form at all. The five Verkstead ships mark the states the work
+is done in — **Grilling**, **Implementing**, **Wrapping**, **Follow-up** and
+**Investigating**, the last of them among the targets because a question about
+the work can arise in any state and it takes a brief the way Follow-up does —
+and each marks only the states it has, so an Investigate's form is its
+Investigating alone and a Review's offers no Grilling. Draft and Closed are
+never targets, each having a way in of its own. **What state it was steered
+from is written down beside the Steer**, because a **detour** reads it back: a
+state marked as one ends in the state it left rather than at Done — see
+**Investigating**, which is the detour all five of them mark. So is **what each
+checkout was already holding uncommitted**, for every detour and the same
+ending: what its session wrote comes out on the way back to work, and what the
+human had left half done stays.
 Sources are every state there
 is — a Draft nothing has run in, a run in flight, work Verkstead has finished
 with — because a steer is the human stepping outside the pipeline's path rather
@@ -6144,7 +6395,7 @@ that one is waiting on is somebody resolving a conflict rather than GitHub
 finishing something.
 
 A condition of Wrapping rather than a state, exactly as *blocked on you* is a
-condition of an active state: the Lifecycle is untouched, and the only thing
+condition of an active state: the state word is untouched, and the only thing
 stored is the mark saying the line has been written. What it is drawn from is
 the wrap-up's own settle facts and the sessions register, read together every
 time they are asked.
@@ -6175,7 +6426,7 @@ settles. So two Stages finishing close together are let in one at a time, in the
 order their tasks finished, and the first one *joining* releases nobody.
 
 A condition of Implementing rather than a state, drawn exactly as *Waiting on
-checks* is drawn one state later: the Lifecycle is untouched, nothing is pushed
+checks* is drawn one state later: the state word is untouched, nothing is pushed
 to any device, and the run holds its registration across the whole wait, so a
 held Stage is one being driven rather than one standing still. The hold itself is
 stored nowhere — it is a task of the running server, so a restart is holding
@@ -6213,14 +6464,14 @@ check by name, with its own mark and a link to its run.
 
 Never guessed at. A pull request nothing has asked GitHub about has no rollup,
 and neither has one in a repository with no CI — *not known* is a third thing
-beside green and red, exactly as it is for the watcher meeting a `gh` that will
-not answer, and what a card with no rollup draws is no icon.
+beside green and red, exactly as it is for the watcher meeting a Forge that
+will not answer, and what a card with no rollup draws is no icon.
 _Avoid_: status, CI (the word here is checks), green as a state name, one check
 (the rollup is the whole suite)
 
 **Mergeable**:
 Whether GitHub can merge a pull request into its base as it stands, asked of the
-same `gh` call the **check rollup** comes back in and written down per pull
+same call the **check rollup** comes back in and written down per pull
 request. A branch its base has moved under conflicts without anybody having
 touched it, and nothing lands after that — so being mergeable is one of the
 things a wrap-up waits on before it reaches Done, one settlement per pull
@@ -6229,7 +6480,7 @@ request beside the checks and the comments.
 Three answers and each is its own thing: *mergeable* settles it, *conflicting*
 puts it back to waiting, and *unknown* — which is what GitHub says while it is
 still working the answer out — changes nothing at all and is written down
-nowhere, exactly as a `gh` that will not answer about the checks is. So what
+nowhere, exactly as a Forge that will not answer about the checks is. So what
 stands about a pull request is the last thing GitHub actually said about it.
 
 **A conflicting pull request has a session sent at it**, the way a failed check
@@ -6263,10 +6514,12 @@ one pull request per repository and is the paragraph above.
 **And the extension is asked for before anything is sent at a stack.** `gh
 stack` is a separate install and a session's `gh` runs under a home of
 Verkstead's own, so the host having it says nothing about what a session would
-find: it is asked by running it in the environment a session gets, and a
-Sandbox without it stops the run with a Notice naming the extension and the one
-command that installs it — before a go is spent, rather than after two sessions
-have failed at their first command. Nothing else about the wrap-up stops with
+find: it is asked by **looking for the directory it would be in** under that
+home — an extension of a command-line tool being a directory inside the tool's
+own data directory, and the server running no `gh` of its own to ask with — and
+a Sandbox without it stops the run with a Notice naming the extension and the
+one command that installs it, before a go is spent rather than after two
+sessions have failed at their first command. Nothing else about the wrap-up stops with
 it: the checks and the merge are read and written down on that same poll, so
 what the human comes back to says where the stack had got to.
 
@@ -6334,12 +6587,21 @@ having found a settings page. What it costs is said here rather than beside the
 choice — the page is a select of two words, and a paragraph under a control the
 human has already understood is one nobody reads twice.
 
-Said once for every Repo, in `config.yaml` beside the build cache — an absent
-key, an absent file and an unparseable one all mean merge — and that is the
-whole of the answer about any of them. A Repo could once be given one of its
-own, from its own settings pane; an override no settings page draws would be a
-Repo rebasing with nowhere to read why, so the file is where this is asked and
-the only place, and the **Git** section of the settings is where it is picked.
+Said once for every Repo of the whole cluster, as a **Replicated record** under
+ADR-0028's rules
+([ADR-0033](docs/adr/0033-a-setting-is-the-clusters-or-the-devices.md)) — an
+absent record meaning merge, as the absent key before it did — and that is the
+whole of the answer about any of them. A save on any device is what every
+device's next resolution obeys, so the **Git** section of the settings is where
+this is picked whichever device is open at it. A Repo could once be given one of
+its own, from its own settings pane; an override no settings page draws would be
+a Repo rebasing with nowhere to read why, so the record is where this is asked
+and the only place.
+**Out of `config.yaml`**, the way the **Instructions** text came out of it: the
+`conflict_resolution:` key a device from before held is taken up once and
+dropped from the file, stamped older than any edit so no device's old file beats
+a human's save, and a key written back in by hand afterwards is ignored, the log
+saying so.
 _Avoid_: merge strategy, conflict policy, force push setting
 
 **Rescue**:

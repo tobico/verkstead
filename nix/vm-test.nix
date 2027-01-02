@@ -1205,42 +1205,36 @@ testers.runNixOSTest {
         left out of a save is a section emptied, so every part of it the caller
         is not changing goes back exactly as it was read a moment before. A
         value nobody typed goes back empty rather than as the default it is
-        being shown as — which is what leaves the build cache's size the default
-        the sandbox probe reads further down — and the installation's own binds
-        are filtered out, being the unit's word rather than anything this file
-        holds. The Author goes back as read too: a `null` uuid, on a machine
-        with no Author yet, is the save that makes the first.
+        being shown as, and the installation's own binds are filtered out, being
+        the unit's word rather than anything this file holds. The languages are
+        not in it at all: a language's switch and size are its Language plugin's,
+        saved on the Plugins page, so this save leaves the build cache's size the
+        default the sandbox probe reads further down. The Author goes back as
+        read too: a `null` uuid, on a machine with no Author yet, is the save
+        that makes the first.
+
+        **The settings that hold for the whole cluster are the exception**
+        (ADR-0033): how a conflict is resolved, whether Done shares the record
+        to the pull request, the comments a review never addresses, what becomes
+        of an archived Conversation and whether a roadmap's stages run side by
+        side are each a **Replicated record** rather than a key of this file,
+        and they reach this endpoint as an *action* — so every one of them is
+        sent as `Keep` here, beside the Instructions text and the declared MCP
+        servers that already were. A read and a save are two moments, and a
+        value read here and handed straight back could land on top of a newer
+        one written on another device.
         """
         stood = settings()
 
-        def sized(language):
-            """A language's size as a save says it: what somebody typed, and the
-            empty string for the default being shown. Every language's, whether
-            the pane draws a field for it or not — a save that sent only the
-            sizes it drew would empty the rest."""
-            if language["size_configured"]:
-                return language["size"]
-
-            return ""
-
         sending = {
             "git_author": stood["git_author"],
-            "github_token": "Keep",
-            "languages": [
-                {
-                    "name": language["name"],
-                    "enabled": language["enabled"],
-                    "size": sized(language),
-                }
-                for language in stood["languages"]
-            ],
-            "cleanup": {
-                which: {
-                    "enabled": step["enabled"],
-                    "days": str(step["days"]) if step["days_configured"] else "",
-                }
-                for which, step in stood["cleanup"].items()
-            },
+            # A token is a Forge's now, so what says *touch none of them* is
+            # naming none rather than a word standing in for the one there was.
+            "tokens": [],
+            # And what becomes of an archived Conversation, left where it is:
+            # both steps are one record for the whole cluster, and this helper
+            # has nothing to say about them.
+            "cleanup": "Keep",
             "at_once": {
                 **{
                     which: str(stood["at_once"][which])
@@ -1248,13 +1242,16 @@ testers.runNixOSTest {
                     else ""
                     for which in ("roadmap_stages", "conversations")
                 },
-                # The tick those two stand under, where the read left it: a
-                # switch has two answers and no empty state, so a save that said
-                # nothing about it would untick it.
-                "stages_side_by_side": stood["at_once"]["stages_side_by_side"],
+                # The tick those two numbers stand under, left where it is: the
+                # numbers are this machine's and go back as they were read, the
+                # tick is the cluster's and is the Scheduling pane's alone to
+                # send.
+                "stages_side_by_side": "Keep",
             },
-            "conflict_resolution": stood["conflict_resolution"],
-            "share_on_done": stood["share_on_done"],
+            # And the two the Git pane speaks for, left where they are for the
+            # reason above.
+            "conflict_resolution": "Keep",
+            "share_on_done": "Keep",
             "sandbox_binds": [
                 f"{entry['repo']}={entry['path']}" if entry["repo"] else entry["path"]
                 for entry in stood["paths"]["binds"]
@@ -1307,9 +1304,10 @@ testers.runNixOSTest {
 
 
     def save_memory_ceiling(size):
-        """And the Memory Ceiling, written the way the Sandbox pane's field
-        writes it: the `config.yaml` key, read at every session spawn, so what a
-        save changes is the next session rather than the server.
+        """And the Memory Ceiling, written the way the field on that device's
+        tab in the Devices section writes it: the `config.yaml` key, read at
+        every session spawn, so what a save changes is the next session rather
+        than the server.
 
         Which is the whole reason the memory subtest can set one at all. The
         unit passes this device's default and a unit is restarted to change it;
@@ -1561,18 +1559,21 @@ testers.runNixOSTest {
         # Profile and picked again with it, and the two have to agree.
         model = "claude-opus-5"
 
-        # The account goes in the shape its own agent type keeps one, with the
-        # type beside it: a Claude Profile is the pair bound over `~/.claude`
-        # and `~/.claude.json`, where every other type this knows about is one
-        # home. Flat on the wire, which is what `ProfileAccount` is.
+        # The account goes as every harness's does, its paths under the keys
+        # the harness declares them by, with the type beside them: Claude's
+        # are the pair bound over `~/.claude` and `~/.claude.json`, where
+        # every other built-in declares one home. That is what
+        # `ProfileAccount` is.
         saved = post(
             "/api/ui/profiles",
             {
                 "name": "vm",
                 "account": {
                     "agent_type": "Claude",
-                    "claude_dir": "${account}/.claude",
-                    "config_file": "${account}/.claude.json",
+                    "paths": {
+                        "claude_dir": "${account}/.claude",
+                        "config_file": "${account}/.claude.json",
+                    },
                 },
                 "models": [model],
             },
@@ -1627,21 +1628,20 @@ testers.runNixOSTest {
             f"the file was answered {uploaded}"
         )
 
-        # The one role that can be picked away — the review — is chosen inside a
-        # wrapper naming the Pairing, because the absence of one there is the
-        # picker's own "no review" row rather than a choice nobody has made yet.
-        # The other two have no such row: something has to build the work, and
-        # every Develop Conversation is grilled.
-        pairing = {"profile_id": profile_id, "model": model}
-        for which, choice in [
-            ("grilling-pairing", pairing),
-            ("implementation-pairing", pairing),
-            ("review-pairing", {"pairing": pairing}),
-        ]:
+        # Each role is chosen on the one route, keyed by the role's own name,
+        # and every pick is made inside a wrapper naming the Pairing: the body
+        # is a RoleChoice, whose missing `pairing` is the picker's row that runs
+        # no session at all — the review's "no review" — rather than a choice
+        # nobody has made yet. Which roles there are is the Process's manifest's
+        # to say (ADR-0030, *Process*), and these three are Develop's.
+        pairing = {"pairing": {"profile_id": profile_id, "model": model}}
+        for role in ["grilling", "implementation", "review"]:
             chosen = post(
-                f"/api/ui/conversations/{conversation}/{which}", choice
+                f"/api/ui/conversations/{conversation}/pairings/{role}", pairing
             )
-            assert chosen == '"Chosen"', f"the {which} was answered {chosen}"
+            assert chosen == '"Chosen"', (
+                f"the {role} pairing was answered {chosen}"
+            )
 
         grilling = post(f"/api/ui/conversations/{conversation}/grill", {})
         assert grilling == '"Started"', f"grilling was answered {grilling}"
@@ -1793,8 +1793,8 @@ testers.runNixOSTest {
         )
         assert reported["sccache-size"] == "30G", (
             f"the default nobody has typed over — the one save this test makes "
-            f"sends the size back empty, which is what a value nobody chose "
-            f"means: {reported['sccache-size']!r}"
+            f"is the settings page's, which says nothing of a language's size: "
+            f"{reported['sccache-size']!r}"
         )
 
         # And the operations the hardening is what would forbid: a UTS namespace
@@ -2024,14 +2024,19 @@ testers.runNixOSTest {
             conversation = started["Started"]["id"]
 
             chosen = post(
-                f"/api/ui/conversations/{conversation}/implementation-pairing",
-                {"profile_id": profile_id, "model": model},
+                f"/api/ui/conversations/{conversation}/pairings/implementation",
+                {"pairing": {"profile_id": profile_id, "model": model}},
             )
             assert chosen == '"Chosen"', f"the Pairing was answered {chosen}"
 
             picked = post(
                 f"/api/ui/conversations/{conversation}/process",
-                {"process": "Investigate"},
+                {
+                    "process": {
+                        "plugin": "53f22a43-806b-4019-8798-c014fa9a0239",
+                        "id": "investigate",
+                    }
+                },
             )
             assert picked == '"Picked"', f"the Process was answered {picked}"
 

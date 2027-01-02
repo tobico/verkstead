@@ -28,8 +28,9 @@
 //! the harness one's neighbour because it is the same thing to go and put
 //! right in the same place — see [`tooOld`].
 
-import { AGENT_NAME, NEEDS_A_LOGIN, type AgentType } from "./agents";
+import type { AgentType } from "./agents";
 import type { Broken, ProfileEntry, ProfileTrouble } from "./api/types";
+import { harness, harnessName } from "./harnesses";
 
 /// What the onboarding probe says of a harness that is not on this machine.
 ///
@@ -47,7 +48,7 @@ export function harnessAbsent(agent: AgentType): string {
 /// two sentences for one fact — the only difference between them being which
 /// machine is being talked about, which is the argument.
 export function harnessAbsentOn(agent: AgentType, where: string): string {
-  return `${AGENT_NAME[agent]} isn't on ${where}.`;
+  return `${harnessName(agent)} isn't on ${where}.`;
 }
 
 /// And what the same probe says of a harness that is on this machine and is a
@@ -59,7 +60,7 @@ export function harnessAbsentOn(agent: AgentType, where: string): string {
 /// they have. Setup is where an install is updated, so setup is the second
 /// sentence.
 export function tooOld(agent: AgentType): string {
-  return `The ${AGENT_NAME[agent]} on this machine is an older release than Verkstead runs. Update it in setup.`;
+  return `The ${harnessName(agent)} on this machine is an older release than Verkstead runs. Update it in setup.`;
 }
 
 /// And what a machine that has stopped answering is called, which is the word
@@ -102,15 +103,19 @@ export function troubleReading(said: ProfileTrouble): string {
     case "HomeMissing":
       return "The home it kept its account under is gone.";
     case "NoBoundDevice":
-      return NEEDS_A_LOGIN[said.agent_type]
+      return (harness(said.agent_type)?.needs_a_login ?? true)
         ? "No device it's bound on with a login is reachable, so no session here can run under it."
         : "No device it's bound on is reachable, so no session here can run under it.";
+    case "HarnessUnknown":
+      return "Its harness isn't installed on this Verkstead.";
+    case "HarnessDisabled":
+      return "Its plugin is disabled. Tick it in Plugins to run sessions under this profile.";
     case "HarnessMissing":
       return harnessAbsent(said.agent_type);
     case "HarnessTooOld":
       return tooOld(said.agent_type);
     case "SignedOut":
-      return `Its ${AGENT_NAME[said.agent_type]} account is signed out. Log in to run a session under it.`;
+      return `Its ${harnessName(said.agent_type)} account is signed out. Log in to run a session under it.`;
   }
 }
 
@@ -129,6 +134,10 @@ export function brokenBriefly(broken: Broken): string {
       return "account gone";
     case "NoBoundDevice":
       return "no bound device reachable";
+    case "HarnessUnknown":
+      return "harness not installed";
+    case "HarnessDisabled":
+      return "plugin disabled";
     case "HarnessMissing":
       return "not on this machine";
     case "HarnessTooOld":

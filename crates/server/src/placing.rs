@@ -70,7 +70,6 @@
 //! by a Resume of it, so a stage moved home by hand stays home.
 
 use std::future::Future;
-use std::path::Path;
 
 use crate::AppState;
 use crate::platform::{self, Platform};
@@ -319,24 +318,16 @@ fn either(names: &[String]) -> String {
     }
 }
 
-/// Place task `number` of the backlog in `worktree` before it is launched.
-pub(crate) async fn task(
+/// Place task `number` of the backlog, written `label`, whose line wants
+/// `wants` — read off the line by whoever is launching it: the backlog runner's
+/// component, through the `activity` world's `place-task`.
+pub(crate) async fn wanting(
     state: &AppState,
     conversation_id: i64,
-    worktree: &Path,
     number: u32,
+    label: String,
+    wants: Platform,
 ) -> Placed {
-    let backlog = worktree.join(crate::tasks::BACKLOG);
-
-    let Some((label, wants)) = crate::tasks::entries(&backlog)
-        .into_iter()
-        .flatten()
-        .find(|entry| entry.number == number)
-        .and_then(|entry| Some((entry.label, entry.platform?)))
-    else {
-        return Placed::Here;
-    };
-
     place(state, conversation_id, Work::Task { number, label }, wants).await
 }
 
@@ -1060,7 +1051,19 @@ async fn not_awake(state: &AppState, conversation_id: i64, device: &str) -> Opti
 
     let config = state.settings.config();
 
-    match crate::preflight::of(Some(devices), &state.pool, &config, &conversation, device).await {
+    match crate::preflight::of(
+        Some(devices),
+        &state.pool,
+        &config,
+        &conversation,
+        &crate::processes::labels(state, &conversation.process),
+        crate::processes::of(state, &conversation.process)
+            .map(|loaded| loaded.process.name)
+            .as_deref(),
+        device,
+    )
+    .await
+    {
         Ok(reading) => (unclean(&reading) == Some(Unclean::Asleep)).then(|| Device {
             id: device.to_owned(),
             name: reading.device,
@@ -1245,7 +1248,18 @@ pub(crate) async fn woke(
     let mut answered = None;
 
     for device in waiting_on {
-        match crate::preflight::of(Some(devices), &state.pool, &config, &conversation, device).await
+        match crate::preflight::of(
+            Some(devices),
+            &state.pool,
+            &config,
+            &conversation,
+            &crate::processes::labels(state, &conversation.process),
+            crate::processes::of(state, &conversation.process)
+                .map(|loaded| loaded.process.name)
+                .as_deref(),
+            device,
+        )
+        .await
         {
             Ok(reading) if reading.lacks.is_empty() => {
                 answered = Some((device, reading.device));
@@ -1355,6 +1369,10 @@ async fn placing(
                 &state.pool,
                 config,
                 conversation,
+                &crate::processes::labels(state, &conversation.process),
+                crate::processes::of(state, &conversation.process)
+                    .map(|loaded| loaded.process.name)
+                    .as_deref(),
                 &member.device,
             )
             .await

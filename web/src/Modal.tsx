@@ -25,6 +25,14 @@
 //! ways out off, so the only ways out of that one are the two presses on it.
 //! See `Joining.tsx`, which is the whole of why the flag exists.
 //!
+//! **And except for the card the human walks away from.** A login prints an
+//! address to open in another window and waits for the code that page hands
+//! back, so the press that comes back to Verkstead to paste it lands on the
+//! backdrop — and closing on it would take the login down with it. `hold` is
+//! what turns that one way out off and leaves Escape alone, because a press
+//! there is an accident of where the card happens to be and Escape is somebody
+//! saying they are finished. See `LoggingIn.tsx`.
+//!
 //! Whether it is open is the caller's, though, rather than this component's: one
 //! modal is opened from several places — a button that adds, a row that rewrites
 //! — and which of them it was is the caller's to hold anyway. So it is told
@@ -62,7 +70,9 @@ type Sheet = {
   ///
   /// **Off for every modal a press opened**, which is all of them but one: the
   /// human opened it, the way back is the way out, and a card that would not
-  /// close is a card that has taken the page hostage.
+  /// close is a card that has taken the page hostage. One of those a press
+  /// opened holds its backdrop all the same, which is `hold` below rather than
+  /// this — one way out fewer being a long way from none.
   ///
   /// **On for the one nobody opened.** A join arrives from another machine
   /// while somebody is reading something else — see `Joining.tsx` — and there
@@ -71,6 +81,23 @@ type Sheet = {
   /// page left saying it had been asked, and the human finding out ten minutes
   /// later that the link they were setting up had quietly run out.
   insist?: boolean;
+  /// Whether a press on the backdrop is held: it does nothing, and Escape and
+  /// the caller's own ways out are left as they are. The finer half of
+  /// `insist`, for a card that wants the press held and nothing else.
+  ///
+  /// **On for the card the human walks away from.** A login prints an address
+  /// to open in another window and waits for the code that page hands back —
+  /// see `LoggingIn.tsx` — so the press that comes back to Verkstead to paste
+  /// it lands on the backdrop, and a close there kills the login on the server
+  /// (ADR-0022) one press before it would have finished.
+  ///
+  /// **Escape is left alone**, here and wherever this goes next. The press is
+  /// an accident of where the card happens to be, and the key is somebody
+  /// saying they are finished with it; a card that wanted both held would be
+  /// `insist` instead, and would owe the reason that flag's own note gives.
+  /// Which is why a card held this way still owes the human a press of its own
+  /// in every state it can be read in.
+  hold?: boolean;
 
   /// The card's contents, whole: whatever the caller would have drawn inline.
   children: JSX.Element;
@@ -94,6 +121,7 @@ export function Modal(
         name={props.name}
         labelledBy={props.labelledBy}
         insist={props.insist}
+        hold={props.hold}
       >
         {props.children}
       </Drawn>
@@ -148,6 +176,9 @@ function Drawn(props: Sheet): JSX.Element {
       // what Escape fires and it is cancelable, so refusing it is the platform's
       // own way of saying this dialog has no way out but its contents — rather
       // than the key being swallowed somewhere up the page.
+      //
+      // `hold` is not read here, which is the whole of what makes it the finer
+      // flag: the card that holds its backdrop still goes back under the key.
       onCancel={(event) => {
         if (props.insist) event.preventDefault();
       }}
@@ -155,8 +186,13 @@ function Drawn(props: Sheet): JSX.Element {
       // lands on the dialog itself, which is why the card underneath carries the
       // padding: with any of its own, a press on the card's margin would read as
       // a press away from it.
+      //
+      // And the one way out both flags turn off: `insist`, which turns off
+      // Escape with it, and `hold`, which turns off only this.
       onClick={(event) => {
-        if (event.target === dialog && !props.insist) dialog.close();
+        if (event.target === dialog && !props.insist && !props.hold) {
+          dialog.close();
+        }
       }}
     >
       <div class={styles.card}>{props.children}</div>

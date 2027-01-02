@@ -171,10 +171,15 @@ function reading(header: { name: string; set: boolean }): EditingHeader {
 
 /// The settings as they stand, read once for the two panes that draw them — the
 /// same read, by the same key, that every other section of this page makes.
+///
+/// **This device's own, whichever tab of the Devices section is open**: what
+/// this section draws is the cluster's work settings and has no device in it, so
+/// the call and the key are what they have always been — see `useSettings` in
+/// `PathEditor.tsx`, which is the read a device's tab makes of that device.
 function useSettings() {
   return useReading(() => ({
     queryKey: ["settings"],
-    queryFn: loadSettings,
+    queryFn: () => loadSettings(null),
     freshness: { reconcile: "id" },
   }));
 }
@@ -193,11 +198,7 @@ export function savingServers(
     git_author: heldAuthor(told),
     // Untouched. This has no business with the credentials, and a blank token
     // field read as *clear this* is exactly what `Keep` is here to stop.
-    github_token: "Keep",
-    share_on_done: told?.share_on_done ?? false,
-    // And the ignore rules left exactly where they are: a save that spoke for
-    // them could be refused over a pattern it never showed anybody.
-    ignored_comments: "Keep",
+    tokens: [],
     mcp_servers: servers,
     // And everything else in `config.yaml`, as it stands — see
     // [`heldConfig`]. A save writes the whole file, so a section left out would
@@ -504,7 +505,7 @@ export function McpServersPane(props: {
   const save = useMutation(() => ({
     // The one thing this pane is about — see [`edit`] — and everything else as
     // it stands. See [`savingServers`].
-    mutationFn: () => saveSettings(savingServers(told(), edit())),
+    mutationFn: () => saveSettings(null, savingServers(told(), edit())),
     onSuccess: (saved: SettingsSaved) => {
       // A refusal is the whole save refused — nothing was written — so nothing
       // here is spent and nothing is read back: what the human typed stays in

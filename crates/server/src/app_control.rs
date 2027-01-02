@@ -28,13 +28,14 @@
 //! registry read is the precedent for this one.
 //!
 //! **One read, three places that draw it.** The wizard's machine step says
-//! what the state is while somebody is standing at the box; the settings page's
-//! Sandbox section says it long after, which is where a machine that has
-//! hardened since onboarding is read; and a Windows session is told, where the
-//! setting is enforcing, that the binaries it builds will not launch here. The
-//! session is told in that one state alone: evaluation blocks nothing today,
-//! and a session warned about a block it will not hit is a session spending its
-//! context on a condition that is not there.
+//! what the state is while somebody is standing at the box; this machine's own
+//! tab in the Devices section says it long after, which is where a machine that
+//! has hardened since onboarding is read — and on any device of the cluster,
+//! that tab's reading coming over the relay; and a Windows session is told,
+//! where the setting is enforcing, that the binaries it builds will not launch
+//! here. The session is told in that one state alone: evaluation blocks nothing
+//! today, and a session warned about a block it will not hit is a session
+//! spending its context on a condition that is not there.
 
 use verkstead_render::AppControl;
 

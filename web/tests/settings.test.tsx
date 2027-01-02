@@ -49,7 +49,9 @@ import { App } from "../src/App";
 import type {
   AuthorSaved,
   ConflictResolution,
+  ForgeToken,
   ConversationEntry,
+  DevicesView,
   Nudge,
   ProfileEntry,
   RepoEntry,
@@ -67,8 +69,8 @@ import { GitCard, GitPane } from "../src/settings/Git";
 import styles from "../src/settings/Git.module.css";
 import scopes from "../src/settings/scopes.module.css";
 import line from "../src/settings/SettingsCard.module.css";
+import devicesCard from "../src/settings/Devices.module.css";
 import instructions from "../src/settings/Instructions.module.css";
-import sandbox from "../src/settings/Sandbox.module.css";
 import {
   SettingsPage,
   panes as settingsPanes,
@@ -83,11 +85,14 @@ import head from "../src/workbench/PaneHead.module.css";
 import { rowKey } from "../src/reaching";
 import notices from "../src/notices.module.css";
 import { SET_UP, drawn } from "./bench";
+import theDevices from "./fixtures/devices.json" with { type: "json" };
+import devicesLinked from "./fixtures/devices-linked.json" with { type: "json" };
 import { json, serving, whenever } from "./serving";
 import { stream, streaming } from "./streaming";
 import { listenForNudges } from "../src/nudge";
 import { CLIENT, oneList } from "./authors";
 import { authorLabel } from "../src/authors";
+import { GITHUB } from "../src/forges";
 import conversations from "./fixtures/conversations.json" with { type: "json" };
 import profiles from "./fixtures/profiles.json" with { type: "json" };
 import repos from "./fixtures/repos.json" with { type: "json" };
@@ -110,46 +115,36 @@ const PATHS = {
 /// `config.yaml`, so a figure left out would be a figure cleared.
 const CEILING = { session_memory_ceiling: "20G" };
 
-/// And the languages as a save puts them back: the two keys the page writes,
-/// per language the read listed — the installer's own beside the ones Verkstead
-/// ships, with a size the language pane draws no field for sent along like any
-/// other, and an empty one where nobody has configured a size at all. Carried by
-/// every section for the reason the paths are — see [`heldLanguages`].
-const LANGUAGES = {
-  languages: [
-    { name: "rust", enabled: true, size: "50G" },
-    { name: "go", enabled: true, size: "" },
-    { name: "node", enabled: true, size: "" },
-    { name: "python", enabled: true, size: "" },
-    { name: "dotnet", enabled: true, size: "" },
-    { name: "cpp", enabled: true, size: "" },
-    { name: "jvm", enabled: true, size: "" },
-    { name: "gleam", enabled: true, size: "8G" },
-  ],
-};
-
-/// And the Cleanup as a save puts it back: the switches where the read left
-/// them, and each duration as the string a form holds. Carried by every
-/// section for the reason the paths are — see [`heldCleanup`].
-const CLEANUP = {
-  trim: { enabled: true, days: "5" },
-  delete: { enabled: true, days: "90" },
-};
-
 /// And how much Verkstead runs at once as a save puts it back: both numbers as
-/// the strings a form holds and the tick they stand under where the read left
-/// it, carried by every section for that reason again — see [`heldAtOnce`].
+/// the strings a form holds, carried by every section for that reason again,
+/// and the tick they stand under left exactly where it is — see
+/// [`heldAtOnce`]: the numbers are this machine's and the tick is the
+/// cluster's.
 const AT_ONCE = {
   roadmap_stages: "1",
   conversations: "2",
-  stages_side_by_side: true,
+  stages_side_by_side: "Keep",
 };
 const PROFILES = profiles as ProfileEntry[];
 const REPOS = repos as RepoEntry[];
 const FIRST_REPO = REPOS[0]!;
 const SIDEBAR = conversations as ConversationEntry[];
+/// This Verkstead with nothing linked to it, which is what the Devices card is
+/// drawn off here: what its line says is `devices.test.tsx`'s subject.
+const THE_DEVICES = theDevices as DevicesView;
+
+/// And the same device in a cluster of three, for the one thing this file asks
+/// of the Devices *pane*: that a path naming a device opens that device's tab.
+/// Which tab holds what is `devices.test.tsx`'s subject; what is here is the
+/// seam between the path and the pane.
+const A_CLUSTER = devicesLinked as DevicesView;
 const UNSET = unset as SettingsView;
 const SAVED = saved as SettingsSaved;
+
+/// The built-in GitHub's token among `tokens`, which is the one a read with a
+/// single forge enabled holds.
+const githubToken = (tokens: ForgeToken[]) =>
+  tokens.find(({ forge }) => forge === GITHUB)?.saved;
 
 /// The sidebar's one setting, off — which is where a workbench nobody has
 /// archived anything in stands.
@@ -249,7 +244,7 @@ describe("the card", () => {
     const status = await theLine(container);
 
     expect(status.textContent).toMatch(
-      new RegExp(` · token …${TOLD.github_token!.last_four}$`),
+      new RegExp(` · token …${githubToken(TOLD.tokens)!.last_four}$`),
     );
     expect(screen.queryByText(/2026-08-03/)).toBeNull();
   });
@@ -264,7 +259,7 @@ describe("the card", () => {
     const status = await theLine(container);
 
     expect(status.textContent).toBe(
-      `${TOLD.git_author.name} · token …${TOLD.github_token!.last_four}`,
+      `${TOLD.git_author.name} · token …${githubToken(TOLD.tokens)!.last_four}`,
     );
     expect(status.classList).not.toContain(line.warn);
     expect(screen.queryByText(new RegExp(TOLD.git_author.email))).toBeNull();
@@ -402,7 +397,7 @@ describe("what is not configured", () => {
         container.querySelector(`.${styles.gitCard} .${line.status}`)!
           .textContent,
       ).toBe(
-        `${SAVED.settings.git_author.name} · token …${SAVED.settings.github_token!.last_four}`,
+        `${SAVED.settings.git_author.name} · token …${githubToken(SAVED.settings.tokens)!.last_four}`,
       ),
     );
 
@@ -552,19 +547,17 @@ describe("saving", () => {
           ...TOLD.git_author,
           email: "ada@analytical.engine",
         },
-        github_token: "Keep",
+        tokens: [],
         // The rules ride along as an action rather than a value: nothing this
         // form does says anything about them — see [`IgnoredCommentsEdit`].
         ignored_comments: "Keep",
         mcp_servers: "Keep",
-        // The languages ride along as they stand, because the endpoint writes
-        // the whole of `config.yaml` and this form only means to change the
-        // author.
-        ...LANGUAGES,
-        cleanup: CLEANUP,
+        cleanup: "Keep",
         at_once: AT_ONCE,
-        conflict_resolution: TOLD.conflict_resolution,
-        share_on_done: TOLD.share_on_done,
+        conflict_resolution: "Keep",
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
         ...PATHS,
         ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
@@ -588,10 +581,9 @@ describe("saving", () => {
           email: "ada@example.com",
         },
       },
-      verified: null,
+      verified: [],
       refused: [],
       refused_servers: [],
-      refused_sizes: [],
       tried: [],
     };
     theSettings(TOLD, json(rewritten));
@@ -625,9 +617,7 @@ describe("saving", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect((sent(fetching) as { github_token: unknown }).github_token).toBe(
-        "Keep",
-      ),
+      expect((sent(fetching) as { tokens: unknown }).tokens).toEqual([]),
     );
   });
 
@@ -642,9 +632,9 @@ describe("saving", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect((sent(fetching) as { github_token: unknown }).github_token).toEqual(
-        { Set: { token: TOKEN } },
-      ),
+      expect((sent(fetching) as { tokens: unknown }).tokens).toEqual([
+        { forge: GITHUB, token: { Set: { token: TOKEN } } },
+      ]),
     );
   });
 
@@ -665,17 +655,20 @@ describe("saving", () => {
   });
 
   /// A token can be whose it should be and still not do what Verkstead needs of
-  /// it. Publishing a share writes a secret gist, which is the `gist` scope, and
-  /// a token issued for reading repositories does not carry it — so the pane
-  /// says so here, where the human already is, rather than leaving it to be
-  /// found by a press on a conversation weeks later.
-  it("says which scope a verified token is missing", async () => {
+  /// it: short of the scopes the GitHub plugin declares, it is refused and not
+  /// saved — so the pane says so here, naming what to tick, where the human
+  /// already is.
+  it("says a token short of the declared scopes was not saved, naming them", async () => {
     const unscoped: SettingsSaved = {
-      settings: SAVED.settings,
-      verified: { Account: { login: "ada", missing: ["gist"] } },
+      settings: UNSET,
+      verified: [
+        {
+          forge: GITHUB,
+          verified: { Short: { login: "ada", missing: ["repo", "gist"] } },
+        },
+      ],
       refused: [],
       refused_servers: [],
-      refused_sizes: [],
       tried: [],
     };
     theSettings(UNSET, json(unscoped));
@@ -687,13 +680,11 @@ describe("saving", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    // Whose it is, and what it may not do: two lines, because they are two
-    // different things to do about it.
-    await waitFor(() => screen.getByText(/GitHub says it's/));
-    await waitFor(() => screen.getByText(/It can't publish a share/));
+    await waitFor(() => screen.getByText(/Not saved: the token for/));
     expect(container.querySelector(`.${styles.scope}`)!.textContent).toBe(
-      "gist",
+      "repo, gist",
     );
+    expect(screen.queryByText(/GitHub says it's/)).toBeNull();
   });
 
   /// And a token that can do everything asked of it says nothing extra, which
@@ -709,7 +700,7 @@ describe("saving", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => screen.getByText(/GitHub says it's/));
-    expect(screen.queryByText(/It can't publish a share/)).toBeNull();
+    expect(screen.queryByText(/Not saved/)).toBeNull();
   });
 
   /// A token GitHub would not vouch for is saved all the same — it is pasted
@@ -718,14 +709,18 @@ describe("saving", () => {
   it("says in words why a token could not be verified, and shows it stored", async () => {
     const unverified: SettingsSaved = {
       settings: SAVED.settings,
-      verified: {
-        Refused: {
-          why: "The gh command said: gh: Bad credentials (HTTP 401).",
+      verified: [
+        {
+          forge: GITHUB,
+          verified: {
+            Refused: {
+              why: "The gh command said: gh: Bad credentials (HTTP 401).",
+            },
+          },
         },
-      },
+      ],
       refused: [],
       refused_servers: [],
-      refused_sizes: [],
       tried: [],
     };
     theSettings(UNSET, json(unverified));
@@ -783,10 +778,11 @@ describe("replacing and clearing the token", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    // And the saved token is left standing: a token is a Forge's now, so what
+    // says *touch none of them* is naming none.
     await waitFor(() =>
-      expect((sent(fetching) as { github_token: unknown }).github_token).toBe(
-        "Keep",
-      ),
+      expect((sent(fetching) as { tokens: unknown }).tokens).toEqual([]),
     );
   });
 
@@ -805,9 +801,9 @@ describe("replacing and clearing the token", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect((sent(fetching) as { github_token: unknown }).github_token).toEqual(
-        { Set: { token: TOKEN } },
-      ),
+      expect((sent(fetching) as { tokens: unknown }).tokens).toEqual([
+        { forge: GITHUB, token: { Set: { token: TOKEN } } },
+      ]),
     );
 
     await waitFor(() => screen.getByRole("button", { name: "Replace" }));
@@ -821,8 +817,9 @@ describe("replacing and clearing the token", () => {
     const cleared: SettingsSaved = {
       settings: {
         git_author: TOLD.git_author,
-        github_token: null,
-        authors: TOLD.authors.map((one) => ({ ...one, github_token: null })),
+        tokens: [],
+        forges: TOLD.forges,
+        authors: TOLD.authors.map((one) => ({ ...one, tokens: [] })),
         // Untouched by this form, and so untouched in what the save answers
         // with — see the sections below it for what does change these.
         languages: TOLD.languages,
@@ -838,10 +835,9 @@ describe("replacing and clearing the token", () => {
         mcp_servers: TOLD.mcp_servers,
         instructions: "Keep",
       },
-      verified: null,
+      verified: [],
       refused: [],
       refused_servers: [],
-      refused_sizes: [],
       tried: [],
     };
     const fetching = theSettings(TOLD, json(cleared));
@@ -853,16 +849,17 @@ describe("replacing and clearing the token", () => {
     await waitFor(() =>
       expect(sent(fetching)).toEqual({
         git_author: TOLD.git_author,
-        github_token: "Clear",
+        tokens: [{ forge: GITHUB, token: "Clear" }],
         // The rules ride along as an action rather than a value: nothing this
         // form does says anything about them — see [`IgnoredCommentsEdit`].
         ignored_comments: "Keep",
         mcp_servers: "Keep",
-        ...LANGUAGES,
-        cleanup: CLEANUP,
+        cleanup: "Keep",
         at_once: AT_ONCE,
-        conflict_resolution: TOLD.conflict_resolution,
-        share_on_done: TOLD.share_on_done,
+        conflict_resolution: "Keep",
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
         ...PATHS,
         ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
@@ -898,6 +895,57 @@ describe("replacing and clearing the token", () => {
 /// settings.rs` is what says which comments a rule matches and which rules are
 /// refused. This side's job is to draw the rows, to send the list, and to put
 /// the answer where the row it is about is.
+describe("a token per forge", () => {
+  /// A second Forge enabled is a second token under each Author (ADR-0030,
+  /// *Forge*): a section of its own, labelled with the forge's name, under
+  /// GitHub's — its declared scopes said where GitHub's list stands.
+  const GITEA = "7a3d1f20-5b4e-4c8a-9e61-2d0f4b7c9a35";
+  const TWO_FORGES: SettingsView = {
+    ...TOLD,
+    forges: [
+      ...TOLD.forges,
+      { uuid: GITEA, name: "Gitea", scopes: ["write:repository"] },
+    ],
+  };
+
+  it("draws a token field for each enabled forge, named for it", async () => {
+    theSettings(TWO_FORGES);
+    const { container } = mountPane();
+
+    await waitFor(() => screen.getByText("Gitea Token"));
+    screen.getByText("GitHub Token");
+    expect(container.querySelector(`#token-${GITEA}`)).not.toBeNull();
+    screen.getByText("write:repository");
+  });
+
+  /// And a token typed there is sent under that forge's uuid alone, leaving
+  /// GitHub's where it was.
+  it("sends a token typed for the second forge under its own uuid", async () => {
+    const fetching = theSettings(TWO_FORGES, json(SAVED));
+    const { container } = mountPane();
+    await waitFor(() => screen.getByText("Gitea Token"));
+
+    fireEvent.input(container.querySelector(`#token-${GITEA}`)!, {
+      target: { value: "gta_thetoken" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect((sent(fetching) as { tokens: unknown }).tokens).toEqual([
+        { forge: GITEA, token: { Set: { token: "gta_thetoken" } } },
+      ]),
+    );
+  });
+
+  /// And the card says which forge an Author has no token for.
+  it("says on the card which forge's token is missing", async () => {
+    theSettings(TWO_FORGES);
+    const { container } = mountCard();
+
+    expect((await theLine(container)).textContent).toBe("No Gitea token");
+  });
+});
+
 describe("the ignore rules", () => {
   /// The row a rule is drawn as, by where it stands: the two boxes in the order
   /// the section holds them.
@@ -921,10 +969,9 @@ describe("the ignore rules", () => {
   function turnedDown(...refused: SettingsSaved["refused"]): SettingsSaved {
     return {
       settings: TOLD,
-      verified: null,
+      verified: [],
       refused,
       refused_servers: [],
-      refused_sizes: [],
       tried: [],
     };
   }
@@ -1193,10 +1240,9 @@ describe("the ignore rules", () => {
         ...SAVED.settings,
         ignored_comments: [{ author: "", body: "^nit:" }],
       },
-      verified: null,
+      verified: [],
       refused: [],
       refused_servers: [],
-      refused_sizes: [],
       tried: [],
     };
     theSettings(TOLD, json(written));
@@ -1216,10 +1262,9 @@ describe("the ignore rules", () => {
 /// says anything about the rules.
 const answering = (standing: SettingsView): SettingsSaved => ({
   settings: standing,
-  verified: null,
+  verified: [],
   refused: [],
   refused_servers: [],
-  refused_sizes: [],
   tried: [],
 });
 
@@ -1261,19 +1306,18 @@ describe("sharing on Done", () => {
         // The author as the server holds it, and the token untouched: a tick is
         // not a submit.
         git_author: TOLD.git_author,
-        github_token: "Keep",
-        share_on_done: false,
+        tokens: [],
+        share_on_done: { Set: { on: false } },
         // The rules ride along as an action rather than a value: a tick says
         // nothing about them — see [`ruleEdit`].
         ignored_comments: "Keep",
         mcp_servers: "Keep",
         // And everything else in the file as it stands, because one request
-        // writes the whole of it — the resolution the select beside it owns
-        // included.
-        ...LANGUAGES,
-        cleanup: CLEANUP,
+        // writes the whole of it — the resolution aside, which the select
+        // beside this checkbox owns and which a tick says nothing about.
+        cleanup: "Keep",
         at_once: AT_ONCE,
-        conflict_resolution: TOLD.conflict_resolution,
+        conflict_resolution: "Keep",
         ...PATHS,
         ...CEILING,
         // And the text every session is given, likewise: what is sent is what the
@@ -1384,15 +1428,18 @@ describe("how a conflict is resolved", () => {
         // The author as the server holds it, and the token untouched: a pick is
         // not a submit either.
         git_author: TOLD.git_author,
-        github_token: "Keep",
+        tokens: [],
         ignored_comments: "Keep",
         mcp_servers: "Keep",
-        conflict_resolution: "Merge",
+        // The one form of the page that speaks for the strategy, and it says
+        // so as an action: the strategy is one record for the whole cluster.
+        conflict_resolution: { Set: { resolution: "Merge" } },
         // And everything else in the file as it stands, the checkbox below it
         // included.
-        share_on_done: TOLD.share_on_done,
-        ...LANGUAGES,
-        cleanup: CLEANUP,
+        // And whether Done shares the record to the pull request, left where it is
+        // for that reason again: only the Git pane's own checkbox speaks for it.
+        share_on_done: "Keep",
+        cleanup: "Keep",
         at_once: AT_ONCE,
         ...PATHS,
         ...CEILING,
@@ -1423,7 +1470,7 @@ describe("how a conflict is resolved", () => {
       expect(
         (sent(fetching) as { conflict_resolution: unknown })
           .conflict_resolution,
-      ).toBe("Rebase"),
+      ).toEqual({ Set: { resolution: "Rebase" } }),
     );
 
     await waitFor(() => expect(thePicker().value).toBe("Rebase"));
@@ -1450,7 +1497,7 @@ describe("how a conflict is resolved", () => {
 /// The page the credentials head, on the routes the app really gives it: the
 /// settings pane in the middle, the conversations beside it, and a details pane
 /// for whatever the path names.
-function thePage(at = "/settings") {
+function thePage(at = "/settings", devices: DevicesView = THE_DEVICES) {
   const queries = client();
 
   serving(
@@ -1458,6 +1505,10 @@ function thePage(at = "/settings") {
     whenever("/api/ui/profiles", json(PROFILES)),
     whenever("/api/ui/repos", json(REPOS)),
     whenever("/api/ui/update", json("Current")),
+    // The Devices card is drawn off a read of its own, so the page needs one to
+    // draw it at all — what this file asks of it is where it stands, and what
+    // it says is `devices.test.tsx`'s.
+    whenever("/api/ui/devices", json(devices)),
     whenever("/api/ui/conversations", json(SIDEBAR)),
     whenever("/api/ui/conversations/archived", json(HIDING_ARCHIVED)),
     whenever("/api/ui/abandoned-roadmaps", json([])),
@@ -1495,7 +1546,12 @@ const SECOND: AuthorSaved = {
   display_name: "",
   name: "Toby Cohen",
   email: "toby@example.com",
-  github_token: { last_four: "home", at: TOLD.github_token!.at },
+  tokens: [
+    {
+      forge: GITHUB,
+      saved: { last_four: "home", at: githubToken(TOLD.tokens)!.at },
+    },
+  ],
 };
 
 /// And the settings with both: the first Author named *Work* for its rows,
@@ -1517,7 +1573,7 @@ const ELSEWHERE: SettingsView = {
       display_name: CLIENT.display_name,
       name: CLIENT.name,
       email: CLIENT.email,
-      github_token: null,
+      tokens: [],
     },
   ],
 };
@@ -1751,7 +1807,7 @@ describe("the authors", () => {
       ...TOLD,
       authors: [
         TOLD.authors[0]!,
-        { ...TOLD.authors[0]!, id: CLIENT.id, github_token: null },
+        { ...TOLD.authors[0]!, id: CLIENT.id, tokens: [] },
       ],
     };
     theSettings(twice);
@@ -1903,7 +1959,7 @@ describe("the authors", () => {
     expect(
       (screen.getByLabelText("Display name") as HTMLInputElement).placeholder,
     ).toBe(SECOND.name);
-    screen.getByText(SECOND.github_token!.last_four);
+    screen.getByText(githubToken(SECOND.tokens)!.last_four);
   });
 
   /// What was typed about one Author was typed about that one: switching drops
@@ -1950,7 +2006,7 @@ describe("the authors", () => {
     const fetching = theSettings(TWO, json({
       ...SAVED,
       settings: TWO,
-      verified: { Account: { login: "toby", missing: [] } },
+      verified: [{ forge: GITHUB, verified: { Account: { login: "toby" } } }],
     }));
     mountPane();
     await waitFor(() => screen.getByRole("combobox", { name: "Author" }));
@@ -1967,10 +2023,12 @@ describe("the authors", () => {
 
     const edit = sent(fetching) as {
       git_author: { id: string };
-      github_token: unknown;
+      tokens: unknown;
     };
     expect(edit.git_author.id).toBe(SECOND.id);
-    expect(edit.github_token).toEqual({ Set: { token: TOKEN } });
+    expect(edit.tokens).toEqual([
+      { forge: GITHUB, token: { Set: { token: TOKEN } } },
+    ]);
 
     // And nothing of it under the first.
     await pickAuthor("Work");
@@ -2011,13 +2069,15 @@ describe("the authors", () => {
     await waitFor(() => sent(fetching));
     const edit = sent(fetching) as {
       git_author: { id: string; display_name: string; email: string };
-      github_token: unknown;
+      tokens: unknown;
     };
     expect(edit.git_author.id).toMatch(MINTED);
     expect(TWO.authors.map((one) => one.id)).not.toContain(edit.git_author.id);
     expect(edit.git_author.display_name).toBe("Client");
     expect(edit.git_author.email).toBe("ada@client.example");
-    expect(edit.github_token).toEqual({ Set: { token: TOKEN } });
+    expect(edit.tokens).toEqual([
+      { forge: GITHUB, token: { Set: { token: TOKEN } } },
+    ]);
   });
 
   /// And an Author added and never filled in is nobody: the rest of the form
@@ -2034,7 +2094,7 @@ describe("the authors", () => {
     await waitFor(() =>
       expect(sent(fetching)).toMatchObject({
         git_author: TOLD.git_author,
-        github_token: "Keep",
+        tokens: [],
       }),
     );
   });
@@ -2049,7 +2109,7 @@ describe("the authors", () => {
   });
 
   it("says on the card which Author is missing a token", async () => {
-    theSettings({ ...TWO, authors: [TWO.authors[0]!, { ...SECOND, github_token: null }] });
+    theSettings({ ...TWO, authors: [TWO.authors[0]!, { ...SECOND, tokens: [] }] });
     const { container } = mountCard();
 
     expect((await theLine(container)).textContent).toBe(
@@ -2088,7 +2148,7 @@ describe("the settings page", () => {
   /// One page for everything the human configures: what Verkstead itself was
   /// told, and the two things a Conversation is settled against — in the reading
   /// order a fresh install needs them in.
-  it("holds the credentials, the sandbox, the profiles and the repos", async () => {
+  it("holds the credentials, the devices, the profiles and the repos", async () => {
     const { container } = thePage();
 
     const settings = panes(container)[1]!;
@@ -2096,7 +2156,7 @@ describe("the settings page", () => {
     // The repo names are on the New conversation menu as well as on this list,
     // so each list is waited for inside the pane it belongs to.
     await drawn(settings, `.${styles.gitCard}`);
-    await drawn(settings, `.${sandbox.sandboxCard}`);
+    await drawn(settings, `.${devicesCard.devicesCard}`);
     await drawn(settings, `.${profileList.profiles} .${profileList.profile}`);
     await drawn(settings, `.${repoList.reposCard}`);
 
@@ -2106,33 +2166,45 @@ describe("the settings page", () => {
     ).toHaveLength(PROFILES.length);
   });
 
-  /// And the Sandbox straight under the Git section, where the Language
-  /// support stood: the build caches and the binds are what a session runs
-  /// inside beyond its own worktree, the other thing Verkstead itself was told
-  /// rather than anything a Conversation is settled against. The Sandbox binds
-  /// card that stood last, under the Repos, went into it, so there is one card
-  /// for the two and nothing of them below the lists.
-  it("draws the sandbox under the git section and above the repos", async () => {
+  /// And the Devices under the Git section, where the Sandbox stood and the
+  /// Language support before it: what Verkstead *is* — one machine, or one of a
+  /// cluster — reads before anything of what it was told (ADR-0033), and what
+  /// each of those machines is configured as is on its tab.
+  ///
+  /// **And no Sandbox card at all**, which is the other half of that: the build
+  /// caches, the binds and the app-control line are each a fact about one
+  /// machine, so the section they stood in is gone whole rather than left as a
+  /// rump — and nothing of it is drawn twice. The instructions read straight
+  /// under the devices now.
+  it("draws the devices under the git section and above the repos, with no sandbox card", async () => {
     const { container } = thePage();
 
     const settings = panes(container)[1]!;
 
     const git = await drawn(settings, `.${styles.gitCard}`);
-    const card = await drawn(settings, `.${sandbox.sandboxCard}`);
+    const devices = await drawn(settings, `.${devicesCard.devicesCard}`);
     const told = await drawn(settings, `.${instructions.instructionsCard}`);
     const repos = await drawn(settings, `.${repoList.reposCard}`);
 
     expect(
-      git.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
+      git.compareDocumentPosition(devices) & Node.DOCUMENT_POSITION_FOLLOWING,
+      "the devices read third, straight under the git section",
     ).toBeTruthy();
     expect(
-      card.compareDocumentPosition(told) & Node.DOCUMENT_POSITION_FOLLOWING,
-      "the instructions read next, under it",
+      devices.compareDocumentPosition(told) & Node.DOCUMENT_POSITION_FOLLOWING,
+      "the instructions read next, under them",
     ).toBeTruthy();
     expect(
-      card.compareDocumentPosition(repos) & Node.DOCUMENT_POSITION_FOLLOWING,
+      devices.compareDocumentPosition(repos) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(settings.querySelectorAll(`.${sandbox.sandboxCard}`)).toHaveLength(1);
+    expect(settings.querySelectorAll(`.${devicesCard.devicesCard}`)).toHaveLength(1);
+
+    // And nothing of the section that stood between them: the pane's parts are
+    // on the tabs, so a card for them here would be the second place each is
+    // drawn.
+    expect(
+      [...settings.querySelectorAll("h2")].map((title) => title.textContent),
+    ).not.toContain("Sandbox");
   });
 
   /// The gear is what opened this pane, so it reads as the open one — which is
@@ -2228,15 +2300,21 @@ describe("the path a details pane stands at", () => {
     await waitFor(() => expect(history.get()).toBe("/"));
   });
 
-  /// The sandbox — the build caches and the binds — is the other pane a word
-  /// names, and it opens the way the git section does.
-  it("opens the sandbox at /settings/sandbox, replacing", async () => {
+  /// The devices — this machine and every other in its cluster, each with its
+  /// own configuration on its tab — is the other pane a word names, and it opens
+  /// the way the git section does. It took the Sandbox's slot on the page and
+  /// the Sandbox's own word is gone, so this is the press that used to be that
+  /// card's.
+  it("opens the devices at /settings/devices, replacing", async () => {
     const { container, history } = thePage();
 
-    const face = await drawn<HTMLElement>(container, `.${sandbox.sandboxCard}`);
+    const face = await drawn<HTMLElement>(
+      container,
+      `.${devicesCard.devicesCard}`,
+    );
     fireEvent.click(face);
 
-    await waitFor(() => expect(history.get()).toBe("/settings/sandbox"));
+    await waitFor(() => expect(history.get()).toBe("/settings/devices"));
 
     history.back();
     await waitFor(() => expect(history.get()).toBe("/"));
@@ -2271,17 +2349,28 @@ describe("the path a details pane stands at", () => {
     expect(face.classList).toContain(card.open);
   });
 
-  /// Both parts in the one details pane: the build caches' boxes and the field
-  /// that adds a bind, under the one card that reads as open.
-  it("draws the caches and the binds in the details pane, and reads the sandbox card as open", async () => {
-    const { container } = thePage("/settings/sandbox");
+  /// Every part of the sandbox in the details pane, under this device's own tab:
+  /// the build caches' line, the field that adds a bind and the ceiling's box,
+  /// with the Devices card reading as open. They were one pane of their own at
+  /// `/settings/sandbox`, and the card that opened it is gone — so this is where
+  /// the page as a whole says they are drawn once and here.
+  it("draws the caches, the binds and the ceiling on the tab, and reads the devices card as open", async () => {
+    const { container } = thePage("/settings/devices");
 
-    await waitFor(() => screen.getByRole("checkbox", { name: "Rust" }));
+    await waitFor(() => screen.getByText(/build cache is in its plugin's settings/));
     await waitFor(() => screen.getByLabelText("Add a path"));
+    await waitFor(() => screen.getByLabelText("How much one session may take"));
 
-    const face = await drawn<HTMLElement>(container, `.${sandbox.sandboxCard}`);
+    const face = await drawn<HTMLElement>(
+      container,
+      `.${devicesCard.devicesCard}`,
+    );
     expect(face.getAttribute("aria-pressed")).toBe("true");
     expect(face.classList).toContain(card.open);
+
+    // And each of them once: the middle pane draws no part of the old section
+    // beside the tab that now holds it.
+    expect(screen.getAllByLabelText("Add a path")).toHaveLength(1);
   });
 
   it("draws the form in the details pane, and reads the card as open", async () => {
@@ -2413,7 +2502,7 @@ describe("the path a details pane stands at", () => {
     }
     expect(
       (screen.getByLabelText(/Claude directory/) as HTMLInputElement).value,
-    ).toBe(account.claude_dir);
+    ).toBe(account.paths.claude_dir);
     expect(details.textContent).toContain(account.agent_type);
 
     // In the third pane rather than over the page: the modal is gone.
@@ -2490,6 +2579,62 @@ describe("the path a details pane stands at", () => {
     );
   });
 
+  /// The tabs on a strip, which is every button on it but the ghost **+** at
+  /// the end: that one turns to nothing, so it carries no `aria-pressed` and is
+  /// not one of them. What it opens is `devices.test.tsx`'s.
+  function theTabs(strip: Element): HTMLElement[] {
+    return [...strip.querySelectorAll("button")].filter((press) =>
+      press.hasAttribute("aria-pressed"),
+    );
+  }
+
+  /// A cold load of a device's tab opens the Devices pane with that tab
+  /// showing: `/settings/devices/<device-id>` is one pane asked about one of
+  /// the things on it, the way `/settings/plugins/<uuid>` is, and which tab is
+  /// showing is read off that path rather than held beside it. This is the seam
+  /// — that the page hands the pane what the path named — and which tab draws
+  /// what is `devices.test.tsx`'s.
+  it("opens the tab the path names on the devices pane", async () => {
+    const member = A_CLUSTER.members[0]!.identity;
+    const { container } = thePage(`/settings/devices/${member.device}`, A_CLUSTER);
+
+    const strip = await drawn(
+      panes(container)[2]!,
+      '[role="group"][aria-label="The devices of this cluster"]',
+    );
+
+    const tabs = theTabs(strip);
+
+    expect(tabs).toHaveLength(1 + A_CLUSTER.members.length);
+    expect(
+      tabs.map((tab) => tab.getAttribute("aria-pressed")),
+      "the member's own tab, which is the second: this device's leads",
+    ).toEqual(["false", "true", "false"]);
+    expect(tabs[1]!.textContent).toBe(member.name);
+  });
+
+  /// And a segment naming no device of this cluster opens this device's tab,
+  /// with the URL left exactly as it was: a URL is a record of what was picked
+  /// rather than a promise that it is still there, so nothing navigates to put
+  /// it right.
+  it("opens this device's tab where the path names no device", async () => {
+    const { container, history } = thePage("/settings/devices/nonsense", A_CLUSTER);
+
+    const strip = await drawn(
+      panes(container)[2]!,
+      '[role="group"][aria-label="The devices of this cluster"]',
+    );
+
+    const tabs = theTabs(strip);
+
+    expect(
+      tabs.map((tab) => tab.getAttribute("aria-pressed")),
+      "this device's own, which is the first",
+    ).toEqual(["true", "false", "false"]);
+    expect(tabs[0]!.textContent).toBe(A_CLUSTER.this.name);
+    expect(history.get()).toBe("/settings/devices/nonsense");
+  });
+
   /// A segment that is no uuid anything is saved under still names a Profile's
   /// pane, and the pane says the Profile is gone rather than drawing a form: the
   /// URL is a record of what was picked rather than a promise that it is still
@@ -2511,7 +2656,7 @@ describe("the path a details pane stands at", () => {
 describe("where a settings details pane stands", () => {
   it("puts an id behind a segment of its own, and a word beside it", () => {
     expect(pathTo("git")).toBe("/settings/git");
-    expect(pathTo("sandbox")).toBe("/settings/sandbox");
+    expect(pathTo("devices")).toBe("/settings/devices");
     expect(pathTo("instructions")).toBe("/settings/instructions");
     expect(pathTo(opensProfile("77777777-7777-4777-8777-777777777777"))).toBe(
       "/settings/profiles/77777777-7777-4777-8777-777777777777",
@@ -2523,7 +2668,7 @@ describe("where a settings details pane stands", () => {
   it("reads back everything it writes", () => {
     for (const opening of [
       "git",
-      "sandbox",
+      "devices",
       "instructions",
       "repos",
       opensProfile("77777777-7777-4777-8777-777777777777"),
@@ -2568,6 +2713,10 @@ describe("where a settings details pane stands", () => {
     ["/settings/repos/new"],
     ["/settings/repos/nonsense"],
     ["/settings/repos/7/extra"],
+    // And the word the Sandbox stood at, retired beside them: every part of
+    // that pane is drawn on the tab of the machine it is a fact about, so there
+    // is no root section for a path to open (ADR-0033).
+    ["/settings/sandbox"],
     ["/conversations/3/events/7"],
     ["/"],
   ])("opens nothing at %s", (path) => {

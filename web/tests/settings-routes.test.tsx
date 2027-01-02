@@ -22,6 +22,8 @@ import { panes } from "../src/settings/SettingsPage";
 import {
   SETTINGS,
   WORDS,
+  opensDevice,
+  opensPlugin,
   opensProfile,
   pathTo,
   type Opening,
@@ -66,11 +68,17 @@ describe("the settings page's own paths", () => {
     });
   }
 
-  /// And the one named by an id, which takes the word `new` in the same
-  /// segment.
+  /// And the ones named by an id: a Profile, which takes the word `new` in
+  /// the same segment, a Plugin's settings, under the Plugins' word, and one
+  /// device's tab of the Devices pane, under that pane's word — a link
+  /// somebody kept to a tab has to reach the page whether or not the cluster
+  /// still holds that device, which is the pane's own question and not this
+  /// seam's.
   for (const opening of [
     opensProfile("44444444-4444-4444-8444-444444444444"),
     opensProfile("new"),
+    opensPlugin("0b6f6b7e-5c3a-4d0e-9a51-2f7d8c1e4a90"),
+    opensDevice("aa00bb11cc22dd33ee44ff5566778899"),
   ] satisfies Opening[]) {
     it(`opens ${opening} at the path its card leads to`, () => {
       expect(at(pathTo(opening))).toBe(SETTLED);
@@ -94,6 +102,11 @@ describe("the settings page's own paths", () => {
   /// such page rather than a redirect, the way `/profiles` and `/repos` were
   /// retired when those pages folded into this one. A link somebody kept is a
   /// record of what was picked rather than a promise that it is still there.
+  ///
+  /// **And `sandbox` itself is one of them now** (ADR-0033): every part of that
+  /// pane is a fact about one machine, so each is drawn on that machine's tab
+  /// of the Devices section and there is no root section to open. A link kept
+  /// to it reaches no page rather than an empty pane.
   for (const word of [
     "build-cache",
     "github",
@@ -101,6 +114,7 @@ describe("the settings page's own paths", () => {
     "paths",
     "languages",
     "sandbox-binds",
+    "sandbox",
     "at-once",
   ]) {
     it(`refuses /${word}, which a section has moved off`, () => {

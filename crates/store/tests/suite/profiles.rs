@@ -11,14 +11,14 @@ use std::path::{Path, PathBuf};
 use sqlx::SqlitePool;
 use verkstead_store::replicated::{Record, merge, records};
 use verkstead_store::{
-    Account, AgentType, Binding, Bindings, Chosen, Clash, Deleting, Event, Lifecycle, Linking,
-    Pairing, PendingForm, PendingPairing, Picked, Profile, ProfileFacts, ProfileRecord, Profiles,
-    Saving, Settled, Unbound, bind_profile_here, binding_uuid, create_profile,
-    create_profile_holding, delete_profile, load_conversation, load_profile, logins_held,
-    open_database, open_pending_steer, profile_arrived, profiles, record_member, register_repo,
-    save_pending_steer, set_grilling_pairing, set_implementation_pairing, set_review_pairing,
-    settle, skip_review, stamp_the_profiles, start_capture, start_conversation, start_grilling,
-    this_device_called, timeline, update_profile, update_profile_holding,
+    Account, AgentType, BUILT_IN, Binding, Bindings, CLAUDE_DIR, CONFIG_FILE, Chosen, Clash,
+    Deleting, Event, Linking, Pairing, PendingForm, PendingPairing, Picked, Profile, ProfileFacts,
+    ProfileRecord, Profiles, Saving, Settled, State, Unbound, bind_profile_here, binding_uuid,
+    create_profile, create_profile_holding, delete_profile, load_conversation, load_profile,
+    logins_held, open_database, open_pending_steer, profile_arrived, profiles, record_member,
+    register_repo, save_pending_steer, set_grilling_pairing, set_implementation_pairing,
+    set_review_pairing, settle, skip_review, stamp_the_profiles, start_capture, start_conversation,
+    start_in, this_device_called, timeline, update_profile, update_profile_holding,
 };
 
 /// The device every Conversation started here is ranked by, named the way a
@@ -54,39 +54,43 @@ fn facts_for(name: &str, account: Account) -> ProfileFacts {
 /// The Claude account those Profiles run as: the pair, under the account's own
 /// directory.
 fn claude(name: &str) -> Account {
-    Account::Claude {
-        claude_dir: PathBuf::from(format!("/watched/accounts/{name}/.claude")),
-        config_file: PathBuf::from(format!("/watched/accounts/{name}/.claude.json")),
-    }
+    Account::claude(
+        PathBuf::from(format!("/watched/accounts/{name}/.claude")),
+        PathBuf::from(format!("/watched/accounts/{name}/.claude.json")),
+    )
 }
 
 /// And a Codex one: the single home its whole account is kept under.
 fn codex(name: &str) -> Account {
-    Account::Codex {
-        home: PathBuf::from(format!("/watched/accounts/{name}/.codex")),
-    }
+    Account::home(
+        AgentType::CODEX,
+        PathBuf::from(format!("/watched/accounts/{name}/.codex")),
+    )
 }
 
 /// And a Grok Build one, which is the same shape under a directory of its own.
 fn grok(name: &str) -> Account {
-    Account::Grok {
-        home: PathBuf::from(format!("/watched/accounts/{name}/.grok")),
-    }
+    Account::home(
+        AgentType::GROK,
+        PathBuf::from(format!("/watched/accounts/{name}/.grok")),
+    )
 }
 
 /// And an OpenCode one, which keeps one home too — the directory opencode's
 /// XDG paths resolve inside rather than a dot-directory of its own.
 fn opencode(name: &str) -> Account {
-    Account::OpenCode {
-        home: PathBuf::from(format!("/watched/accounts/{name}/opencode")),
-    }
+    Account::home(
+        AgentType::OPENCODE,
+        PathBuf::from(format!("/watched/accounts/{name}/opencode")),
+    )
 }
 
 /// And an Antigravity CLI one, the `~/.gemini` agy keeps its own directory in.
 fn agy(name: &str) -> Account {
-    Account::Agy {
-        home: PathBuf::from(format!("/watched/accounts/{name}/.gemini")),
-    }
+    Account::home(
+        AgentType::AGY,
+        PathBuf::from(format!("/watched/accounts/{name}/.gemini")),
+    )
 }
 
 async fn saved(pool: &SqlitePool, name: &str) -> Profile {
@@ -133,17 +137,17 @@ async fn a_saved_profile_holds_its_account_and_its_models() {
     assert_eq!(profile.name.as_deref(), Some("work"));
     assert_eq!(
         profile.account,
-        Account::Claude {
-            claude_dir: PathBuf::from("/watched/accounts/work/.claude"),
-            config_file: PathBuf::from("/watched/accounts/work/.claude.json"),
-        }
+        Account::claude(
+            PathBuf::from("/watched/accounts/work/.claude"),
+            PathBuf::from("/watched/accounts/work/.claude.json")
+        )
     );
     assert_eq!(profile.models, ["claude-opus-5"]);
 
     // One value, and the point of it is that the column is there and the shape
     // hangs off it — the second backend slots in beside `claude` rather than
     // being migrated in under it.
-    assert_eq!(profile.agent_type(), AgentType::Claude);
+    assert_eq!(profile.agent_type(), AgentType::CLAUDE);
 
     assert_eq!(
         load_profile(&pool, &profile.id).await.unwrap(),
@@ -151,24 +155,193 @@ async fn a_saved_profile_holds_its_account_and_its_models() {
     );
 }
 
-/// A Profile of a type this binary does not have is a database written by a
-/// newer Verkstead. Refused by the word that is in the record, rather than read
-/// past as though it were a Claude row with a pair it has not got.
+/// A Profile of a harness this binary does not have — a plugin installed on
+/// the device that saved it — is read like any other, by the id the record
+/// holds and the paths its binding maps: whether there is a harness to run it
+/// on is decided above the store, which draws it broken rather than stopping
+/// the read.
 #[tokio::test]
-async fn a_profile_naming_an_agent_type_this_binary_has_not_got_is_refused_by_name() {
+async fn a_profile_naming_a_harness_this_binary_has_not_got_is_read_as_it_is() {
+    let (_dir, pool) = fresh_pool().await;
+
+    let plugin = "3f0c7a52-9d14-4b8e-a6f1-2c5d8e9b7a40";
+
+    written_by_hand(
+        &pool,
+        &format!(
+            r#"{{"name":"work","harness":"{plugin}","models":["gemini-code"],"memory":true}}"#
+        ),
+        r#"{"paths":{"state":"/watched/accounts/work/.gemini"}}"#,
+    )
+    .await;
+
+    let [profile] = <[_; 1]>::try_from(profiles(&pool).await.unwrap()).unwrap();
+
+    assert_eq!(profile.agent_type().word(), plugin);
+    assert_eq!(
+        profile.account,
+        Account::new(
+            AgentType::read(plugin),
+            [("state", "/watched/accounts/work/.gemini")]
+        )
+    );
+}
+
+/// A built-in's uuid reads as the built-in, so a record that names it by the
+/// uuid its plugin is known by is the same harness as one naming it by word.
+#[tokio::test]
+async fn a_built_in_named_by_its_uuid_is_that_built_in() {
+    for built_in in BUILT_IN {
+        assert_eq!(AgentType::read(built_in.uuid), built_in.agent_type);
+        assert_eq!(
+            AgentType::read(&built_in.uuid.to_uppercase()),
+            built_in.agent_type
+        );
+        assert_eq!(
+            AgentType::read(built_in.agent_type.word()),
+            built_in.agent_type
+        );
+    }
+}
+
+/// An id looked up rather than read is one this process already knows — a
+/// built-in's, or one read before — and an id it has never met stays unknown,
+/// however often it is asked after.
+#[tokio::test]
+async fn an_id_looked_up_is_never_kept() {
+    let never = "6a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d";
+
+    assert_eq!(AgentType::known("codex"), Some(AgentType::CODEX));
+    assert_eq!(AgentType::known(BUILT_IN[0].uuid), Some(AgentType::CLAUDE));
+    assert_eq!(AgentType::known(never), None);
+    assert_eq!(AgentType::known(never), None, "asking did not keep it");
+
+    let read = AgentType::read(never);
+    assert_eq!(AgentType::known(never), Some(read));
+}
+
+/// **A Claude Profile with its binding as the previous release wrote it** — the
+/// pair as two fields and no map — reads back with both paths, under the keys
+/// the harness declares them by.
+#[tokio::test]
+async fn a_claude_binding_the_previous_release_wrote_reads_as_both_paths() {
     let (_dir, pool) = fresh_pool().await;
 
     written_by_hand(
         &pool,
-        r#"{"name":"work","harness":"gemini","models":["gemini-code"],"memory":true}"#,
-        r#"{"home":"/watched/accounts/work/.gemini"}"#,
+        r#"{"name":"work","harness":"claude","models":["claude-opus-5"],"memory":true}"#,
+        r#"{"claude_dir":"/watched/.claude","config_file":"/watched/.claude.json","login":true}"#,
     )
     .await;
 
-    let refused = profiles(&pool).await.unwrap_err().to_string();
-    assert!(
-        refused.contains("gemini"),
-        "the refusal should name the word it did not know, and said {refused:?}"
+    let [profile] = <[_; 1]>::try_from(profiles(&pool).await.unwrap()).unwrap();
+
+    assert_eq!(profile.agent_type(), AgentType::CLAUDE);
+    assert_eq!(
+        profile.account.path(CLAUDE_DIR),
+        Some(Path::new("/watched/.claude"))
+    );
+    assert_eq!(
+        profile.account.path(CONFIG_FILE),
+        Some(Path::new("/watched/.claude.json"))
+    );
+    assert_eq!(
+        profile.account,
+        Account::claude("/watched/.claude", "/watched/.claude.json")
+    );
+}
+
+/// **And a Profile saved now is one the previous release still reads**: the
+/// record carries the built-in's word, and the binding the fields it had
+/// beside the map of paths. A plugin harness's binding is the map alone.
+#[tokio::test]
+async fn a_saved_built_in_writes_its_word_and_its_old_binding_fields_beside_the_map() {
+    let (_dir, pool) = fresh_pool().await;
+
+    let claude = saved(&pool, "work").await;
+
+    let codex = create_profile(
+        &pool,
+        &ProfileFacts {
+            name: Some("home".to_owned()),
+            account: Account::home(AgentType::CODEX, "/watched/accounts/home/.codex"),
+            models: vec!["gpt-5".to_owned()],
+            memory: true,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    let plugin = create_profile(
+        &pool,
+        &ProfileFacts {
+            name: None,
+            account: Account::new(
+                AgentType::read("3f0c7a52-9d14-4b8e-a6f1-2c5d8e9b7a40"),
+                [("state", "/watched/accounts/plugin")],
+            ),
+            models: vec!["gemini-code".to_owned()],
+            memory: true,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    let body = |kind: &'static str, uuid: String| {
+        let pool = pool.clone();
+
+        async move {
+            let (body,): (String,) =
+                sqlx::query_as("SELECT body FROM replicated WHERE kind = ? AND uuid = ?")
+                    .bind(kind)
+                    .bind(uuid)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()
+        }
+    };
+
+    let record = body("profiles", claude.id.clone()).await;
+    assert_eq!(record["harness"], "claude");
+
+    let binding = body("profile_bindings", binding_uuid(&claude.id, "")).await;
+    assert_eq!(binding["claude_dir"], "/watched/accounts/work/.claude");
+    assert_eq!(
+        binding["config_file"],
+        "/watched/accounts/work/.claude.json"
+    );
+    assert_eq!(
+        binding["paths"],
+        serde_json::json!({
+            "claude_dir": "/watched/accounts/work/.claude",
+            "config_file": "/watched/accounts/work/.claude.json",
+        })
+    );
+
+    let record = body("profiles", codex.id.clone()).await;
+    assert_eq!(record["harness"], "codex");
+
+    let binding = body("profile_bindings", binding_uuid(&codex.id, "")).await;
+    assert_eq!(binding["home"], "/watched/accounts/home/.codex");
+    assert_eq!(
+        binding["paths"],
+        serde_json::json!({ "home": "/watched/accounts/home/.codex" })
+    );
+
+    let record = body("profiles", plugin.id.clone()).await;
+    assert_eq!(record["harness"], "3f0c7a52-9d14-4b8e-a6f1-2c5d8e9b7a40");
+
+    let binding = body("profile_bindings", binding_uuid(&plugin.id, "")).await;
+    assert_eq!(
+        binding,
+        serde_json::json!({
+            "paths": { "state": "/watched/accounts/plugin" },
+            "login": true,
+        })
     );
 }
 
@@ -236,7 +409,7 @@ async fn a_profile_whose_account_is_one_home_round_trips_with_it() {
         .expect("nothing is called that yet");
 
     assert_eq!(saved.account, codex("work"));
-    assert_eq!(saved.agent_type(), AgentType::Codex);
+    assert_eq!(saved.agent_type(), AgentType::CODEX);
 
     let loaded = load_profile(&pool, &saved.id)
         .await
@@ -280,10 +453,10 @@ async fn the_types_that_each_keep_one_home_read_back_as_themselves() {
         .expect("nothing is called that yet");
 
     assert_eq!(saved.account, grok("xai"));
-    assert_eq!(saved.agent_type(), AgentType::Grok);
+    assert_eq!(saved.agent_type(), AgentType::GROK);
 
     assert_eq!(latest.account, opencode("zen"));
-    assert_eq!(latest.agent_type(), AgentType::OpenCode);
+    assert_eq!(latest.agent_type(), AgentType::OPENCODE);
 
     let antigravity = create_profile(&pool, &facts_for("zz-gemini", agy("zz-gemini")))
         .await
@@ -291,7 +464,7 @@ async fn the_types_that_each_keep_one_home_read_back_as_themselves() {
         .expect("nothing is called that yet");
 
     assert_eq!(antigravity.account, agy("zz-gemini"));
-    assert_eq!(antigravity.agent_type(), AgentType::Agy);
+    assert_eq!(antigravity.agent_type(), AgentType::AGY);
 
     for profile in [&saved, &latest, &antigravity] {
         let loaded = load_profile(&pool, &profile.id)
@@ -309,10 +482,10 @@ async fn the_types_that_each_keep_one_home_read_back_as_themselves() {
             .map(|profile| profile.agent_type())
             .collect::<Vec<_>>(),
         vec![
-            AgentType::Codex,
-            AgentType::Grok,
-            AgentType::OpenCode,
-            AgentType::Agy
+            AgentType::CODEX,
+            AgentType::GROK,
+            AgentType::OPENCODE,
+            AgentType::AGY
         ],
         "and each of them off the list is its own type"
     );
@@ -921,12 +1094,16 @@ async fn a_profile_a_conversation_has_chosen_is_removed_and_nulled_out_of_it() {
     let conversation = load_conversation(&pool, id).await.unwrap().unwrap();
 
     assert_eq!(
-        conversation.grilling_pairing, None,
+        conversation
+            .pairings
+            .under(&verkstead_store::Role::grilling()),
+        None,
         "the role that named it reads as one nothing has been picked for",
     );
     assert_eq!(
         conversation
-            .implementation_pairing
+            .pairings
+            .under(&verkstead_store::Role::implementation())
             .map(|pairing| pairing.profile.id.clone()),
         Some(implementing.id),
         "and the role that named another account is untouched",
@@ -964,9 +1141,22 @@ async fn removing_a_profile_nulls_it_out_of_all_three_roles() {
 
     let conversation = load_conversation(&pool, id).await.unwrap().unwrap();
 
-    assert_eq!(conversation.grilling_pairing, None);
-    assert_eq!(conversation.implementation_pairing, None);
-    assert_eq!(conversation.review_pairing, Picked::Nothing);
+    assert_eq!(
+        conversation
+            .pairings
+            .under(&verkstead_store::Role::grilling()),
+        None
+    );
+    assert_eq!(
+        conversation
+            .pairings
+            .under(&verkstead_store::Role::implementation()),
+        None
+    );
+    assert_eq!(
+        conversation.pairings.of(&verkstead_store::Role::review()),
+        Picked::Nothing
+    );
 }
 
 /// The model half goes with the Profile half. A Pairing is both, so a role left
@@ -1024,9 +1214,10 @@ async fn a_profile_a_started_conversation_runs_under_is_removed_all_the_same() {
         .await
         .unwrap();
 
-    start_grilling(
+    start_in(
         &pool,
         id,
+        &State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         Path::new("/var/lib/verkstead/worktrees/verkstead-amber-kestrel"),
         &[],
@@ -1041,9 +1232,19 @@ async fn a_profile_a_started_conversation_runs_under_is_removed_all_the_same() {
 
     let conversation = load_conversation(&pool, id).await.unwrap().unwrap();
 
-    assert_eq!(conversation.state, Lifecycle::Grilling);
-    assert_eq!(conversation.grilling_pairing, None);
-    assert_eq!(conversation.implementation_pairing, None);
+    assert_eq!(conversation.state, State::named("grilling"));
+    assert_eq!(
+        conversation
+            .pairings
+            .under(&verkstead_store::Role::grilling()),
+        None
+    );
+    assert_eq!(
+        conversation
+            .pairings
+            .under(&verkstead_store::Role::implementation()),
+        None
+    );
 }
 
 /// A role the human picked away is not what a removal leaves behind.
@@ -1087,7 +1288,8 @@ async fn a_removal_neither_writes_nor_clears_the_row_that_runs_no_session() {
             .await
             .unwrap()
             .unwrap()
-            .review_pairing,
+            .pairings
+            .of(&verkstead_store::Role::review()),
         Picked::Skipped,
         "the choice they made stands",
     );
@@ -1096,7 +1298,8 @@ async fn a_removal_neither_writes_nor_clears_the_row_that_runs_no_session() {
             .await
             .unwrap()
             .unwrap()
-            .review_pairing,
+            .pairings
+            .of(&verkstead_store::Role::review()),
         Picked::Nothing,
         "and losing an account is not making that choice for them",
     );
@@ -1120,9 +1323,10 @@ async fn removing_a_profile_leaves_what_ran_under_it_on_the_record() {
         .await
         .unwrap();
 
-    start_grilling(
+    start_in(
         &pool,
         id,
+        &State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         Path::new("/var/lib/verkstead/worktrees/verkstead-amber-kestrel"),
         &[],
@@ -1183,9 +1387,10 @@ async fn a_session_under_a_profile_nobody_named_records_no_name() {
         .await
         .unwrap();
 
-    start_grilling(
+    start_in(
         &pool,
         id,
+        &State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         Path::new("/var/lib/verkstead/worktrees/verkstead-amber-kestrel"),
         &[],
@@ -1219,7 +1424,7 @@ async fn a_session_under_a_profile_nobody_named_records_no_name() {
     let ran = ran.expect("and it says what it ran under");
     assert_eq!(ran.profile, None);
     assert_eq!(ran.model.as_deref(), Some(MODEL));
-    assert_eq!(ran.agent_type, Some(AgentType::Claude));
+    assert_eq!(ran.agent_type, Some(AgentType::CLAUDE));
     assert_eq!(
         ran.release, None,
         "and no release, this harness having none Verkstead reads",
@@ -1243,9 +1448,10 @@ async fn a_session_records_the_release_its_harness_was_on() {
         .await
         .unwrap();
 
-    start_grilling(
+    start_in(
         &pool,
         id,
+        &State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         Path::new("/var/lib/verkstead/worktrees/verkstead-amber-kestrel"),
         &[],
@@ -1335,9 +1541,10 @@ async fn a_removal_leaves_no_row_anywhere_that_names_the_profile() {
 
     // The Repo's memory of what it was last grilled with, which is the one
     // table naming a Profile that is not a Conversation's own column.
-    start_grilling(
+    start_in(
         &pool,
         id,
+        &State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         Path::new("/var/lib/verkstead/worktrees/verkstead-amber-kestrel"),
         &[],
@@ -1439,10 +1646,17 @@ async fn a_conversation_chooses_its_two_pairings_independently() {
     // grill from.
     let half = load_conversation(&pool, id).await.unwrap().unwrap();
     assert_eq!(
-        half.grilling_pairing.as_ref().map(|p| p.profile.id.clone()),
+        half.pairings
+            .under(&verkstead_store::Role::grilling())
+            .as_ref()
+            .map(|p| p.profile.id.clone()),
         Some(fable.id)
     );
-    assert_eq!(half.implementation_pairing, None);
+    assert_eq!(
+        half.pairings
+            .under(&verkstead_store::Role::implementation()),
+        None
+    );
 
     assert_eq!(
         set_implementation_pairing(&pool, id, &opus.id, Some(MODEL))
@@ -1453,13 +1667,15 @@ async fn a_conversation_chooses_its_two_pairings_independently() {
 
     let both = load_conversation(&pool, id).await.unwrap().unwrap();
     assert_eq!(
-        both.grilling_pairing
-            .as_ref()
+        both.pairings
+            .under(&verkstead_store::Role::grilling())
             .and_then(|p| p.profile.name.clone()),
         Some("fable".to_owned())
     );
     assert_eq!(
-        both.implementation_pairing.and_then(|p| p.profile.name),
+        both.pairings
+            .under(&verkstead_store::Role::implementation())
+            .and_then(|p| p.profile.name),
         Some("opus".to_owned())
     );
 }
@@ -1489,8 +1705,8 @@ async fn a_pairing_holds_the_model_it_was_chosen_with() {
 
     let conversation = load_conversation(&pool, id).await.unwrap().unwrap();
     let pairing = conversation
-        .grilling_pairing
-        .as_ref()
+        .pairings
+        .under(&verkstead_store::Role::grilling())
         .expect("a Pairing was picked");
 
     assert_eq!(pairing.model.as_deref(), Some("claude-fable-5"));
@@ -1507,8 +1723,8 @@ async fn a_pairing_holds_the_model_it_was_chosen_with() {
             .await
             .unwrap()
             .unwrap()
-            .grilling_pairing
-            .as_ref()
+            .pairings
+            .under(&verkstead_store::Role::grilling())
             .and_then(|pairing| pairing.model.clone()),
         Some("claude-opus-5".to_owned())
     );
@@ -1523,18 +1739,21 @@ async fn a_profile_chosen_before_pairings_runs_on_the_model_it_carried() {
     let id = conversation(&pool).await;
     let profile = saved(&pool, "work").await;
 
-    // The column alone, which is the whole of what an old choice wrote.
-    sqlx::query("UPDATE conversations SET grilling_profile_id = ? WHERE id = ?")
-        .bind(profile.id)
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    // The Profile half alone, which is the whole of what an old choice wrote.
+    sqlx::query(
+        "INSERT INTO conversation_pairings (conversation_id, role, profile_id)
+         VALUES (?, 'grilling', ?)",
+    )
+    .bind(id)
+    .bind(profile.id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let conversation = load_conversation(&pool, id).await.unwrap().unwrap();
     let pairing = conversation
-        .grilling_pairing
-        .as_ref()
+        .pairings
+        .under(&verkstead_store::Role::grilling())
         .expect("a Pairing was picked");
 
     assert_eq!(pairing.model, None);
@@ -1558,9 +1777,10 @@ async fn a_pairing_cannot_be_chosen_once_grilling_has_started() {
         .await
         .unwrap();
 
-    start_grilling(
+    start_in(
         &pool,
         id,
+        &State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         Path::new("/var/lib/verkstead/worktrees/verkstead-amber-kestrel"),
         &[],
@@ -1584,14 +1804,15 @@ async fn a_pairing_cannot_be_chosen_once_grilling_has_started() {
     let conversation = load_conversation(&pool, id).await.unwrap().unwrap();
     assert_eq!(
         conversation
-            .grilling_pairing
-            .as_ref()
+            .pairings
+            .under(&verkstead_store::Role::grilling())
             .and_then(|p| p.profile.name.clone()),
         Some("fable".to_owned())
     );
     assert_eq!(
         conversation
-            .implementation_pairing
+            .pairings
+            .under(&verkstead_store::Role::implementation())
             .and_then(|p| p.profile.name),
         Some("fable".to_owned())
     );
@@ -1615,14 +1836,15 @@ async fn one_profile_can_be_both_of_a_conversations_choices() {
     let conversation = load_conversation(&pool, id).await.unwrap().unwrap();
     assert_eq!(
         conversation
-            .grilling_pairing
-            .as_ref()
+            .pairings
+            .under(&verkstead_store::Role::grilling())
             .map(|p| p.profile.id.clone()),
         Some(only.id.clone())
     );
     assert_eq!(
         conversation
-            .implementation_pairing
+            .pairings
+            .under(&verkstead_store::Role::implementation())
             .map(|p| p.profile.id.clone()),
         Some(only.id.clone())
     );
@@ -1649,8 +1871,18 @@ async fn a_profile_that_is_not_there_cannot_be_chosen() {
     );
 
     let conversation = load_conversation(&pool, id).await.unwrap().unwrap();
-    assert_eq!(conversation.grilling_pairing, None);
-    assert_eq!(conversation.implementation_pairing, None);
+    assert_eq!(
+        conversation
+            .pairings
+            .under(&verkstead_store::Role::grilling()),
+        None
+    );
+    assert_eq!(
+        conversation
+            .pairings
+            .under(&verkstead_store::Role::implementation()),
+        None
+    );
 }
 
 #[tokio::test]
@@ -1680,8 +1912,18 @@ async fn a_started_conversation_has_chosen_neither_pairing() {
     let id = conversation(&pool).await;
 
     let conversation = load_conversation(&pool, id).await.unwrap().unwrap();
-    assert_eq!(conversation.grilling_pairing, None);
-    assert_eq!(conversation.implementation_pairing, None);
+    assert_eq!(
+        conversation
+            .pairings
+            .under(&verkstead_store::Role::grilling()),
+        None
+    );
+    assert_eq!(
+        conversation
+            .pairings
+            .under(&verkstead_store::Role::implementation()),
+        None
+    );
 }
 
 /// The point of it being in SQLite rather than in a page's memory: the server is
@@ -1709,14 +1951,15 @@ async fn profiles_and_the_choices_made_of_them_survive_a_restart() {
     let conversation = load_conversation(&pool, id).await.unwrap().unwrap();
     assert_eq!(
         conversation
-            .grilling_pairing
-            .as_ref()
+            .pairings
+            .under(&verkstead_store::Role::grilling())
             .and_then(|p| p.profile.name.clone()),
         Some("fable".to_owned())
     );
     assert_eq!(
         conversation
-            .implementation_pairing
+            .pairings
+            .under(&verkstead_store::Role::implementation())
             .map(|p| (p.profile.models, p.model)),
         Some((
             vec!["claude-opus-5".to_owned()],
@@ -1747,7 +1990,8 @@ async fn no_review_is_a_choice_rather_than_an_empty_picker() {
             .await
             .unwrap()
             .unwrap()
-            .review_pairing,
+            .pairings
+            .of(&verkstead_store::Role::review()),
         Picked::Nothing,
         "nothing has been picked yet",
     );
@@ -1759,7 +2003,8 @@ async fn no_review_is_a_choice_rather_than_an_empty_picker() {
             .await
             .unwrap()
             .unwrap()
-            .review_pairing,
+            .pairings
+            .of(&verkstead_store::Role::review()),
         Picked::Skipped,
         "and now something has",
     );
@@ -1782,7 +2027,8 @@ async fn picking_a_review_pairing_and_picking_none_replace_each_other() {
             .await
             .unwrap()
             .unwrap()
-            .review_pairing,
+            .pairings
+            .of(&verkstead_store::Role::review()),
         Picked::Skipped,
         "the account it was going to be reviewed under is off it",
     );
@@ -1795,7 +2041,8 @@ async fn picking_a_review_pairing_and_picking_none_replace_each_other() {
         .await
         .unwrap()
         .unwrap()
-        .review_pairing;
+        .pairings
+        .of(&verkstead_store::Role::review());
 
     assert_eq!(
         picked.pairing().map(|pairing| pairing.profile.id.clone()),
@@ -1821,9 +2068,10 @@ async fn no_review_cannot_be_picked_once_grilling_has_started() {
         .await
         .unwrap();
 
-    start_grilling(
+    start_in(
         &pool,
         id,
+        &State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         Path::new("/var/lib/verkstead/worktrees/verkstead-amber-kestrel"),
         &[],
@@ -1838,7 +2086,8 @@ async fn no_review_cannot_be_picked_once_grilling_has_started() {
             .await
             .unwrap()
             .unwrap()
-            .review_pairing
+            .pairings
+            .of(&verkstead_store::Role::review())
             .pairing()
             .map(|pairing| pairing.profile.id.clone()),
         Some(fable.id),
@@ -1900,13 +2149,8 @@ async fn arrived(
 
 /// And that member's binding of it, its paths for `name`'s account.
 async fn bound_at_home(pool: &SqlitePool, name: &str) {
-    let Account::Claude {
-        claude_dir,
-        config_file,
-    } = claude(name)
-    else {
-        unreachable!()
-    };
+    let account = claude(name);
+    let [claude_dir, config_file] = account.paths().try_into().unwrap();
 
     merge::<Bindings>(
         pool,
@@ -1919,6 +2163,7 @@ async fn bound_at_home(pool: &SqlitePool, name: &str) {
                 claude_dir: Some(claude_dir.to_string_lossy().into_owned()),
                 config_file: Some(config_file.to_string_lossy().into_owned()),
                 home: None,
+                paths: Default::default(),
                 login: true,
             },
         }],
@@ -2115,9 +2360,8 @@ async fn a_members_opencode_binding_with_no_login_is_still_a_source() {
     .await
     .unwrap();
 
-    let Account::OpenCode { home } = opencode("theirs") else {
-        unreachable!()
-    };
+    let account = opencode("theirs");
+    let home = account.directory();
 
     merge::<Bindings>(
         &pool,
@@ -2130,6 +2374,7 @@ async fn a_members_opencode_binding_with_no_login_is_still_a_source() {
                 claude_dir: None,
                 config_file: None,
                 home: Some(home.to_string_lossy().into_owned()),
+                paths: Default::default(),
                 login: false,
             },
         }],
@@ -2214,7 +2459,7 @@ async fn editing_a_profile_not_bound_here_writes_the_record_alone() {
 
     let held = load_profile(&pool, AT_HOME).await.unwrap().unwrap();
     assert_eq!(held.name.as_deref(), Some("renamed"));
-    assert_eq!(held.agent_type(), AgentType::Claude, "its harness kept");
+    assert_eq!(held.agent_type(), AgentType::CLAUDE, "its harness kept");
     assert_eq!(held.account, claude("theirs"), "and the member's paths");
     assert!(held.unbound.is_some(), "and still no binding here");
 
@@ -2265,8 +2510,18 @@ async fn a_record_arriving_removed_nulls_every_pairing_that_named_it() {
     }
 
     let conversation = load_conversation(&pool, id).await.unwrap().unwrap();
-    assert_eq!(conversation.grilling_pairing, None);
-    assert_eq!(conversation.implementation_pairing, None);
+    assert_eq!(
+        conversation
+            .pairings
+            .under(&verkstead_store::Role::grilling()),
+        None
+    );
+    assert_eq!(
+        conversation
+            .pairings
+            .under(&verkstead_store::Role::implementation()),
+        None
+    );
     assert!(profiles(&pool).await.unwrap().is_empty());
 }
 
@@ -2358,9 +2613,10 @@ async fn a_provisional_mirror_is_bridged_onto_the_record_its_home_published() {
 
     let provisional = provisional(&pool, id).await;
 
-    start_grilling(
+    start_in(
         &pool,
         id,
+        &State::named("grilling"),
         "6f32b11a0c4d1e8f5b3a97c2d0e4f6a8b1c3d5e7",
         Path::new("/var/lib/verkstead/worktrees/verkstead-amber-kestrel"),
         &[],
@@ -2428,7 +2684,8 @@ async fn a_provisional_mirror_is_bridged_onto_the_record_its_home_published() {
             .await
             .unwrap()
             .unwrap()
-            .grilling_pairing
+            .pairings
+            .under(&verkstead_store::Role::grilling())
             .map(|pairing| pairing.profile.id),
         Some(AT_HOME.to_owned()),
         "the Pairing draws the record",
@@ -2453,9 +2710,9 @@ async fn a_pair_that_matches_no_mirror_bridges_nothing() {
     assert!(settle(&pool).await.unwrap().bridged.is_empty());
 
     assert_eq!(
-        naming_rows(&pool, "conversations", "grilling_profile_id", &provisional).await,
-        1,
-        "the Pairing still names the mirror",
+        naming_rows(&pool, "conversation_pairings", "profile_id", &provisional).await,
+        3,
+        "all three of the Conversation's Pairings still name the mirror",
     );
 }
 

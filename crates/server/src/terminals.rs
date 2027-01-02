@@ -1221,9 +1221,9 @@ pub(crate) async fn open(
     // Pairing's stands in where the implementation role has none, which is the
     // only way a Conversation with a Worktree can have got this far.
     let paired = conversation
-        .implementation_pairing
-        .clone()
-        .or_else(|| conversation.grilling_pairing.clone());
+        .pairings
+        .under(&store::Role::implementation())
+        .or_else(|| conversation.pairings.under(&store::Role::grilling()));
 
     let Some(pairing) = paired else {
         return Ok(TerminalOpened::NoProfile);
@@ -1738,7 +1738,7 @@ async fn follow(
     // And why it went, where the kernel is what ended it. A terminal runs under
     // the same **Memory Ceiling** a session does — a cgroup of its own, the
     // ceiling written on it, and the whole of it killed together — so a
-    // `bun test` typed in here is ended at the figure the Sandbox pane names, and
+    // `bun test` typed in here is ended at the figure this device's tab names, and
     // a tab that simply went would be the one place a human was watching and was
     // told nothing (ADR-0032).
     //

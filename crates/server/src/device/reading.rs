@@ -107,8 +107,8 @@ pub struct Reading {
     /// Shared by every clone rather than one apiece, because the one handle
     /// this server builds is cloned into both the things that read it: the
     /// identity endpoint on the peer listener and the Devices section of the
-    /// Remote access pane. What they are describing is one machine, so what
-    /// they hold about it is one reading.
+    /// settings page. What they are describing is one machine, so what they
+    /// hold about it is one reading.
     ///
     /// An async lock held across the read, so that two callers arriving
     /// together cost one command rather than two — which is the half of this a

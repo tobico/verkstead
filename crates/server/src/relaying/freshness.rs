@@ -65,9 +65,9 @@ const STREAM: &str = "/api/ui/nudges";
 ///
 /// Ten seconds. A membership that moved is a handful of rows in this device's own
 /// database and reading them is a `SELECT`, so what this interval costs is
-/// nothing beside what it decides; what it buys is a device let in on the
-/// Remote access pane drawing news within ten seconds of being let in, rather
-/// than on the next restart. Nothing waits on it — the streams are held rather
+/// nothing beside what it decides; what it buys is a device just let into this
+/// cluster drawing news within ten seconds of being let in, rather than on the
+/// next restart. Nothing waits on it — the streams are held rather
 /// than polled, and what arrives down one arrives the moment it is said.
 const LOOKING_AGAIN: Duration = Duration::from_secs(10);
 

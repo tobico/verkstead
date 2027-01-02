@@ -1,8 +1,9 @@
 //! What is driving each Conversation, so that something can say when nothing
 //! is.
 //!
-//! A Conversation in a driven state — Grilling, Implementing, Wrapping,
-//! Follow-up — is supposed to have a task of Verkstead's own seeing it along:
+//! A Conversation in any state its Process declares — Develop's Grilling,
+//! Implementing, Wrapping, Follow-up — is supposed to have a task of
+//! Verkstead's own seeing it along:
 //! the runner working a backlog, the driver following an inline run or a
 //! roadmap, the set of watchers a wrap-up has going, the one seeing a follow-up
 //! session out. When one of those dies the Conversation is
@@ -23,33 +24,22 @@
 //! the process, so a server that has just come back holds no registrations at
 //! all, which is exactly the truth about it.
 //!
-//! **A grilling is driven by its session until it is picked on.** Starting one
-//! launches the session and keeps nothing that follows it, so until the human
-//! picks there is nothing to hold a registration — see
-//! [`crate::conversations::start_grilling`]. That is why [`Drivers::driven`] is
-//! asked with the sessions register in hand rather than answering out of this
-//! one alone.
+//! **A grilling is driven by its interview**, the Activity its session runs
+//! under, from the launch through the pick to wherever the Direction picked
+//! carries the Conversation — see [`crate::activities::interview::run`]. The press that
+//! starts one holds a registration across the gap before it, the Conversation
+//! saying it is grilling from before the interview exists, and hands it on.
 //!
-//! The launch itself is the exception, and for the reason every other launch
-//! here holds one: the Conversation says it is grilling from before the session
-//! exists, and the gap in between is exactly the slow part. So the press holds a
-//! registration across it and lets go once there is a session — or once there is
-//! not, which is a stall the next sweep should find.
-//!
-//! A pick changes that: what it arms is a watcher of Verkstead's own, which
-//! follows the same session to the artifact it asked for and goes on holding the
-//! Conversation through the move that follows — see
-//! [`crate::runner::follow_the_tail`]. And a retried tail is the same thing by
-//! the other door: the Conversation is still Grilling while the fresh session is
-//! launched, and the retry has registered before it starts waiting. So a
-//! grilling counts as driven by either.
+//! Its session counts too, which is why [`Drivers::driven`] is asked with the
+//! sessions register in hand rather than answering out of this one alone: a
+//! grilling session running is a grilling being driven, whatever holds it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
 
-use crate::store::Lifecycle;
+use crate::store::State;
 
 /// Which Conversations have something driving them, and how many things.
 ///
@@ -125,28 +115,30 @@ impl Drivers {
     /// Conversation there is — see [`crate::sessions::Sessions::working`] for
     /// why that is the cheaper way round.
     ///
-    /// A state nothing is meant to be driving answers that it is fine as it
-    /// stands. Draft is waiting on the human, Done is finished and Closed is
-    /// stopped: none of them is a Conversation standing still, so none of them
-    /// is one this question is really about.
+    /// The three states Verkstead words itself answer that the Conversation is
+    /// fine as it stands. Draft is waiting on the human, Done is finished and
+    /// Closed is stopped: none of them is a Conversation standing still, so none
+    /// of them is one this question is really about. Every other word is a state
+    /// its Process declares, whose Activity's run holds a registration for as
+    /// long as it runs — see [`crate::processes`].
+    ///
+    /// `by_its_session` is for the one Activity whose session is the driver:
+    /// a grilling session running is a grilling being driven, whatever holds
+    /// it — see this module's own documentation. Which state that is, is the
+    /// manifest's to say and the caller's to have read, see
+    /// `processes::runs`.
     pub(crate) fn driven(
         &self,
         working: &HashSet<i64>,
         conversation_id: i64,
-        state: Lifecycle,
+        state: &State,
+        by_its_session: bool,
     ) -> bool {
-        match state {
-            // A grilling session, or the watcher a pick armed on one — see this
-            // module's own documentation for why it is both.
-            Lifecycle::Grilling => {
-                working.contains(&conversation_id) || self.registered(conversation_id)
-            }
-            Lifecycle::Implementing
-            | Lifecycle::Wrapping
-            | Lifecycle::FollowUp
-            | Lifecycle::Investigating => self.registered(conversation_id),
-            Lifecycle::Draft | Lifecycle::Done | Lifecycle::Closed => true,
+        if state.declared().is_none() {
+            return true;
         }
+
+        self.registered(conversation_id) || (by_its_session && working.contains(&conversation_id))
     }
 
     /// Which Conversations are **taking a place on the server**: those with a
@@ -431,33 +423,34 @@ mod tests {
         );
     }
 
-    /// A grilling is driven by its session or by the watcher a pick armed on
-    /// one, and by nothing else: a grilling with neither is a Conversation
-    /// standing still.
+    /// A grilling is driven by its session or by the interview holding it,
+    /// and by nothing else: a grilling with neither is a Conversation standing
+    /// still.
     #[test]
-    fn a_grilling_is_driven_by_its_session_or_by_the_watcher_on_it() {
+    fn a_grilling_is_driven_by_its_session_or_by_the_interview_holding_it() {
         let drivers = Drivers::new();
+        let grilling = State::named("grilling");
 
         assert!(
-            drivers.driven(&working(&[CONVERSATION]), CONVERSATION, Lifecycle::Grilling),
+            drivers.driven(&working(&[CONVERSATION]), CONVERSATION, &grilling, true),
             "its grilling session is running",
         );
         assert!(
-            !drivers.driven(&working(&[]), CONVERSATION, Lifecycle::Grilling),
+            !drivers.driven(&working(&[]), CONVERSATION, &grilling, true),
             "its session has gone and it was never picked on, so nothing is grilling it",
         );
 
         let driving = drivers.driving(CONVERSATION);
 
         assert!(
-            drivers.driven(&working(&[]), CONVERSATION, Lifecycle::Grilling),
+            drivers.driven(&working(&[]), CONVERSATION, &grilling, true),
             "a pick's watcher follows the grilling to the artifact it asked for",
         );
 
         drop(driving);
 
         assert!(
-            !drivers.driven(&working(&[]), CONVERSATION, Lifecycle::Grilling),
+            !drivers.driven(&working(&[]), CONVERSATION, &grilling, true),
             "and with the watcher gone too there is nothing left driving it",
         );
     }
@@ -467,45 +460,34 @@ mod tests {
     /// the task that keeps starting them rather than any one of them.
     #[test]
     fn implementing_and_wrapping_are_driven_by_the_task_that_runs_them() {
+        /// Develop's states whose Activity is driven by a task rather than by
+        /// its own session.
+        const STATES: [&str; 4] = ["implementing", "wrapping", "follow-up", "investigating"];
+
         let drivers = Drivers::new();
 
-        for state in [
-            Lifecycle::Implementing,
-            Lifecycle::Wrapping,
-            Lifecycle::FollowUp,
-            Lifecycle::Investigating,
-        ] {
+        for state in STATES.map(State::named) {
             assert!(
-                !drivers.driven(&working(&[CONVERSATION]), CONVERSATION, state),
-                "{state:?} with a session running and no driver is a run nothing is seeing out",
+                !drivers.driven(&working(&[CONVERSATION]), CONVERSATION, &state, false),
+                "{state} with a session running and no driver is a run nothing is seeing out",
             );
         }
 
         let driving = drivers.driving(CONVERSATION);
 
-        for state in [
-            Lifecycle::Implementing,
-            Lifecycle::Wrapping,
-            Lifecycle::FollowUp,
-            Lifecycle::Investigating,
-        ] {
+        for state in STATES.map(State::named) {
             assert!(
-                drivers.driven(&working(&[]), CONVERSATION, state),
-                "{state:?} between one session and the next is still being driven",
+                drivers.driven(&working(&[]), CONVERSATION, &state, false),
+                "{state} between one session and the next is still being driven",
             );
         }
 
         drop(driving);
 
-        for state in [
-            Lifecycle::Implementing,
-            Lifecycle::Wrapping,
-            Lifecycle::FollowUp,
-            Lifecycle::Investigating,
-        ] {
+        for state in STATES.map(State::named) {
             assert!(
-                !drivers.driven(&working(&[]), CONVERSATION, state),
-                "{state:?} with the loop ended is not",
+                !drivers.driven(&working(&[]), CONVERSATION, &state, false),
+                "{state} with the loop ended is not",
             );
         }
     }
@@ -517,10 +499,10 @@ mod tests {
     fn a_state_nothing_drives_is_never_one_standing_still() {
         let drivers = Drivers::new();
 
-        for state in [Lifecycle::Draft, Lifecycle::Done, Lifecycle::Closed] {
+        for state in [State::draft(), State::done(), State::closed()] {
             assert!(
-                drivers.driven(&working(&[]), CONVERSATION, state),
-                "{state:?} is not a state anything is supposed to be driving",
+                drivers.driven(&working(&[]), CONVERSATION, &state, true),
+                "{state} is not a state anything is supposed to be driving",
             );
         }
     }
