@@ -225,10 +225,11 @@ impl Harness for OpenCode {
     }
 
     /// **A session on somebody else's model does without opencode's own**, so
-    /// that a model it cannot reach is a session refused rather than a session
-    /// quietly running something else — see
-    /// [`crate::sandbox::OPENCODE_NO_FREE_MODELS`], which is what that costs and
-    /// what it buys.
+    /// that the provider a swap lands on first is one provider it cannot land
+    /// on — see [`crate::sandbox::OPENCODE_NO_FREE_MODELS`], which is what that
+    /// costs and what it buys, and which is *not* a session refused: what
+    /// refuses one is [`crate::models::serving_locally`], before it is
+    /// launched.
     ///
     /// The rule is [`served_by_opencode`]: the provider half of the id. A model
     /// of opencode's own is the very thing the switch takes away, so a session

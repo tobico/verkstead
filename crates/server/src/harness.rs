@@ -184,9 +184,10 @@ pub(crate) trait Harness: Send + Sync {
     ///
     /// **OpenCode alone**, and the reason it is asked at all is that opencode
     /// swaps a model it cannot reach for one of its own and says nothing — so a
-    /// session is told to do without the models it would have swapped in. See
-    /// [`opencode::OpenCode::environment_on`], and
-    /// [`crate::sandbox::OPENCODE_NO_FREE_MODELS`].
+    /// session is told to do without the models it would have reached for
+    /// first. See [`opencode::OpenCode::environment_on`], and
+    /// [`crate::sandbox::OPENCODE_NO_FREE_MODELS`], which says what that does
+    /// and does not stop.
     ///
     /// `model` is the Pairing's, `None` being a Pairing that names none and a
     /// Profile's login, which runs none.

@@ -483,6 +483,11 @@ const OPENCODE_SETTINGS: [&str; 2] = ["options", "settings"];
 /// ignores.
 const OPENCODE_API: &str = "api";
 
+/// The address opencode's own origins are on, which is every local provider's
+/// on a device that is nobody's Annex — see [`OPENCODE_LOCAL`], where both are
+/// read off the binary.
+const OPENCODE_LOOPBACK: &str = "127.0.0.1";
+
 /// And the key that turns OpenCode's OAuth auto-detection off, which is written
 /// `false`.
 ///
@@ -1636,6 +1641,16 @@ pub(crate) fn opencode_config(
     self::written(&serde_json::Value::Object(written))
 }
 
+/// Whether `provider` is one opencode looks for on a loopback of its own, which
+/// is the only kind this module can ask after — see [`OPENCODE_LOCAL`].
+///
+/// Asked before an account's configuration is read at all, so that a launch on
+/// any other provider's model costs nothing but this — see
+/// [`crate::models::serving_locally`].
+pub(crate) fn opencode_looks_locally_for(provider: &str) -> bool {
+    OPENCODE_LOCAL.iter().any(|(id, _)| *id == provider)
+}
+
 /// The OpenCode configuration the account under `account` keeps: the two files
 /// opencode reads for the user, in the order it reads them, `None` apiece for
 /// one that is not there or will not read as text.
@@ -1660,10 +1675,10 @@ pub(crate) fn opencode_account_config(account: &Path) -> [Option<String>; 2] {
 /// merges its own files, and a file that does not read as a JSON object
 /// contributes nothing rather than refusing the whole composition.
 ///
-/// Its own function because the reading is asked for in more than one place —
-/// the file a root is given, see [`opencode_config`], and the file a mirror
-/// carries — and asking it twice over one account is what would let the two
-/// drift.
+/// Its own function because two things ask it: the file a root is given — see
+/// [`opencode_config`] — and the question of where a session will reach a local
+/// model server, which is [`opencode_local_origin`]. Asking it twice over one
+/// account is what would let the two drift.
 fn opencode_carried(account: [Option<String>; 2]) -> Object {
     let mut written = Object::new();
 
@@ -1719,6 +1734,35 @@ fn origin_named(written: &Object, provider: &str) -> Option<String> {
 /// provider answering on `port`, written the way opencode's own origins are.
 fn opencode_reached_at(keeper: &str, port: u16) -> String {
     format!("http://{keeper}:{port}")
+}
+
+/// Where a session whose root is written out of `account` will reach
+/// `provider`, on a device whose Keeper is `keeper`.
+///
+/// The origin [`opencode_config`] writes for it, the origin the account named
+/// itself where it named one, or opencode's own where nothing else says — the
+/// same three answers in the same order, off the same reading of the account,
+/// so that what is asked here and what is written there cannot disagree.
+///
+/// `None` for a provider that is none of [`OPENCODE_LOCAL`]: where those are
+/// reached is a question only they have, every other provider being named in
+/// full by the account or not at all.
+///
+/// **What asks is the check before a launch** — see
+/// [`crate::models::serving_locally`]: opencode drops a model it cannot reach
+/// for one it can and says nothing, so the session is refused here instead, and
+/// refusing it takes knowing where it would have looked.
+pub(crate) fn opencode_local_origin(
+    account: [Option<String>; 2],
+    provider: &str,
+    keeper: Option<&str>,
+) -> Option<String> {
+    let (_, port) = OPENCODE_LOCAL.into_iter().find(|(id, _)| *id == provider)?;
+
+    Some(
+        origin_named(&opencode_carried(account), provider)
+            .unwrap_or_else(|| opencode_reached_at(keeper.unwrap_or(OPENCODE_LOOPBACK), port)),
+    )
 }
 
 /// `config` with nothing left in it saying where a local provider is reached:
@@ -4453,6 +4497,47 @@ mod tests {
             read(&stripped),
             "and a mirror stripped twice is the same file, as composing one \
              twice is"
+        );
+    }
+
+    /// Where a session will reach a local provider is the same three answers
+    /// the file gives, in the same order, read off the same account.
+    ///
+    /// What asks is the check before a launch, which refuses a session whose
+    /// model the server it would have looked at is not serving. It has to look
+    /// where the session will look, which is why this and the file share their
+    /// reading of the account.
+    #[test]
+    fn where_a_session_reaches_a_local_model_server_is_where_its_file_will_say() {
+        let own = r#"{ "provider": { "lmstudio": { "options": { "baseURL": "http://10.0.0.5:9999" } } } }"#;
+
+        assert_eq!(
+            opencode_local_origin(
+                [Some(own.to_owned()), None],
+                "lmstudio",
+                Some("172.18.96.1")
+            ),
+            Some("http://10.0.0.5:9999".to_owned()),
+            "the account's own origin, which is the settled question"
+        );
+
+        assert_eq!(
+            opencode_local_origin([None, None], "lmstudio", Some("172.18.96.1")),
+            Some("http://172.18.96.1:1234".to_owned()),
+            "the Keeper's, in an Annex, at the provider's own port"
+        );
+
+        assert_eq!(
+            opencode_local_origin([None, None], "ollama", NO_KEEPER),
+            Some("http://127.0.0.1:11434".to_owned()),
+            "and opencode's own on a device that is nobody's Annex"
+        );
+
+        assert_eq!(
+            opencode_local_origin([None, None], "anthropic", Some("172.18.96.1")),
+            None,
+            "a provider that is not looked for on a loopback has no such \
+             question to answer"
         );
     }
 

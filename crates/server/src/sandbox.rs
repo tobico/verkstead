@@ -479,17 +479,32 @@ pub(crate) const OPENCODE_DB_FILE: &str = "opencode.db";
 
 /// What takes opencode's own provider away from a session, written `1`.
 ///
-/// **It is what stops a model being swapped without a word.** opencode drops a
-/// model the account cannot reach for the newest one it can and says nothing
-/// about having done so — see [`root::OPENCODE_MODEL`] — and what it reaches for
-/// is its own provider's free models, which answer without a login and so are
-/// always there. Take those away and there is nothing to swap in: opencode
-/// refuses the session instead, `No model is available for session …` on a
-/// non-zero exit, which is a thing the human can see.
+/// **It takes one pool of models away and does not stop the swap.** opencode
+/// drops a model the account cannot reach for the newest one it can and says
+/// nothing about having done so — see [`root::OPENCODE_MODEL`] — and what it
+/// reaches for first is its own provider's free models, which answer without a
+/// login and so are always there. Take those away and that is one provider it
+/// will not land on, which is worth having: it is where the session in the
+/// Brief landed, and a session whose model is somebody else's has no business
+/// on it.
+///
+/// **What it is not is the refusal.** `No model is available for session …`
+/// happens only where there is nothing else to land on at all: driven against
+/// 2.3.0 with an origin written for LM Studio and the named model absent, a
+/// session with this set came up on a sibling of that model and ran — and with
+/// nothing answering at that origin it came up on a catalogue model and looped
+/// `ECONNREFUSED`. An origin in the configuration makes a provider *explicit*,
+/// and opencode keeps an explicit provider's models listed whether or not
+/// anything answers, so writing one is itself what puts something in the pool.
+/// What refuses such a session is Verkstead, before it is launched — see
+/// [`crate::models::serving_locally`].
 ///
 /// So it goes to a session whose model is somebody else's — see
 /// [`crate::harness::opencode`], which is where that rule is — and never to one
-/// running a model of opencode's own, whose session it would refuse outright.
+/// running a model of opencode's own, whose session it would leave with nothing
+/// at all. The cost, which is the reason it is not given wider: a session on
+/// somebody else's model cannot reach an opencode model from `/models` either,
+/// having been told to do without that provider for as long as it runs.
 ///
 /// **Read off opencode 2.3.0 and driven against it.** The binary takes `1` or
 /// `true`, case-insensitively, in its `Model` service and again in
@@ -497,7 +512,8 @@ pub(crate) const OPENCODE_DB_FILE: &str = "opencode.db";
 /// reaching nothing else printed nothing at all — `opencode/big-pickle` going
 /// with the free tier, so this is the whole provider rather than the models
 /// named `-free` — and the same account reaching LM Studio printed its four
-/// models and nothing besides.
+/// models and nothing besides. That last is also what shows what this does not
+/// do: four models is four things a session can still be swapped onto.
 ///
 /// Named for the reason [`OPENCODE_DB`] is: it is somebody else's spelling, and
 /// moving it costs one edit here.
@@ -2755,7 +2771,7 @@ fn account_inside(account: &store::Account, home: &Path) -> Vec<(PathBuf, PathBu
 /// origin wants is the same machine at that provider's own port instead. An
 /// IPv6 literal goes back in its brackets, those being a URL's and not an
 /// address's.
-fn keeper_reached_at(config: &Config) -> Option<String> {
+pub(crate) fn keeper_reached_at(config: &Config) -> Option<String> {
     let at = config.kept_by().and_then(crate::settings::KeptBy::at)?;
 
     match at.parse::<std::net::SocketAddr>() {

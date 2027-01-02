@@ -4232,9 +4232,15 @@ async fn an_opencode_session_is_told_nothing_about_a_shell_tool_default_opencode
 /// provider's models, which answer without a login and so are always there. That
 /// is how a session named `lmstudio/qwen4-35b-a3b` came up on a free model of
 /// opencode's own, with nothing on the Timeline, in a terminal or in the log
-/// saying it had. Take that provider away and there is nothing to swap in:
-/// `No model is available for session …` on a non-zero exit, driven against
-/// 2.3.0.
+/// saying it had. Take that provider away and it is one provider a swap cannot
+/// land on.
+///
+/// **Which is not the same as a session refused**, and the doc on
+/// `OPENCODE_NO_FREE_MODELS` says what driving 2.3.0 showed instead: with an
+/// origin written for LM Studio, a session with this set still came up on a
+/// sibling of the model it was named. What refuses one is Verkstead, before the
+/// launch — the check in the server's `models` module, which is tested where it
+/// lives. This is about the variable reaching the session and nothing more.
 ///
 /// **And a session running a model of opencode's own is never told it**, which
 /// is the half worth asserting: the switch takes that provider away whole — with
