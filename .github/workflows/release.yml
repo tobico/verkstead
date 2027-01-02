@@ -34,11 +34,16 @@
 # the run, for somebody to download and install by hand. It is how a branch is
 # tried as the files a person actually installs, before anything is released;
 # the jobs a preview does not want sit behind conditions rather than in a
-# second workflow that would drift from this one. The one job it has that a
-# release does not is `preview-artifacts`, which asserts at the end that the
-# eight are there: `publish` is what asserts that for a release, and a preview
-# skips it. `docs/releasing.md` says what a downloaded preview is, and what it
-# is not.
+# second workflow that would drift from this one. `docs/releasing.md` says what
+# a downloaded preview is, and what it is not.
+#
+# And every run of either kind ends in `artifacts`, which asserts that the eight
+# are on it. `publish` asserts the same thing for a release and more strictly,
+# but only while it runs: a condition that comes out false skips a job rather
+# than failing it, and a run of skipped jobs is green. That is how the first
+# preview build skipped every leg and still said yes — and a release whose
+# `publish` skipped would go the same way, so `artifacts` is what makes it loud
+# for both.
 #
 # Pinned throughout, as `ci.yml` is: actions to released versions, runners to
 # images rather than `-latest`, and Rust to the patch version the flake's
@@ -3669,31 +3674,35 @@ jobs:
           git commit -m "chore: release manifest for $TAG"
           git push origin HEAD:main
 
-  # What a preview leaves behind, asserted. A release ends in `publish`, which
-  # cannot be reached at all unless the eight artifacts exist, because it
-  # downloads them and uploads them to the Release. A preview skips `publish`,
-  # so until this job there was nothing at the end of one with a word to say
-  # about what it had made — which is how the first preview build skipped every
-  # leg and still went green. This is that word: the eight files a person
-  # downloads, named here, and a run missing any of them is red.
+  # What a run leaves behind, asserted. A release ends in `publish`, which
+  # checks the eight for itself and more strictly than this does — five binaries
+  # counted, every desktop file named — but only while `publish` runs. A
+  # condition that comes out false skips a job rather than failing it, and a run
+  # of skipped jobs is green: that is how the first preview build skipped every
+  # leg and still reported success, and a release whose `publish` skipped behind
+  # one would go the same way, having pushed the version bump and made no tag.
+  # So the eight files a person downloads are named here and asserted on every
+  # run, whether or not `publish` was ever reached.
   #
   # It names a status function for the reason every job above it does, and then
   # **asserts rather than reading the results**. A leg that was skipped, one
   # that failed, and one that somehow uploaded nothing all arrive here the same
   # way — as an artifact that is not on the run — and that absence is the thing
-  # worth failing over however it came about. So this job is the check that
-  # still holds when the next condition in this file is written wrongly.
+  # worth failing over however it came about. That is what keeps this check
+  # standing when the next condition in this file is written wrongly, the
+  # conditions on `publish` and on `prepare` included.
+  #
+  # Which is why it does not stand down for a run `prepare` refused either. Such
+  # a run is red already and says so by name, and a second red job reporting no
+  # artifacts is cheaper than a condition that could skip this one by mistake.
   #
   # `viewer` and `built-in-plugins` are not in the list. Those are what the legs
-  # build *from* rather than what a preview is for, and a leg that could not
-  # fetch one failed long before this.
-  #
-  # On a release this job is skipped: `publish` is the assertion there, and a
-  # stricter one.
-  preview-artifacts:
-    name: The preview's eight files
+  # build *from* rather than what a run ships, and a leg that could not fetch
+  # one failed long before this.
+  artifacts:
+    name: The eight files
     needs: [build, desktop-linux, desktop-macos, desktop-windows]
-    if: ${{ !cancelled() && inputs.preview }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     # `actions: read` and nothing else: the run's own artifact list is all this
     # job reads, and a `permissions` block replaces the workflow's rather than
@@ -3704,7 +3713,7 @@ jobs:
       # Asked of the API rather than downloaded. What is being checked is that
       # each artifact is *there*, and downloading eight of them to find that out
       # would move the better part of a gigabyte to learn what one request says.
-      - name: The eight files a preview is for are all on this run
+      - name: The eight files are all on this run
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -3721,7 +3730,7 @@ jobs:
             printf '%s\n' "$made" | grep -Fxq "$want" || missing+=("$want")
           done
           if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::This preview left no ${missing[*]}. A preview is the eight files somebody installs by hand, so a run missing any of them has built nothing worth fetching — the jobs above say which leg was skipped or went red."
+            echo "::error::This run left no ${missing[*]}. The eight are the files somebody installs by hand, so a run missing any of them has built nothing worth fetching — the jobs above say which leg was skipped or went red."
             exit 1
           fi
           echo "All eight are here. Fetch them with: gh run download $GITHUB_RUN_ID"
