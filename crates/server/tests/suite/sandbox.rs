@@ -4305,6 +4305,65 @@ async fn an_opencode_session_on_somebody_elses_model_does_without_opencodes_own(
     );
 }
 
+/// And an OpenCode session **in an Annex** is given an `opencode.json` naming
+/// the Keeper for each local model server, at that provider's own port.
+///
+/// The two halves of this are tested where they live — the address read out of
+/// `kept_by` with the Keeper's peer port taken off, and the file composed from
+/// one — and what is asserted here is the join between them, which is the shape
+/// the reported bug had: the model was right where the form asked for it and
+/// wrong where the session ran. So this one builds a root on a device whose
+/// `config.yaml` names a Keeper and reads the file the session actually gets.
+///
+/// Both providers on every such launch, rather than whichever the model names:
+/// what `/models` offers a session is what opencode found, so a Profile listed
+/// on the Keeper reads the same in the box as it did on the form.
+#[tokio::test]
+async fn an_opencode_session_in_an_annex_is_given_its_keepers_local_model_servers() {
+    let fixture = grilling().await;
+    let profile = fixture.opencode_profile().await;
+
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&config_inside(
+            &fixture,
+            &profile,
+            ".config/opencode/opencode.json"
+        ))
+        .unwrap()["provider"]["lmstudio"],
+        serde_json::Value::Null,
+        "a device that is nobody's Annex writes none of it, opencode's own \
+         origins being right there"
+    );
+
+    fixture.configure(
+        "kept_by:\n  device: 86f1933fecb070cbee865fbb84819d14\n  \
+         fingerprint: \"3F:0A:9C:4B:21:D7:E0:66\"\n  at: 172.18.96.1:8423\n",
+    );
+
+    let written = serde_json::from_str::<serde_json::Value>(&config_inside(
+        &fixture,
+        &profile,
+        ".config/opencode/opencode.json",
+    ))
+    .unwrap();
+
+    assert_eq!(
+        written["provider"]["lmstudio"]["options"]["baseURL"], "http://172.18.96.1:1234",
+        "the Keeper at LM Studio's port, which is the Windows side of WSL's NAT \
+         under the default networking"
+    );
+    assert_eq!(
+        written["provider"]["ollama"]["options"]["baseURL"], "http://172.18.96.1:11434",
+        "and at Ollama's"
+    );
+
+    assert_eq!(
+        written["provider"]["proxy"]["npm"], "@ai-sdk/openai-compatible",
+        "beside the provider the account names itself, which is carried as it \
+         always was"
+    );
+}
+
 /// A Claude session is told not to update itself, and no other backend is told
 /// anything of the sort.
 ///
