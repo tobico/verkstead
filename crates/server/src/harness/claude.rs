@@ -271,6 +271,7 @@ impl Harness for Claude {
         found: Vec<Option<Vec<u8>>>,
         _servers: &[AttachedServer],
         _model: Option<&str>,
+        _keeper: Option<&str>,
     ) -> Vec<(PathBuf, Vec<u8>)> {
         let [settings] = <[_; 1]>::try_from(found).expect("one file asked for");
 

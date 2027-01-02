@@ -846,6 +846,100 @@ the model comes off the line altogether.** Read off opencode 2.3.0 and the
   name of the store. See the amendment under *Running the ask* for the one that
   went.
 
+*Amended 2027-01-02.* **That silence is not accepted after all, and the
+reaching it papered over is fixed as well.** The paragraph above took opencode's
+own banner as enough, on the grounds that it names the model really running. It
+is not enough: a session named `lmstudio/qwen4-35b-a3b` ran a free model of
+opencode's own for a whole Conversation, and the first anybody knew of it was
+the human asking why. Nothing on the Timeline, in the log or in a Notice said
+a word, and the banner is only read by somebody already looking at the Screen
+for another reason.
+
+Two things go wrong at once, and each has its own fix.
+
+- **A local model server is not where opencode looks, inside an Annex.**
+  opencode carries the origin of each in its own binary —
+  `http://127.0.0.1:1234` for LM Studio, `http://127.0.0.1:11434` for Ollama,
+  and no environment variable moves either — so it looks on the box's own
+  loopback. A model server the human runs is on its **Keeper**'s side of that,
+  which is why a Profile listed on the Keeper names models no session in the box
+  can reach: the list is taken where the form is drawn, and the session runs
+  somewhere else. So the `opencode.json` a root is given now names an origin for
+  each of them, pointed at the address the Annex's `kept_by` already records
+  with the Keeper's peer port taken off — the Windows side of WSL's NAT on the
+  default networking, the loopback under mirrored. An account that names one of
+  those providers itself keeps its own origin, under either spelling of the
+  carried key, so a server the human runs *in* the box is still reached where
+  they have said so.
+- **And a model that still cannot be reached is a session refused rather than a
+  session swapped.** What opencode swaps in first is its own provider's models,
+  which answer without a login and so are always there — so a session whose
+  model is somebody else's is given `OPENCODE_DISABLE_FREE_MODELS=1` and does
+  without them. Never a session running a model of opencode's own: the switch
+  takes that provider away whole — with it set, `opencode models` for an account
+  reaching nothing else printed nothing at all, `opencode/big-pickle` going with
+  the `-free` ids — so such a session would have nothing left to run.
+
+*Amended the same day, on review.* **The switch is not the refusal, and the
+refusal is Verkstead's.** The paragraph above said opencode would refuse the
+session itself once its own provider was gone. It does not: the switch takes one
+pool of models out of what a swap lands on and does not stop the swap. Driven
+against 2.3.0 with the `opencode.json` of the fix above in place:
+
+- LM Studio answering and the named model absent — the session came up on
+  `ajax-9b`, a sibling of the model it was named, and ran, with only the banner
+  saying which model that was.
+- Nothing answering at that origin — it came up on `lmstudio/openai/gpt-oss-20b`
+  out of opencode's own catalogue and looped `ECONNREFUSED` until it exited
+  non-zero.
+
+`No model is available for session …` happens only where no origin is written
+for the provider at all. Writing one makes the provider **explicit**, and
+opencode keeps an explicit provider's catalogue models listed whether or not
+anything answers — so the first half of this amendment is itself what put
+something back in the pool the second half had just emptied.
+
+So the refusal is taken off opencode and made Verkstead's own. Before a session
+is launched, where its model names one of the two providers looked for on a
+loopback, Verkstead asks that origin what it is serving — LM Studio's
+`/api/v1/models` and Ollama's `/api/tags`, the endpoints opencode discovers them
+by, read off the same binary — and refuses the launch where the model is not
+among them or nothing answers, naming the model and the origin on the Timeline.
+One HTTP call to a server on this machine or just across its Keeper's NAT, so a
+press waits milliseconds for it.
+
+The switch stays, narrowed to what it really is: one provider a swap cannot land
+on, and the one the session in the report landed on. Its cost is recorded with
+it — a session on somebody else's model cannot reach an opencode model from
+`/models` either, for as long as it runs.
+
+**And the rule about an account's own origin is narrowed twice**, the same
+review having found it wrong in both directions:
+
+- **Naming the provider is not saying where it is.** opencode prefers the
+  configuration's origin only where `settings.baseURL` is really a string, so an
+  account that names `lmstudio` to add a model of its own, or a header, has left
+  the question open and was falling back to the loopback. What settles it is an
+  origin in the entry — `options.baseURL`, `settings.baseURL`, or 1.x's `api`
+  shorthand, which the normaliser folds into the first. Where none is there, the
+  Keeper's origin goes *into* the account's entry rather than over it, under the
+  spelling that entry already uses, so what the human said about the provider
+  stays beside it.
+- **An origin does not cross a link.** A session under a Profile bound on
+  another device runs on a mirror of that account, and the account's providers
+  cross the link inside it. An origin among them is the *sending* device's
+  answer to where a model server is — its own loopback, as often as not — so
+  carried whole it settled the receiving device's question on the sending
+  device's behalf, which is this bug again between two machines. A mirror is
+  composed with no origin for either local provider and carries none out of the
+  account either: what crosses names the provider and not where it is, and the
+  receiving device's own root answers that.
+
+Which is the rule the rest of this ADR already holds to, arrived at late and
+then arrived at twice: a backend that gives less is made to say so rather than
+left to paper over it — see *Parity where the backend gives less*. The first
+attempt papered over it with a switch, which is the failure that rule is about.
+
 So OpenCode is the one backend whose model is a file rather than an argument,
 and the one whose written configuration says anything about what to run.
 

@@ -4223,6 +4223,147 @@ async fn an_opencode_session_is_told_nothing_about_a_shell_tool_default_opencode
     }
 }
 
+/// And an OpenCode session on somebody else's model is told to do **without
+/// opencode's own**, so that a model it cannot reach is a session refused
+/// rather than a session quietly running something else.
+///
+/// opencode drops a model the account cannot reach for the newest one it can and
+/// says nothing about having done so, and what it reaches for is its own
+/// provider's models, which answer without a login and so are always there. That
+/// is how a session named `lmstudio/qwen4-35b-a3b` came up on a free model of
+/// opencode's own, with nothing on the Timeline, in a terminal or in the log
+/// saying it had. Take that provider away and it is one provider a swap cannot
+/// land on.
+///
+/// **Which is not the same as a session refused**, and the doc on
+/// `OPENCODE_NO_FREE_MODELS` says what driving 2.3.0 showed instead: with an
+/// origin written for LM Studio, a session with this set still came up on a
+/// sibling of the model it was named. What refuses one is Verkstead, before the
+/// launch — the check in the server's `models` module, which is tested where it
+/// lives. This is about the variable reaching the session and nothing more.
+///
+/// **And a session running a model of opencode's own is never told it**, which
+/// is the half worth asserting: the switch takes that provider away whole — with
+/// it set, `opencode models` for an account reaching nothing else printed
+/// nothing at all, `opencode/big-pickle` going with the `-free` ids — so a
+/// session given it while running one of them would be refused for running
+/// exactly what it was told to.
+#[tokio::test]
+async fn an_opencode_session_on_somebody_elses_model_does_without_opencodes_own() {
+    let fixture = grilling().await;
+
+    let elsewhere = store::create_profile(
+        &fixture.pool,
+        &store::ProfileFacts {
+            name: Some("opencode on a local model server".to_owned()),
+            account: store::Account::home(store::AgentType::OPENCODE, fixture.opencode_home()),
+            models: vec!["lmstudio/qwen4-35b-a3b".to_owned()],
+            memory: true,
+        },
+    )
+    .await
+    .unwrap()
+    .expect("nothing is called that yet");
+
+    let reported = probe(
+        &fixture.sandbox_under(&elsewhere, LISTENING, &BuildCache::none(), vec![]),
+        r#"
+            say free "${OPENCODE_DISABLE_FREE_MODELS-unset}"
+        "#,
+    );
+
+    assert_eq!(
+        reported["free"], "1",
+        "a session on a local model server's model does without the provider \
+         whose models it would otherwise be swapped onto"
+    );
+
+    let own = fixture.opencode_profile().await;
+    let reported = probe(
+        &fixture.sandbox_under(&own, LISTENING, &BuildCache::none(), vec![]),
+        r#"
+            say free "${OPENCODE_DISABLE_FREE_MODELS-unset}"
+        "#,
+    );
+
+    assert_eq!(
+        reported["free"], "unset",
+        "and one running a model of opencode's own is not: the switch takes \
+         that provider away whole, so it would refuse the session"
+    );
+
+    let reported = probe(
+        &fixture.sandbox(vec![]),
+        r#"
+            say free "${OPENCODE_DISABLE_FREE_MODELS-unset}"
+        "#,
+    );
+
+    assert_eq!(
+        reported["free"], "unset",
+        "and no session of any other backend is told it at all"
+    );
+}
+
+/// And an OpenCode session **in an Annex** is given an `opencode.json` naming
+/// the Keeper for each local model server, at that provider's own port.
+///
+/// The two halves of this are tested where they live — the address read out of
+/// `kept_by` with the Keeper's peer port taken off, and the file composed from
+/// one — and what is asserted here is the join between them, which is the shape
+/// the reported bug had: the model was right where the form asked for it and
+/// wrong where the session ran. So this one builds a root on a device whose
+/// `config.yaml` names a Keeper and reads the file the session actually gets.
+///
+/// Both providers on every such launch, rather than whichever the model names:
+/// what `/models` offers a session is what opencode found, so a Profile listed
+/// on the Keeper reads the same in the box as it did on the form.
+#[tokio::test]
+async fn an_opencode_session_in_an_annex_is_given_its_keepers_local_model_servers() {
+    let fixture = grilling().await;
+    let profile = fixture.opencode_profile().await;
+
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&config_inside(
+            &fixture,
+            &profile,
+            ".config/opencode/opencode.json"
+        ))
+        .unwrap()["provider"]["lmstudio"],
+        serde_json::Value::Null,
+        "a device that is nobody's Annex writes none of it, opencode's own \
+         origins being right there"
+    );
+
+    fixture.configure(
+        "kept_by:\n  device: 86f1933fecb070cbee865fbb84819d14\n  \
+         fingerprint: \"3F:0A:9C:4B:21:D7:E0:66\"\n  at: 172.18.96.1:8423\n",
+    );
+
+    let written = serde_json::from_str::<serde_json::Value>(&config_inside(
+        &fixture,
+        &profile,
+        ".config/opencode/opencode.json",
+    ))
+    .unwrap();
+
+    assert_eq!(
+        written["provider"]["lmstudio"]["options"]["baseURL"], "http://172.18.96.1:1234",
+        "the Keeper at LM Studio's port, which is the Windows side of WSL's NAT \
+         under the default networking"
+    );
+    assert_eq!(
+        written["provider"]["ollama"]["options"]["baseURL"], "http://172.18.96.1:11434",
+        "and at Ollama's"
+    );
+
+    assert_eq!(
+        written["provider"]["proxy"]["npm"], "@ai-sdk/openai-compatible",
+        "beside the provider the account names itself, which is carried as it \
+         always was"
+    );
+}
+
 /// A Claude session is told not to update itself, and no other backend is told
 /// anything of the sort.
 ///

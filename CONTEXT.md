@@ -4580,8 +4580,16 @@ which is what a Claude login in the macOS Keychain comes to, and a sign-out
 there with it; the fix is a login on that machine. **Except where the harness
 needs no login**, which is OpenCode alone: its free models answer with no
 credentials, and a provider key it holds is in its store — so an OpenCode
-account without one has not logged in rather than lapsed, every binding of it
-is a source, and a copy runs exactly what the bound device runs. Claude, Codex,
+account without one has not logged in rather than lapsed, and every binding of
+it is a source. **What a copy runs is not always what the bound device runs**,
+though, and the one place the two part is a local model server: opencode looks
+for LM Studio and Ollama on a loopback written into its own binary, which inside
+an **Annex** is the box's rather than its **Keeper**'s, so a copy is pointed at
+its own Keeper instead and an origin the bound device named does not cross the
+link (ADR-0011). A session whose model is somebody else's also does without
+opencode's own provider for as long as it runs, so the free models above are not
+what such a copy falls back on; where its model cannot be reached the session is
+refused by name rather than run on something else. Claude, Codex,
 Grok and the Antigravity CLI have no credentials but that file, so theirs keep
 the rule. And a Claude login kept only
 in a Mac's Keychain runs no session even there: every Mac session is refused

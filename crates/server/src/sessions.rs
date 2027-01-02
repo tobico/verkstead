@@ -2736,6 +2736,48 @@ impl Sessions {
 
         let pairing = launching_under.as_ref().unwrap_or(pairing);
 
+        // And whether the local model server this session's model is on is
+        // really serving it, asked of that server before anything is built.
+        //
+        // Refused rather than launched around, for the reason the two above are,
+        // and this is the one of the three the human has already been bitten by:
+        // opencode drops a model it cannot reach for the newest one it can and
+        // says nothing whatever about having done so, so a session named a model
+        // that is not there runs a different one for a whole Conversation with
+        // only its own banner saying which. The switch under
+        // [`crate::sandbox::OPENCODE_NO_FREE_MODELS`] takes opencode's own
+        // provider out of what it swaps in and does not stop it swapping, so
+        // what stops it is this.
+        //
+        // Here rather than in the sandbox because a sandbox is built rather than
+        // refused, and after the mirror above because the account this reads is
+        // the one the root will be written out of — a Profile bound elsewhere
+        // having just had its own fetched. Nothing for every other backend, and
+        // nothing for a model whose provider is not one opencode looks for on a
+        // loopback — see [`crate::models::serving_locally`].
+        let serving = crate::models::serving_locally(
+            pairing.profile.agent_type(),
+            pairing.runs_on(),
+            &pairing.profile.account,
+            &agents.settings,
+        )
+        .await;
+
+        if let crate::models::Serving::No(saying) = serving {
+            tracing::error!(
+                conversation_id,
+                profile = pairing.profile.id,
+                model = pairing.runs_on().unwrap_or_default(),
+                "the model this session would have run is not being served where this device \
+                 would have looked for it, and opencode would have run another without saying \
+                 so, so no session was started",
+            );
+
+            verkstead_says(pool, nudges, printing, &mut reading, &saying).await;
+
+            return Ok(None);
+        }
+
         // And whether this session **continues** the conversation an earlier one
         // was having rather than opening one of its own, which is what a
         // Conversation moved onto this device is started with — see

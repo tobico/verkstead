@@ -179,6 +179,22 @@ pub(crate) trait Harness: Send + Sync {
     /// [`crate::sandbox`], where the names are and where they are set.
     fn environment(&self, platform: Platform) -> Vec<(&str, &str)>;
 
+    /// And what it is told about the **model** it was launched on, beyond
+    /// [`Harness::environment`], which says the same thing whatever runs.
+    ///
+    /// **OpenCode alone**, and the reason it is asked at all is that opencode
+    /// swaps a model it cannot reach for one of its own and says nothing — so a
+    /// session is told to do without the models it would have reached for
+    /// first. See [`opencode::OpenCode::environment_on`], and
+    /// [`crate::sandbox::OPENCODE_NO_FREE_MODELS`], which says what that does
+    /// and does not stop.
+    ///
+    /// `model` is the Pairing's, `None` being a Pairing that names none and a
+    /// Profile's login, which runs none.
+    fn environment_on(&self, _model: Option<&str>) -> Vec<(&str, &str)> {
+        Vec::new()
+    }
+
     /// What the harness writes inside the Worktree it runs in, each as the
     /// line of `info/exclude` that keeps it out of git — see
     /// [`crate::worktrees::excluded`]. Nothing, for most.
@@ -299,11 +315,20 @@ pub(crate) trait Harness: Send + Sync {
     /// the Conversation attached. The account's own servers are never carried
     /// across, which is ADR-0011's rule and the host's: what is written back to
     /// the account is decided there, and nothing composed here is.
+    ///
+    /// **And `keeper` is where a session in an Annex reaches the device that
+    /// keeps it**, `None` on a device that is nobody's Annex. One harness reads
+    /// it: opencode looks for a local model server on a loopback address of its
+    /// own, which inside the box is the box's — see
+    /// [`crate::sandbox::root::OPENCODE_LOCAL`]. Every other harness's
+    /// configuration is the same whatever is passed, a provider of theirs being
+    /// named in full by the account or not at all.
     fn configured(
         &self,
         found: Vec<Option<Vec<u8>>>,
         servers: &[AttachedServer],
         model: Option<&str>,
+        keeper: Option<&str>,
     ) -> Vec<(PathBuf, Vec<u8>)>;
 
     /// The file the harness reads as its global instructions, said from

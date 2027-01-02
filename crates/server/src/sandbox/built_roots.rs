@@ -234,7 +234,7 @@ fn rendered() -> String {
             }
 
             for (attached, servers) in [("none", &[][..]), ("one", &servers[..])] {
-                for (path, contents) in root.written(&built, servers, None) {
+                for (path, contents) in root.written(&built, servers, None, None) {
                     writeln!(
                         o,
                         "written ({attached}): {}\n{}\n.",

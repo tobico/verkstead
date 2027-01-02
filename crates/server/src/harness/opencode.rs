@@ -224,6 +224,28 @@ impl Harness for OpenCode {
         )]
     }
 
+    /// **A session on somebody else's model does without opencode's own**, so
+    /// that the provider a swap lands on first is one provider it cannot land
+    /// on — see [`crate::sandbox::OPENCODE_NO_FREE_MODELS`], which is what that
+    /// costs and what it buys, and which is *not* a session refused: what
+    /// refuses one is [`crate::models::serving_locally`], before it is
+    /// launched.
+    ///
+    /// The rule is [`served_by_opencode`]: the provider half of the id. A model
+    /// of opencode's own is the very thing the switch takes away, so a session
+    /// running one is never given it — that would be a session refused for
+    /// running exactly what it was told to. A Pairing naming no model, and a
+    /// Profile's login, are likewise left alone: there is no model to protect
+    /// and opencode's own pick is all either has.
+    fn environment_on(&self, model: Option<&str>) -> Vec<(&str, &str)> {
+        match model {
+            Some(model) if !served_by_opencode(model) => {
+                vec![(crate::sandbox::OPENCODE_NO_FREE_MODELS, "1")]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// A home, which is the one the XDG defaults resolve inside.
     fn kept_in(&self, home: &Path) -> store::Account {
         store::Account::home(store::AgentType::OPENCODE, home)
@@ -292,11 +314,18 @@ impl Harness for OpenCode {
     }
 
     /// An `opencode.json` — see [`root::opencode_config`].
+    ///
+    /// **The one harness that reads `keeper`**, and the reason the parameter is
+    /// on the trait at all: opencode looks for a local model server on a
+    /// loopback address written into its own binary, which inside an Annex is
+    /// the box's loopback rather than its Keeper's — see
+    /// [`root::OPENCODE_LOCAL`].
     fn configured(
         &self,
         found: Vec<Option<Vec<u8>>>,
         servers: &[AttachedServer],
         model: Option<&str>,
+        keeper: Option<&str>,
     ) -> Vec<(PathBuf, Vec<u8>)> {
         let found = <[_; 2]>::try_from(found)
             .expect("two files asked for")
@@ -304,7 +333,7 @@ impl Harness for OpenCode {
 
         vec![(
             Path::new(root::OPENCODE_CONFIG).join(root::OPENCODE_CONFIGS[0]),
-            root::opencode_config(found, servers, model),
+            root::opencode_config(found, servers, model, keeper),
         )]
     }
 
@@ -355,14 +384,26 @@ impl Harness for OpenCode {
         vec![Path::new(root::OPENCODE_CONFIG).join(root::OPENCODE_CONFIGS[0])]
     }
 
+    /// **And no origin for a local model server on what crosses a link**, neither
+    /// composed here nor carried out of the account: a mirror is composed here
+    /// and built into a root *there*, so where one of [`root::OPENCODE_LOCAL`]
+    /// is reached is the receiving device's question, answered when its own
+    /// root is written.
+    ///
+    /// No `keeper`, because an origin guessed from this end would be this
+    /// machine's answer to the other machine's question — and
+    /// [`root::without_local_origins`] for the same reason, because the
+    /// account's *own* origin for one of them is that answer too. Its loopback
+    /// is this box's loopback and nobody else's, and carried whole it would
+    /// settle the far end's question here. What crosses names the provider and
+    /// not where it is.
     fn mirroring(&self, account: &store::Account) -> Vec<Option<Vec<u8>>> {
-        let config = account.directory().join(root::OPENCODE_CONFIG);
-
-        vec![Some(root::opencode_config(
-            root::OPENCODE_CONFIGS.map(|file| std::fs::read_to_string(config.join(file)).ok()),
+        vec![Some(root::without_local_origins(root::opencode_config(
+            root::opencode_account_config(account.directory()),
             &[],
             None,
-        ))]
+            None,
+        )))]
     }
 
     fn search(
@@ -430,3 +471,92 @@ const XDG: [&str; 2] = [
     sandbox::OPENCODE_CONFIG_INSIDE_HOME,
     sandbox::OPENCODE_DATA_INSIDE_HOME,
 ];
+
+/// Whether `model` is one opencode's own provider serves, which is the provider
+/// half of its id and nothing about the model half.
+///
+/// **Not whether the id ends in `-free`.** That is the half of the provider's
+/// offering the human would call free, and the switch takes the whole of it:
+/// with it set, `opencode/big-pickle` went from the list along with every
+/// `-free` id. So what has to be asked is which provider serves the model, and
+/// an id with no provider on it is nobody's — opencode takes one as
+/// `provider/model` and a Profile lists them that way, so a bare word is not a
+/// model of its own that this should read as opencode's.
+fn served_by_opencode(model: &str) -> bool {
+    model
+        .split_once('/')
+        .is_some_and(|(provider, _)| provider == PROVIDER)
+}
+
+/// The provider half of an id opencode's own models carry, and the name its
+/// plugin is registered under — `opencode.provider.opencode`, read off 2.3.0.
+const PROVIDER: &str = "opencode";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A session on somebody else's model is told to do without opencode's own,
+    /// and a session on one of opencode's own is not.
+    ///
+    /// The second half is the one worth a test of its own: the switch takes
+    /// that provider away whole, so giving it to a session running a model of
+    /// that provider's would refuse the session for running exactly what it was
+    /// told to run.
+    #[test]
+    fn a_session_on_somebody_elses_model_does_without_opencodes_own() {
+        let without = vec![(crate::sandbox::OPENCODE_NO_FREE_MODELS, "1")];
+
+        assert_eq!(
+            OpenCode.environment_on(Some("lmstudio/qwen4-35b-a3b")),
+            without,
+            "a local model server's, which is the one that goes missing"
+        );
+        assert_eq!(
+            OpenCode.environment_on(Some("minimax/minimax-m2.1")),
+            without,
+            "and any other provider's, reached with a key of the account's"
+        );
+
+        assert!(
+            OpenCode
+                .environment_on(Some("opencode/big-pickle"))
+                .is_empty(),
+            "a model of opencode's own is never told to do without the provider \
+             serving it, free-looking id or not"
+        );
+        assert!(
+            OpenCode
+                .environment_on(Some("opencode/crux-alpha-free"))
+                .is_empty(),
+            "which is the model a swap lands on, and still its own to run when \
+             it is what was picked"
+        );
+
+        assert!(
+            OpenCode.environment_on(None).is_empty(),
+            "and a Pairing naming no model, or a Profile's login, has nothing \
+             to protect and opencode's own pick is all it has"
+        );
+    }
+
+    /// Which provider serves a model is the half of the id before the slash,
+    /// and a word with no slash in it is nobody's.
+    #[test]
+    fn what_opencodes_own_provider_serves_is_read_off_the_id() {
+        assert!(served_by_opencode("opencode/big-pickle"));
+        assert!(served_by_opencode("opencode/crux-alpha-free"));
+
+        assert!(!served_by_opencode("lmstudio/qwen4-35b-a3b"));
+        assert!(!served_by_opencode("ollama/qwen3-coder:30b"));
+
+        assert!(
+            !served_by_opencode("lmstudio/opencode/not-really"),
+            "the provider is the first half and nothing later in the id"
+        );
+        assert!(
+            !served_by_opencode("opencode"),
+            "and a bare word is no model of anybody's"
+        );
+    }
+}

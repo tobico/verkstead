@@ -196,6 +196,24 @@ pub(crate) const OPENCODE_CONFIGS: [&str; 2] = ["opencode.json", "opencode.jsonc
 /// and none of it is a session's.
 const OPENCODE_CARRIED: [&str; 2] = ["provider", "providers"];
 
+/// The providers opencode looks for on a loopback address of its own, and the
+/// port each answers on.
+///
+/// **Read off opencode 2.3.0's own binary**, which carries both origins:
+/// `opencode.provider.lmstudio` is `http://127.0.0.1:1234` and
+/// `opencode.provider.ollama` is `http://127.0.0.1:11434`. Neither moves for an
+/// environment variable — that binary holds no `LMSTUDIO_` or `OLLAMA_` name at
+/// all — so a session that has to look elsewhere is told so in the file it
+/// reads, which is what [`opencode_config`] writes.
+///
+/// **Which is every session in an Annex.** `127.0.0.1` is the box's own
+/// loopback, and a model server the human runs is on its Keeper's side of it —
+/// so a Profile whose list was taken there names models no session in the box
+/// can reach. opencode does not refuse such a model: it drops it for the newest
+/// one it can reach and says nothing about having done so — see
+/// [`OPENCODE_MODEL`].
+pub(crate) const OPENCODE_LOCAL: [(&str, u16); 2] = [("lmstudio", 1234), ("ollama", 11434)];
+
 /// The two directories of the Antigravity CLI's account a root is made of,
 /// inside `~/.gemini`, each built empty for the files written into it: agy's own
 /// directory, where its settings and its record of conversations are, and the
@@ -416,11 +434,59 @@ const REMOTE: &str = "remote";
 /// The value is the `provider/model` string the Pairing names, written whole:
 /// 2.3.0's own schema takes the key as exactly that pattern, and
 /// `opencode debug config` read one written here back as the provider and the
-/// model it splits into. A model the account cannot reach is *silently*
-/// dropped for the newest one available rather than refused, which is accepted:
-/// what the Screen draws names the model that is really running, and the human
-/// reads it there.
+/// model it splits into.
+///
+/// **A model the account cannot reach is *silently* dropped for the newest one
+/// available rather than refused**, and that silence was taken as acceptable
+/// here on the grounds that the Screen names the model really running and the
+/// human reads it there. It is not: a session named an LM Studio model on a
+/// Profile listed on the Keeper, ran a free model of opencode's own instead, and
+/// the first anybody knew of it was the human asking why.
+///
+/// **Nothing written in this file stops that**, which is worth saying here
+/// because this key is what a reader would expect to. What it names is made
+/// reachable where it can be — see [`OPENCODE_LOCAL`] — and where it cannot,
+/// the session is refused before it is launched rather than left to come up on
+/// something else: [`crate::models::serving_locally`] asks the model server
+/// this file points at whether it is serving this model, and
+/// [`crate::sandbox::OPENCODE_NO_FREE_MODELS`] narrows what a swap can land on
+/// without stopping one.
 const OPENCODE_MODEL: &str = "model";
+
+/// And the key one of [`OPENCODE_LOCAL`] is pointed at an origin by, inside the
+/// object [`OPENCODE_SETTINGS`] names.
+///
+/// **The origin is written bare** — `http://<address>:<port>`, nothing on the
+/// end — which is the form opencode's own hard-coded origins take. A trailing
+/// `/v1` says the same thing the long way round, the provider's
+/// `stripPathSuffix` taking it straight back off; both were driven against 2.3.0
+/// and listed the same models.
+const OPENCODE_BASE_URL: &str = "baseURL";
+
+/// The object a provider's origin sits in, one per spelling of
+/// [`OPENCODE_CARRIED`] and in the same order: `options` under the 1.x name,
+/// `settings` under opencode 2's own.
+///
+/// 2.3.0's normaliser reads a 1.x `options` into `providers.<id>.settings` —
+/// `opencode debug config` read an `options.baseURL` written here back as
+/// exactly that — so the two spellings are one path said two ways, and an entry
+/// is written under whichever the account already uses.
+const OPENCODE_SETTINGS: [&str; 2] = ["options", "settings"];
+
+/// And 1.x's shorthand for the same thing, beside the entry rather than inside
+/// it: the normaliser folds an `api` into `settings.baseURL` where
+/// `options.baseURL` names none, so it is an origin too and is read as one.
+///
+/// Under [`OPENCODE_CARRIED`]'s first name alone, that being the spelling it
+/// belongs to. Under opencode 2's own name it is a key that says nothing, and
+/// reading it there would make an account settled by something opencode
+/// ignores.
+const OPENCODE_API: &str = "api";
+
+/// The address opencode's own origins are on, which is every local provider's
+/// on a device that is nobody's Annex — see [`OPENCODE_LOCAL`], where both are
+/// read off the binary.
+const OPENCODE_LOOPBACK: &str = "127.0.0.1";
 
 /// And the key that turns OpenCode's OAuth auto-detection off, which is written
 /// `false`.
@@ -890,12 +956,18 @@ impl Root {
     /// whatever is passed, and `None` is a Pairing naming no model or a
     /// Profile's login, which runs none.
     ///
+    /// **And `keeper` is where a session in an Annex reaches the device keeping
+    /// it**, for the one harness that looks for a model server on a loopback
+    /// address of its own — see [`OPENCODE_LOCAL`]. `None` on a device that is
+    /// nobody's Annex.
+    ///
     /// Blocking: one read, or two for OpenCode.
     pub(crate) fn written(
         &self,
         built: &Path,
         servers: &[AttachedServer],
         model: Option<&str>,
+        keeper: Option<&str>,
     ) -> Vec<(PathBuf, Vec<u8>)> {
         let root = built.join(self.landing());
 
@@ -924,7 +996,7 @@ impl Root {
 
         self.harness
             .0
-            .configured(found, servers, model)
+            .configured(found, servers, model, keeper)
             .into_iter()
             .map(|(inside, contents)| (root.join(inside), contents))
             .chain(beside)
@@ -1468,27 +1540,73 @@ fn unnamed(copy: &mut Object) {
 /// among what is carried, so what a session finds under that key is the
 /// Conversation's and nothing else. A Conversation with none attached is no key
 /// at all, which is the file as it was written before there were any.
+///
+/// **And `keeper` is where a session in an Annex reaches the device that keeps
+/// it**, which is what each of [`OPENCODE_LOCAL`] is pointed at: opencode looks
+/// for those on a loopback of its own, and inside the box that loopback is the
+/// box's rather than the Keeper's. `None` is a session on a device that is
+/// nobody's Annex, where opencode's own origins already say the right thing.
+///
+/// **An account that says where one of them is keeps its own origin.** What
+/// settles the question is the entry naming an origin — see [`origin_named`] —
+/// rather than the provider being named at all: an account that names
+/// `lmstudio` only to add a model of its own has said nothing about where to
+/// find it, and opencode would fall back to the address in its own binary. So
+/// the origin goes *into* such an entry rather than over it, and everything else
+/// it says about the provider is left where it was.
 pub(crate) fn opencode_config(
     account: [Option<String>; 2],
     servers: &[AttachedServer],
     model: Option<&str>,
+    keeper: Option<&str>,
 ) -> Vec<u8> {
-    let mut written = Object::new();
+    let mut written = opencode_carried(account);
 
-    for text in account.iter().flatten() {
-        let Ok(serde_json::Value::Object(own)) = serde_json::from_str(&uncommented(text)) else {
-            continue;
-        };
-
-        for carried in OPENCODE_CARRIED {
-            if let Some(provider) = own.get(carried) {
-                match written.get_mut(carried) {
-                    Some(kept) => merged_over(kept, provider),
-                    None => {
-                        written.insert(carried.to_owned(), provider.clone());
-                    }
-                }
+    if let Some(keeper) = keeper {
+        for (provider, port) in OPENCODE_LOCAL {
+            // An origin the account named is the settled question, and a guess
+            // written beside it would be a second answer to it.
+            if origin_named(&written, provider).is_some() {
+                continue;
             }
+
+            // Under the spelling the account's own entry uses, so that what is
+            // written is one path rather than two saying the same thing. An
+            // account that names the provider under neither takes 1.x's, which
+            // is what this wrote before there was an entry to fit in with.
+            let (carried, settings) = match written
+                .get(OPENCODE_CARRIED[1])
+                .and_then(|own| own.get(provider))
+            {
+                Some(_) => (OPENCODE_CARRIED[1], OPENCODE_SETTINGS[1]),
+                None => (OPENCODE_CARRIED[0], OPENCODE_SETTINGS[0]),
+            };
+
+            let serde_json::Value::Object(providers) = written
+                .entry(carried.to_owned())
+                .or_insert_with(|| serde_json::Value::Object(Object::new()))
+            else {
+                continue;
+            };
+
+            let serde_json::Value::Object(entry) = providers
+                .entry(provider.to_owned())
+                .or_insert_with(|| serde_json::Value::Object(Object::new()))
+            else {
+                continue;
+            };
+
+            let serde_json::Value::Object(named) = entry
+                .entry(settings.to_owned())
+                .or_insert_with(|| serde_json::Value::Object(Object::new()))
+            else {
+                continue;
+            };
+
+            named.insert(
+                OPENCODE_BASE_URL.to_owned(),
+                opencode_reached_at(keeper, port).into(),
+            );
         }
     }
 
@@ -1518,6 +1636,184 @@ pub(crate) fn opencode_config(
             OPENCODE_MCP.to_owned(),
             serde_json::json!({ OPENCODE_MCP_SERVERS: serde_json::Value::Object(ours) }),
         );
+    }
+
+    self::written(&serde_json::Value::Object(written))
+}
+
+/// Whether `provider` is one opencode looks for on a loopback of its own, which
+/// is the only kind this module can ask after — see [`OPENCODE_LOCAL`].
+///
+/// Asked before an account's configuration is read at all, so that a launch on
+/// any other provider's model costs nothing but this — see
+/// [`crate::models::serving_locally`].
+pub(crate) fn opencode_looks_locally_for(provider: &str) -> bool {
+    OPENCODE_LOCAL.iter().any(|(id, _)| *id == provider)
+}
+
+/// The OpenCode configuration the account under `account` keeps: the two files
+/// opencode reads for the user, in the order it reads them, `None` apiece for
+/// one that is not there or will not read as text.
+///
+/// One place for it because three things ask: the file a root is given, the
+/// file a mirror carries, and the check before a launch — and what each of them
+/// is about is *this account's* configuration, so a second spelling of where it
+/// is would be a second account.
+///
+/// Blocking: two reads.
+pub(crate) fn opencode_account_config(account: &Path) -> [Option<String>; 2] {
+    let config = account.join(OPENCODE_CONFIG);
+
+    OPENCODE_CONFIGS.map(|file| std::fs::read_to_string(config.join(file)).ok())
+}
+
+/// The account's own [`OPENCODE_CARRIED`] keys, out of its two configuration
+/// files in the order opencode reads them, each under the name the account
+/// wrote it under.
+///
+/// A later file's providers are merged over an earlier one's, the way opencode
+/// merges its own files, and a file that does not read as a JSON object
+/// contributes nothing rather than refusing the whole composition.
+///
+/// Its own function because two things ask it: the file a root is given — see
+/// [`opencode_config`] — and the question of where a session will reach a local
+/// model server, which is [`opencode_local_origin`]. Asking it twice over one
+/// account is what would let the two drift.
+fn opencode_carried(account: [Option<String>; 2]) -> Object {
+    let mut written = Object::new();
+
+    for text in account.iter().flatten() {
+        let Ok(serde_json::Value::Object(own)) = serde_json::from_str(&uncommented(text)) else {
+            continue;
+        };
+
+        for carried in OPENCODE_CARRIED {
+            if let Some(provider) = own.get(carried) {
+                match written.get_mut(carried) {
+                    Some(kept) => merged_over(kept, provider),
+                    None => {
+                        written.insert(carried.to_owned(), provider.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    written
+}
+
+/// Where `written` says `provider` is reached, under either spelling of the
+/// carried key — `None` where it names the provider but no origin for it, which
+/// is an account that has said nothing about where to find it.
+///
+/// **Naming the provider is not saying where it is.** opencode prefers the
+/// configuration's origin only where `settings.baseURL` is really a string —
+/// read off 2.3.0, which falls back to the address in its own binary otherwise
+/// — so an entry that only adds a model, or a header, leaves the question open
+/// and this answers `None` for it.
+fn origin_named(written: &Object, provider: &str) -> Option<String> {
+    OPENCODE_CARRIED
+        .iter()
+        .zip(OPENCODE_SETTINGS)
+        .enumerate()
+        .find_map(|(spelling, (carried, settings))| {
+            let entry = written.get(*carried)?.get(provider)?;
+
+            entry
+                .get(settings)
+                .and_then(|named| named.get(OPENCODE_BASE_URL))
+                // And 1.x's shorthand, under 1.x's name alone — see
+                // [`OPENCODE_API`].
+                .or_else(|| (spelling == 0).then(|| entry.get(OPENCODE_API)).flatten())
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+}
+
+/// Where a session on a device whose Keeper is at `keeper` reaches a local
+/// provider answering on `port`, written the way opencode's own origins are.
+fn opencode_reached_at(keeper: &str, port: u16) -> String {
+    format!("http://{keeper}:{port}")
+}
+
+/// Where a session whose root is written out of `account` will reach
+/// `provider`, on a device whose Keeper is `keeper`.
+///
+/// The origin [`opencode_config`] writes for it, the origin the account named
+/// itself where it named one, or opencode's own where nothing else says — the
+/// same three answers in the same order, off the same reading of the account,
+/// so that what is asked here and what is written there cannot disagree.
+///
+/// `None` for a provider that is none of [`OPENCODE_LOCAL`]: where those are
+/// reached is a question only they have, every other provider being named in
+/// full by the account or not at all.
+///
+/// **What asks is the check before a launch** — see
+/// [`crate::models::serving_locally`]: opencode drops a model it cannot reach
+/// for one it can and says nothing, so the session is refused here instead, and
+/// refusing it takes knowing where it would have looked.
+pub(crate) fn opencode_local_origin(
+    account: [Option<String>; 2],
+    provider: &str,
+    keeper: Option<&str>,
+) -> Option<String> {
+    let (_, port) = OPENCODE_LOCAL.into_iter().find(|(id, _)| *id == provider)?;
+
+    Some(
+        origin_named(&opencode_carried(account), provider)
+            .unwrap_or_else(|| opencode_reached_at(keeper.unwrap_or(OPENCODE_LOOPBACK), port)),
+    )
+}
+
+/// `config` with nothing left in it saying where a local provider is reached:
+/// every origin key of each [`OPENCODE_LOCAL`] taken off, and everything else
+/// about it left where it was.
+///
+/// **What a mirror carries, rather than what a root is given.** A session under
+/// a Profile bound on another device runs on a mirror of that account, and the
+/// account's own providers cross the link inside it. An origin among them is
+/// the *sending* device's answer to where a model server is — its own loopback,
+/// as often as not — and inside an Annex that address is the box's. Carried
+/// whole it would settle the receiving device's question on the sending
+/// device's behalf, which is the thing [`Harness::mirroring`] already declines
+/// to do by composing one.
+///
+/// So the origins come off and the rest of the entry stays: a model the account
+/// named, a header it sends, are the human's own and are no device's. What
+/// comes out the other end names the provider and not where it is, which
+/// [`origin_named`] reads as the open question it is, and the receiving
+/// device's own root answers it.
+///
+/// Idempotent, as the composition around it is: a mirror composed twice is
+/// stripped twice and is the same file.
+///
+/// [`Harness::mirroring`]: crate::harness::Harness::mirroring
+pub(crate) fn without_local_origins(config: Vec<u8>) -> Vec<u8> {
+    let Ok(serde_json::Value::Object(mut written)) = serde_json::from_slice(&config) else {
+        return config;
+    };
+
+    for (provider, _) in OPENCODE_LOCAL {
+        for (spelling, (carried, settings)) in
+            OPENCODE_CARRIED.iter().zip(OPENCODE_SETTINGS).enumerate()
+        {
+            let Some(entry) = written
+                .get_mut(*carried)
+                .and_then(|own| own.get_mut(provider))
+            else {
+                continue;
+            };
+
+            if let Some(named) = entry.get_mut(settings).and_then(|at| at.as_object_mut()) {
+                named.remove(OPENCODE_BASE_URL);
+            }
+
+            // And 1.x's shorthand, under 1.x's name alone — see
+            // [`OPENCODE_API`].
+            if let (0, Some(entry)) = (spelling, entry.as_object_mut()) {
+                entry.remove(OPENCODE_API);
+            }
+        }
     }
 
     self::written(&serde_json::Value::Object(written))
@@ -2255,6 +2551,10 @@ mod tests {
     /// else — or where the harness takes no model in its file at all, which is
     /// four of the five.
     const NO_MODEL: Option<&str> = None;
+
+    /// And a root written on a device that is nobody's Annex, which is every
+    /// test here but the ones about where a local model server is reached.
+    const NO_KEEPER: Option<&str> = None;
 
     /// A Claude root's `projects/` entries.
     fn entries(root: &Root) -> Vec<String> {
@@ -3103,6 +3403,7 @@ mod tests {
                 vec![account.map(|text| text.as_bytes().to_vec())],
                 servers,
                 NO_MODEL,
+                NO_KEEPER,
             )
             .into_iter()
             .find(|(path, _)| path == Path::new("config.toml"))
@@ -3401,7 +3702,7 @@ mod tests {
             ]
         );
 
-        let written = root.written(built, NONE, NO_MODEL);
+        let written = root.written(built, NONE, NO_MODEL, NO_KEEPER);
 
         assert_eq!(written.len(), 2, "no servers, no `mcp_config.json`");
         assert_eq!(
@@ -3428,6 +3729,7 @@ mod tests {
                 AttachedServer::of("open", "https://mcp.example.com/open", &[]),
             ],
             NO_MODEL,
+            NO_KEEPER,
         );
 
         assert_eq!(
@@ -3449,7 +3751,9 @@ mod tests {
 
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(
-                &Root::agy(&dir.path().join("nowhere")).written(built, NONE, NO_MODEL)[0].1
+                &Root::agy(&dir.path().join("nowhere")).written(built, NONE, NO_MODEL, NO_KEEPER)
+                    [0]
+                .1
             )
             .unwrap(),
             serde_json::json!({}),
@@ -3475,7 +3779,7 @@ mod tests {
                 &[],
             )][..],
         ] {
-            let written = root.written(built, servers, NO_MODEL);
+            let written = root.written(built, servers, NO_MODEL, NO_KEEPER);
             let (path, bytes) = written.last().unwrap();
 
             assert_eq!(
@@ -3656,7 +3960,7 @@ mod tests {
             "the data directory whole, with the store the login is in inside it"
         );
         assert_eq!(
-            remembering.written(Path::new("/built"), NONE, NO_MODEL)[0].0,
+            remembering.written(Path::new("/built"), NONE, NO_MODEL, NO_KEEPER)[0].0,
             Path::new("/built/.config/opencode/opencode.json")
         );
 
@@ -3718,7 +4022,8 @@ mod tests {
             read(&opencode_config(
                 [Some(account.to_string()), None],
                 NONE,
-                NO_MODEL
+                NO_MODEL,
+                NO_KEEPER
             )),
             serde_json::json!({
                 "provider": {
@@ -3750,7 +4055,8 @@ mod tests {
             read(&opencode_config(
                 [Some(account.to_string()), None],
                 NONE,
-                NO_MODEL
+                NO_MODEL,
+                NO_KEEPER
             )),
             serde_json::json!({
                 "providers": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
@@ -3767,7 +4073,8 @@ mod tests {
             read(&opencode_config(
                 [Some(both.to_string()), None],
                 NONE,
-                NO_MODEL
+                NO_MODEL,
+                NO_KEEPER
             )),
             both,
             "and an account holding both keys is carried for both, each as it is"
@@ -3796,6 +4103,7 @@ mod tests {
                 [Some(json.to_owned()), Some(jsonc.to_owned())],
                 NONE,
                 NO_MODEL,
+                NO_KEEPER,
             )),
             serde_json::json!({
                 "provider": {
@@ -3871,6 +4179,7 @@ mod tests {
                     AttachedServer::of("tickets", "https://mcp.example.com/tickets", &[]),
                 ],
                 NO_MODEL,
+                NO_KEEPER,
             )),
             serde_json::json!({
                 "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
@@ -3929,6 +4238,7 @@ mod tests {
                     &[]
                 )],
                 Some("opencode/big-pickle"),
+                NO_KEEPER,
             )),
             serde_json::json!({
                 "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
@@ -3953,11 +4263,281 @@ mod tests {
                 [Some(account.to_owned()), None],
                 NONE,
                 NO_MODEL,
+                NO_KEEPER,
             )),
             serde_json::json!({
                 "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
             }),
             "and a launch naming no model writes no key, rather than an empty one"
+        );
+    }
+
+    /// A session in an Annex is told where each of [`OPENCODE_LOCAL`] is,
+    /// because opencode looks for them on a loopback of its own and inside the
+    /// box that loopback is the box's.
+    ///
+    /// Both of them on every such launch, rather than whichever the model
+    /// names: what `/models` offers is what opencode found, so a Profile listed
+    /// on the Keeper reads the same in the box as it did on the form. A server
+    /// that is not running is a provider opencode drops again, which is what it
+    /// did with the origin it had before this.
+    #[test]
+    fn a_session_in_an_annex_looks_for_a_local_model_server_on_its_keeper() {
+        assert_eq!(
+            read(&opencode_config(
+                [None, None],
+                NONE,
+                Some("lmstudio/qwen4-35b-a3b"),
+                Some("172.18.96.1"),
+            )),
+            serde_json::json!({
+                "provider": {
+                    "lmstudio": { "options": { "baseURL": "http://172.18.96.1:1234" } },
+                    "ollama": { "options": { "baseURL": "http://172.18.96.1:11434" } },
+                },
+                "model": "lmstudio/qwen4-35b-a3b",
+            }),
+            "each local provider is pointed at the Keeper, at its own port"
+        );
+
+        assert_eq!(
+            read(&opencode_config([None, None], NONE, NO_MODEL, NO_KEEPER)),
+            serde_json::json!({}),
+            "and a device that is nobody's Annex writes none of it: opencode's \
+             own origins already say the right thing there"
+        );
+    }
+
+    /// And an account that says where one of them is keeps its own answer,
+    /// under either name a provider is carried under.
+    ///
+    /// The human's own entry is the settled question — a model server they run
+    /// in the box, or one somewhere neither this nor opencode would guess — and
+    /// a second origin written beside it would be this guessing over them. The
+    /// one they said nothing about is still pointed at the Keeper.
+    #[test]
+    fn an_account_that_says_where_its_local_model_server_is_keeps_its_own_origin() {
+        let own = r#"{
+            "provider": { "lmstudio": { "options": { "baseURL": "http://10.0.0.5:9999" } } }
+        }"#;
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(own.to_owned()), None],
+                NONE,
+                NO_MODEL,
+                Some("172.18.96.1"),
+            )),
+            serde_json::json!({
+                "provider": {
+                    "lmstudio": { "options": { "baseURL": "http://10.0.0.5:9999" } },
+                    "ollama": { "options": { "baseURL": "http://172.18.96.1:11434" } },
+                },
+            }),
+            "the account's own origin stands, and the provider it said nothing \
+             about is pointed at the Keeper"
+        );
+
+        let two = r#"{ "providers": { "ollama": { "settings": { "baseURL": "http://10.0.0.5:11434" } } } }"#;
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(two.to_owned()), None],
+                NONE,
+                NO_MODEL,
+                Some("172.18.96.1"),
+            )),
+            serde_json::json!({
+                "providers": { "ollama": { "settings": { "baseURL": "http://10.0.0.5:11434" } } },
+                "provider": {
+                    "lmstudio": { "options": { "baseURL": "http://172.18.96.1:1234" } },
+                },
+            }),
+            "and opencode 2's own spelling of the key is read as naming it too"
+        );
+
+        let shorthand = r#"{ "provider": { "lmstudio": { "api": "http://10.0.0.5:9999" } } }"#;
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(shorthand.to_owned()), None],
+                NONE,
+                NO_MODEL,
+                Some("172.18.96.1"),
+            ))["provider"]["lmstudio"],
+            serde_json::json!({ "api": "http://10.0.0.5:9999" }),
+            "and so is 1.x's shorthand for it, which opencode folds into the \
+             same key"
+        );
+    }
+
+    /// But an account that names one of them **without saying where it is** is
+    /// still pointed at the Keeper, and keeps everything else it said.
+    ///
+    /// Naming the provider is not saying where it is: opencode prefers the
+    /// configuration's origin only where it is really there, and falls back to
+    /// the address in its own binary otherwise — which inside the box is the
+    /// box's. So an account that names `lmstudio` to add a model of its own has
+    /// left the question open, and what goes in is the origin and nothing else:
+    /// the entry is written into rather than over, because the model it named
+    /// is the human's own and is no device's.
+    #[test]
+    fn an_account_that_names_a_local_provider_without_an_origin_is_still_pointed_at_the_keeper() {
+        let own = r#"{
+            "provider": {
+                "lmstudio": {
+                    "models": { "qwen4-35b-a3b": { "name": "The one I use" } }
+                }
+            }
+        }"#;
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(own.to_owned()), None],
+                NONE,
+                NO_MODEL,
+                Some("172.18.96.1"),
+            ))["provider"]["lmstudio"],
+            serde_json::json!({
+                "models": { "qwen4-35b-a3b": { "name": "The one I use" } },
+                "options": { "baseURL": "http://172.18.96.1:1234" },
+            }),
+            "the origin goes into the account's own entry, and what the account \
+             said about the provider stays"
+        );
+
+        let two = r#"{ "providers": { "lmstudio": { "name": "The box's" } } }"#;
+
+        let written = read(&opencode_config(
+            [Some(two.to_owned()), None],
+            NONE,
+            NO_MODEL,
+            Some("172.18.96.1"),
+        ));
+
+        assert_eq!(
+            written["providers"]["lmstudio"],
+            serde_json::json!({
+                "name": "The box's",
+                "settings": { "baseURL": "http://172.18.96.1:1234" },
+            }),
+            "and it is written under the spelling that entry already uses, so \
+             the file says it once rather than twice"
+        );
+
+        assert_eq!(
+            written["provider"],
+            serde_json::json!({
+                "ollama": { "options": { "baseURL": "http://172.18.96.1:11434" } },
+            }),
+            "while the provider the account never named takes 1.x's spelling, \
+             which is what this writes with no entry to fit in with"
+        );
+    }
+
+    /// And what crosses a link says which local providers there are and not
+    /// where they are: every origin of one comes off a mirror, whatever
+    /// spelling it was written in.
+    ///
+    /// An origin in an account is the *sending* device's answer to where a
+    /// model server is, and its loopback is that box's loopback. Carried whole
+    /// it would settle the receiving device's question here, which is what
+    /// composing one into a mirror already declines to do. The rest of the
+    /// entry is the human's own and travels.
+    #[test]
+    fn a_mirror_carries_which_local_providers_there_are_and_not_where_they_are() {
+        let account = r#"{
+            "provider": {
+                "lmstudio": {
+                    "options": { "baseURL": "http://127.0.0.1:1234", "timeout": 30 },
+                    "models": { "qwen4-35b-a3b": {} }
+                },
+                "proxy": { "options": { "baseURL": "https://proxy.example/v1" } }
+            },
+            "providers": { "ollama": { "settings": { "baseURL": "http://127.0.0.1:11434" } } }
+        }"#;
+
+        assert_eq!(
+            read(&without_local_origins(opencode_config(
+                [Some(account.to_owned()), None],
+                NONE,
+                NO_MODEL,
+                NO_KEEPER,
+            ))),
+            serde_json::json!({
+                "provider": {
+                    "lmstudio": {
+                        "options": { "timeout": 30 },
+                        "models": { "qwen4-35b-a3b": {} },
+                    },
+                    "proxy": { "options": { "baseURL": "https://proxy.example/v1" } },
+                },
+                "providers": { "ollama": { "settings": {} } },
+            }),
+            "both local origins go and everything else stays, a provider that \
+             is nobody's loopback included"
+        );
+
+        let shorthand = r#"{ "provider": { "lmstudio": { "api": "http://127.0.0.1:1234" } } }"#;
+        let stripped = without_local_origins(opencode_config(
+            [Some(shorthand.to_owned()), None],
+            NONE,
+            NO_MODEL,
+            NO_KEEPER,
+        ));
+
+        assert_eq!(
+            read(&stripped),
+            serde_json::json!({ "provider": { "lmstudio": {} } }),
+            "1.x's shorthand for an origin comes off as well"
+        );
+
+        assert_eq!(
+            read(&without_local_origins(stripped.clone())),
+            read(&stripped),
+            "and a mirror stripped twice is the same file, as composing one \
+             twice is"
+        );
+    }
+
+    /// Where a session will reach a local provider is the same three answers
+    /// the file gives, in the same order, read off the same account.
+    ///
+    /// What asks is the check before a launch, which refuses a session whose
+    /// model the server it would have looked at is not serving. It has to look
+    /// where the session will look, which is why this and the file share their
+    /// reading of the account.
+    #[test]
+    fn where_a_session_reaches_a_local_model_server_is_where_its_file_will_say() {
+        let own = r#"{ "provider": { "lmstudio": { "options": { "baseURL": "http://10.0.0.5:9999" } } } }"#;
+
+        assert_eq!(
+            opencode_local_origin(
+                [Some(own.to_owned()), None],
+                "lmstudio",
+                Some("172.18.96.1")
+            ),
+            Some("http://10.0.0.5:9999".to_owned()),
+            "the account's own origin, which is the settled question"
+        );
+
+        assert_eq!(
+            opencode_local_origin([None, None], "lmstudio", Some("172.18.96.1")),
+            Some("http://172.18.96.1:1234".to_owned()),
+            "the Keeper's, in an Annex, at the provider's own port"
+        );
+
+        assert_eq!(
+            opencode_local_origin([None, None], "ollama", NO_KEEPER),
+            Some("http://127.0.0.1:11434".to_owned()),
+            "and opencode's own on a device that is nobody's Annex"
+        );
+
+        assert_eq!(
+            opencode_local_origin([None, None], "anthropic", Some("172.18.96.1")),
+            None,
+            "a provider that is not looked for on a loopback has no such \
+             question to answer"
         );
     }
 
@@ -3967,12 +4547,16 @@ mod tests {
     fn an_account_with_no_opencode_config_to_read_is_given_one_with_no_provider() {
         let empty = serde_json::json!({});
 
-        assert_eq!(read(&opencode_config([None, None], NONE, NO_MODEL)), empty);
+        assert_eq!(
+            read(&opencode_config([None, None], NONE, NO_MODEL, NO_KEEPER)),
+            empty
+        );
         assert_eq!(
             read(&opencode_config(
                 [Some("{ not json".to_owned()), None],
                 NONE,
-                NO_MODEL
+                NO_MODEL,
+                NO_KEEPER
             )),
             empty
         );
@@ -3980,7 +4564,8 @@ mod tests {
             read(&opencode_config(
                 [None, Some("[1, 2]".to_owned())],
                 NONE,
-                NO_MODEL
+                NO_MODEL,
+                NO_KEEPER
             )),
             empty
         );

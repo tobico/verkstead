@@ -477,6 +477,48 @@ pub(crate) const OPENCODE_DATA_INSIDE_HOME: &str = ".local/share/opencode";
 pub(crate) const OPENCODE_DB: &str = "OPENCODE_DB";
 pub(crate) const OPENCODE_DB_FILE: &str = "opencode.db";
 
+/// What takes opencode's own provider away from a session, written `1`.
+///
+/// **It takes one pool of models away and does not stop the swap.** opencode
+/// drops a model the account cannot reach for the newest one it can and says
+/// nothing about having done so — see [`root::OPENCODE_MODEL`] — and what it
+/// reaches for first is its own provider's free models, which answer without a
+/// login and so are always there. Take those away and that is one provider it
+/// will not land on, which is worth having: it is where the session in the
+/// Brief landed, and a session whose model is somebody else's has no business
+/// on it.
+///
+/// **What it is not is the refusal.** `No model is available for session …`
+/// happens only where there is nothing else to land on at all: driven against
+/// 2.3.0 with an origin written for LM Studio and the named model absent, a
+/// session with this set came up on a sibling of that model and ran — and with
+/// nothing answering at that origin it came up on a catalogue model and looped
+/// `ECONNREFUSED`. An origin in the configuration makes a provider *explicit*,
+/// and opencode keeps an explicit provider's models listed whether or not
+/// anything answers, so writing one is itself what puts something in the pool.
+/// What refuses such a session is Verkstead, before it is launched — see
+/// [`crate::models::serving_locally`].
+///
+/// So it goes to a session whose model is somebody else's — see
+/// [`crate::harness::opencode`], which is where that rule is — and never to one
+/// running a model of opencode's own, whose session it would leave with nothing
+/// at all. The cost, which is the reason it is not given wider: a session on
+/// somebody else's model cannot reach an opencode model from `/models` either,
+/// having been told to do without that provider for as long as it runs.
+///
+/// **Read off opencode 2.3.0 and driven against it.** The binary takes `1` or
+/// `true`, case-insensitively, in its `Model` service and again in
+/// `opencode.provider.opencode`; with it set, `opencode models` for an account
+/// reaching nothing else printed nothing at all — `opencode/big-pickle` going
+/// with the free tier, so this is the whole provider rather than the models
+/// named `-free` — and the same account reaching LM Studio printed its four
+/// models and nothing besides. That last is also what shows what this does not
+/// do: four models is four things a session can still be swapped onto.
+///
+/// Named for the reason [`OPENCODE_DB`] is: it is somebody else's spelling, and
+/// moving it costs one edit here.
+pub(crate) const OPENCODE_NO_FREE_MODELS: &str = "OPENCODE_DISABLE_FREE_MODELS";
+
 /// What tells a Claude session not to update itself.
 ///
 /// Claude's native binary keeps its versions under
@@ -2714,6 +2756,39 @@ fn account_inside(account: &store::Account, home: &Path) -> Vec<(PathBuf, PathBu
         .unwrap_or_default()
 }
 
+/// Where a session on this device reaches the device keeping it, as a URL's
+/// address and no port: this install's `kept_by` address with the Keeper's peer
+/// port taken off — see [`Sandbox::keeper`].
+///
+/// **`None` on a device that is nobody's Annex**, which is every device with no
+/// `kept_by` at all, and on an Annex whose Keeper wrote none: a Keeper that
+/// names no address is one its Annex reaches at what it advertises, and that is
+/// read off the roster rather than written in the config, so there is nothing
+/// here to take a port off.
+///
+/// The port comes off because the one on the record is the **Keeper's peer
+/// port**, which is what the Annex dials *Verkstead* on — and what a provider's
+/// origin wants is the same machine at that provider's own port instead. An
+/// IPv6 literal goes back in its brackets, those being a URL's and not an
+/// address's.
+pub(crate) fn keeper_reached_at(config: &Config) -> Option<String> {
+    let at = config.kept_by().and_then(crate::settings::KeptBy::at)?;
+
+    match at.parse::<std::net::SocketAddr>() {
+        Ok(std::net::SocketAddr::V4(reached)) => Some(reached.ip().to_string()),
+        Ok(std::net::SocketAddr::V6(reached)) => Some(format!("[{}]", reached.ip())),
+
+        // A name rather than a literal — nothing writes one today, and taking
+        // the last colon's worth off is what a reader of the line would do.
+        Err(_) => Some(match at.rsplit_once(':') {
+            Some((address, port)) if port.chars().all(|digit| digit.is_ascii_digit()) => {
+                address.to_owned()
+            }
+            _ => at.to_owned(),
+        }),
+    }
+}
+
 /// The account an agent of `agent_type` keeps directly in `home`, where the
 /// whole of one is there.
 ///
@@ -4064,6 +4139,21 @@ pub struct Sandbox {
     /// then left out rather than written empty, and opencode picks for itself.
     model: Option<String>,
 
+    /// And where a session reaches the device keeping this one, on an Annex:
+    /// the address half of its `kept_by`, with the Keeper's peer port taken off.
+    ///
+    /// **One backend's, and on the sandbox for the reason the model above is.**
+    /// opencode looks for a local model server on a loopback address written
+    /// into its own binary, and inside the box that loopback is the box's rather
+    /// than the Keeper's — so the origin goes into the `opencode.json` a root is
+    /// given, beside the model. See [`root::OPENCODE_LOCAL`], and
+    /// [`keeper_reached_at`], which is what takes the port off.
+    ///
+    /// `None` on a device that is nobody's Annex, and on an Annex whose Keeper
+    /// named no address to dial it at — one its Annex reaches at what it
+    /// advertises, which is not an address this could write down.
+    keeper: Option<String>,
+
     /// The bundled skills, read-only where a session is told to read them —
     /// see [`crate::skills`] for why they are Verkstead's rather than the
     /// account's, why they are read-only, and why the path is nobody's.
@@ -4478,6 +4568,10 @@ impl Sandbox {
             account: profile.account.clone(),
             root,
             model: model.map(str::to_owned),
+            // Off the config rather than handed in: whether this device is kept
+            // by another is a fact about the install, the way the session
+            // account below is, and no caller is in a position to say otherwise.
+            keeper: keeper_reached_at(config),
             skills: skills.clone(),
             verkstead: verkstead.clone(),
             handoff_dir: Some(handoff_dir),
@@ -4627,6 +4721,10 @@ impl Sandbox {
             // A login runs no model: the human is signing an account in, and the
             // configuration written for it names none — see [`Sandbox::model`].
             model: None,
+            // And reaches no model server either, for the same reason: what a
+            // login is for is the account's own credentials, and a provider
+            // found on a loopback wants none — see [`Sandbox::keeper`].
+            keeper: None,
             skills: skills.clone(),
             verkstead: verkstead.clone(),
             handoff_dir: None,
@@ -5357,12 +5455,18 @@ impl Sandbox {
         surface.set(NIXOS_ENVIRONMENT_DONE, "1");
 
         // And what this session's harness is told about itself, which no
-        // other harness reads — see [`crate::harness::Harness::environment`].
-        for (name, value) in crate::harness::of(self.account.agent_type())
-            .map(|harness| harness.environment(self.platform))
-            .unwrap_or_default()
-        {
-            surface.set(name, value);
+        // other harness reads — see [`crate::harness::Harness::environment`] —
+        // and what it is told about the model it runs, which is one harness's
+        // again and is asked of the same place for that reason: see
+        // [`crate::harness::Harness::environment_on`].
+        if let Some(harness) = crate::harness::of(self.account.agent_type()) {
+            for (name, value) in harness
+                .environment(self.platform)
+                .into_iter()
+                .chain(harness.environment_on(self.model.as_deref()))
+            {
+                surface.set(name, value);
+            }
         }
 
         // And where the toolchain that build runs is, on a machine whose Rust
@@ -5515,7 +5619,12 @@ impl Sandbox {
                 surface.made(Access::Built(furnished));
             }
 
-            for (path, contents) in root.written(built, &self.mcp_servers, self.model.as_deref()) {
+            for (path, contents) in root.written(
+                built,
+                &self.mcp_servers,
+                self.model.as_deref(),
+                self.keeper.as_deref(),
+            ) {
                 surface.made(Access::Written { path, contents });
             }
 
@@ -8361,6 +8470,71 @@ mod tests {
             None,
             "and the two platforms that mount or symlink a path in ask this of \
              nobody"
+        );
+    }
+
+    /// Where a session reaches the device keeping this one is the `kept_by`
+    /// address with the Keeper's **peer port** taken off: what goes back on is a
+    /// provider's own port, not the one Verkstead is dialled on.
+    ///
+    /// A device with no `kept_by` is nobody's Annex and has nothing to say here;
+    /// one whose Keeper named no address is reached at what it advertises, which
+    /// is read off the roster rather than written down, so there is likewise
+    /// nothing to take a port off.
+    #[test]
+    fn a_kept_device_reaches_its_keeper_at_the_address_without_the_peer_port() {
+        let kept = |at: &str| {
+            keeper_reached_at(
+                &crate::settings::Config::read(&format!(
+                    "kept_by:\n  device: 86f1933fecb070cbee865fbb84819d14\n  \
+                     fingerprint: \"3F:0A\"\n  at: {at}\n"
+                ))
+                .unwrap(),
+            )
+        };
+
+        assert_eq!(
+            kept("172.18.96.1:8423"),
+            Some("172.18.96.1".to_owned()),
+            "the Windows side of WSL's NAT, which is where a model server the \
+             human runs answers"
+        );
+
+        assert_eq!(
+            kept("127.0.0.1:8423"),
+            Some("127.0.0.1".to_owned()),
+            "and under mirrored networking it is the loopback, which is what \
+             opencode would have looked at anyway"
+        );
+
+        assert_eq!(
+            kept("\"[fd00::1]:8423\""),
+            Some("[fd00::1]".to_owned()),
+            "an IPv6 literal keeps the brackets a URL wants"
+        );
+
+        assert_eq!(
+            kept("keeper.example:8423"),
+            Some("keeper.example".to_owned()),
+            "and a name is read the way a reader of the line would read it"
+        );
+
+        assert_eq!(
+            keeper_reached_at(&crate::settings::Config::read("").unwrap()),
+            None,
+            "a device that is nobody's Annex names nothing",
+        );
+
+        assert_eq!(
+            keeper_reached_at(
+                &crate::settings::Config::read(
+                    "kept_by:\n  device: 86f1933fecb070cbee865fbb84819d14\n  \
+                     fingerprint: \"3F:0A\"\n"
+                )
+                .unwrap()
+            ),
+            None,
+            "and nor does an Annex whose Keeper wrote no address to dial it at",
         );
     }
 
