@@ -292,11 +292,18 @@ impl Harness for OpenCode {
     }
 
     /// An `opencode.json` — see [`root::opencode_config`].
+    ///
+    /// **The one harness that reads `keeper`**, and the reason the parameter is
+    /// on the trait at all: opencode looks for a local model server on a
+    /// loopback address written into its own binary, which inside an Annex is
+    /// the box's loopback rather than its Keeper's — see
+    /// [`root::OPENCODE_LOCAL`].
     fn configured(
         &self,
         found: Vec<Option<Vec<u8>>>,
         servers: &[AttachedServer],
         model: Option<&str>,
+        keeper: Option<&str>,
     ) -> Vec<(PathBuf, Vec<u8>)> {
         let found = <[_; 2]>::try_from(found)
             .expect("two files asked for")
@@ -304,7 +311,7 @@ impl Harness for OpenCode {
 
         vec![(
             Path::new(root::OPENCODE_CONFIG).join(root::OPENCODE_CONFIGS[0]),
-            root::opencode_config(found, servers, model),
+            root::opencode_config(found, servers, model, keeper),
         )]
     }
 
@@ -355,12 +362,18 @@ impl Harness for OpenCode {
         vec![Path::new(root::OPENCODE_CONFIG).join(root::OPENCODE_CONFIGS[0])]
     }
 
+    /// And no `keeper` on what crosses a link: a mirror is composed here and
+    /// built into a root *there*, so where a local model server is reached is
+    /// the receiving device's question and is answered when its own root is
+    /// written — see [`root::OPENCODE_LOCAL`]. An origin guessed from this end
+    /// would be this machine's answer to the other machine's question.
     fn mirroring(&self, account: &store::Account) -> Vec<Option<Vec<u8>>> {
         let config = account.directory().join(root::OPENCODE_CONFIG);
 
         vec![Some(root::opencode_config(
             root::OPENCODE_CONFIGS.map(|file| std::fs::read_to_string(config.join(file)).ok()),
             &[],
+            None,
             None,
         ))]
     }

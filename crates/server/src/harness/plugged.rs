@@ -397,6 +397,7 @@ impl Harness for Plugged {
         found: Vec<Option<Vec<u8>>>,
         servers: &[AttachedServer],
         _model: Option<&str>,
+        _keeper: Option<&str>,
     ) -> Vec<(PathBuf, Vec<u8>)> {
         let found = self
             .configured_files()
@@ -525,7 +526,7 @@ impl Harness for Plugged {
             .iter()
             .map(|file| std::fs::read(self.directory(account).join(file)).ok())
             .collect();
-        let mut answered = self.configured(found, &[], None);
+        let mut answered = self.configured(found, &[], None, None);
 
         files
             .iter()

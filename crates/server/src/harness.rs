@@ -299,11 +299,20 @@ pub(crate) trait Harness: Send + Sync {
     /// the Conversation attached. The account's own servers are never carried
     /// across, which is ADR-0011's rule and the host's: what is written back to
     /// the account is decided there, and nothing composed here is.
+    ///
+    /// **And `keeper` is where a session in an Annex reaches the device that
+    /// keeps it**, `None` on a device that is nobody's Annex. One harness reads
+    /// it: opencode looks for a local model server on a loopback address of its
+    /// own, which inside the box is the box's — see
+    /// [`crate::sandbox::root::OPENCODE_LOCAL`]. Every other harness's
+    /// configuration is the same whatever is passed, a provider of theirs being
+    /// named in full by the account or not at all.
     fn configured(
         &self,
         found: Vec<Option<Vec<u8>>>,
         servers: &[AttachedServer],
         model: Option<&str>,
+        keeper: Option<&str>,
     ) -> Vec<(PathBuf, Vec<u8>)>;
 
     /// The file the harness reads as its global instructions, said from

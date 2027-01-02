@@ -196,6 +196,24 @@ pub(crate) const OPENCODE_CONFIGS: [&str; 2] = ["opencode.json", "opencode.jsonc
 /// and none of it is a session's.
 const OPENCODE_CARRIED: [&str; 2] = ["provider", "providers"];
 
+/// The providers opencode looks for on a loopback address of its own, and the
+/// port each answers on.
+///
+/// **Read off opencode 2.3.0's own binary**, which carries both origins:
+/// `opencode.provider.lmstudio` is `http://127.0.0.1:1234` and
+/// `opencode.provider.ollama` is `http://127.0.0.1:11434`. Neither moves for an
+/// environment variable — that binary holds no `LMSTUDIO_` or `OLLAMA_` name at
+/// all — so a session that has to look elsewhere is told so in the file it
+/// reads, which is what [`opencode_config`] writes.
+///
+/// **Which is every session in an Annex.** `127.0.0.1` is the box's own
+/// loopback, and a model server the human runs is on its Keeper's side of it —
+/// so a Profile whose list was taken there names models no session in the box
+/// can reach. opencode does not refuse such a model: it drops it for the newest
+/// one it can reach and says nothing about having done so — see
+/// [`OPENCODE_MODEL`].
+pub(crate) const OPENCODE_LOCAL: [(&str, u16); 2] = [("lmstudio", 1234), ("ollama", 11434)];
+
 /// The two directories of the Antigravity CLI's account a root is made of,
 /// inside `~/.gemini`, each built empty for the files written into it: agy's own
 /// directory, where its settings and its record of conversations are, and the
@@ -416,11 +434,32 @@ const REMOTE: &str = "remote";
 /// The value is the `provider/model` string the Pairing names, written whole:
 /// 2.3.0's own schema takes the key as exactly that pattern, and
 /// `opencode debug config` read one written here back as the provider and the
-/// model it splits into. A model the account cannot reach is *silently*
-/// dropped for the newest one available rather than refused, which is accepted:
-/// what the Screen draws names the model that is really running, and the human
-/// reads it there.
+/// model it splits into.
+///
+/// **A model the account cannot reach is *silently* dropped for the newest one
+/// available rather than refused**, and that silence was taken as acceptable
+/// here on the grounds that the Screen names the model really running and the
+/// human reads it there. It is not: a session named an LM Studio model on a
+/// Profile listed on the Keeper, ran a free model of opencode's own instead, and
+/// the first anybody knew of it was the human asking why. So what this key names
+/// is made reachable where it can be — see [`OPENCODE_LOCAL`] — rather than left
+/// to be dropped.
 const OPENCODE_MODEL: &str = "model";
+
+/// And the keys one of [`OPENCODE_LOCAL`] is pointed at an origin by, inside its
+/// entry under [`OPENCODE_CARRIED`]'s first name.
+///
+/// That first name is the 1.x spelling, which is what 2.3.0's own normaliser
+/// reads into `providers.<id>.settings` — the same path a human's own entry
+/// takes, rather than a second shape beside it.
+///
+/// **The origin is written bare** — `http://<address>:<port>`, nothing on the
+/// end — which is the form opencode's own hard-coded origins take. A trailing
+/// `/v1` says the same thing the long way round, the provider's
+/// `stripPathSuffix` taking it straight back off; both were driven against 2.3.0
+/// and listed the same models.
+const OPENCODE_OPTIONS: &str = "options";
+const OPENCODE_BASE_URL: &str = "baseURL";
 
 /// And the key that turns OpenCode's OAuth auto-detection off, which is written
 /// `false`.
@@ -890,12 +929,18 @@ impl Root {
     /// whatever is passed, and `None` is a Pairing naming no model or a
     /// Profile's login, which runs none.
     ///
+    /// **And `keeper` is where a session in an Annex reaches the device keeping
+    /// it**, for the one harness that looks for a model server on a loopback
+    /// address of its own — see [`OPENCODE_LOCAL`]. `None` on a device that is
+    /// nobody's Annex.
+    ///
     /// Blocking: one read, or two for OpenCode.
     pub(crate) fn written(
         &self,
         built: &Path,
         servers: &[AttachedServer],
         model: Option<&str>,
+        keeper: Option<&str>,
     ) -> Vec<(PathBuf, Vec<u8>)> {
         let root = built.join(self.landing());
 
@@ -924,7 +969,7 @@ impl Root {
 
         self.harness
             .0
-            .configured(found, servers, model)
+            .configured(found, servers, model, keeper)
             .into_iter()
             .map(|(inside, contents)| (root.join(inside), contents))
             .chain(beside)
@@ -1468,10 +1513,22 @@ fn unnamed(copy: &mut Object) {
 /// among what is carried, so what a session finds under that key is the
 /// Conversation's and nothing else. A Conversation with none attached is no key
 /// at all, which is the file as it was written before there were any.
+///
+/// **And `keeper` is where a session in an Annex reaches the device that keeps
+/// it**, which is what each of [`OPENCODE_LOCAL`] is pointed at: opencode looks
+/// for those on a loopback of its own, and inside the box that loopback is the
+/// box's rather than the Keeper's. `None` is a session on a device that is
+/// nobody's Annex, where opencode's own origins already say the right thing.
+///
+/// **An account that names one of them itself is left alone.** The human's own
+/// entry wins whole, under either carried name, so a model server they run in
+/// the box is still reached where they have said so — and so is one somewhere
+/// neither this nor opencode would have guessed.
 pub(crate) fn opencode_config(
     account: [Option<String>; 2],
     servers: &[AttachedServer],
     model: Option<&str>,
+    keeper: Option<&str>,
 ) -> Vec<u8> {
     let mut written = Object::new();
 
@@ -1489,6 +1546,43 @@ pub(crate) fn opencode_config(
                     }
                 }
             }
+        }
+    }
+
+    if let Some(keeper) = keeper {
+        for (provider, port) in OPENCODE_LOCAL {
+            // The account's own entry wins whole: a provider it names at all is
+            // one the human has said where to find, and a guess written beside
+            // that would be a second answer to a settled question.
+            let named = OPENCODE_CARRIED
+                .iter()
+                .filter_map(|carried| written.get(*carried))
+                .any(|own| own.get(provider).is_some());
+
+            if named {
+                continue;
+            }
+
+            let mut options = Object::new();
+            options.insert(
+                OPENCODE_BASE_URL.to_owned(),
+                format!("http://{keeper}:{port}").into(),
+            );
+
+            let mut entry = Object::new();
+            entry.insert(
+                OPENCODE_OPTIONS.to_owned(),
+                serde_json::Value::Object(options),
+            );
+
+            let serde_json::Value::Object(providers) = written
+                .entry(OPENCODE_CARRIED[0].to_owned())
+                .or_insert_with(|| serde_json::Value::Object(Object::new()))
+            else {
+                continue;
+            };
+
+            providers.insert(provider.to_owned(), serde_json::Value::Object(entry));
         }
     }
 
@@ -2255,6 +2349,10 @@ mod tests {
     /// else — or where the harness takes no model in its file at all, which is
     /// four of the five.
     const NO_MODEL: Option<&str> = None;
+
+    /// And a root written on a device that is nobody's Annex, which is every
+    /// test here but the ones about where a local model server is reached.
+    const NO_KEEPER: Option<&str> = None;
 
     /// A Claude root's `projects/` entries.
     fn entries(root: &Root) -> Vec<String> {
@@ -3103,6 +3201,7 @@ mod tests {
                 vec![account.map(|text| text.as_bytes().to_vec())],
                 servers,
                 NO_MODEL,
+                NO_KEEPER,
             )
             .into_iter()
             .find(|(path, _)| path == Path::new("config.toml"))
@@ -3401,7 +3500,7 @@ mod tests {
             ]
         );
 
-        let written = root.written(built, NONE, NO_MODEL);
+        let written = root.written(built, NONE, NO_MODEL, NO_KEEPER);
 
         assert_eq!(written.len(), 2, "no servers, no `mcp_config.json`");
         assert_eq!(
@@ -3428,6 +3527,7 @@ mod tests {
                 AttachedServer::of("open", "https://mcp.example.com/open", &[]),
             ],
             NO_MODEL,
+            NO_KEEPER,
         );
 
         assert_eq!(
@@ -3449,7 +3549,9 @@ mod tests {
 
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(
-                &Root::agy(&dir.path().join("nowhere")).written(built, NONE, NO_MODEL)[0].1
+                &Root::agy(&dir.path().join("nowhere")).written(built, NONE, NO_MODEL, NO_KEEPER)
+                    [0]
+                .1
             )
             .unwrap(),
             serde_json::json!({}),
@@ -3475,7 +3577,7 @@ mod tests {
                 &[],
             )][..],
         ] {
-            let written = root.written(built, servers, NO_MODEL);
+            let written = root.written(built, servers, NO_MODEL, NO_KEEPER);
             let (path, bytes) = written.last().unwrap();
 
             assert_eq!(
@@ -3656,7 +3758,7 @@ mod tests {
             "the data directory whole, with the store the login is in inside it"
         );
         assert_eq!(
-            remembering.written(Path::new("/built"), NONE, NO_MODEL)[0].0,
+            remembering.written(Path::new("/built"), NONE, NO_MODEL, NO_KEEPER)[0].0,
             Path::new("/built/.config/opencode/opencode.json")
         );
 
@@ -3718,7 +3820,8 @@ mod tests {
             read(&opencode_config(
                 [Some(account.to_string()), None],
                 NONE,
-                NO_MODEL
+                NO_MODEL,
+                NO_KEEPER
             )),
             serde_json::json!({
                 "provider": {
@@ -3750,7 +3853,8 @@ mod tests {
             read(&opencode_config(
                 [Some(account.to_string()), None],
                 NONE,
-                NO_MODEL
+                NO_MODEL,
+                NO_KEEPER
             )),
             serde_json::json!({
                 "providers": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
@@ -3767,7 +3871,8 @@ mod tests {
             read(&opencode_config(
                 [Some(both.to_string()), None],
                 NONE,
-                NO_MODEL
+                NO_MODEL,
+                NO_KEEPER
             )),
             both,
             "and an account holding both keys is carried for both, each as it is"
@@ -3796,6 +3901,7 @@ mod tests {
                 [Some(json.to_owned()), Some(jsonc.to_owned())],
                 NONE,
                 NO_MODEL,
+                NO_KEEPER,
             )),
             serde_json::json!({
                 "provider": {
@@ -3871,6 +3977,7 @@ mod tests {
                     AttachedServer::of("tickets", "https://mcp.example.com/tickets", &[]),
                 ],
                 NO_MODEL,
+                NO_KEEPER,
             )),
             serde_json::json!({
                 "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
@@ -3929,6 +4036,7 @@ mod tests {
                     &[]
                 )],
                 Some("opencode/big-pickle"),
+                NO_KEEPER,
             )),
             serde_json::json!({
                 "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
@@ -3953,11 +4061,97 @@ mod tests {
                 [Some(account.to_owned()), None],
                 NONE,
                 NO_MODEL,
+                NO_KEEPER,
             )),
             serde_json::json!({
                 "provider": { "proxy": { "npm": "@ai-sdk/openai-compatible" } },
             }),
             "and a launch naming no model writes no key, rather than an empty one"
+        );
+    }
+
+    /// A session in an Annex is told where each of [`OPENCODE_LOCAL`] is,
+    /// because opencode looks for them on a loopback of its own and inside the
+    /// box that loopback is the box's.
+    ///
+    /// Both of them on every such launch, rather than whichever the model
+    /// names: what `/models` offers is what opencode found, so a Profile listed
+    /// on the Keeper reads the same in the box as it did on the form. A server
+    /// that is not running is a provider opencode drops again, which is what it
+    /// did with the origin it had before this.
+    #[test]
+    fn a_session_in_an_annex_looks_for_a_local_model_server_on_its_keeper() {
+        assert_eq!(
+            read(&opencode_config(
+                [None, None],
+                NONE,
+                Some("lmstudio/qwen4-35b-a3b"),
+                Some("172.18.96.1"),
+            )),
+            serde_json::json!({
+                "provider": {
+                    "lmstudio": { "options": { "baseURL": "http://172.18.96.1:1234" } },
+                    "ollama": { "options": { "baseURL": "http://172.18.96.1:11434" } },
+                },
+                "model": "lmstudio/qwen4-35b-a3b",
+            }),
+            "each local provider is pointed at the Keeper, at its own port"
+        );
+
+        assert_eq!(
+            read(&opencode_config([None, None], NONE, NO_MODEL, NO_KEEPER)),
+            serde_json::json!({}),
+            "and a device that is nobody's Annex writes none of it: opencode's \
+             own origins already say the right thing there"
+        );
+    }
+
+    /// And an account that says where one of them is keeps its own answer,
+    /// under either name a provider is carried under.
+    ///
+    /// The human's own entry is the settled question — a model server they run
+    /// in the box, or one somewhere neither this nor opencode would guess — and
+    /// a second origin written beside it would be this guessing over them. The
+    /// one they said nothing about is still pointed at the Keeper.
+    #[test]
+    fn an_account_that_says_where_its_local_model_server_is_keeps_its_own_origin() {
+        let own = r#"{
+            "provider": { "lmstudio": { "options": { "baseURL": "http://10.0.0.5:9999" } } }
+        }"#;
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(own.to_owned()), None],
+                NONE,
+                NO_MODEL,
+                Some("172.18.96.1"),
+            )),
+            serde_json::json!({
+                "provider": {
+                    "lmstudio": { "options": { "baseURL": "http://10.0.0.5:9999" } },
+                    "ollama": { "options": { "baseURL": "http://172.18.96.1:11434" } },
+                },
+            }),
+            "the account's own origin stands, and the provider it said nothing \
+             about is pointed at the Keeper"
+        );
+
+        let two = r#"{ "providers": { "ollama": { "settings": { "baseURL": "http://10.0.0.5:11434" } } } }"#;
+
+        assert_eq!(
+            read(&opencode_config(
+                [Some(two.to_owned()), None],
+                NONE,
+                NO_MODEL,
+                Some("172.18.96.1"),
+            )),
+            serde_json::json!({
+                "providers": { "ollama": { "settings": { "baseURL": "http://10.0.0.5:11434" } } },
+                "provider": {
+                    "lmstudio": { "options": { "baseURL": "http://172.18.96.1:1234" } },
+                },
+            }),
+            "and opencode 2's own spelling of the key is read as naming it too"
         );
     }
 
@@ -3967,12 +4161,16 @@ mod tests {
     fn an_account_with_no_opencode_config_to_read_is_given_one_with_no_provider() {
         let empty = serde_json::json!({});
 
-        assert_eq!(read(&opencode_config([None, None], NONE, NO_MODEL)), empty);
+        assert_eq!(
+            read(&opencode_config([None, None], NONE, NO_MODEL, NO_KEEPER)),
+            empty
+        );
         assert_eq!(
             read(&opencode_config(
                 [Some("{ not json".to_owned()), None],
                 NONE,
-                NO_MODEL
+                NO_MODEL,
+                NO_KEEPER
             )),
             empty
         );
@@ -3980,7 +4178,8 @@ mod tests {
             read(&opencode_config(
                 [None, Some("[1, 2]".to_owned())],
                 NONE,
-                NO_MODEL
+                NO_MODEL,
+                NO_KEEPER
             )),
             empty
         );
