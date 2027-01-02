@@ -212,6 +212,14 @@ rather than `main`, makes neither bump and pushes nothing. **Publish** and
 **Manifest** do not run. The eight legs in between build and assert exactly as
 a release's do, bar the three steps of the Mac's leg below.
 
+**And one job a preview has that a release does not.** **The preview's eight
+files** runs last and asserts that all eight artifacts are on the run, failing
+it by name where any is missing. A release needs no such job — **Publish**
+downloads all eight and cannot be reached without them — but a preview skips
+**Publish**, which left nothing at the end of one with a word to say about what
+it had built. The first preview build skipped every leg and reported success;
+this is the job that makes that loud.
+
 The run is named for the branch and the commit, which is the only place either
 is written down — the artifacts carry a release's names. Fetch them with
 `gh run download <run-id>`, or from the **Artifacts** box at the foot of the
