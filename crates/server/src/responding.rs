@@ -78,12 +78,140 @@
 //! Set nobody reported on would be Verkstead acting on somebody else's reading
 //! of what was said.
 //!
+//! **And one the kernel killed for its memory is carried on** (ADR-0032), which
+//! is the one way of going that is no stop. What it was answering goes back to
+//! being unread all the same, before the Conversation is carried on: the wrap-up
+//! that starts then reads the record afresh, and comments left written down as
+//! addressed are ones it settles over with nobody having answered them. The batch
+//! it dispatches about them is the killed session resumed, where what it is told
+//! is word for word what that one was — see [`standing_for_a_launch`] — and a
+//! fresh one where anything has been said since.
+//!
 //! **One agent in one Worktree.** The Activity holds the Conversation's Turn
 //! across the whole of a batch session, the wait on the human included, exactly
 //! as it holds it across the review's.
 
 use crate::AppState;
+use crate::review::PickedUp;
 use crate::store;
+
+/// The skill a batch session runs inside, as the Wrap-up names it.
+pub(crate) const RESPONDING: &str = "verkstead/responding";
+
+/// A batch session as the host that launched it knows it.
+#[derive(Debug, Clone)]
+pub(crate) struct Dispatched {
+    /// The Timeline Event it prints into.
+    pub(crate) event_id: i64,
+
+    /// What the component told it, before anything of the host's went under it.
+    pub(crate) told: String,
+
+    /// The comments marked addressed for it, by the Repo each was left in.
+    pub(crate) marked: Vec<(i64, Vec<String>)>,
+}
+
+/// One the kernel killed for its memory, kept for the launch that carries it on.
+///
+/// In memory rather than in the store: that launch is moments away, and a server
+/// that restarts between the two dispatches a fresh batch about the same comments.
+#[derive(Debug)]
+pub(crate) struct Killed {
+    event_id: i64,
+    told: String,
+
+    /// Whether the wrap-up has looked at what it left behind — see
+    /// [`crate::wrapping::WrapUps::leaves_standing`].
+    pub(crate) looked: bool,
+}
+
+/// The kernel killed the batch session `batch` for passing its **Memory
+/// Ceiling**: put what it was answering back to being unread, and keep it for the
+/// launch that carries it on.
+///
+/// Before the Conversation is carried on, or stopped for the third kill in a row:
+/// either way what reads the record next has to find the comments unanswered.
+pub(crate) async fn killed(state: &AppState, conversation_id: i64, batch: &Dispatched) {
+    for (repo_id, which) in &batch.marked {
+        if let Err(error) =
+            store::forget_addressed_comments(&state.pool, conversation_id, *repo_id, which).await
+        {
+            tracing::error!(error = ?error, conversation_id, repo_id, "forgetting what a killed batch session was answering failed, so nobody is sent to answer it");
+        }
+    }
+
+    state.wrap_ups.batch_killed(
+        conversation_id,
+        Killed {
+            event_id: batch.event_id,
+            told: batch.told.clone(),
+            looked: false,
+        },
+    );
+}
+
+/// What a batch session about to be launched on `told` picks up: the one the
+/// kernel killed, where that was the Conversation's last session and was told the
+/// very same thing. The launch is then that session resumed, with any Set it was
+/// idling on held open for it.
+///
+/// Anything else is a batch of its own. What the killed one had asked goes off,
+/// its comments being among those the fresh one reads.
+///
+/// Asked with the Turn in hand, for [`crate::review::standing_for_a_launch`]'s
+/// reason.
+pub(crate) async fn standing_for_a_launch(
+    state: &AppState,
+    conversation_id: i64,
+    told: &str,
+) -> PickedUp {
+    let Some(killed) = state.wrap_ups.killed_batch(conversation_id) else {
+        return PickedUp::default();
+    };
+
+    let newest = match store::newest_session(&state.pool, conversation_id).await {
+        Ok(newest) => newest == Some(killed.event_id),
+        Err(error) => {
+            tracing::error!(error = ?error, conversation_id, "reading whether a killed batch session was the last to run failed, so what was said is read afresh");
+            false
+        }
+    };
+
+    // What it had asked, where it had asked anything: the newest proposal may be
+    // an earlier batch's, which is over and none of this one's.
+    let asked = match proposed(state, conversation_id).await {
+        Some(set_id)
+            if crate::review::asked_by_the_last_session(state, conversation_id, set_id).await =>
+        {
+            Some(set_id)
+        }
+        _ => None,
+    };
+
+    if newest && killed.told == told {
+        return match asked {
+            Some(set_id) => crate::review::picked_up(state, conversation_id, set_id).await,
+            None => {
+                crate::resume::cut_off_at_the_launch(
+                    state,
+                    conversation_id,
+                    crate::runner::Again::AWayBackIn,
+                )
+                .await;
+
+                PickedUp::default()
+            }
+        };
+    }
+
+    if let Some(set_id) = proposed(state, conversation_id).await
+        && crate::review::unanswered(state, set_id).await
+    {
+        crate::review::closed(state, conversation_id, set_id).await;
+    }
+
+    PickedUp::default()
+}
 
 /// The batch session the **Wrap-up** Activity dispatched about `which` — the
 /// comments it read on pull request `number` of Repo `repo_id` and marked
@@ -229,6 +357,12 @@ pub(crate) async fn unattended(state: &AppState, conversation_id: i64) -> bool {
     };
 
     if !crate::review::unanswered(state, set_id).await {
+        return false;
+    }
+
+    // Or the kernel killed it a moment ago, and the launch this round makes is
+    // what carries it on.
+    if state.wrap_ups.leaves_standing(conversation_id) {
         return false;
     }
 

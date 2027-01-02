@@ -342,7 +342,7 @@ pub(crate) async fn prompt(
 /// if that resume cannot be made. The launch settles both on every way its own
 /// resume comes out *no*, and says on the Timeline which way that was. See
 /// [`crate::sessions::Held`], and [`crate::carrying`].
-async fn picked_up(state: &AppState, conversation_id: i64, set_id: i64) -> PickedUp {
+pub(crate) async fn picked_up(state: &AppState, conversation_id: i64, set_id: i64) -> PickedUp {
     // Whether the Set is still the human's to answer, which is what parts a
     // review cut off on its own ask from one cut off while it was acting on the
     // answers. Only the first has anything to hold: an answered Set has nobody
@@ -466,7 +466,11 @@ async fn standing_to_be_carried_on(state: &AppState, conversation_id: i64, set_i
 /// what a *yes* allows is a conversation carried on as this review, and a store
 /// that will not say whose conversation it is is no grounds for carrying one on.
 /// The same way round the rest of this module reads one that will not answer.
-async fn asked_by_the_last_session(state: &AppState, conversation_id: i64, set_id: i64) -> bool {
+pub(crate) async fn asked_by_the_last_session(
+    state: &AppState,
+    conversation_id: i64,
+    set_id: i64,
+) -> bool {
     match store::the_last_session_asked(&state.pool, conversation_id, set_id).await {
         Ok(asked) => asked,
         Err(error) => {

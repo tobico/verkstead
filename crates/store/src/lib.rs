@@ -213,7 +213,7 @@ pub use session_endings::{
     Ended, end_session, memory_kills_in_a_row, session_ending, the_last_ending,
 };
 pub use session_names::{continued_as, found_as, session_id, session_ids};
-pub use session_pairings::{RanUnder, newest_agent};
+pub use session_pairings::{RanUnder, newest_agent, newest_session};
 pub use set_additions::{
     AddingToSet, Addition, AdditionState, SetAddition, TakingOff, add_to_set, carried_on,
     carried_sets, conversation_additions, set_additions, take_off_set,
