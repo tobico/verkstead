@@ -383,20 +383,26 @@ impl Harness for OpenCode {
         vec![Path::new(root::OPENCODE_CONFIG).join(root::OPENCODE_CONFIGS[0])]
     }
 
-    /// And no `keeper` on what crosses a link: a mirror is composed here and
-    /// built into a root *there*, so where a local model server is reached is
-    /// the receiving device's question and is answered when its own root is
-    /// written — see [`root::OPENCODE_LOCAL`]. An origin guessed from this end
-    /// would be this machine's answer to the other machine's question.
+    /// **And no origin for a local model server on what crosses a link**, neither
+    /// composed here nor carried out of the account: a mirror is composed here
+    /// and built into a root *there*, so where one of [`root::OPENCODE_LOCAL`]
+    /// is reached is the receiving device's question, answered when its own
+    /// root is written.
+    ///
+    /// No `keeper`, because an origin guessed from this end would be this
+    /// machine's answer to the other machine's question — and
+    /// [`root::without_local_origins`] for the same reason, because the
+    /// account's *own* origin for one of them is that answer too. Its loopback
+    /// is this box's loopback and nobody else's, and carried whole it would
+    /// settle the far end's question here. What crosses names the provider and
+    /// not where it is.
     fn mirroring(&self, account: &store::Account) -> Vec<Option<Vec<u8>>> {
-        let config = account.directory().join(root::OPENCODE_CONFIG);
-
-        vec![Some(root::opencode_config(
-            root::OPENCODE_CONFIGS.map(|file| std::fs::read_to_string(config.join(file)).ok()),
+        vec![Some(root::without_local_origins(root::opencode_config(
+            root::opencode_account_config(account.directory()),
             &[],
             None,
             None,
-        ))]
+        )))]
     }
 
     fn search(
