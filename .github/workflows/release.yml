@@ -3720,8 +3720,18 @@ jobs:
           made=$(gh api --paginate \
             "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
             --jq '.artifacts[].name')
-          echo "This run carries:"
-          printf '%s\n' "$made" | sed 's/^/  /'
+          # Named one per line, both ways round, because the case this job
+          # exists for is the one where all eight are missing: joined into a
+          # sentence, the eight names read as one unbroken string, and what a
+          # person wants from the log is to run an eye down a list. The empty
+          # list is said in words for the same reason — an indented nothing
+          # reads as though something was there.
+          if [ -z "$made" ]; then
+            echo "This run carries nothing at all."
+          else
+            echo "This run carries:"
+            printf '%s\n' "$made" | sed 's/^/  /'
+          fi
           missing=()
           for want in verkstead-linux-x64 verkstead-linux-arm64 \
             verkstead-macos-x64 verkstead-macos-arm64 \
@@ -3730,7 +3740,9 @@ jobs:
             printf '%s\n' "$made" | grep -Fxq "$want" || missing+=("$want")
           done
           if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::This run left no ${missing[*]}. The eight are the files somebody installs by hand, so a run missing any of them has built nothing worth fetching — the jobs above say which leg was skipped or went red."
+            echo "::error::This run did not leave all eight of the files somebody installs by hand, so there is nothing on it worth fetching. The log names the missing ones, and the jobs above say which leg was skipped or went red."
+            echo "Missing:"
+            printf '  %s\n' "${missing[@]}"
             exit 1
           fi
           echo "All eight are here. Fetch them with: gh run download $GITHUB_RUN_ID"
