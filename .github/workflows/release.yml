@@ -440,6 +440,25 @@ jobs:
   viewer:
     name: Viewer
     needs: prepare
+    # **And `prepare` having succeeded is not enough for this to run.** A job
+    # whose `if` names no status function carries an implicit `success()`, and
+    # that one reads every job above it in the graph rather than the jobs it
+    # needs. A preview skips `tests`, so the skip cascaded the whole way down
+    # past the job that was meant to stop it: `prepare` ran, its own condition
+    # naming a status function and existing for exactly this, and then the six
+    # jobs below did not. The first preview build reached `prepare`, wrote
+    # nothing as it promises, skipped all eight legs, skipped `publish` and
+    # `manifest` the way a preview is supposed to, and went green having built
+    # nothing at all — which is the one failure this workflow's ordering
+    # cannot catch, a run that says yes and leaves no artifacts behind.
+    #
+    # So each of the six jobs from here down names a status function and the
+    # results it is actually waiting on. The results are spelled out rather
+    # than left to `!cancelled()` alone because that alone would run this leg
+    # on a **failed** upstream too: naming them is what still stops a release
+    # whose viewer would not build, the way `prepare`'s condition stops one
+    # whose `tests` went red.
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -482,6 +501,10 @@ jobs:
   built-in-plugins:
     name: Built-in plugins
     needs: prepare
+    # A status function and the results it waits on, as `viewer`'s is and for
+    # the reason written there: without one the implicit `success()` reads the
+    # `tests` a preview skipped, and a preview skips this job too.
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
@@ -524,6 +547,12 @@ jobs:
   build:
     name: ${{ matrix.asset }}
     needs: [prepare, viewer, built-in-plugins]
+    # A status function and the results it waits on — see `viewer`.
+    if: >-
+      ${{ !cancelled()
+      && needs.prepare.result == 'success'
+      && needs.viewer.result == 'success'
+      && needs.built-in-plugins.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     strategy:
       # A broken leg does not cancel its siblings. Which targets are broken is
@@ -843,6 +872,11 @@ jobs:
   desktop-linux:
     name: Verkstead-x86_64.AppImage
     needs: [prepare, build]
+    # A status function and the results it waits on — see `viewer`.
+    if: >-
+      ${{ !cancelled()
+      && needs.prepare.result == 'success'
+      && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     env:
       # Where `pnpm run pack` leaves it, said once: every step below either runs
@@ -1520,6 +1554,11 @@ jobs:
   desktop-macos:
     name: Verkstead-universal.dmg and .zip
     needs: [prepare, build]
+    # A status function and the results it waits on — see `viewer`.
+    if: >-
+      ${{ !cancelled()
+      && needs.prepare.result == 'success'
+      && needs.build.result == 'success' }}
     runs-on: macos-15
     env:
       # Where `pnpm run pack` leaves it, where the steps below mount it, and the
@@ -2359,6 +2398,11 @@ jobs:
   desktop-windows:
     name: Verkstead-x86_64.exe
     needs: [prepare, build]
+    # A status function and the results it waits on — see `viewer`.
+    if: >-
+      ${{ !cancelled()
+      && needs.prepare.result == 'success'
+      && needs.build.result == 'success' }}
     runs-on: windows-2025
     # Every `run` below is a shell script, as in the `build` job above: said
     # once here rather than left to the PowerShell a Windows runner defaults
