@@ -650,9 +650,14 @@ struct Hosted {
 }
 
 impl Hosted {
-    /// Trap the component where the Conversation has stopped under it.
+    /// Trap the component where the Conversation has stopped under it — or had
+    /// as its session was ended, whatever has been done about the stop since:
+    /// see [`Lent::ended_under_a_stop`].
     async fn ended_by_a_stop(&self) -> wasmtime::Result<()> {
-        if !self.beside && already_stopped(&self.state, self.conversation_id).await {
+        if !self.beside
+            && (self.lent.ended_under_a_stop()
+                || already_stopped(&self.state, self.conversation_id).await)
+        {
             self.seen
                 .lock()
                 .expect("nothing panics holding it")

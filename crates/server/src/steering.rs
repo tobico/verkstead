@@ -555,7 +555,7 @@ pub(crate) async fn submit(
         // and which cannot end every session: a review waiting on an ask holds
         // the Worktree against being displaced, and into Done nothing launches
         // at all. This is the one ending that answers to neither.
-        state.sessions.end(conversation_id).await;
+        state.sessions.end_launching_too(conversation_id).await;
 
         tracing::info!(
             conversation_id,

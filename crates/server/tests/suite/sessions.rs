@@ -52403,7 +52403,8 @@ fn asking(brief: &str, evidence: &str) -> String {
 
 /// A stub for *Two steps* with `asking`: drafting waits on its marker,
 /// asking writes the prompt it was given to `{spill}/asked` and signals at
-/// once, and each appends which it is to `{spill}/ran`.
+/// once, and each appends which it is to `{spill}/ran`. The prompt is moved
+/// into place, so that the file being there is the whole of it being there.
 fn asking_stub(spill: &Path) -> String {
     format!(
         r#"case "$2" in
@@ -52412,7 +52413,7 @@ while [ ! -f /tmp/verkstead/drafted ]; do sleep 0.05; done
 : > /tmp/verkstead/done
 ;;
 *'Answer the question.'*) echo asking >> {ran}
-printf '%s' "$2" > {asked}
+printf '%s' "$2" > {asked}.part && mv {asked}.part {asked}
 : > /tmp/verkstead/done
 ;;
 *'Check the change.'*) echo checking >> {ran}
@@ -52720,6 +52721,143 @@ async fn a_declared_question_is_required_and_reaches_the_activity() {
         prompt.contains("# What I want found out") && prompt.contains("Does it count the 429s?"),
         "{prompt}"
     );
+}
+
+/// A launch of *Two steps* held part way through, its session not made yet: by
+/// a pipe standing in place of the account's configuration, which the launch
+/// reads as it describes the sandbox — so a press lands inside it every time.
+struct HeldLaunch {
+    config: PathBuf,
+    pipe: std::os::fd::OwnedFd,
+
+    /// How many sessions the Timeline held before this one.
+    before: usize,
+}
+
+impl HeldLaunch {
+    /// Force stop the session `fixture` came up with, and hold the launch the
+    /// Resume after it makes.
+    async fn of(fixture: &Grilling) -> HeldLaunch {
+        use rustix::fs::{Mode, OFlags};
+
+        fixture
+            .until(|view| output(view).filter(|output| output.running).map(|_| ()))
+            .await;
+        assert_eq!(fixture.force_stop().await, ConversationStopped::Stopped);
+        let before = fixture
+            .until(|view| {
+                let sessions = outputs(view);
+                sessions
+                    .iter()
+                    .all(|output| !output.running)
+                    .then_some(sessions.len())
+            })
+            .await;
+
+        let config = fixture
+            ._elsewhere
+            .path()
+            .join("implementation")
+            .join(".claude.json");
+        std::fs::remove_file(&config).unwrap();
+        assert!(
+            Command::new("mkfifo")
+                .arg(&config)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let deadline = Instant::now() + *PATIENCE;
+        while fixture.resume().await != Resumed::Resumed {
+            assert!(Instant::now() < deadline, "the run was never taken up");
+            pause(Duration::from_millis(25)).await;
+        }
+
+        // A pipe opened to write without waiting is refused until something is
+        // reading it, which here is the launch having got that far.
+        let pipe = loop {
+            match rustix::fs::open(&config, OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty()) {
+                Ok(pipe) => break pipe,
+                Err(rustix::io::Errno::NXIO) => {}
+                Err(error) => panic!("the pipe would not open: {error}"),
+            }
+            assert!(Instant::now() < deadline, "the launch never got there");
+            pause(Duration::from_millis(10)).await;
+        };
+
+        HeldLaunch {
+            config,
+            pipe,
+            before,
+        }
+    }
+
+    /// Put the file back for whatever reads it next, let the launch go on, and
+    /// say how many sessions there were before it.
+    fn let_go(self) -> usize {
+        std::fs::remove_file(&self.config).unwrap();
+        std::fs::write(&self.config, "{}\n").unwrap();
+        rustix::io::write(&self.pipe, b"{}\n").unwrap();
+
+        self.before
+    }
+}
+
+/// A Force stop pressed while a session is being launched ends that session
+/// too: nothing is on the register for the press to end, so the launch is told
+/// and ends what it started.
+#[tokio::test]
+async fn a_force_stop_during_a_launch_leaves_no_session_running() {
+    let spill = tempfile::tempdir().unwrap();
+    let stub = asking_stub(spill.path());
+    let fixture = two_steps_with(spill, &stub, &asking("question", "nothing")).await;
+
+    let launch = HeldLaunch::of(&fixture).await;
+    assert_eq!(fixture.force_stop().await, ConversationStopped::Stopped);
+    let before = launch.let_go();
+
+    fixture
+        .until(|view| {
+            let sessions = outputs(view);
+            (sessions.len() > before && sessions.iter().all(|output| !output.running)).then_some(())
+        })
+        .await;
+}
+
+/// And a Stop pressed there is one pressed on a running session: the launch
+/// goes on, its session is seen out, and nothing says nothing was running.
+#[tokio::test]
+async fn a_stop_during_a_launch_sees_the_session_out() {
+    let spill = tempfile::tempdir().unwrap();
+    let ran = spill.path().join("ran");
+    let stub = asking_stub(spill.path());
+    let fixture = two_steps_with(spill, &stub, &asking("question", "nothing")).await;
+
+    let launch = HeldLaunch::of(&fixture).await;
+    let drafted = || {
+        std::fs::read_to_string(&ran)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let already = drafted();
+    assert_eq!(fixture.stop().await, ConversationStopped::Stopping);
+    let before = launch.let_go();
+
+    let deadline = Instant::now() + *PATIENCE;
+    while drafted() == already {
+        assert!(Instant::now() < deadline, "the session never came up");
+        pause(Duration::from_millis(25)).await;
+    }
+
+    let view = fixture.view().await;
+    assert!(
+        outputs(&view).len() > before && outputs(&view).last().is_some_and(|output| output.running),
+        "the session should be left to its own end: {}",
+        standing(&view)
+    );
+    assert_eq!(view.blocked_on, None, "and the stop is still to land");
 }
 
 /// The uuid of the fixture plugin providing the Process *Sketching*, whose

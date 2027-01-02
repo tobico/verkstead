@@ -899,6 +899,11 @@ pub(crate) struct Sessions {
     /// finished without saying anything — see [`Sessions::writing`].
     launching: Arc<Mutex<HashMap<i64, Launch>>>,
 
+    /// And every launch from before it asks whether the run has stopped until
+    /// its session is registered, for a press that ends the session to be left
+    /// with — see [`Sessions::underway`].
+    underway: LaunchesUnderway,
+
     /// Whose turn it is in each Conversation's Worktree — see [`Sessions::turn`].
     turns: Arc<Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>>,
 
@@ -975,6 +980,33 @@ impl Drop for Launching {
             .lock()
             .expect("the launching registry is not poisoned")
             .remove(&self.conversation_id);
+    }
+}
+
+/// Every launch on its way, by its Conversation, and whether a press has ended
+/// the session it is making — see [`Sessions::underway`].
+type LaunchesUnderway = Arc<Mutex<Vec<(i64, Arc<AtomicBool>)>>>;
+
+/// A launch on its way, held until its session is registered or there is none
+/// to register — see [`Sessions::underway`].
+pub(crate) struct Underway {
+    underway: LaunchesUnderway,
+    ended: Arc<AtomicBool>,
+}
+
+impl Underway {
+    /// Whether a press has ended the session this launch is making.
+    pub(crate) fn ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Underway {
+    fn drop(&mut self) {
+        self.underway
+            .lock()
+            .expect("the register of launches is not poisoned")
+            .retain(|(_, ended)| !Arc::ptr_eq(ended, &self.ended));
     }
 }
 
@@ -1791,6 +1823,7 @@ impl Sessions {
             agents: Some(Arc::new(agents)),
             running: Arc::new(Mutex::new(HashMap::new())),
             launching: Arc::new(Mutex::new(HashMap::new())),
+            underway: Arc::new(Mutex::new(Vec::new())),
             turns: Arc::new(Mutex::new(HashMap::new())),
             late: crate::signouts::Late::default(),
             releases: crate::releases::Releases::default(),
@@ -1839,6 +1872,7 @@ impl Sessions {
             agents: None,
             running: Arc::new(Mutex::new(HashMap::new())),
             launching: Arc::new(Mutex::new(HashMap::new())),
+            underway: Arc::new(Mutex::new(Vec::new())),
             turns: Arc::new(Mutex::new(HashMap::new())),
             late: crate::signouts::Late::default(),
             releases: crate::releases::Releases::default(),
@@ -3477,6 +3511,68 @@ impl Sessions {
         }
     }
 
+    /// The same, and the session being launched for it too — for the presses
+    /// that end whatever a Conversation has: a **Force stop**, a **Close** and a
+    /// **Steer**'s Interrupt.
+    ///
+    /// A launch is a while with nothing on the register, and a press in it that
+    /// ended the register alone would have ended nothing: the agent would come up
+    /// behind a Conversation the human has stopped, or in a Worktree a Close is
+    /// taking away. So the launch is told, and ends its session the moment there
+    /// is one — not waited for, a launch being able to take minutes.
+    ///
+    /// The launch is told before the register is looked at, and reads it after
+    /// the register has its session, so whichever is first the other sees it.
+    pub(crate) async fn end_launching_too(&self, conversation_id: i64) {
+        for (_, ended) in self
+            .underway
+            .lock()
+            .expect("the register of launches is not poisoned")
+            .iter()
+            .filter(|(launching, _)| *launching == conversation_id)
+        {
+            ended.store(true, Ordering::Release);
+        }
+
+        self.end(conversation_id).await;
+    }
+
+    /// Say that a session is being launched for `conversation_id`, until what
+    /// comes back is dropped.
+    ///
+    /// Wider than [`Sessions::launching`], which begins at the start itself: this
+    /// is said before the launch asks whether the run has stopped, so that a
+    /// press which comes too late to be found by that question finds this.
+    #[must_use = "a launch is on its way for as long as this is held"]
+    pub(crate) fn underway(&self, conversation_id: i64) -> Underway {
+        let ended = Arc::new(AtomicBool::new(false));
+
+        self.underway
+            .lock()
+            .expect("the register of launches is not poisoned")
+            .push((conversation_id, ended.clone()));
+
+        Underway {
+            underway: self.underway.clone(),
+            ended,
+        }
+    }
+
+    /// Whether `conversation_id` has a session running or being launched, which
+    /// is whether there is one for a **Stop** to see out.
+    pub(crate) fn working_or_underway(&self, conversation_id: i64) -> bool {
+        // The launches first: a session is registered before its launch is over,
+        // so one that is neither here nor there is not there at all.
+        let underway = self
+            .underway
+            .lock()
+            .expect("the register of launches is not poisoned")
+            .iter()
+            .any(|(launching, _)| *launching == conversation_id);
+
+        underway || self.working().contains(&conversation_id)
+    }
+
     /// Take a session off the register, where it is still the one registered.
     ///
     /// By the Event it was writing into as well as by its Conversation: a relay
@@ -4535,7 +4631,10 @@ async fn refused(pool: &SqlitePool, nudges: &Nudges, conversation_id: i64, resum
 
 /// End the sandbox a session runs in, which is what reaches the session itself:
 /// bwrap's child is the first process of a namespace of its own, and a namespace
-/// whose first process is gone is a namespace with nothing left in it.
+/// whose first process is gone is a namespace with nothing left in it. Every
+/// process of the sandbox rather than the one that was started, so that a
+/// session ended as it launches leaves none of it behind — see
+/// [`crate::terminal::Child`].
 ///
 /// Asked for rather than waited on — the relay reads the terminal to its close
 /// and reaps the child on its way out, which is the one place a session is ever

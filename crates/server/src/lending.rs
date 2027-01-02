@@ -127,6 +127,10 @@ pub(crate) struct Lent {
     /// where it stands rather than holding what it answered to the outcomes it
     /// declares — it was answering a question nobody is waiting on.
     superseded: bool,
+
+    /// Whether a session waited on here was ended on purpose with a stop
+    /// standing — see [`Lent::gone`], which is what sets it and why it is kept.
+    ended_under_a_stop: bool,
 }
 
 /// Whether a launch waits for the Conversation's Turn.
@@ -272,6 +276,7 @@ impl Lent {
             waiting: Vec::new(),
             spent: 0,
             superseded: false,
+            ended_under_a_stop: false,
         }
     }
 
@@ -437,6 +442,12 @@ impl Lent {
     /// the field, and [`Lent::stop`], which is the only thing that sets it.
     pub(crate) fn superseded(&self) -> bool {
         self.superseded
+    }
+
+    /// Whether a session waited on here was ended with a stop standing — see
+    /// [`Lent::gone`].
+    pub(crate) fn ended_under_a_stop(&self) -> bool {
+        self.ended_under_a_stop
     }
 
     /// How `session` ended, once a wait has seen it end without its Done
@@ -652,8 +663,16 @@ impl Lent {
     /// is read off; `None` is a grilling waited on for its pick, whose run is
     /// stopped over a kill rather than carried on, there being no artefact yet
     /// for a carried session to take up — see [`Lent::wait_for_the_pick`].
+    ///
+    /// **And a stop found standing over a session ended on purpose is kept**,
+    /// rather than left to be read again by whoever ends the component for it:
+    /// a steer's Interrupt ends the session first and takes the stop back a
+    /// moment later, so the second reading finds nothing and a component told
+    /// only `gone` answers `refused` — over a Conversation the steer has not
+    /// moved yet, which is a stop written behind the press that cleared one,
+    /// and the steer's own session refused for it.
     async fn gone(
-        &self,
+        &mut self,
         ended: &Ended,
         evidence: &Evidence,
         event_id: Option<i64>,
@@ -664,7 +683,10 @@ impl Lent {
         if ended.on_purpose() {
             return match store::stopped(&state.pool, conversation_id).await {
                 Ok(None) => world::Waited::Steered,
-                Ok(Some(_)) => world::Waited::Gone(None),
+                Ok(Some(_)) => {
+                    self.ended_under_a_stop = true;
+                    world::Waited::Gone(None)
+                }
                 Err(error) => {
                     tracing::error!(error = ?error, conversation_id, "reading whether a Conversation had stopped under its session failed");
                     world::Waited::Gone(None)
@@ -1023,6 +1045,12 @@ impl host::Host for Lent {
                 .await);
         }
 
+        // Said once nothing is left to wait for, and ahead of the question
+        // about a stop: a press lands on one side of this or the other, and is
+        // either read below as a stop or finds the launch — see
+        // [`crate::sessions::Sessions::underway`].
+        let underway;
+
         // See [`Turn`]: held across the launch alone, and a stop asked after
         // the wait for it rather than before.
         let turn = match std::mem::replace(&mut self.turn, Turn::Held) {
@@ -1031,14 +1059,24 @@ impl host::Host for Lent {
 
                 let turn = state.sessions.turn(conversation_id).await;
 
+                underway = state.sessions.underway(conversation_id);
+
                 if crate::stopping::stopped(&state, conversation_id).await {
                     return Ok(Err(STOPPED.to_owned()));
                 }
 
                 Some(turn)
             }
-            Turn::Held => None,
-            Turn::Handed(turn) => Some(turn),
+            Turn::Held => {
+                underway = state.sessions.underway(conversation_id);
+
+                None
+            }
+            Turn::Handed(turn) => {
+                underway = state.sessions.underway(conversation_id);
+
+                Some(turn)
+            }
             Turn::Try => {
                 self.turn = Turn::Try;
 
@@ -1049,6 +1087,8 @@ impl host::Host for Lent {
                     );
                     return Ok(Err(BUSY.to_owned()));
                 };
+
+                underway = state.sessions.underway(conversation_id);
 
                 if crate::stopping::stopped(&state, conversation_id).await {
                     return Ok(Err(STOPPED.to_owned()));
@@ -1282,12 +1322,29 @@ impl host::Host for Lent {
             )
             .await;
 
+        // And the press that ended this session while it was being made, which
+        // found nothing on the register to end. Asked now that the session is
+        // registered, so there is no moment between the two: a press before this
+        // is read here, and one after it finds the session. What the session is
+        // waited on as is one Verkstead ended, which is what it is.
+        if matches!(started, Ok(Some(_))) && underway.ended() {
+            tracing::info!(
+                conversation_id,
+                "a session was ended while it was being launched, so it goes as it starts",
+            );
+
+            state.sessions.end(conversation_id).await;
+        }
+
         match started {
             Ok(Some(session)) => {
                 // Once there is a session reading them, and only then: a launch
                 // that came to nothing would otherwise cost the human the one
-                // session their Answers were folded into.
-                if let Some(folding) = folding {
+                // session their Answers were folded into — and one ended above
+                // came to nothing.
+                if let Some(folding) = folding
+                    && !underway.ended()
+                {
                     folding.recorded(&state.pool).await;
                 }
 
