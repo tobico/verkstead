@@ -179,6 +179,21 @@ pub(crate) trait Harness: Send + Sync {
     /// [`crate::sandbox`], where the names are and where they are set.
     fn environment(&self, platform: Platform) -> Vec<(&str, &str)>;
 
+    /// And what it is told about the **model** it was launched on, beyond
+    /// [`Harness::environment`], which says the same thing whatever runs.
+    ///
+    /// **OpenCode alone**, and the reason it is asked at all is that opencode
+    /// swaps a model it cannot reach for one of its own and says nothing — so a
+    /// session is told to do without the models it would have swapped in. See
+    /// [`opencode::OpenCode::environment_on`], and
+    /// [`crate::sandbox::OPENCODE_NO_FREE_MODELS`].
+    ///
+    /// `model` is the Pairing's, `None` being a Pairing that names none and a
+    /// Profile's login, which runs none.
+    fn environment_on(&self, _model: Option<&str>) -> Vec<(&str, &str)> {
+        Vec::new()
+    }
+
     /// What the harness writes inside the Worktree it runs in, each as the
     /// line of `info/exclude` that keeps it out of git — see
     /// [`crate::worktrees::excluded`]. Nothing, for most.

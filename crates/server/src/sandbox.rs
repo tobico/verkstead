@@ -477,6 +477,32 @@ pub(crate) const OPENCODE_DATA_INSIDE_HOME: &str = ".local/share/opencode";
 pub(crate) const OPENCODE_DB: &str = "OPENCODE_DB";
 pub(crate) const OPENCODE_DB_FILE: &str = "opencode.db";
 
+/// What takes opencode's own provider away from a session, written `1`.
+///
+/// **It is what stops a model being swapped without a word.** opencode drops a
+/// model the account cannot reach for the newest one it can and says nothing
+/// about having done so — see [`root::OPENCODE_MODEL`] — and what it reaches for
+/// is its own provider's free models, which answer without a login and so are
+/// always there. Take those away and there is nothing to swap in: opencode
+/// refuses the session instead, `No model is available for session …` on a
+/// non-zero exit, which is a thing the human can see.
+///
+/// So it goes to a session whose model is somebody else's — see
+/// [`crate::harness::opencode`], which is where that rule is — and never to one
+/// running a model of opencode's own, whose session it would refuse outright.
+///
+/// **Read off opencode 2.3.0 and driven against it.** The binary takes `1` or
+/// `true`, case-insensitively, in its `Model` service and again in
+/// `opencode.provider.opencode`; with it set, `opencode models` for an account
+/// reaching nothing else printed nothing at all — `opencode/big-pickle` going
+/// with the free tier, so this is the whole provider rather than the models
+/// named `-free` — and the same account reaching LM Studio printed its four
+/// models and nothing besides.
+///
+/// Named for the reason [`OPENCODE_DB`] is: it is somebody else's spelling, and
+/// moving it costs one edit here.
+pub(crate) const OPENCODE_NO_FREE_MODELS: &str = "OPENCODE_DISABLE_FREE_MODELS";
+
 /// What tells a Claude session not to update itself.
 ///
 /// Claude's native binary keeps its versions under
@@ -5413,12 +5439,18 @@ impl Sandbox {
         surface.set(NIXOS_ENVIRONMENT_DONE, "1");
 
         // And what this session's harness is told about itself, which no
-        // other harness reads — see [`crate::harness::Harness::environment`].
-        for (name, value) in crate::harness::of(self.account.agent_type())
-            .map(|harness| harness.environment(self.platform))
-            .unwrap_or_default()
-        {
-            surface.set(name, value);
+        // other harness reads — see [`crate::harness::Harness::environment`] —
+        // and what it is told about the model it runs, which is one harness's
+        // again and is asked of the same place for that reason: see
+        // [`crate::harness::Harness::environment_on`].
+        if let Some(harness) = crate::harness::of(self.account.agent_type()) {
+            for (name, value) in harness
+                .environment(self.platform)
+                .into_iter()
+                .chain(harness.environment_on(self.model.as_deref()))
+            {
+                surface.set(name, value);
+            }
         }
 
         // And where the toolchain that build runs is, on a machine whose Rust

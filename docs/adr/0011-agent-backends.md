@@ -846,6 +846,47 @@ the model comes off the line altogether.** Read off opencode 2.3.0 and the
   name of the store. See the amendment under *Running the ask* for the one that
   went.
 
+*Amended 2027-01-02.* **That silence is not accepted after all, and the
+reaching it papered over is fixed as well.** The paragraph above took opencode's
+own banner as enough, on the grounds that it names the model really running. It
+is not enough: a session named `lmstudio/qwen4-35b-a3b` ran a free model of
+opencode's own for a whole Conversation, and the first anybody knew of it was
+the human asking why. Nothing on the Timeline, in the log or in a Notice said
+a word, and the banner is only read by somebody already looking at the Screen
+for another reason.
+
+Two things go wrong at once, and each has its own fix.
+
+- **A local model server is not where opencode looks, inside an Annex.**
+  opencode carries the origin of each in its own binary —
+  `http://127.0.0.1:1234` for LM Studio, `http://127.0.0.1:11434` for Ollama,
+  and no environment variable moves either — so it looks on the box's own
+  loopback. A model server the human runs is on its **Keeper**'s side of that,
+  which is why a Profile listed on the Keeper names models no session in the box
+  can reach: the list is taken where the form is drawn, and the session runs
+  somewhere else. So the `opencode.json` a root is given now names an origin for
+  each of them, pointed at the address the Annex's `kept_by` already records
+  with the Keeper's peer port taken off — the Windows side of WSL's NAT on the
+  default networking, the loopback under mirrored. An account that names one of
+  those providers itself keeps its own origin, under either spelling of the
+  carried key, so a server the human runs *in* the box is still reached where
+  they have said so.
+- **And a model that still cannot be reached is a session refused rather than a
+  session swapped.** What opencode swaps in is its own provider's models, which
+  answer without a login and so are always there — so a session whose model is
+  somebody else's is given `OPENCODE_DISABLE_FREE_MODELS=1` and does without
+  them. There is then nothing to swap in, and opencode says so itself:
+  `No model is available for session …` on a non-zero exit, driven against
+  2.3.0. Never to a session running a model of opencode's own: the switch takes
+  that provider away whole — with it set, `opencode models` for an account
+  reaching nothing else printed nothing at all, `opencode/big-pickle` going with
+  the `-free` ids — so such a session would be refused for running exactly what
+  it was told to.
+
+Which is the rule the rest of this ADR already holds to, arrived at late: a
+backend that gives less is made to say so rather than left to paper over it —
+see *Parity where the backend gives less*.
+
 So OpenCode is the one backend whose model is a file rather than an argument,
 and the one whose written configuration says anything about what to run.
 
