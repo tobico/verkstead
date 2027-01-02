@@ -37,6 +37,14 @@
 # second workflow that would drift from this one. `docs/releasing.md` says what
 # a downloaded preview is, and what it is not.
 #
+# And every run of either kind ends in `artifacts`, which asserts that the eight
+# are on it. `publish` asserts the same thing for a release and more strictly,
+# but only while it runs: a condition that comes out false skips a job rather
+# than failing it, and a run of skipped jobs is green. That is how the first
+# preview build skipped every leg and still said yes — and a release whose
+# `publish` skipped would go the same way, so `artifacts` is what makes it loud
+# for both.
+#
 # Pinned throughout, as `ci.yml` is: actions to released versions, runners to
 # images rather than `-latest`, and Rust to the patch version the flake's
 # `rustToolchain` pins.
@@ -440,6 +448,25 @@ jobs:
   viewer:
     name: Viewer
     needs: prepare
+    # **And `prepare` having succeeded is not enough for this to run.** A job
+    # whose `if` names no status function carries an implicit `success()`, and
+    # that one reads every job above it in the graph rather than the jobs it
+    # needs. A preview skips `tests`, so the skip cascaded the whole way down
+    # past the job that was meant to stop it: `prepare` ran, its own condition
+    # naming a status function and existing for exactly this, and then the six
+    # jobs below did not. The first preview build reached `prepare`, wrote
+    # nothing as it promises, skipped all eight legs, skipped `publish` and
+    # `manifest` the way a preview is supposed to, and went green having built
+    # nothing at all — which is the one failure this workflow's ordering
+    # cannot catch, a run that says yes and leaves no artifacts behind.
+    #
+    # So each of the six jobs from here down names a status function and the
+    # results it is actually waiting on. The results are spelled out rather
+    # than left to `!cancelled()` alone because that alone would run this leg
+    # on a **failed** upstream too: naming them is what still stops a release
+    # whose viewer would not build, the way `prepare`'s condition stops one
+    # whose `tests` went red.
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -482,6 +509,10 @@ jobs:
   built-in-plugins:
     name: Built-in plugins
     needs: prepare
+    # A status function and the results it waits on, as `viewer`'s is and for
+    # the reason written there: without one the implicit `success()` reads the
+    # `tests` a preview skipped, and a preview skips this job too.
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
@@ -524,6 +555,12 @@ jobs:
   build:
     name: ${{ matrix.asset }}
     needs: [prepare, viewer, built-in-plugins]
+    # A status function and the results it waits on — see `viewer`.
+    if: >-
+      ${{ !cancelled()
+      && needs.prepare.result == 'success'
+      && needs.viewer.result == 'success'
+      && needs.built-in-plugins.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     strategy:
       # A broken leg does not cancel its siblings. Which targets are broken is
@@ -843,6 +880,11 @@ jobs:
   desktop-linux:
     name: Verkstead-x86_64.AppImage
     needs: [prepare, build]
+    # A status function and the results it waits on — see `viewer`.
+    if: >-
+      ${{ !cancelled()
+      && needs.prepare.result == 'success'
+      && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     env:
       # Where `pnpm run pack` leaves it, said once: every step below either runs
@@ -1520,6 +1562,11 @@ jobs:
   desktop-macos:
     name: Verkstead-universal.dmg and .zip
     needs: [prepare, build]
+    # A status function and the results it waits on — see `viewer`.
+    if: >-
+      ${{ !cancelled()
+      && needs.prepare.result == 'success'
+      && needs.build.result == 'success' }}
     runs-on: macos-15
     env:
       # Where `pnpm run pack` leaves it, where the steps below mount it, and the
@@ -2359,6 +2406,11 @@ jobs:
   desktop-windows:
     name: Verkstead-x86_64.exe
     needs: [prepare, build]
+    # A status function and the results it waits on — see `viewer`.
+    if: >-
+      ${{ !cancelled()
+      && needs.prepare.result == 'success'
+      && needs.build.result == 'success' }}
     runs-on: windows-2025
     # Every `run` below is a shell script, as in the `build` job above: said
     # once here rather than left to the PowerShell a Windows runner defaults
@@ -3621,3 +3673,76 @@ jobs:
           fi
           git commit -m "chore: release manifest for $TAG"
           git push origin HEAD:main
+
+  # What a run leaves behind, asserted. A release ends in `publish`, which
+  # checks the eight for itself and more strictly than this does — five binaries
+  # counted, every desktop file named — but only while `publish` runs. A
+  # condition that comes out false skips a job rather than failing it, and a run
+  # of skipped jobs is green: that is how the first preview build skipped every
+  # leg and still reported success, and a release whose `publish` skipped behind
+  # one would go the same way, having pushed the version bump and made no tag.
+  # So the eight files a person downloads are named here and asserted on every
+  # run, whether or not `publish` was ever reached.
+  #
+  # It names a status function for the reason every job above it does, and then
+  # **asserts rather than reading the results**. A leg that was skipped, one
+  # that failed, and one that somehow uploaded nothing all arrive here the same
+  # way — as an artifact that is not on the run — and that absence is the thing
+  # worth failing over however it came about. That is what keeps this check
+  # standing when the next condition in this file is written wrongly, the
+  # conditions on `publish` and on `prepare` included.
+  #
+  # Which is why it does not stand down for a run `prepare` refused either. Such
+  # a run is red already and says so by name, and a second red job reporting no
+  # artifacts is cheaper than a condition that could skip this one by mistake.
+  #
+  # `viewer` and `built-in-plugins` are not in the list. Those are what the legs
+  # build *from* rather than what a run ships, and a leg that could not fetch
+  # one failed long before this.
+  artifacts:
+    name: The eight files
+    needs: [build, desktop-linux, desktop-macos, desktop-windows]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    # `actions: read` and nothing else: the run's own artifact list is all this
+    # job reads, and a `permissions` block replaces the workflow's rather than
+    # adding to it, so the `contents: read` at the top is not inherited here.
+    permissions:
+      actions: read
+    steps:
+      # Asked of the API rather than downloaded. What is being checked is that
+      # each artifact is *there*, and downloading eight of them to find that out
+      # would move the better part of a gigabyte to learn what one request says.
+      - name: The eight files are all on this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          made=$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq '.artifacts[].name')
+          # Named one per line, both ways round, because the case this job
+          # exists for is the one where all eight are missing: joined into a
+          # sentence, the eight names read as one unbroken string, and what a
+          # person wants from the log is to run an eye down a list. The empty
+          # list is said in words for the same reason — an indented nothing
+          # reads as though something was there.
+          if [ -z "$made" ]; then
+            echo "This run carries nothing at all."
+          else
+            echo "This run carries:"
+            printf '%s\n' "$made" | sed 's/^/  /'
+          fi
+          missing=()
+          for want in verkstead-linux-x64 verkstead-linux-arm64 \
+            verkstead-macos-x64 verkstead-macos-arm64 \
+            verkstead-windows-x64.exe \
+            desktop-linux desktop-macos desktop-windows; do
+            printf '%s\n' "$made" | grep -Fxq "$want" || missing+=("$want")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::This run did not leave all eight of the files somebody installs by hand, so there is nothing on it worth fetching. The log names the missing ones, and the jobs above say which leg was skipped or went red."
+            echo "Missing:"
+            printf '  %s\n' "${missing[@]}"
+            exit 1
+          fi
+          echo "All eight are here. Fetch them with: gh run download $GITHUB_RUN_ID"

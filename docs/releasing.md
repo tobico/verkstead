@@ -164,6 +164,15 @@ Each of these waits on the one above it.
    published assets and committed to `main`, so the flake fetches what was just
    published.
 
+**And one job outside that order.** **The eight files** waits on the eight legs
+and nothing else, so it runs beside **Publish** rather than after it, and it
+asserts one thing: that all eight artifacts are on the run. **Publish** asserts
+that too and more strictly — five binaries counted, every desktop file named —
+but only while it runs, and a condition that comes out false skips a job rather
+than failing it. A run of skipped jobs is green. The first preview build
+skipped every leg and reported success; this is the job that makes that loud,
+on a release as much as on a preview.
+
 **A run that fails leaves a `main` whose version has moved ahead of its last
 release, and nothing else.** That is where `main` was going anyway, and running
 the same version again finds the bump already made and carries on — the retry
@@ -211,6 +220,14 @@ are deliberately still red. **Prepare** checks out that dispatched commit
 rather than `main`, makes neither bump and pushes nothing. **Publish** and
 **Manifest** do not run. The eight legs in between build and assert exactly as
 a release's do, bar the three steps of the Mac's leg below.
+
+**And a preview leans its whole weight on one assertion.** A release has
+**Publish** counting the artifacts as it downloads them; a preview skips
+**Publish**, so [**The eight
+files**](#the-order-and-what-a-failure-leaves) — which runs on every run of
+either kind — is the only thing standing between a preview and a green run that
+built nothing. It fails the run naming whichever artifact is missing. The first
+preview build had no such job and reported success having skipped every leg.
 
 The run is named for the branch and the commit, which is the only place either
 is written down — the artifacts carry a release's names. Fetch them with
